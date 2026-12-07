@@ -1,0 +1,102 @@
+{
+  "name": "developaa-vscode",
+  "displayName": "Developaa",
+  "description": "Connects Visual Studio Code to the Developaa desktop intelligence app. Sends diagnostics, git state, and workspace metadata. Never sends source contents.",
+  "version": "0.1.0",
+  "publisher": "developaa",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "developer tools",
+    "diagnostics",
+    "analysis",
+    "productivity"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Developaa only activates in trusted workspaces because it reads project metadata and git state."
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "developaa.reconnect",
+        "title": "Developaa: Reconnect to Desktop"
+      },
+      {
+        "command": "developaa.showStatus",
+        "title": "Developaa: Show Connection Status"
+      },
+      {
+        "command": "developaa.openRuntimeFolder",
+        "title": "Developaa: Open Runtime Folder"
+      }
+    ],
+    "configuration": {
+      "title": "Developaa",
+      "properties": {
+        "developaa.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Connect to Developaa and send development context."
+        },
+        "developaa.autoConnect": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically reconnect when the Developaa desktop app starts."
+        },
+        "developaa.runtimeFile": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to the Developaa runtime.json handshake file. Leave empty to use the platform default."
+        },
+        "developaa.captureDiagnostics": {
+          "type": "boolean",
+          "default": true,
+          "description": "Send language diagnostics (errors and warnings) to Developaa."
+        },
+        "developaa.captureGit": {
+          "type": "boolean",
+          "default": true,
+          "description": "Send git branch and changed-file counts to Developaa."
+        },
+        "developaa.captureActivity": {
+          "type": "boolean",
+          "default": true,
+          "description": "Send the active file path and language to Developaa."
+        },
+        "developaa.maxDiagnostics": {
+          "type": "number",
+          "default": 2000,
+          "minimum": 100,
+          "maximum": 5000,
+          "description": "Maximum number of diagnostics sent per update."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "check": "tsc -p ./ --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^20.12.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.5"
+  }
+}

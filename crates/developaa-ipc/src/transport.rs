@@ -1,0 +1,200 @@
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::Serialize;
+use tokio::io::{
+    AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt,
+};
+
+use crate::error::{Error, Result};
+
+pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
+
+/// A connection stream. Named pipes and Unix sockets are boxed behind the
+/// same async traits so the server logic stays platform independent.
+pub trait AsyncStream: AsyncRead + AsyncWrite + Unpin + Send {}
+
+impl<T> AsyncStream for T where T: AsyncRead + AsyncWrite + Unpin + Send {}
+
+pub type IpcStream = Box<dyn AsyncStream>;
+
+pub struct IpcListener {
+    endpoint: PathBuf,
+    #[cfg(unix)]
+    listener: tokio::net::UnixListener,
+}
+
+impl IpcListener {
+    /// Bind the local endpoint. Windows named pipes have no bind step; Unix
+    /// sockets are created here with owner-only permissions.
+    pub fn bind(endpoint: impl Into<PathBuf>) -> Result<Self> {
+        let endpoint = endpoint.into();
+
+        #[cfg(windows)]
+        {
+            let value = endpoint.to_string_lossy();
+            if !value.starts_with(r"\\.\pipe\") {
+                return Err(Error::Transport(format!(
+                    "invalid named pipe path: {value}"
+                )));
+            }
+            Ok(Self { endpoint })
+        }
+
+        #[cfg(unix)]
+        {
+            if let Some(parent) = endpoint.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let _ = std::fs::remove_file(&endpoint);
+            let listener = tokio::net::UnixListener::bind(&endpoint)?;
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&endpoint, std::fs::Permissions::from_mode(0o600))?;
+            Ok(Self {
+                endpoint,
+                listener,
+            })
+        }
+    }
+
+    pub fn endpoint(&self) -> &Path {
+        &self.endpoint
+    }
+
+    pub async fn accept(&self) -> Result<IpcStream> {
+        #[cfg(windows)]
+        {
+            use tokio::net::windows::named_pipe::ServerOptions;
+
+            let name = self.endpoint.to_string_lossy().to_string();
+            loop {
+                let instance = match ServerOptions::new()
+                    .first_pipe_instance(false)
+                    .create(&name)
+                {
+                    Ok(instance) => instance,
+                    Err(error) if error.raw_os_error() == Some(2) => {
+                        // No instance currently exists. Become the first.
+                        ServerOptions::new()
+                            .first_pipe_instance(true)
+                            .create(&name)?
+                    }
+                    Err(error) if error.raw_os_error() == Some(231) => {
+                        // ERROR_PIPE_BUSY: retry shortly.
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                        continue;
+                    }
+                    Err(error) => return Err(Error::Io(error)),
+                };
+
+                instance.connect().await?;
+                return Ok(Box::new(instance));
+            }
+        }
+
+        #[cfg(unix)]
+        {
+            let (stream, _) = self.listener.accept().await?;
+            Ok(Box::new(stream))
+        }
+    }
+}
+
+impl Drop for IpcListener {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            let _ = std::fs::remove_file(&self.endpoint);
+        }
+    }
+}
+
+/// Connect to a running local server. Named pipe clients retry while the
+/// desktop or daemon is still starting.
+pub async fn connect(endpoint: impl Into<PathBuf>) -> Result<IpcStream> {
+    let endpoint = endpoint.into();
+
+    #[cfg(windows)]
+    {
+        use tokio::net::windows::named_pipe::ClientOptions;
+
+        let name = endpoint.to_string_lossy().to_string();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+
+        loop {
+            match ClientOptions::new().open(&name) {
+                Ok(client) => return Ok(Box::new(client)),
+                Err(error)
+                    if matches!(error.raw_os_error(), Some(2) | Some(231))
+                        && tokio::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                Err(error) => return Err(Error::Io(error)),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        let stream = tokio::net::UnixStream::connect(&endpoint).await?;
+        Ok(Box::new(stream))
+    }
+}
+
+/// Read one newline-delimited frame. Returns `None` on a clean EOF.
+pub async fn read_frame<R>(reader: &mut R) -> Result<Option<String>>
+where
+    R: AsyncBufRead + Unpin,
+{
+    let mut buffer = String::new();
+    let read = reader.read_line(&mut buffer).await?;
+    if read == 0 {
+        return Ok(None);
+    }
+    if buffer.len() > MAX_FRAME_BYTES {
+        return Err(Error::FrameTooLarge {
+            limit: MAX_FRAME_BYTES,
+        });
+    }
+
+    while buffer.ends_with('\n') || buffer.ends_with('\r') {
+        buffer.pop();
+    }
+
+    Ok(Some(buffer))
+}
+
+pub fn encode_frame<T: Serialize>(value: &T) -> Result<String> {
+    let mut encoded = serde_json::to_string(value)?;
+    encoded.push('\n');
+    Ok(encoded)
+}
+
+pub async fn write_frame<W>(writer: &mut W, value: &str) -> Result<()>
+where
+    W: AsyncWrite + Unpin,
+{
+    writer.write_all(value.as_bytes()).await?;
+    writer.flush().await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn round_trips_frames() {
+        let (left, right) = tokio::io::duplex(1024);
+        let (reader, mut writer) = tokio::io::split(left);
+        let mut reader = tokio::io::BufReader::new(reader);
+
+        let encoded = encode_frame(&serde_json::json!({"method": "ping"})).expect("encode");
+        write_frame(&mut writer, &encoded).await.expect("write");
+
+        let frame = read_frame(&mut reader).await.expect("read").expect("frame");
+        assert_eq!(frame, r#"{"method":"ping"}"#);
+        drop(right);
+    }
+}

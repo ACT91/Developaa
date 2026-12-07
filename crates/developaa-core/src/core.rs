@@ -1,0 +1,467 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
+use developaa_analysis::Analyzer;
+use developaa_diagnostics::DiagnosticsManager;
+use developaa_git::GitManager;
+use developaa_projects::ProjectManager;
+use developaa_protocol::methods::WorkspaceRegisterParams;
+use developaa_protocol::types::{
+    now, AnalysisSummary, DashboardSnapshot, Diagnostic, EditorActivity, GitStatus, IdeInfo,
+    PriorityIssue, ProjectInfo, ProjectSnapshot, ProjectSummary, Severity, WorkspaceId,
+};
+use developaa_storage::Storage;
+use tokio::sync::{broadcast, RwLock};
+
+use crate::activity::ActivityManager;
+use crate::error::{Error, Result};
+use crate::events::CoreEvent;
+
+/// Shared state for the local engine. Cheap to clone behind an `Arc`; all
+/// mutable state is internally synchronized.
+pub struct Core {
+    projects: RwLock<ProjectManager>,
+    diagnostics: RwLock<DiagnosticsManager>,
+    git: RwLock<GitManager>,
+    activity: RwLock<ActivityManager>,
+    storage: Storage,
+    events: broadcast::Sender<CoreEvent>,
+    started_at: Instant,
+    data_dir: PathBuf,
+}
+
+impl Core {
+    pub fn open(data_dir: impl AsRef<Path>) -> Result<Self> {
+        let storage = Storage::open(data_dir.as_ref())?;
+        let mut projects = ProjectManager::new();
+        let mut diagnostics = DiagnosticsManager::new();
+        let mut git = GitManager::new();
+        let mut activity = ActivityManager::new();
+
+        for id in storage.workspace_ids()? {
+            if let Some(project) = storage.get_workspace_data::<ProjectInfo>(&id, "project")? {
+                projects.restore([project]);
+            }
+            if let Some(items) =
+                storage.get_workspace_data::<Vec<Diagnostic>>(&id, "diagnostics")?
+            {
+                diagnostics.restore([(id.clone(), items)]);
+            }
+            if let Some(status) = storage.get_workspace_data::<GitStatus>(&id, "git")? {
+                git.restore([(id.clone(), status)]);
+            }
+            if let Some(activity_entry) =
+                storage.get_workspace_data::<EditorActivity>(&id, "activity")?
+            {
+                activity.restore([(id.clone(), activity_entry)]);
+            }
+        }
+
+        let (events, _) = broadcast::channel(256);
+
+        Ok(Self {
+            projects: RwLock::new(projects),
+            diagnostics: RwLock::new(diagnostics),
+            git: RwLock::new(git),
+            activity: RwLock::new(activity),
+            storage,
+            events,
+            started_at: Instant::now(),
+            data_dir: data_dir.as_ref().to_path_buf(),
+        })
+    }
+
+    pub fn open_default() -> Result<Self> {
+        Self::open(developaa_common::paths::data_dir())
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<CoreEvent> {
+        self.events.subscribe()
+    }
+
+    pub fn uptime_seconds(&self) -> u64 {
+        self.started_at.elapsed().as_secs()
+    }
+
+    pub async fn register_workspace(
+        &self,
+        params: WorkspaceRegisterParams,
+    ) -> Result<ProjectInfo> {
+        let project = {
+            let mut projects = self.projects.write().await;
+            projects.register(
+                params.workspace_id,
+                params.path,
+                params.ide,
+                params.language,
+                params.framework,
+            )?
+        };
+
+        self.storage
+            .set_workspace_data(&project.id, "project", &project)?;
+        self.emit(CoreEvent::ProjectsChanged(self.list_projects().await));
+
+        Ok(project)
+    }
+
+    pub async fn unregister_workspace(&self, workspace_id: &WorkspaceId) -> Result<()> {
+        {
+            let mut projects = self.projects.write().await;
+            projects.unregister(workspace_id)?;
+        }
+        {
+            let mut diagnostics = self.diagnostics.write().await;
+            diagnostics.remove(workspace_id);
+        }
+        {
+            let mut git = self.git.write().await;
+            git.remove(workspace_id);
+        }
+        {
+            let mut activity = self.activity.write().await;
+            activity.remove(workspace_id);
+        }
+
+        self.storage.delete_workspace(workspace_id)?;
+        self.emit(CoreEvent::ProjectRemoved(workspace_id.clone()));
+        self.emit(CoreEvent::ProjectsChanged(self.list_projects().await));
+        Ok(())
+    }
+
+    pub async fn publish_diagnostics(
+        &self,
+        workspace_id: &WorkspaceId,
+        diagnostics: Vec<Diagnostic>,
+    ) -> Result<ProjectSnapshot> {
+        let project = self.project(workspace_id).await?;
+        let stored = {
+            let mut manager = self.diagnostics.write().await;
+            manager.publish(workspace_id, Some(Path::new(&project.root_path)), diagnostics)?
+        };
+
+        self.storage
+            .set_workspace_data(workspace_id, "diagnostics", &stored)?;
+        self.touch(workspace_id).await?;
+        let snapshot = self.snapshot(workspace_id).await?;
+        self.emit(CoreEvent::ProjectUpdated(snapshot.clone()));
+        Ok(snapshot)
+    }
+
+    pub async fn publish_git(&self, workspace_id: &WorkspaceId, status: GitStatus) -> Result<()> {
+        self.project(workspace_id).await?;
+        {
+            let mut manager = self.git.write().await;
+            manager.publish(workspace_id, status.clone());
+        }
+        self.storage
+            .set_workspace_data(workspace_id, "git", &status)?;
+        self.touch(workspace_id).await?;
+        let snapshot = self.snapshot(workspace_id).await?;
+        self.emit(CoreEvent::ProjectUpdated(snapshot));
+        Ok(())
+    }
+
+    pub async fn publish_activity(
+        &self,
+        workspace_id: &WorkspaceId,
+        activity: EditorActivity,
+    ) -> Result<ProjectSnapshot> {
+        self.project(workspace_id).await?;
+        {
+            let mut manager = self.activity.write().await;
+            manager.publish(workspace_id, activity.clone());
+        }
+        self.storage
+            .set_workspace_data(workspace_id, "activity", &activity)?;
+        let snapshot = self.snapshot(workspace_id).await?;
+        self.emit(CoreEvent::ProjectUpdated(snapshot.clone()));
+        Ok(snapshot)
+    }
+
+    pub async fn snapshot(&self, workspace_id: &WorkspaceId) -> Result<ProjectSnapshot> {
+        let project = self.project(workspace_id).await?;
+        let diagnostics = {
+            let manager = self.diagnostics.read().await;
+            manager.get(workspace_id).to_vec()
+        };
+        let git = {
+            let manager = self.git.read().await;
+            manager.get(workspace_id).cloned()
+        };
+        let activity = {
+            let manager = self.activity.read().await;
+            manager.get(workspace_id).cloned()
+        };
+
+        Ok(ProjectSnapshot {
+            analysis: Analyzer::analyze(&diagnostics),
+            updated_at: project.last_seen_at.clone(),
+            project,
+            diagnostics,
+            git,
+            activity,
+        })
+    }
+
+    pub async fn list_projects(&self) -> Vec<ProjectSummary> {
+        let projects = {
+            let manager = self.projects.read().await;
+            manager.list()
+        };
+
+        let mut summaries = Vec::with_capacity(projects.len());
+        for project in projects {
+            let diagnostics = {
+                let manager = self.diagnostics.read().await;
+                manager.get(&project.id).to_vec()
+            };
+            let git = {
+                let manager = self.git.read().await;
+                manager.get(&project.id).cloned()
+            };
+            let activity = {
+                let manager = self.activity.read().await;
+                manager.get(&project.id).cloned()
+            };
+
+            summaries.push(ProjectSummary {
+                analysis: Analyzer::analyze(&diagnostics),
+                updated_at: project.last_seen_at.clone(),
+                id: project.id.clone(),
+                name: project.name.clone(),
+                root_path: project.root_path.clone(),
+                language: project.language.clone(),
+                framework: project.framework.clone(),
+                ide: project.ide.clone(),
+                last_seen_at: project.last_seen_at.clone(),
+                git,
+                activity,
+            });
+        }
+
+        summaries
+    }
+
+    pub async fn dashboard(&self) -> DashboardSnapshot {
+        let projects = self.list_projects().await;
+        let total_projects = projects.len();
+        let total_errors = projects.iter().map(|item| item.analysis.errors).sum();
+        let total_warnings = projects.iter().map(|item| item.analysis.warnings).sum();
+        let average_health = if projects.is_empty() {
+            100
+        } else {
+            (projects
+                .iter()
+                .map(|item| item.analysis.health_score as u32)
+                .sum::<u32>()
+                / projects.len() as u32) as u8
+        };
+
+        let mut priority_issues = Vec::new();
+        {
+            let diagnostics = self.diagnostics.read().await;
+            for project in &projects {
+                for diagnostic in diagnostics.get(&project.id) {
+                    if diagnostic.severity == Severity::Error
+                        || diagnostic.severity == Severity::Warning
+                    {
+                        priority_issues.push(PriorityIssue {
+                            workspace_id: project.id.clone(),
+                            project_name: project.name.clone(),
+                            diagnostic: diagnostic.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        priority_issues.sort_by(|left, right| {
+            severity_rank(left.diagnostic.severity)
+                .cmp(&severity_rank(right.diagnostic.severity))
+                .then_with(|| left.project_name.cmp(&right.project_name))
+                .then_with(|| left.diagnostic.file.cmp(&right.diagnostic.file))
+                .then_with(|| left.diagnostic.line.cmp(&right.diagnostic.line))
+        });
+        priority_issues.truncate(25);
+
+        DashboardSnapshot {
+            projects,
+            total_projects,
+            total_errors,
+            total_warnings,
+            average_health,
+            priority_issues,
+            generated_at: now(),
+        }
+    }
+
+    pub async fn project_exists(&self, workspace_id: &WorkspaceId) -> bool {
+        self.projects.read().await.get(workspace_id).is_some()
+    }
+
+    pub fn emit(&self, event: CoreEvent) {
+        let _ = self.events.send(event);
+    }
+
+    async fn project(&self, workspace_id: &WorkspaceId) -> Result<ProjectInfo> {
+        let projects = self.projects.read().await;
+        projects
+            .get(workspace_id)
+            .cloned()
+            .ok_or_else(|| Error::NotFound(workspace_id.to_string()))
+    }
+
+    async fn touch(&self, workspace_id: &WorkspaceId) -> Result<ProjectInfo> {
+        let project = {
+            let mut projects = self.projects.write().await;
+            projects
+                .touch(workspace_id)
+                .ok_or_else(|| Error::NotFound(workspace_id.to_string()))?
+        };
+        self.storage
+            .set_workspace_data(workspace_id, "project", &project)?;
+        Ok(project)
+    }
+}
+
+impl std::fmt::Debug for Core {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Core")
+            .field("data_dir", &self.data_dir)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Convenience constructor used by the daemon and the desktop shell.
+pub fn open_core(data_dir: Option<&Path>) -> Result<Arc<Core>> {
+    let core = match data_dir {
+        Some(path) => Core::open(path)?,
+        None => Core::open_default()?,
+    };
+    Ok(Arc::new(core))
+}
+
+pub fn project_info_with_ide(
+    id: WorkspaceId,
+    path: String,
+    ide: IdeInfo,
+) -> WorkspaceRegisterParams {
+    WorkspaceRegisterParams {
+        workspace_id: id,
+        path,
+        ide: Some(ide),
+        language: None,
+        framework: None,
+    }
+}
+
+pub fn summarize(diagnostics: &[Diagnostic]) -> AnalysisSummary {
+    Analyzer::analyze(diagnostics)
+}
+
+fn severity_rank(severity: Severity) -> u8 {
+    match severity {
+        Severity::Error => 0,
+        Severity::Warning => 1,
+        Severity::Information => 2,
+        Severity::Hint => 3,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use developaa_protocol::types::Severity;
+
+    #[tokio::test]
+    async fn registers_and_updates_project() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let project_dir = directory.path().join("demo-app");
+        std::fs::create_dir_all(&project_dir).expect("project dir");
+        std::fs::write(
+            project_dir.join("package.json"),
+            r#"{"dependencies":{"react":"18.0.0"},"devDependencies":{"typescript":"5.0.0"}}"#,
+        )
+        .expect("manifest");
+
+        let core = Core::open(directory.path().join("data")).expect("core");
+        let id = WorkspaceId::new();
+        let project = core
+            .register_workspace(WorkspaceRegisterParams {
+                workspace_id: id.clone(),
+                path: project_dir.to_string_lossy().to_string(),
+                ide: Some(IdeInfo {
+                    name: "VS Code".to_string(),
+                    version: "1.90.0".to_string(),
+                }),
+                language: None,
+                framework: None,
+            })
+            .await
+            .expect("register");
+        assert_eq!(project.language, "TypeScript");
+
+        let snapshot = core
+            .publish_diagnostics(
+                &id,
+                vec![Diagnostic {
+                    file: project_dir
+                        .join("src/app.tsx")
+                        .to_string_lossy()
+                        .to_string(),
+                    severity: Severity::Error,
+                    code: Some("TS2322".to_string()),
+                    source: None,
+                    message: "Type mismatch".to_string(),
+                    line: 4,
+                    column: 2,
+                }],
+            )
+            .await
+            .expect("publish");
+        assert_eq!(snapshot.analysis.errors, 1);
+        assert_eq!(snapshot.diagnostics[0].file, "src/app.tsx");
+
+        let dashboard = core.dashboard().await;
+        assert_eq!(dashboard.total_projects, 1);
+        assert_eq!(dashboard.total_errors, 1);
+        assert!(dashboard.average_health < 100);
+    }
+
+    #[tokio::test]
+    async fn persists_projects_across_restarts() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let project_dir = directory.path().join("demo-app");
+        std::fs::create_dir_all(&project_dir).expect("project dir");
+        let data_dir = directory.path().join("data");
+        let id = WorkspaceId::new();
+
+        {
+            let core = Core::open(&data_dir).expect("core");
+            core.register_workspace(WorkspaceRegisterParams {
+                workspace_id: id.clone(),
+                path: project_dir.to_string_lossy().to_string(),
+                ide: None,
+                language: Some("Rust".to_string()),
+                framework: None,
+            })
+            .await
+            .expect("register");
+            core.diagnostics
+                .write()
+                .await
+                .publish(&id, None, Vec::new())
+                .expect("diagnostics");
+        }
+
+        let core = Core::open(&data_dir).expect("reopen");
+        let dashboard = core.dashboard().await;
+        assert_eq!(dashboard.total_projects, 1);
+        assert_eq!(dashboard.projects[0].id, id);
+    }
+}

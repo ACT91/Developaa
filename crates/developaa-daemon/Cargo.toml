@@ -1,0 +1,23 @@
+[package]
+name = "developaa-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "developaa-daemon"
+path = "src/main.rs"
+
+[dependencies]
+developaa-common = { path = "../developaa-common" }
+developaa-core = { path = "../developaa-core" }
+developaa-ipc = { path = "../developaa-ipc" }
+developaa-protocol = { path = "../developaa-protocol" }
+
+anyhow = "1.0"
+clap = { version = "4.5", features = ["derive", "env"] }
+tokio = { version = "1.35", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1.6", features = ["v4"] }
+serde_json = "1.0"

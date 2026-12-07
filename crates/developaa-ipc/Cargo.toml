@@ -1,0 +1,16 @@
+[package]
+name = "developaa-ipc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+developaa-common = { path = "../developaa-common" }
+developaa-core = { path = "../developaa-core" }
+developaa-protocol = { path = "../developaa-protocol" }
+tokio = { version = "1.35", features = ["full"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "1.0"
+tracing = "0.1"
+uuid = { version = "1.6", features = ["v4"] }

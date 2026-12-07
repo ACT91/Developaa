@@ -1,0 +1,22 @@
+[package]
+name = "developaa-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+developaa-common = { path = "../developaa-common" }
+developaa-protocol = { path = "../developaa-protocol" }
+developaa-projects = { path = "../developaa-projects" }
+developaa-analysis = { path = "../developaa-analysis" }
+developaa-diagnostics = { path = "../developaa-diagnostics" }
+developaa-storage = { path = "../developaa-storage" }
+developaa-git = { path = "../developaa-git" }
+
+tokio = { version = "1.35", features = ["sync", "rt", "time", "macros"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "1.0"
+
+[dev-dependencies]
+tempfile = "3.10"

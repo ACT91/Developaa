@@ -1,0 +1,13 @@
+[package]
+name = "developaa-git"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+developaa-protocol = { path = "../developaa-protocol" }
+serde = { version = "1.0", features = ["derive"] }
+thiserror = "1.0"
+
+[dev-dependencies]
+tempfile = "3.10"

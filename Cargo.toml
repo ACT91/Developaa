@@ -1,0 +1,19 @@
+[workspace]
+members = [
+    "crates/developaa-core",
+    "crates/developaa-ipc",
+    "crates/developaa-protocol",
+    "crates/developaa-projects",
+    "crates/developaa-analysis",
+    "crates/developaa-diagnostics",
+    "crates/developaa-storage",
+    "crates/developaa-git",
+    "crates/developaa-common",
+    "crates/developaa-daemon",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
