@@ -1,6 +1,6 @@
 import type { Severity } from "./types";
 
-export function relativeTime(iso?: string): string {
+export function relativeTime(iso?: string | null): string {
   if (!iso) {
     return "never";
   }

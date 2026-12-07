@@ -44,8 +44,7 @@ struct Args {
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("developaa=info")),
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("developaa=info")),
         )
         .with_target(false)
         .compact()
@@ -91,10 +90,7 @@ async fn main() -> Result<()> {
         }
     );
 
-    let server = std::sync::Arc::new(IpcServer::new(
-        core,
-        IpcServerConfig::new(token),
-    ));
+    let server = std::sync::Arc::new(IpcServer::new(core, IpcServerConfig::new(token)));
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
     let server_task = tokio::spawn(async move { server.serve(listener, shutdown_rx).await });

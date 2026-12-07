@@ -34,7 +34,8 @@ export function DashboardView({
   onNavigate,
   onOpenProject,
 }: DashboardViewProps) {
-  const { dashboard, loading, error, refresh, lastUpdated } = useDevelopaa();
+  const { dashboard, api, loading, error, refresh, lastUpdated } =
+    useDevelopaa();
   const normalizedQuery = query.trim().toLowerCase();
 
   const filteredProjects = useMemo(() => {
@@ -153,7 +154,7 @@ export function DashboardView({
           </p>
           <div className="hero-meta">
             <span>
-              <span className={`status-dot ${dashboard ? "live" : "demo"}`} />
+              <span className={`status-dot ${api?.live ? "live" : "demo"}`} />
               {dashboard.totalProjects} projects connected
             </span>
             <span>
@@ -187,7 +188,6 @@ export function DashboardView({
           hint={`${activeEditors.length} active in the last hour`}
           icon={FolderKanban}
           tone="accent"
-          spark={[36, 48, 42, 64, 58, 76, 70]}
         />
         <StatCard
           label="Open errors"
@@ -199,7 +199,6 @@ export function DashboardView({
           }
           icon={AlertCircle}
           tone={dashboard.totalErrors > 0 ? "error" : "success"}
-          spark={[22, 36, 28, 44, 32, 26, 18]}
         />
         <StatCard
           label="Warnings"
@@ -207,7 +206,6 @@ export function DashboardView({
           hint={`${totalDiagnostics} total diagnostics`}
           icon={AlertTriangle}
           tone={dashboard.totalWarnings > 0 ? "warning" : "success"}
-          spark={[30, 38, 34, 52, 46, 40, 34]}
         />
         <StatCard
           label="Environment health"
@@ -215,7 +213,6 @@ export function DashboardView({
           hint={`${totalAffected} files need attention`}
           icon={Gauge}
           tone={tone === "good" ? "success" : tone === "fair" ? "warning" : "error"}
-          spark={[58, 62, 60, 68, 72, 76, 82]}
         />
       </section>
 

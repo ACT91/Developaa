@@ -62,14 +62,14 @@ export function detectMetadata(root: string): DetectedMetadata {
         framework = "Vue";
       } else if (has("@angular/core")) {
         framework = "Angular";
-      } else if (has("react")) {
-        framework = "React";
       } else if (has("astro")) {
         framework = "Astro";
-      } else if (has("electron")) {
-        framework = "Electron";
       } else if (has("react-native")) {
         framework = "React Native";
+      } else if (has("electron")) {
+        framework = "Electron";
+      } else if (has("react")) {
+        framework = "React";
       }
 
       const typescript =

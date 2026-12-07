@@ -90,7 +90,9 @@ impl ProjectManager {
     }
 
     pub fn unregister(&mut self, id: &WorkspaceId) -> Result<ProjectInfo> {
-        self.projects.remove(id).ok_or_else(|| Error::NotFound(id.clone()))
+        self.projects
+            .remove(id)
+            .ok_or_else(|| Error::NotFound(id.clone()))
     }
 
     pub fn touch(&mut self, id: &WorkspaceId) -> Option<ProjectInfo> {

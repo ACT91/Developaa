@@ -56,7 +56,7 @@ pub fn runtime_dir() -> PathBuf {
     {
         // Named pipes do not live on disk. Token and pid share the data
         // directory so the extension can discover them with normal file APIs.
-        return data_dir();
+        data_dir()
     }
 
     #[cfg(unix)]

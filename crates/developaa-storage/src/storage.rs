@@ -103,11 +103,7 @@ impl Storage {
 }
 
 fn workspace_key(workspace_id: &WorkspaceId, data_type: &str) -> String {
-    format!(
-        "workspace:{}:{}",
-        workspace_id.as_str(),
-        data_type
-    )
+    format!("workspace:{}:{}", workspace_id.as_str(), data_type)
 }
 
 #[cfg(test)]
@@ -123,9 +119,8 @@ mod tests {
         storage
             .set_workspace_data(&id, "project", &serde_json::json!({"name": "demo"}))
             .expect("write");
-        let value: Option<serde_json::Value> = storage
-            .get_workspace_data(&id, "project")
-            .expect("read");
+        let value: Option<serde_json::Value> =
+            storage.get_workspace_data(&id, "project").expect("read");
         assert_eq!(value.expect("value")["name"], "demo");
         assert_eq!(storage.workspace_ids().expect("ids"), vec![id.clone()]);
 

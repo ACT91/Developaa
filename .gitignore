@@ -1,0 +1,28 @@
+# Rust
+/target/
+**/target/
+
+# Node
+node_modules/
+apps/desktop/dist/
+extensions/vscode/out/
+*.vsix
+
+# Generated Tauri artifacts
+apps/desktop/src-tauri/gen/schemas/
+
+# Local runtime data
+runtime.json
+*.db
+*.sock
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Editors and OS
+.idea/
+.DS_Store
+Thumbs.db
+*.log

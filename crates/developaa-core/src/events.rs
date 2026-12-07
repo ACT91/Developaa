@@ -6,7 +6,7 @@ use serde::Serialize;
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", content = "payload", rename_all = "camelCase")]
 pub enum CoreEvent {
-    ProjectUpdated(ProjectSnapshot),
+    ProjectUpdated(Box<ProjectSnapshot>),
     ProjectsChanged(Vec<ProjectSummary>),
     ProjectRemoved(WorkspaceId),
 }

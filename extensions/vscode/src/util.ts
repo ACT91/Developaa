@@ -2,10 +2,10 @@ import { createHash } from "crypto";
 import * as path from "path";
 
 export function workspaceIdFor(folderPath: string): string {
-  const digest = createHash("sha1")
-    .update(folderPath.toLowerCase())
-    .digest("hex")
-    .slice(0, 20);
+  // Windows paths are case-insensitive; POSIX paths are not.
+  const normalized =
+    process.platform === "win32" ? folderPath.toLowerCase() : folderPath;
+  const digest = createHash("sha1").update(normalized).digest("hex").slice(0, 20);
   return `ws-${digest}`;
 }
 

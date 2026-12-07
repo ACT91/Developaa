@@ -6,8 +6,8 @@ use developaa_common::version::{is_compatible, PROTOCOL_VERSION, SERVER_VERSION}
 use developaa_core::{Core, CoreEvent, Error as CoreError};
 use developaa_protocol::error_codes;
 use developaa_protocol::message::{
-    parse_incoming, IncomingMessage, RpcErrorObject, RpcNotification, RpcRequest, RpcResponse,
-    RequestId,
+    parse_incoming, IncomingMessage, RequestId, RpcErrorObject, RpcNotification, RpcRequest,
+    RpcResponse,
 };
 use developaa_protocol::methods::*;
 use serde::de::DeserializeOwned;
@@ -189,11 +189,7 @@ async fn handle_connection(
     let params: InitializeParams = match parse_params(request.params) {
         Ok(params) => params,
         Err(error) => {
-            let _ = send_response(
-                &writer_tx,
-                RpcResponse::failure(request.id, error),
-            )
-            .await;
+            let _ = send_response(&writer_tx, RpcResponse::failure(request.id, error)).await;
             return Ok(());
         }
     };
@@ -250,7 +246,10 @@ async fn handle_connection(
         connection_id,
     };
 
-    if send_response(&writer_tx, RpcResponse::success(request.id, initialized)).await.is_err() {
+    if send_response(&writer_tx, RpcResponse::success(request.id, initialized))
+        .await
+        .is_err()
+    {
         writer_task.abort();
         return Ok(());
     }
@@ -269,13 +268,7 @@ async fn handle_connection(
         .await;
     });
 
-    let read_result = read_loop(
-        &mut reader,
-        &writer_tx,
-        &core,
-        &mut shutdown,
-    )
-    .await;
+    let read_result = read_loop(&mut reader, &writer_tx, &core, &mut shutdown).await;
 
     broadcast_task.abort();
     writer_task.abort();
@@ -353,9 +346,7 @@ async fn handle_notification(
     notification: &RpcNotification,
 ) -> std::result::Result<(), RpcErrorObject> {
     match notification.method.as_str() {
-        method::ACTIVITY_PUBLISH
-        | method::DIAGNOSTICS_PUBLISH
-        | method::GIT_PUBLISH => {
+        method::ACTIVITY_PUBLISH | method::DIAGNOSTICS_PUBLISH | method::GIT_PUBLISH => {
             dispatch(core, &notification.method, notification.params.clone()).await?;
             Ok(())
         }
@@ -385,10 +376,7 @@ async fn dispatch(
 
         method::WORKSPACE_REGISTER => {
             let params: WorkspaceRegisterParams = parse_params(params)?;
-            let project = core
-                .register_workspace(params)
-                .await
-                .map_err(core_error)?;
+            let project = core.register_workspace(params).await.map_err(core_error)?;
             Ok(serde_json::to_value(project).map_err(internal_error)?)
         }
 
@@ -439,13 +427,13 @@ async fn dispatch(
             Ok(serde_json::to_value(snapshot).map_err(internal_error)?)
         }
 
-        method::PROJECT_LIST => Ok(serde_json::to_value(
-            core.list_projects().await,
-        )
-        .map_err(internal_error)?),
+        method::PROJECT_LIST => {
+            Ok(serde_json::to_value(core.list_projects().await).map_err(internal_error)?)
+        }
 
-        method::DASHBOARD_GET => Ok(serde_json::to_value(core.dashboard().await)
-            .map_err(internal_error)?),
+        method::DASHBOARD_GET => {
+            Ok(serde_json::to_value(core.dashboard().await).map_err(internal_error)?)
+        }
 
         _ => Err(RpcErrorObject::new(
             error_codes::METHOD_NOT_FOUND,
@@ -473,7 +461,9 @@ async fn broadcast_loop(
                         if send_notification(
                             &writer,
                             method::PROJECT_UPDATED,
-                            ProjectUpdatedParams { snapshot },
+                            ProjectUpdatedParams {
+                                snapshot: *snapshot,
+                            },
                         )
                         .await
                         .is_err()
@@ -565,10 +555,9 @@ fn internal_error(error: serde_json::Error) -> RpcErrorObject {
 
 fn core_error(error: CoreError) -> RpcErrorObject {
     match error {
-        CoreError::NotFound(id) => RpcErrorObject::new(
-            error_codes::NOT_FOUND,
-            format!("workspace not found: {id}"),
-        ),
+        CoreError::NotFound(id) => {
+            RpcErrorObject::new(error_codes::NOT_FOUND, format!("workspace not found: {id}"))
+        }
         CoreError::InvalidRequest(message) => {
             RpcErrorObject::new(error_codes::INVALID_PARAMS, message)
         }

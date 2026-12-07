@@ -179,7 +179,9 @@ pub fn parse_incoming(line: &str) -> Result<IncomingMessage> {
         .ok_or_else(|| Error::InvalidMessage("missing method".to_string()))?;
 
     if method.is_empty() {
-        return Err(Error::InvalidMessage("method must not be empty".to_string()));
+        return Err(Error::InvalidMessage(
+            "method must not be empty".to_string(),
+        ));
     }
 
     let has_id = object.contains_key("id") && !object.get("id").is_some_and(Value::is_null);
@@ -215,17 +217,14 @@ mod tests {
 
     #[test]
     fn parses_request_and_notification() {
-        let request = parse_incoming(
-            r#"{"jsonrpc":"2.0","id":7,"method":"ping","params":{}}"#,
-        )
-        .expect("request should parse");
+        let request = parse_incoming(r#"{"jsonrpc":"2.0","id":7,"method":"ping","params":{}}"#)
+            .expect("request should parse");
         assert!(matches!(request, IncomingMessage::Request(_)));
         assert_eq!(request.method(), "ping");
 
-        let notification = parse_incoming(
-            r#"{"jsonrpc":"2.0","method":"activity/publish","params":{}}"#,
-        )
-        .expect("notification should parse");
+        let notification =
+            parse_incoming(r#"{"jsonrpc":"2.0","method":"activity/publish","params":{}}"#)
+                .expect("notification should parse");
         assert!(matches!(notification, IncomingMessage::Notification(_)));
     }
 

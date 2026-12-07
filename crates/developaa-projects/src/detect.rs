@@ -162,14 +162,17 @@ fn detect_node(root: &Path) -> Option<DetectedProject> {
         Some("yarn")
     } else if root.join("bun.lockb").exists() || root.join("bun.lock").exists() {
         Some("bun")
-    } else if root.join("package-lock.json").exists() {
-        Some("npm")
     } else {
         Some("npm")
     };
 
     Some(DetectedProject {
-        language: if typescript { "TypeScript" } else { "JavaScript" }.to_string(),
+        language: if typescript {
+            "TypeScript"
+        } else {
+            "JavaScript"
+        }
+        .to_string(),
         framework: framework.map(str::to_string),
         package_manager: package_manager.map(str::to_string),
     })
@@ -222,12 +225,14 @@ fn detect_python(root: &Path) -> DetectedProject {
     DetectedProject {
         language: "Python".to_string(),
         framework: framework.map(str::to_string),
-        package_manager: Some(if root.join("poetry.lock").exists() {
-            "Poetry"
-        } else {
-            "pip"
-        }
-        .to_string()),
+        package_manager: Some(
+            if root.join("poetry.lock").exists() {
+                "Poetry"
+            } else {
+                "pip"
+            }
+            .to_string(),
+        ),
     }
 }
 
@@ -236,7 +241,9 @@ fn first_with_extension(root: &Path, extension: &str) -> Option<String> {
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().and_then(|value| value.to_str()) == Some(extension) {
-            return path.file_name().map(|value| value.to_string_lossy().to_string());
+            return path
+                .file_name()
+                .map(|value| value.to_string_lossy().to_string());
         }
     }
     None

@@ -1,0 +1,234 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://developaa.local/schemas/core-event.schema.json",
+  "title": "Developaa core event",
+  "description": "Event payload emitted by the core. Tauri forwards it to the webview on developaa://event; connected IDE clients receive the same data as JSON-RPC notifications. The canonical definition is crates/developaa-core/src/events.rs.",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["type", "payload"],
+      "properties": {
+        "type": { "const": "projectUpdated" },
+        "payload": { "$ref": "#/$defs/projectSnapshot" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["type", "payload"],
+      "properties": {
+        "type": { "const": "projectsChanged" },
+        "payload": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/projectSummary" }
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["type", "payload"],
+      "properties": {
+        "type": { "const": "projectRemoved" },
+        "payload": { "type": "string" }
+      },
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "workspaceId": { "type": "string" },
+    "ideInfo": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "projectInfo": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "rootPath",
+        "language",
+        "ide",
+        "registeredAt",
+        "lastSeenAt"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/workspaceId" },
+        "name": { "type": "string" },
+        "rootPath": { "type": "string" },
+        "language": { "type": "string" },
+        "framework": { "type": "string" },
+        "packageManager": { "type": "string" },
+        "ide": { "$ref": "#/$defs/ideInfo" },
+        "registeredAt": { "type": "string", "format": "date-time" },
+        "lastSeenAt": { "type": "string", "format": "date-time" }
+      },
+      "additionalProperties": false
+    },
+    "diagnostic": {
+      "type": "object",
+      "required": ["file", "severity", "message", "line", "column"],
+      "properties": {
+        "file": { "type": "string" },
+        "severity": {
+          "type": "string",
+          "enum": ["error", "warning", "information", "hint"]
+        },
+        "code": { "type": "string" },
+        "source": { "type": "string" },
+        "message": { "type": "string" },
+        "line": { "type": "integer", "minimum": 1 },
+        "column": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "gitStatus": {
+      "type": "object",
+      "required": [
+        "isRepository",
+        "ahead",
+        "behind",
+        "staged",
+        "modified",
+        "untracked",
+        "deleted",
+        "renamed",
+        "changedFiles",
+        "collectedAt"
+      ],
+      "properties": {
+        "isRepository": { "type": "boolean" },
+        "branch": { "type": "string" },
+        "upstream": { "type": "string" },
+        "ahead": { "type": "integer", "minimum": 0 },
+        "behind": { "type": "integer", "minimum": 0 },
+        "staged": { "type": "integer", "minimum": 0 },
+        "modified": { "type": "integer", "minimum": 0 },
+        "untracked": { "type": "integer", "minimum": 0 },
+        "deleted": { "type": "integer", "minimum": 0 },
+        "renamed": { "type": "integer", "minimum": 0 },
+        "changedFiles": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "collectedAt": { "type": "string", "format": "date-time" }
+      },
+      "additionalProperties": false
+    },
+    "editorActivity": {
+      "type": "object",
+      "required": ["updatedAt"],
+      "properties": {
+        "activeFile": { "type": "string" },
+        "languageId": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "additionalProperties": false
+    },
+    "fileIssueCount": {
+      "type": "object",
+      "required": ["file", "count"],
+      "properties": {
+        "file": { "type": "string" },
+        "count": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "ruleIssueCount": {
+      "type": "object",
+      "required": ["rule", "count"],
+      "properties": {
+        "rule": { "type": "string" },
+        "count": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "analysisSummary": {
+      "type": "object",
+      "required": [
+        "totalDiagnostics",
+        "errors",
+        "warnings",
+        "information",
+        "hints",
+        "affectedFiles",
+        "healthScore",
+        "topFiles",
+        "topRules",
+        "generatedAt"
+      ],
+      "properties": {
+        "totalDiagnostics": { "type": "integer", "minimum": 0 },
+        "errors": { "type": "integer", "minimum": 0 },
+        "warnings": { "type": "integer", "minimum": 0 },
+        "information": { "type": "integer", "minimum": 0 },
+        "hints": { "type": "integer", "minimum": 0 },
+        "affectedFiles": { "type": "integer", "minimum": 0 },
+        "healthScore": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "topFiles": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/fileIssueCount" }
+        },
+        "topRules": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ruleIssueCount" }
+        },
+        "generatedAt": { "type": "string", "format": "date-time" }
+      },
+      "additionalProperties": false
+    },
+    "projectSummary": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "rootPath",
+        "language",
+        "ide",
+        "analysis",
+        "lastSeenAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/workspaceId" },
+        "name": { "type": "string" },
+        "rootPath": { "type": "string" },
+        "language": { "type": "string" },
+        "framework": { "type": "string" },
+        "ide": { "$ref": "#/$defs/ideInfo" },
+        "analysis": { "$ref": "#/$defs/analysisSummary" },
+        "git": { "$ref": "#/$defs/gitStatus" },
+        "activity": { "$ref": "#/$defs/editorActivity" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "additionalProperties": false
+    },
+    "projectSnapshot": {
+      "type": "object",
+      "required": [
+        "project",
+        "diagnostics",
+        "analysis",
+        "updatedAt"
+      ],
+      "properties": {
+        "project": { "$ref": "#/$defs/projectInfo" },
+        "diagnostics": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/diagnostic" }
+        },
+        "git": { "$ref": "#/$defs/gitStatus" },
+        "activity": { "$ref": "#/$defs/editorActivity" },
+        "analysis": { "$ref": "#/$defs/analysisSummary" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

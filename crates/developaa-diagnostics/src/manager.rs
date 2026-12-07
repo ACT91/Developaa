@@ -21,7 +21,10 @@ impl DiagnosticsManager {
         }
     }
 
-    pub fn restore(&mut self, diagnostics: impl IntoIterator<Item = (WorkspaceId, Vec<Diagnostic>)>) {
+    pub fn restore(
+        &mut self,
+        diagnostics: impl IntoIterator<Item = (WorkspaceId, Vec<Diagnostic>)>,
+    ) {
         for (workspace_id, items) in diagnostics {
             self.diagnostics.insert(workspace_id, items);
         }
@@ -193,7 +196,9 @@ mod tests {
             },
         ];
 
-        let stored = manager.publish(&id, Some(root), diagnostics).expect("publish");
+        let stored = manager
+            .publish(&id, Some(root), diagnostics)
+            .expect("publish");
         assert_eq!(stored.len(), 2);
         assert_eq!(stored[0].severity, Severity::Error);
         assert_eq!(stored[0].file, "src/a.ts");
@@ -212,11 +217,7 @@ mod tests {
             line: 1,
             column: 1,
         };
-        let result = manager.publish(
-            &WorkspaceId::new(),
-            None,
-            std::iter::repeat(diag).take(MAX_DIAGNOSTICS + 1).collect(),
-        );
+        let result = manager.publish(&WorkspaceId::new(), None, vec![diag; MAX_DIAGNOSTICS + 1]);
         assert!(result.is_err());
     }
 }

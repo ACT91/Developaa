@@ -112,12 +112,7 @@ export async function createApi(): Promise<ApiClient> {
     return new DemoApi();
   }
 
-  const api = new TauriApi();
-  try {
-    await api.getRuntimeStatus();
-    return api;
-  } catch {
-    api.dispose();
-    return new DemoApi();
-  }
+  // Inside Tauri we always talk to the embedded core. If the core is down the
+  // provider surfaces an error instead of quietly showing demo data.
+  return new TauriApi();
 }

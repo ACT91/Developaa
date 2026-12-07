@@ -2,9 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Serialize;
-use tokio::io::{
-    AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt,
-};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt};
 
 use crate::error::{Error, Result};
 
@@ -50,10 +48,7 @@ impl IpcListener {
             let listener = tokio::net::UnixListener::bind(&endpoint)?;
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&endpoint, std::fs::Permissions::from_mode(0o600))?;
-            Ok(Self {
-                endpoint,
-                listener,
-            })
+            Ok(Self { endpoint, listener })
         }
     }
 
@@ -186,8 +181,9 @@ mod tests {
 
     #[tokio::test]
     async fn round_trips_frames() {
-        let (left, right) = tokio::io::duplex(1024);
-        let (reader, mut writer) = tokio::io::split(left);
+        // `duplex` exposes two connected endpoints: write into one and read
+        // from the other, mirroring a real client/server pair.
+        let (reader, mut writer) = tokio::io::duplex(1024);
         let mut reader = tokio::io::BufReader::new(reader);
 
         let encoded = encode_frame(&serde_json::json!({"method": "ping"})).expect("encode");
@@ -195,6 +191,5 @@ mod tests {
 
         let frame = read_frame(&mut reader).await.expect("read").expect("frame");
         assert_eq!(frame, r#"{"method":"ping"}"#);
-        drop(right);
     }
 }

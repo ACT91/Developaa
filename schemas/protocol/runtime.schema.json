@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://developaa.local/schemas/runtime.schema.json",
+  "title": "Developaa runtime handshake",
+  "description": "Written by the local core so IDE connectors can discover and authenticate to the IPC endpoint. The canonical definition is crates/developaa-protocol/src/runtime.rs.",
+  "type": "object",
+  "required": [
+    "endpoint",
+    "token",
+    "pid",
+    "protocolVersion",
+    "serverVersion",
+    "startedAt"
+  ],
+  "properties": {
+    "endpoint": {
+      "type": "string",
+      "description": "Named pipe path on Windows or Unix domain socket path."
+    },
+    "token": {
+      "type": "string",
+      "minLength": 32,
+      "description": "Per-run authentication token required by initialize."
+    },
+    "pid": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Process ID of the core that wrote this file."
+    },
+    "protocolVersion": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "serverVersion": {
+      "type": "string"
+    },
+    "startedAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "additionalProperties": false
+}

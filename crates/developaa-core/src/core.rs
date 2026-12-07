@@ -88,10 +88,7 @@ impl Core {
         self.started_at.elapsed().as_secs()
     }
 
-    pub async fn register_workspace(
-        &self,
-        params: WorkspaceRegisterParams,
-    ) -> Result<ProjectInfo> {
+    pub async fn register_workspace(&self, params: WorkspaceRegisterParams) -> Result<ProjectInfo> {
         let project = {
             let mut projects = self.projects.write().await;
             projects.register(
@@ -142,14 +139,18 @@ impl Core {
         let project = self.project(workspace_id).await?;
         let stored = {
             let mut manager = self.diagnostics.write().await;
-            manager.publish(workspace_id, Some(Path::new(&project.root_path)), diagnostics)?
+            manager.publish(
+                workspace_id,
+                Some(Path::new(&project.root_path)),
+                diagnostics,
+            )?
         };
 
         self.storage
             .set_workspace_data(workspace_id, "diagnostics", &stored)?;
         self.touch(workspace_id).await?;
         let snapshot = self.snapshot(workspace_id).await?;
-        self.emit(CoreEvent::ProjectUpdated(snapshot.clone()));
+        self.emit(CoreEvent::ProjectUpdated(Box::new(snapshot.clone())));
         Ok(snapshot)
     }
 
@@ -163,7 +164,7 @@ impl Core {
             .set_workspace_data(workspace_id, "git", &status)?;
         self.touch(workspace_id).await?;
         let snapshot = self.snapshot(workspace_id).await?;
-        self.emit(CoreEvent::ProjectUpdated(snapshot));
+        self.emit(CoreEvent::ProjectUpdated(Box::new(snapshot)));
         Ok(())
     }
 
@@ -180,7 +181,7 @@ impl Core {
         self.storage
             .set_workspace_data(workspace_id, "activity", &activity)?;
         let snapshot = self.snapshot(workspace_id).await?;
-        self.emit(CoreEvent::ProjectUpdated(snapshot.clone()));
+        self.emit(CoreEvent::ProjectUpdated(Box::new(snapshot.clone())));
         Ok(snapshot)
     }
 
