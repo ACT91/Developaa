@@ -3,7 +3,6 @@ import {
   Copy,
   LockKeyhole,
   Moon,
-  ShieldCheck,
   Sun,
   X,
 } from "lucide-react";
@@ -42,9 +41,6 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
           <div className="theme-setting-row">
             <div className="theme-setting-copy">
               <span className="theme-setting-label">Color theme</span>
-              <span className="theme-setting-hint">
-                Applies to the shell, tables, panels, and editor views.
-              </span>
             </div>
             <div
               className="theme-options"
@@ -76,83 +72,55 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
         </div>
       </section>
 
-      <section className="settings-section">
-        <header className="settings-head">
-          <h2>Local core</h2>
-          <span className={`connection ${api?.live ? "live" : "demo"}`}>
-            <span className={`status-dot ${api?.live ? "live" : "demo"}`} />
-            {api?.live ? "Connected" : "Demo data"}
-          </span>
-        </header>
-        <div className="settings-rows">
-          <InfoRow
-            label="IPC endpoint"
-            value={runtime?.endpoint ?? "Waiting for the local core"}
-            copyLabel="endpoint"
-            copied={copied}
-            onCopy={copy}
-          />
-          <InfoRow
-            label="Protocol"
-            value={
-              runtime
-                ? `${runtime.protocolVersion} · core ${runtime.serverVersion}`
-                : "Not connected"
-            }
-          />
-          <InfoRow
-            label="Data directory"
-            value={runtime?.dataDir ?? "Resolved by the local core"}
-            copyLabel="data directory"
-            copied={copied}
-            onCopy={copy}
-          />
-          <InfoRow
-            label="IDE connectors"
-            value={
-              runtime
-                ? `${runtime.activeConnections ?? 0} active ${
-                    runtime.activeConnections === 1
-                      ? "connection"
-                      : "connections"
-                  }`
-                : "None"
-            }
-          />
-          <InfoRow
-            label="Core started"
-            value={runtime ? relativeTime(runtime.startedAt) : "—"}
-          />
-        </div>
-      </section>
-
       <div className="settings-columns">
         <section className="settings-section">
           <header className="settings-head">
-            <h2>Workspace</h2>
+            <h2>Local core</h2>
+            <span className={`connection${api?.live ? " live" : " demo"}`}>
+              <span className={`status-dot ${api?.live ? "live" : "demo"}`} />
+              {api?.live ? "Connected" : "Demo data"}
+            </span>
           </header>
           <div className="settings-rows">
-            <SettingRow
-              label="Projects tracked"
-              value={dashboard?.totalProjects ?? 0}
+            <InfoRow
+              label="IPC endpoint"
+              value={runtime?.endpoint ?? "Waiting for the local core"}
+              copyLabel="endpoint"
+              copied={copied}
+              onCopy={copy}
             />
-            <SettingRow
-              label="Open errors"
-              value={dashboard?.totalErrors ?? 0}
+            <InfoRow
+              label="Protocol"
+              value={
+                runtime
+                  ? `${runtime.protocolVersion} · core ${runtime.serverVersion}`
+                  : "Not connected"
+              }
             />
-            <SettingRow
-              label="Warnings"
-              value={dashboard?.totalWarnings ?? 0}
+            <InfoRow
+              label="Data directory"
+              value={runtime?.dataDir ?? "Resolved by the local core"}
+              copyLabel="data directory"
+              copied={copied}
+              onCopy={copy}
             />
-            <SettingRow
-              label="Average health"
-              value={dashboard?.averageHealth ?? 100}
+            <InfoRow
+              label="IDE connectors"
+              value={
+                runtime
+                  ? `${runtime.activeConnections ?? 0} active ${
+                      runtime.activeConnections === 1
+                        ? "connection"
+                        : "connections"
+                    }`
+                  : "None"
+              }
+            />
+            <InfoRow
+              label="Core started"
+              value={runtime ? relativeTime(runtime.startedAt) : "—"}
             />
           </div>
-          <p className="settings-note">
-            Projects remain registered while the core is running, even after the
-            IDE closes. Disconnecting an IDE does not delete its project data.
-          </p>
         </section>
 
         <section className="settings-section">
@@ -161,6 +129,10 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
           </header>
           <div className="settings-rows">
             <SettingRow label="Version" value="0.1.0" />
+            <SettingRow
+              label="Projects tracked"
+              value={dashboard?.totalProjects ?? 0}
+            />
             <SettingRow label="Stack" value="React 18 · Tauri 2 · Rust" mono />
             <SettingRow label="Transport" value="JSON-RPC 2.0" mono />
             <SettingRow label="Storage" value="Sled · local only" mono />
@@ -171,7 +143,6 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
       <section className="settings-section">
         <header className="settings-head">
           <h2>Privacy boundary</h2>
-          <ShieldCheck size={14} className="settings-head-icon" />
         </header>
         <div className="privacy-columns">
           <div className="privacy-col allowed">

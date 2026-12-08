@@ -1,11 +1,9 @@
 import {
-  ArrowLeft,
   Check,
   Clock3,
   Copy,
   FileCode2,
   GitBranch,
-  ShieldCheck,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -21,19 +19,12 @@ import {
   relativeTime,
   shortPath,
 } from "../lib/format";
-import type {
-  PriorityIssue,
-  ProjectSnapshot,
-  Severity,
-  View,
-} from "../lib/types";
+import type { PriorityIssue, ProjectSnapshot, Severity } from "../lib/types";
 import { useDevelopaa } from "../state/DevelopaaProvider";
 
 interface ProjectViewProps {
   projectId: string;
   query: string;
-  onBack: () => void;
-  onNavigate: (view: View) => void;
 }
 
 type Tab = "overview" | "diagnostics" | "git";
@@ -50,8 +41,6 @@ const SEVERITIES: { value: SeverityFilter; label: string }[] = [
 export function ProjectView({
   projectId,
   query,
-  onBack,
-  onNavigate,
 }: ProjectViewProps) {
   const { api, revision, refresh } = useDevelopaa();
   const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null);
@@ -133,10 +122,6 @@ export function ProjectView({
   if (error && !snapshot) {
     return (
       <div className="page">
-        <button type="button" className="back-link" onClick={onBack}>
-          <ArrowLeft size={12} />
-          Projects
-        </button>
         <ErrorState message={error} onRetry={refresh} />
       </div>
     );
@@ -148,6 +133,8 @@ export function ProjectView({
 
   const { project, analysis, git, activity } = snapshot;
   const tone = healthTone(analysis.healthScore);
+  const stripTone =
+    tone === "good" ? "success" : tone === "fair" ? "warning" : "error";
   const changes = git
     ? git.staged + git.modified + git.untracked + git.deleted + git.renamed
     : 0;
@@ -166,11 +153,6 @@ export function ProjectView({
 
   return (
     <div className="page project-page">
-      <button type="button" className="back-link" onClick={onBack}>
-        <ArrowLeft size={12} />
-        Projects
-      </button>
-
       <header className="project-head">
         <div className="project-head-main">
           <div className="project-title-row">
@@ -215,25 +197,6 @@ export function ProjectView({
             ) : null}
           </div>
         </div>
-
-        <div className="project-head-stats">
-          <div className="head-stat">
-            <span>Health</span>
-            <strong className={`tone-${tone}`}>{analysis.healthScore}</strong>
-          </div>
-          <div className="head-stat">
-            <span>Errors</span>
-            <strong className={analysis.errors > 0 ? "text-error" : ""}>
-              {analysis.errors}
-            </strong>
-          </div>
-          <div className="head-stat">
-            <span>Warnings</span>
-            <strong className={analysis.warnings > 0 ? "text-warning" : ""}>
-              {analysis.warnings}
-            </strong>
-          </div>
-        </div>
       </header>
 
       <div className="tabs" role="tablist" aria-label="Project views">
@@ -273,6 +236,12 @@ export function ProjectView({
           <StatStrip
             items={[
               {
+                label: "Health",
+                value: analysis.healthScore,
+                tone: stripTone,
+                meter: analysis.healthScore,
+              },
+              {
                 label: "Errors",
                 value: analysis.errors,
                 tone: analysis.errors > 0 ? "error" : "default",
@@ -285,12 +254,10 @@ export function ProjectView({
               {
                 label: "Affected files",
                 value: analysis.affectedFiles,
-                hint: `${analysis.totalDiagnostics} findings`,
               },
               {
                 label: "Working tree",
                 value: git?.isRepository ? changes : "—",
-                hint: git?.branch ?? "no repository",
               },
             ]}
           />
@@ -478,28 +445,6 @@ export function ProjectView({
               </div>
             </Panel>
           </div>
-
-          <div className="score-note">
-            <div>
-              <strong>Health score</strong>
-              <span>
-                100 − errors×6 − warnings×1.5 − info×0.25 − hints×0.05, clamped
-                to 0–100.
-              </span>
-              <code>
-                100 − {analysis.errors}×6 − {analysis.warnings}×1.5 −{" "}
-                {analysis.information}×0.25 − {analysis.hints}×0.05 ={" "}
-                {analysis.healthScore}
-              </code>
-            </div>
-            <button
-              type="button"
-              className="link-button"
-              onClick={() => onNavigate({ name: "diagnostics" })}
-            >
-              Open global queue
-            </button>
-          </div>
         </div>
       ) : null}
 
@@ -664,12 +609,6 @@ export function ProjectView({
           )}
         </div>
       ) : null}
-
-      <div className="privacy-line">
-        <ShieldCheck size={11} />
-        Source contents are never sent by the IDE connector. Only diagnostics,
-        git state, file paths, and timestamps are shared with the local core.
-      </div>
     </div>
   );
 }

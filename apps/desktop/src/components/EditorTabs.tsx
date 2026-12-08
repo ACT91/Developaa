@@ -1,15 +1,15 @@
 import {
+  Bug,
   FileCode2,
-  Folder,
+  FolderTree,
   GitBranch,
   LayoutDashboard,
-  ListChecks,
-  PanelBottom,
-  PanelLeft,
+  Play,
   Settings,
   X,
   type LucideIcon,
 } from "lucide-react";
+import { useEffect, useRef } from "react";
 
 import type { DashboardSnapshot, View } from "../lib/types";
 import { viewKey, viewTitle } from "../lib/views";
@@ -18,22 +18,20 @@ interface EditorTabsProps {
   tabs: View[];
   view: View;
   dashboard: DashboardSnapshot | null;
+  refreshing: boolean;
   onSelect: (view: View) => void;
   onClose: (view: View) => void;
-  sidebarOpen: boolean;
-  onToggleSidebar: () => void;
-  panelOpen: boolean;
-  onTogglePanel: () => void;
+  onRunDiagnostics: () => void;
 }
 
 function tabIcon(view: View): LucideIcon {
   switch (view.name) {
     case "projects":
-      return Folder;
+      return FolderTree;
     case "project":
       return FileCode2;
     case "diagnostics":
-      return ListChecks;
+      return Bug;
     case "git":
       return GitBranch;
     case "settings":
@@ -43,25 +41,76 @@ function tabIcon(view: View): LucideIcon {
   }
 }
 
+function tabTone(view: View): string {
+  switch (view.name) {
+    case "projects":
+      return "tab-icon-purple";
+    case "project":
+      return "tab-icon-green";
+    case "diagnostics":
+      return "tab-icon-coral";
+    case "git":
+      return "tab-icon-amber";
+    case "settings":
+      return "tab-icon-green";
+    default:
+      return "tab-icon-cyan";
+  }
+}
+
+function tabLabel(
+  view: View,
+  dashboard: DashboardSnapshot | null
+): string {
+  if (view.name === "dashboard") {
+    return "Project Overview";
+  }
+  if (view.name === "diagnostics") {
+    const attention =
+      (dashboard?.totalErrors ?? 0) + (dashboard?.totalWarnings ?? 0);
+    return attention > 0 ? `Diagnostics (${attention})` : "Diagnostics";
+  }
+  return viewTitle(view, dashboard);
+}
+
 export function EditorTabs({
   tabs,
   view,
   dashboard,
+  refreshing,
   onSelect,
   onClose,
-  sidebarOpen,
-  onToggleSidebar,
-  panelOpen,
-  onTogglePanel,
+  onRunDiagnostics,
 }: EditorTabsProps) {
   const activeKey = viewKey(view);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const container = scrollRef.current;
+    const active = container?.querySelector<HTMLElement>(".editor-tab.active");
+    if (!container || !active) {
+      return;
+    }
+    const containerRect = container.getBoundingClientRect();
+    const tabRect = active.getBoundingClientRect();
+    if (tabRect.left < containerRect.left) {
+      container.scrollLeft -= containerRect.left - tabRect.left + 4;
+    } else if (tabRect.right > containerRect.right) {
+      container.scrollLeft += tabRect.right - containerRect.right + 4;
+    }
+  }, [activeKey, tabs.length]);
 
   return (
     <div className="editor-tabs-bar">
-      <div className="editor-tabs-scroll" role="tablist" aria-label="Editors">
+      <div
+        className="editor-tabs-scroll"
+        ref={scrollRef}
+        role="tablist"
+        aria-label="Editors"
+      >
         {tabs.map((tab) => {
           const active = viewKey(tab) === activeKey;
-          const title = viewTitle(tab, dashboard);
+          const title = tabLabel(tab, dashboard);
           const Icon = tabIcon(tab);
           return (
             <div
@@ -69,28 +118,28 @@ export function EditorTabs({
               className={`editor-tab${active ? " active" : ""}`}
               role="tab"
               aria-selected={active}
-              tabIndex={active ? 0 : -1}
               title={title}
-              onClick={() => onSelect(tab)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  onSelect(tab);
-                }
-              }}
             >
-              <Icon size={13} strokeWidth={1.7} className="editor-tab-icon" />
-              <span className="editor-tab-label">{title}</span>
+              <button
+                type="button"
+                className="editor-tab-main"
+                tabIndex={active ? 0 : -1}
+                onClick={() => onSelect(tab)}
+              >
+                <Icon
+                  size={13}
+                  strokeWidth={1.8}
+                  className={`editor-tab-icon ${tabTone(tab)}`}
+                />
+                <span className="editor-tab-label">{title}</span>
+              </button>
               {tab.name !== "dashboard" ? (
                 <button
                   type="button"
                   className="editor-tab-close"
                   aria-label={`Close ${title}`}
                   title="Close"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onClose(tab);
-                  }}
+                  onClick={() => onClose(tab)}
                 >
                   <X size={11} />
                 </button>
@@ -100,24 +149,16 @@ export function EditorTabs({
         })}
       </div>
 
-      <div className="editor-tabs-actions">
+      <div className="editor-tab-actions">
         <button
           type="button"
-          className={`tab-action${sidebarOpen ? " active" : ""}`}
-          onClick={onToggleSidebar}
-          aria-label="Toggle primary side bar"
-          title="Toggle Primary Side Bar (Ctrl+B)"
+          className="run-button"
+          onClick={onRunDiagnostics}
+          disabled={refreshing}
+          title="Refresh diagnostics from the IDE bridges"
         >
-          <PanelLeft size={14} />
-        </button>
-        <button
-          type="button"
-          className={`tab-action${panelOpen ? " active" : ""}`}
-          onClick={onTogglePanel}
-          aria-label="Toggle panel"
-          title="Toggle Panel (Ctrl+J)"
-        >
-          <PanelBottom size={14} />
+          <Play size={12} className={refreshing ? "spin" : undefined} />
+          <span>{refreshing ? "Scanning…" : "Run Diagnostics"}</span>
         </button>
       </div>
     </div>

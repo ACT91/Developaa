@@ -4,28 +4,36 @@ import {
   ExternalLink,
   Server,
   Terminal,
-  XCircle,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import type { CSSProperties } from "react";
 
-import { relativeTime, shortPath } from "../lib/format";
+import { formatTime, relativeTime, shortPath } from "../lib/format";
 import type {
   DashboardSnapshot,
   PriorityIssue,
   RuntimeStatus,
-  Severity,
 } from "../lib/types";
 import { SeverityBadge } from "./SeverityBadge";
 
-type PanelTab = "problems" | "output" | "core";
+type PanelTab = "logs" | "problems" | "engine";
 
 interface BottomPanelProps {
   dashboard: DashboardSnapshot | null;
   runtime: RuntimeStatus | null;
   lastUpdated: string | null;
+  height: number;
   onClose: () => void;
   onOpenProject: (id: string) => void;
   onOpenDiagnostics: () => void;
+}
+
+interface LogLine {
+  time: string;
+  tag: string;
+  status: string;
+  message: string;
+  tone: "success" | "warning" | "info";
 }
 
 function IssueRow({
@@ -54,97 +62,142 @@ export function BottomPanel({
   dashboard,
   runtime,
   lastUpdated,
+  height,
   onClose,
   onOpenProject,
   onOpenDiagnostics,
 }: BottomPanelProps) {
-  const [tab, setTab] = useState<PanelTab>("problems");
+  const [tab, setTab] = useState<PanelTab>("logs");
 
   const totals = useMemo(() => {
-    const counts: Record<Severity, number> = {
-      error: 0,
-      warning: 0,
-      information: 0,
-      hint: 0,
+    return {
+      findings:
+        (dashboard?.totalErrors ?? 0) + (dashboard?.totalWarnings ?? 0),
+      projects: dashboard?.totalProjects ?? 0,
     };
-    let total = 0;
-    for (const project of dashboard?.projects ?? []) {
-      total += project.analysis.totalDiagnostics;
-      counts.error += project.analysis.errors;
-      counts.warning += project.analysis.warnings;
-      counts.information += project.analysis.information;
-      counts.hint += project.analysis.hints;
-    }
-    return { counts, total };
   }, [dashboard]);
 
   const issues = dashboard?.priorityIssues ?? [];
 
-  const output = useMemo(() => {
-    const lines = [
-      `[core] Developaa ${runtime?.serverVersion ?? "dev"} · protocol ${
-        runtime?.protocolVersion ?? "unknown"
-      }`,
-      `[core] endpoint ${runtime?.endpoint ?? "not connected"}`,
-      `[core] storage  ${runtime?.dataDir ?? "resolved by the local core"}`,
-      `[scan] ${dashboard?.totalProjects ?? 0} workspaces · ${
-        dashboard?.totalErrors ?? 0
-      } errors · ${dashboard?.totalWarnings ?? 0} warnings · health ${
-        dashboard?.averageHealth ?? 100
-      }`,
-      `[scan] ${totals.total} findings across ${
-        dashboard?.projects.length ?? 0
-      } projects`,
-      `[sync] last refresh ${relativeTime(lastUpdated)}`,
-      `[core] ${runtime?.connected ? "connected" : "demo data"} · local only`,
-    ];
-    return lines.join("\n");
-  }, [
-    dashboard,
-    lastUpdated,
-    runtime,
-    totals.total,
-  ]);
+  const logs = useMemo<LogLine[]>(() => {
+    const lines: LogLine[] = [];
+    if (runtime) {
+      lines.push({
+        time: formatTime(runtime.startedAt),
+        tag: "core",
+        status: "started",
+        message: `Developaa ${runtime.serverVersion} · protocol ${runtime.protocolVersion}`,
+        tone: "info",
+      });
+    }
+    if (dashboard) {
+      lines.push({
+        time: formatTime(dashboard.generatedAt),
+        tag: "scan",
+        status: "complete",
+        message: `${totals.projects} workspaces · ${
+          dashboard.totalErrors
+        } errors · ${dashboard.totalWarnings} warnings · health ${
+          dashboard.averageHealth
+        }`,
+        tone:
+          dashboard.totalErrors > 0
+            ? "warning"
+            : dashboard.totalWarnings > 0
+              ? "info"
+              : "success",
+      });
+    }
+    if (runtime) {
+      lines.push({
+        time: formatTime(runtime.startedAt),
+        tag: "bridge",
+        status: runtime.activeConnections ? "connected" : "waiting",
+        message: `${runtime.activeConnections ?? 0} IDE ${
+          runtime.activeConnections === 1 ? "connection" : "connections"
+        } · ${runtime.endpoint}`,
+        tone: runtime.activeConnections ? "success" : "info",
+      });
+      lines.push({
+        time: formatTime(runtime.startedAt),
+        tag: "storage",
+        status: "local",
+        message: runtime.dataDir,
+        tone: "info",
+      });
+    }
+    if (lastUpdated) {
+      lines.push({
+        time: formatTime(lastUpdated),
+        tag: "sync",
+        status: "updated",
+        message: `${totals.findings} actionable findings across ${totals.projects} workspaces`,
+        tone: totals.findings > 0 ? "warning" : "success",
+      });
+    }
+    lines.push({
+      time: formatTime(lastUpdated ?? runtime?.startedAt ?? ""),
+      tag: "privacy",
+      status: "enforced",
+      message:
+        "No source contents, terminal history, .env files, secrets, or credentials collected.",
+      tone: "success",
+    });
+    return lines;
+  }, [dashboard, lastUpdated, runtime, totals]);
 
   return (
-    <section className="bottom-panel" aria-label="Panel">
+    <section
+      className="bottom-panel"
+      aria-label="Logs panel"
+      style={
+        {
+          height,
+          flexBasis: height,
+        } as CSSProperties
+      }
+    >
       <header className="bottom-panel-head">
-        <div className="bottom-panel-tabs" role="tablist" aria-label="Panel view">
+        <div className="panel-tab-list" role="tablist" aria-label="Panel view">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "logs"}
+            className={`panel-folder-tab${tab === "logs" ? " active" : ""}`}
+            onClick={() => setTab("logs")}
+          >
+            Logs
+          </button>
           <button
             type="button"
             role="tab"
             aria-selected={tab === "problems"}
-            className={`bottom-panel-tab${tab === "problems" ? " active" : ""}`}
+            className={`panel-folder-tab${tab === "problems" ? " active" : ""}`}
             onClick={() => setTab("problems")}
           >
             Problems
-            <span className="panel-tab-count">{totals.total}</span>
-            <span className="panel-tab-errors">
-              <XCircle size={11} />
-              {totals.counts.error}
-            </span>
+            <span className="panel-tab-count">{totals.findings}</span>
           </button>
+          <span className="panel-tab-sep" aria-hidden="true" />
           <button
             type="button"
             role="tab"
-            aria-selected={tab === "output"}
-            className={`bottom-panel-tab${tab === "output" ? " active" : ""}`}
-            onClick={() => setTab("output")}
+            aria-selected={tab === "engine"}
+            className={`panel-folder-tab${tab === "engine" ? " active" : ""}`}
+            onClick={() => setTab("engine")}
           >
-            Output
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "core"}
-            className={`bottom-panel-tab${tab === "core" ? " active" : ""}`}
-            onClick={() => setTab("core")}
-          >
-            Core
+            Engine
           </button>
         </div>
 
         <div className="bottom-panel-actions">
+          <span
+            className="panel-runtime"
+            title={runtime?.endpoint ?? "Waiting for the local core"}
+          >
+            <Terminal size={12} aria-hidden="true" />
+            {runtime?.simulated ? "demo-runtime" : "developaa-core"}
+          </span>
           <button
             type="button"
             className="panel-action"
@@ -167,6 +220,24 @@ export function BottomPanel({
       </header>
 
       <div className="bottom-panel-body">
+        {tab === "logs" ? (
+          <div className="log-view" role="log" aria-label="Engine log">
+            {logs.map((line, index) => (
+              <div
+                className="log-line"
+                key={`${line.tag}-${index}-${line.message}`}
+              >
+                <span className="log-time">{line.time}</span>
+                <span className="log-tag">[{line.tag}]</span>
+                <span className={`log-status tone-${line.tone}`}>
+                  {line.status}
+                </span>
+                <span className="log-message">{line.message}</span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
         {tab === "problems" ? (
           issues.length === 0 ? (
             <div className="panel-empty">
@@ -186,11 +257,7 @@ export function BottomPanel({
           )
         ) : null}
 
-        {tab === "output" ? (
-          <pre className="output-log">{output}</pre>
-        ) : null}
-
-        {tab === "core" ? (
+        {tab === "engine" ? (
           <div className="core-panel">
             <div className="core-panel-title">
               <Server size={13} />

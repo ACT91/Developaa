@@ -1,20 +1,31 @@
 import { Check, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 
 import { ActivityBar, type ActivityTarget } from "./components/ActivityBar";
 import { BottomPanel } from "./components/BottomPanel";
-import { Breadcrumbs } from "./components/Breadcrumbs";
 import {
   CommandPalette,
   type PaletteCommand,
 } from "./components/CommandPalette";
 import { EditorTabs } from "./components/EditorTabs";
-import { ExplorerSidebar } from "./components/ExplorerSidebar";
+import { ResizeHandle } from "./components/ResizeHandle";
 import { StatusBar } from "./components/StatusBar";
 import { TitleBar } from "./components/TitleBar";
+import { WorkspaceSidebar } from "./components/WorkspaceSidebar";
+import {
+  EXPLORER_WIDTH_DEFAULT,
+  EXPLORER_WIDTH_MAX,
+  EXPLORER_WIDTH_MIN,
+  PANEL_HEIGHT_DEFAULT,
+  PANEL_HEIGHT_MIN,
+  panelHeightMax,
+  useResize,
+} from "./lib/layout";
 import { applyTheme, getInitialTheme, type Theme } from "./lib/theme";
 import type { View } from "./lib/types";
 import { viewKey, viewTitle } from "./lib/views";
+import { totalGitChanges } from "./lib/workspace";
 import { useDevelopaa } from "./state/DevelopaaProvider";
 import { DashboardView } from "./views/DashboardView";
 import { DiagnosticsView } from "./views/DiagnosticsView";
@@ -24,6 +35,102 @@ import { ProjectsView } from "./views/ProjectsView";
 import { SettingsView } from "./views/SettingsView";
 
 const HOME_VIEW: View = { name: "dashboard" };
+
+interface NavigationState {
+  tabs: View[];
+  current: View;
+  history: View[];
+  index: number;
+}
+
+type NavigationAction =
+  | { type: "push"; view: View }
+  | { type: "back" }
+  | { type: "forward" }
+  | { type: "close"; view: View };
+
+const INITIAL_NAVIGATION: NavigationState = {
+  tabs: [HOME_VIEW],
+  current: HOME_VIEW,
+  history: [HOME_VIEW],
+  index: 0,
+};
+
+function ensureTab(tabs: View[], view: View): View[] {
+  return tabs.some((tab) => viewKey(tab) === viewKey(view))
+    ? tabs
+    : [...tabs, view];
+}
+
+function navigationReducer(
+  state: NavigationState,
+  action: NavigationAction
+): NavigationState {
+  switch (action.type) {
+    case "push": {
+      const tabs = ensureTab(state.tabs, action.view);
+      if (viewKey(state.current) === viewKey(action.view)) {
+        return { ...state, tabs };
+      }
+      const history = [
+        ...state.history.slice(0, state.index + 1),
+        action.view,
+      ].slice(-50);
+      return {
+        tabs,
+        current: action.view,
+        history,
+        index: history.length - 1,
+      };
+    }
+    case "back": {
+      if (state.index <= 0) {
+        return state;
+      }
+      const index = state.index - 1;
+      const current = state.history[index];
+      return {
+        ...state,
+        index,
+        current,
+        tabs: ensureTab(state.tabs, current),
+      };
+    }
+    case "forward": {
+      if (state.index >= state.history.length - 1) {
+        return state;
+      }
+      const index = state.index + 1;
+      const current = state.history[index];
+      return {
+        ...state,
+        index,
+        current,
+        tabs: ensureTab(state.tabs, current),
+      };
+    }
+    case "close": {
+      if (action.view.name === "dashboard") {
+        return state;
+      }
+      const key = viewKey(action.view);
+      const tabIndex = state.tabs.findIndex((tab) => viewKey(tab) === key);
+      if (tabIndex === -1) {
+        return state;
+      }
+      const tabs = state.tabs.filter((tab) => viewKey(tab) !== key);
+      if (viewKey(state.current) !== key) {
+        return { ...state, tabs };
+      }
+      const current = tabs[Math.max(0, tabIndex - 1)] ?? HOME_VIEW;
+      const history = [...state.history];
+      history[state.index] = current;
+      return { ...state, tabs, current, history };
+    }
+    default:
+      return state;
+  }
+}
 
 export default function App() {
   const {
@@ -38,8 +145,7 @@ export default function App() {
     dismissNotice,
   } = useDevelopaa();
 
-  const [tabs, setTabs] = useState<View[]>([HOME_VIEW]);
-  const [view, setView] = useState<View>(HOME_VIEW);
+  const [nav, dispatch] = useReducer(navigationReducer, INITIAL_NAVIGATION);
   const [query, setQuery] = useState("");
   const [theme, setTheme] = useState<Theme>(() => getInitialTheme());
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -49,20 +155,35 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const contentRef = useRef<HTMLElement>(null);
 
+  const explorer = useResize({
+    storageKey: "developaa.layout.explorer",
+    initial: EXPLORER_WIDTH_DEFAULT,
+    min: EXPLORER_WIDTH_MIN,
+    max: EXPLORER_WIDTH_MAX,
+    axis: "x",
+  });
+  const panel = useResize({
+    storageKey: "developaa.layout.panel",
+    initial: PANEL_HEIGHT_DEFAULT,
+    min: PANEL_HEIGHT_MIN,
+    max: panelHeightMax,
+    axis: "y",
+    invert: true,
+  });
+
+  const { tabs, current: view, history, index } = nav;
+  const canGoBack = index > 0;
+  const canGoForward = index < history.length - 1;
   const live = api?.live ?? false;
   const title = viewTitle(view, dashboard);
+  const changeCount = totalGitChanges(dashboard?.projects ?? []);
 
   const navigate = useCallback((next: View) => {
-    setTabs((current) =>
-      current.some((tab) => viewKey(tab) === viewKey(next))
-        ? current
-        : [...current, next]
-    );
-    setView(next);
-    if (next.name !== "project") {
-      setQuery("");
-    }
+    dispatch({ type: "push", view: next });
   }, []);
+
+  const back = useCallback(() => dispatch({ type: "back" }), []);
+  const forward = useCallback(() => dispatch({ type: "forward" }), []);
 
   const openProject = useCallback(
     (id: string) => {
@@ -78,18 +199,9 @@ export default function App() {
       if (target.name === "dashboard") {
         return;
       }
-      const key = viewKey(target);
-      const index = tabs.findIndex((tab) => viewKey(tab) === key);
-      if (index === -1) {
-        return;
-      }
-      const remaining = tabs.filter((tab) => viewKey(tab) !== key);
-      setTabs(remaining);
-      if (viewKey(view) === key) {
-        setView(remaining[Math.max(0, index - 1)] ?? HOME_VIEW);
-      }
+      dispatch({ type: "close", view: target });
     },
-    [tabs, view]
+    []
   );
 
   const toggleTheme = useCallback(() => {
@@ -127,17 +239,23 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.altKey && event.key === "ArrowLeft") {
+        event.preventDefault();
+        back();
+        return;
+      }
+      if (event.altKey && event.key === "ArrowRight") {
+        event.preventDefault();
+        forward();
+        return;
+      }
+
       const modifier = event.ctrlKey || event.metaKey;
       if (!modifier) {
         return;
       }
       const key = event.key.toLowerCase();
-      if (event.shiftKey && key === "p") {
-        event.preventDefault();
-        setPaletteOpen(true);
-        return;
-      }
-      if (!event.shiftKey && key === "p") {
+      if (key === "p") {
         event.preventDefault();
         setPaletteOpen(true);
         return;
@@ -159,12 +277,12 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [closeTab, view]);
+  }, [back, closeTab, forward, view]);
 
   const commands: PaletteCommand[] = [
     {
       id: "go.overview",
-      label: "Go to Overview",
+      label: "Go to Project Overview",
       detail: "Navigation",
       run: () => navigate(HOME_VIEW),
     },
@@ -203,21 +321,54 @@ export default function App() {
       id: "view.refresh",
       label: "Refresh Analysis",
       detail: "Developaa",
-      keywords: "reload rescan",
+      keywords: "reload rescan run diagnostics",
       run: refresh,
     },
     {
       id: "view.sidebar",
-      label: `${sidebarOpen ? "Hide" : "Show"} Primary Side Bar`,
+      label: `${sidebarOpen ? "Hide" : "Show"} Workspace Context`,
       detail: "View",
       run: () => setSidebarOpen((open) => !open),
     },
     {
       id: "view.panel",
-      label: `${panelOpen ? "Hide" : "Show"} Panel`,
+      label: `${panelOpen ? "Hide" : "Show"} Logs Panel`,
       detail: "View",
       run: () => setPanelOpen((open) => !open),
     },
+    ...(canGoBack
+      ? [
+          {
+            id: "nav.back",
+            label: "Go Back",
+            detail: "History",
+            keywords: "previous",
+            run: back,
+          },
+        ]
+      : []),
+    ...(canGoForward
+      ? [
+          {
+            id: "nav.forward",
+            label: "Go Forward",
+            detail: "History",
+            keywords: "next",
+            run: forward,
+          },
+        ]
+      : []),
+    ...(view.name !== "dashboard"
+      ? [
+          {
+            id: "tab.close",
+            label: "Close Active Editor",
+            detail: title,
+            keywords: "tab close",
+            run: () => closeTab(view),
+          },
+        ]
+      : []),
     ...(dashboard?.projects ?? []).map<PaletteCommand>((project) => ({
       id: `project.${project.id}`,
       label: `Open Project: ${project.name}`,
@@ -227,131 +378,148 @@ export default function App() {
     })),
   ];
 
-  if (view.name !== "dashboard") {
-    commands.splice(5, 0, {
-      id: "tab.close",
-      label: "Close Active Editor",
-      detail: title,
-      keywords: "tab close",
-      run: () => closeTab(view),
-    });
-  }
-
   return (
     <div className={`app-shell${sidebarOpen ? "" : " sidebar-hidden"}`}>
       <TitleBar
         query={query}
         onQuery={setQuery}
+        view={view}
+        onNavigate={navigate}
+        canGoBack={canGoBack}
+        canGoForward={canGoForward}
+        onBack={back}
+        onForward={forward}
         live={live}
-        endpoint={runtime?.endpoint}
         lastUpdated={lastUpdated}
         refreshing={refreshing}
         onRefresh={refresh}
-        onOpenPalette={() => setPaletteOpen(true)}
         theme={theme}
         onToggleTheme={toggleTheme}
+        sidebarOpen={sidebarOpen}
+        onToggleSidebar={() => setSidebarOpen((open) => !open)}
+        panelOpen={panelOpen}
+        onTogglePanel={() => setPanelOpen((open) => !open)}
       />
 
-      <div className="workbench">
+      <div
+        className="workbench"
+        style={
+          {
+            "--explorer-width": `${explorer.size}px`,
+          } as CSSProperties
+        }
+      >
         <ActivityBar
           view={view}
           live={live}
           errorCount={dashboard?.totalErrors ?? 0}
+          warningCount={dashboard?.totalWarnings ?? 0}
+          changeCount={changeCount}
           onSelect={handleActivity}
         />
 
         {sidebarOpen ? (
-          <ExplorerSidebar
-            tabs={tabs}
-            view={view}
-            dashboard={dashboard}
-            live={live}
-            onSelectView={navigate}
-            onCloseTab={closeTab}
-          />
+          <div className="explorer-pane">
+            <WorkspaceSidebar
+              view={view}
+              dashboard={dashboard}
+              refreshing={refreshing}
+              onRefresh={refresh}
+              onSelectView={navigate}
+            />
+            <ResizeHandle
+              orientation="vertical"
+              value={explorer.size}
+              min={EXPLORER_WIDTH_MIN}
+              max={EXPLORER_WIDTH_MAX}
+              label="Resize workspace context"
+              onPointerDown={explorer.startResize}
+              onStep={explorer.step}
+            />
+          </div>
         ) : null}
 
         <div className="editor-shell">
-          <EditorTabs
-            tabs={tabs}
-            view={view}
-            dashboard={dashboard}
-            onSelect={navigate}
-            onClose={closeTab}
-            sidebarOpen={sidebarOpen}
-            onToggleSidebar={() => setSidebarOpen((open) => !open)}
-            panelOpen={panelOpen}
-            onTogglePanel={() => setPanelOpen((open) => !open)}
-          />
-          <Breadcrumbs
-            view={view}
-            dashboard={dashboard}
-            onNavigate={navigate}
-          />
+          <div className="editor-card">
+            <EditorTabs
+              tabs={tabs}
+              view={view}
+              dashboard={dashboard}
+              refreshing={refreshing}
+              onSelect={navigate}
+              onClose={closeTab}
+              onRunDiagnostics={refresh}
+            />
 
-          {error ? (
-            <div className="banner" role="alert">
-              <span>{error}</span>
-              <button type="button" className="link-button" onClick={refresh}>
-                Retry
-              </button>
-            </div>
-          ) : null}
+            {error ? (
+              <div className="banner" role="alert">
+                <span>{error}</span>
+                <button type="button" className="link-button" onClick={refresh}>
+                  Retry
+                </button>
+              </div>
+            ) : null}
 
-          <main className="editor-content" ref={contentRef}>
-            {view.name === "dashboard" ? (
-              <DashboardView
-                query={query}
-                onNavigate={navigate}
-                onOpenProject={openProject}
-              />
-            ) : null}
-            {view.name === "projects" ? (
-              <ProjectsView query={query} onOpenProject={openProject} />
-            ) : null}
-            {view.name === "project" ? (
-              <ProjectView
-                projectId={view.id}
-                query={query}
-                onBack={() => navigate({ name: "projects" })}
-                onNavigate={navigate}
-              />
-            ) : null}
-            {view.name === "diagnostics" ? (
-              <DiagnosticsView query={query} onOpenProject={openProject} />
-            ) : null}
-            {view.name === "git" ? (
-              <GitView query={query} onOpenProject={openProject} />
-            ) : null}
-            {view.name === "settings" ? (
-              <SettingsView theme={theme} onThemeChange={setTheme} />
-            ) : null}
-          </main>
+            <main className="editor-content" ref={contentRef}>
+              {view.name === "dashboard" ? (
+                <DashboardView
+                  query={query}
+                  onNavigate={navigate}
+                  onOpenProject={openProject}
+                />
+              ) : null}
+              {view.name === "projects" ? (
+                <ProjectsView query={query} onOpenProject={openProject} />
+              ) : null}
+              {view.name === "project" ? (
+                <ProjectView projectId={view.id} query={query} />
+              ) : null}
+              {view.name === "diagnostics" ? (
+                <DiagnosticsView query={query} onOpenProject={openProject} />
+              ) : null}
+              {view.name === "git" ? (
+                <GitView query={query} onOpenProject={openProject} />
+              ) : null}
+              {view.name === "settings" ? (
+                <SettingsView theme={theme} onThemeChange={setTheme} />
+              ) : null}
+            </main>
+          </div>
 
           {panelOpen ? (
-            <BottomPanel
-              dashboard={dashboard}
-              runtime={runtime}
-              lastUpdated={lastUpdated}
-              onClose={() => setPanelOpen(false)}
-              onOpenProject={openProject}
-              onOpenDiagnostics={() => navigate({ name: "diagnostics" })}
-            />
+            <>
+              <ResizeHandle
+                orientation="horizontal"
+                value={panel.size}
+                min={PANEL_HEIGHT_MIN}
+                max={panel.max}
+                label="Resize logs panel"
+                onPointerDown={panel.startResize}
+                onStep={panel.step}
+              />
+              <BottomPanel
+                dashboard={dashboard}
+                runtime={runtime}
+                lastUpdated={lastUpdated}
+                height={panel.size}
+                onClose={() => setPanelOpen(false)}
+                onOpenProject={openProject}
+                onOpenDiagnostics={() => navigate({ name: "diagnostics" })}
+              />
+            </>
           ) : null}
         </div>
       </div>
 
       <StatusBar
+        dashboard={dashboard}
+        runtime={runtime}
+        view={view}
         live={live}
-        endpoint={runtime?.endpoint}
         lastUpdated={lastUpdated}
-        errorCount={dashboard?.totalErrors ?? 0}
-        warningCount={dashboard?.totalWarnings ?? 0}
-        theme={theme}
-        panelOpen={panelOpen}
-        onTogglePanel={() => setPanelOpen((open) => !open)}
-        onToggleTheme={toggleTheme}
+        onOpenGit={() => navigate({ name: "git" })}
         onOpenDiagnostics={() => navigate({ name: "diagnostics" })}
+        onOpenSettings={() => navigate({ name: "settings" })}
       />
 
       <CommandPalette
