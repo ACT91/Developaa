@@ -1,29 +1,22 @@
 import {
-  AlertCircle,
-  AlertTriangle,
   ArrowLeft,
   Check,
   Clock3,
   Copy,
   FileCode2,
-  Files,
-  Gauge,
   GitBranch,
-  GitCommitHorizontal,
-  SlidersHorizontal,
-  Zap,
+  ShieldCheck,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
-import { HealthRing } from "../components/HealthRing";
 import { IssuesTable } from "../components/IssuesTable";
 import { LoadingState } from "../components/LoadingState";
-import { SeverityBadge } from "../components/SeverityBadge";
+import { Panel } from "../components/Panel";
+import { StatStrip } from "../components/StatStrip";
 import {
   healthTone,
-  initials,
   languageColor,
   relativeTime,
   shortPath,
@@ -107,11 +100,18 @@ export function ProjectView({
     }
     const normalized = query.trim().toLowerCase();
     return snapshot.diagnostics
-      .filter((diagnostic) => severity === "all" || diagnostic.severity === severity)
+      .filter(
+        (diagnostic) => severity === "all" || diagnostic.severity === severity
+      )
       .filter(
         (diagnostic) =>
           !normalized ||
-          [diagnostic.message, diagnostic.file, diagnostic.code, diagnostic.source]
+          [
+            diagnostic.message,
+            diagnostic.file,
+            diagnostic.code,
+            diagnostic.source,
+          ]
             .filter(Boolean)
             .some((value) => value!.toLowerCase().includes(normalized))
       )
@@ -133,9 +133,9 @@ export function ProjectView({
   if (error && !snapshot) {
     return (
       <div className="page">
-        <button type="button" className="back-button" onClick={onBack}>
-          <ArrowLeft size={15} />
-          Back to projects
+        <button type="button" className="back-link" onClick={onBack}>
+          <ArrowLeft size={12} />
+          Projects
         </button>
         <ErrorState message={error} onRetry={refresh} />
       </div>
@@ -166,87 +166,72 @@ export function ProjectView({
 
   return (
     <div className="page project-page">
-      <button type="button" className="back-button" onClick={onBack}>
-        <ArrowLeft size={15} />
-        All projects
+      <button type="button" className="back-link" onClick={onBack}>
+        <ArrowLeft size={12} />
+        Projects
       </button>
 
-      <header className="project-hero">
-        <div className="project-hero-left">
-          <div
-            className="project-monogram large"
-            style={
-              {
-                "--lang-color": languageColor(project.language),
-              } as CSSProperties
-            }
-          >
-            {initials(project.name)}
+      <header className="project-head">
+        <div className="project-head-main">
+          <div className="project-title-row">
+            <h1>{project.name}</h1>
+            <span className="tag">
+              <span
+                className="language-dot"
+                style={{ background: languageColor(project.language) }}
+              />
+              {project.language}
+            </span>
+            {project.framework ? (
+              <span className="tag">{project.framework}</span>
+            ) : null}
           </div>
-          <div className="project-hero-copy">
-            <div className="project-title-line">
-              <h1>{project.name}</h1>
-              <span className="language-pill">
-                <span
-                  className="language-dot"
-                  style={{ background: languageColor(project.language) }}
-                />
-                {project.language}
-              </span>
-              {project.framework ? (
-                <span className="framework-pill">{project.framework}</span>
-              ) : null}
-            </div>
-            <div className="project-path-line">
-              <FileCode2 size={14} />
-              <span title={project.rootPath}>{project.rootPath}</span>
-              <button
-                type="button"
-                className="copy-button"
-                onClick={() => void copyPath()}
-                aria-label="Copy project path"
-                title="Copy project path"
-              >
-                {copied ? <Check size={13} /> : <Copy size={13} />}
-              </button>
-            </div>
-            <div className="project-meta-line">
-              <span>
-                <span className="status-dot live" />
-                Connected via {project.ide.name}
-              </span>
-              <span>
-                <Clock3 size={13} />
-                Active {relativeTime(project.lastSeenAt)}
-              </span>
-              {project.packageManager ? (
-                <span>
-                  <GitCommitHorizontal size={13} />
-                  {project.packageManager}
-                </span>
-              ) : null}
-            </div>
+
+          <div className="project-path-row">
+            <FileCode2 size={12} />
+            <code title={project.rootPath}>{project.rootPath}</code>
+            <button
+              type="button"
+              className="copy-button"
+              onClick={() => void copyPath()}
+              aria-label="Copy project path"
+              title="Copy project path"
+            >
+              {copied ? <Check size={11} /> : <Copy size={11} />}
+            </button>
+          </div>
+
+          <div className="project-meta-row">
+            <span>
+              <span className="status-dot live" />
+              {project.ide.name}
+            </span>
+            <span>
+              <Clock3 size={11} />
+              Seen {relativeTime(project.lastSeenAt)}
+            </span>
+            {project.packageManager ? (
+              <span>{project.packageManager}</span>
+            ) : null}
           </div>
         </div>
 
-        <div className="project-hero-right">
-          <HealthRing
-            score={analysis.healthScore}
-            size={118}
-            stroke={7}
-            label="health"
-          />
-          <div className="project-health-copy">
-            <span className={`health-label health-${tone}`}>
-              {tone === "good"
-                ? "Healthy"
-                : tone === "fair"
-                  ? "Needs attention"
-                  : "At risk"}
-            </span>
-            <span className="muted small">
-              {analysis.errors + analysis.warnings} issues need triage
-            </span>
+        <div className="project-head-stats">
+          <div className="head-stat">
+            <span>Health</span>
+            <strong className={`tone-${tone}`}>{analysis.healthScore}</strong>
+          </div>
+          <div className="head-stat">
+            <span>Errors</span>
+            <strong className={analysis.errors > 0 ? "text-error" : ""}>
+              {analysis.errors}
+            </strong>
+          </div>
+          <div className="head-stat">
+            <span>Warnings</span>
+            <strong className={analysis.warnings > 0 ? "text-warning" : ""}>
+              {analysis.warnings}
+            </strong>
           </div>
         </div>
       </header>
@@ -269,7 +254,7 @@ export function ProjectView({
           onClick={() => setTab("diagnostics")}
         >
           Diagnostics
-          <span>{analysis.totalDiagnostics}</span>
+          <span className="tab-count">{analysis.totalDiagnostics}</span>
         </button>
         <button
           type="button"
@@ -279,120 +264,140 @@ export function ProjectView({
           onClick={() => setTab("git")}
         >
           Git state
-          <span>{changes}</span>
+          <span className="tab-count">{changes}</span>
         </button>
       </div>
 
       {tab === "overview" ? (
-        <div className="project-stack">
-          <section className="mini-stat-grid">
-            <div className="mini-stat">
-              <span className="mini-stat-icon error">
-                <AlertCircle size={16} />
-              </span>
-              <span>Errors</span>
-              <strong>{analysis.errors}</strong>
-              <small>Blocking diagnostics</small>
-            </div>
-            <div className="mini-stat">
-              <span className="mini-stat-icon warning">
-                <AlertTriangle size={16} />
-              </span>
-              <span>Warnings</span>
-              <strong>{analysis.warnings}</strong>
-              <small>Potential problems</small>
-            </div>
-            <div className="mini-stat">
-              <span className="mini-stat-icon accent">
-                <Files size={16} />
-              </span>
-              <span>Affected files</span>
-              <strong>{analysis.affectedFiles}</strong>
-              <small>{analysis.totalDiagnostics} total findings</small>
-            </div>
-            <div className="mini-stat">
-              <span className="mini-stat-icon neutral">
-                <GitBranch size={16} />
-              </span>
-              <span>Working tree</span>
-              <strong>{changes}</strong>
-              <small>{git?.branch ?? "No repository"}</small>
-            </div>
-          </section>
+        <div className="tab-body">
+          <StatStrip
+            items={[
+              {
+                label: "Errors",
+                value: analysis.errors,
+                tone: analysis.errors > 0 ? "error" : "default",
+              },
+              {
+                label: "Warnings",
+                value: analysis.warnings,
+                tone: analysis.warnings > 0 ? "warning" : "default",
+              },
+              {
+                label: "Affected files",
+                value: analysis.affectedFiles,
+                hint: `${analysis.totalDiagnostics} findings`,
+              },
+              {
+                label: "Working tree",
+                value: git?.isRepository ? changes : "—",
+                hint: git?.branch ?? "no repository",
+              },
+            ]}
+          />
 
-          <div className="project-detail-grid">
-            <section className="panel">
-              <div className="panel-head">
-                <div>
-                  <span className="panel-kicker">Concentration</span>
-                  <h2>Files needing attention</h2>
-                </div>
-                <Files size={16} className="panel-icon" />
-              </div>
+          <div className="detail-grid">
+            <Panel
+              title="Files needing attention"
+              meta={`${analysis.topFiles.length}`}
+              flush
+            >
               {analysis.topFiles.length === 0 ? (
-                <p className="muted small">No files currently have findings.</p>
+                <div className="table-empty">No file-level findings.</div>
               ) : (
-                <div className="rank-list">
-                  {analysis.topFiles.map((file) => (
-                    <div className="rank-row" key={file.file}>
-                      <div className="rank-copy">
-                        <span title={file.file}>{shortPath(file.file, 4)}</span>
-                        <strong>{file.count}</strong>
-                      </div>
-                      <div className="rank-track">
-                        <span style={{ width: `${(file.count / maxFileCount) * 100}%` }} />
-                      </div>
-                    </div>
-                  ))}
+                <div className="table-wrap">
+                  <table className="data-table rank-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">File</th>
+                        <th scope="col" className="num">
+                          Findings
+                        </th>
+                        <th scope="col" className="rank-bar-col" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {analysis.topFiles.map((file) => (
+                        <tr key={file.file}>
+                          <td>
+                            <span className="path-cell" title={file.file}>
+                              {shortPath(file.file, 4)}
+                            </span>
+                          </td>
+                          <td className="num">{file.count}</td>
+                          <td className="rank-bar-col">
+                            <span className="rank-bar">
+                              <span
+                                style={{
+                                  width: `${(file.count / maxFileCount) * 100}%`,
+                                }}
+                              />
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               )}
-            </section>
+            </Panel>
 
-            <section className="panel">
-              <div className="panel-head">
-                <div>
-                  <span className="panel-kicker">Rules</span>
-                  <h2>Recurring findings</h2>
-                </div>
-                <Zap size={16} className="panel-icon" />
-              </div>
+            <Panel
+              title="Recurring rules"
+              meta={`${analysis.topRules.length}`}
+              flush
+            >
               {analysis.topRules.length === 0 ? (
-                <p className="muted small">No repeated rules in this project.</p>
+                <div className="table-empty">
+                  No repeated rules in this project.
+                </div>
               ) : (
-                <div className="rule-list">
-                  {analysis.topRules.map((rule) => (
-                    <div className="rule-row" key={rule.rule}>
-                      <code>{rule.rule}</code>
-                      <div className="rule-meter">
-                        <span
-                          style={{ width: `${(rule.count / maxRuleCount) * 100}%` }}
-                        />
-                      </div>
-                      <strong>{rule.count}</strong>
-                    </div>
-                  ))}
+                <div className="table-wrap">
+                  <table className="data-table rank-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Rule</th>
+                        <th scope="col" className="num">
+                          Count
+                        </th>
+                        <th scope="col" className="rank-bar-col" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {analysis.topRules.map((rule) => (
+                        <tr key={rule.rule}>
+                          <td>
+                            <code className="rule-code">{rule.rule}</code>
+                          </td>
+                          <td className="num">{rule.count}</td>
+                          <td className="rank-bar-col">
+                            <span className="rank-bar">
+                              <span
+                                style={{
+                                  width: `${(rule.count / maxRuleCount) * 100}%`,
+                                }}
+                              />
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               )}
-            </section>
+            </Panel>
 
-            <section className="panel">
-              <div className="panel-head">
-                <div>
-                  <span className="panel-kicker">Repository</span>
-                  <h2>Git state</h2>
-                </div>
-                <GitBranch size={16} className="panel-icon" />
-              </div>
+            <Panel title="Git state">
               {git?.isRepository ? (
                 <>
-                  <div className="git-inline-head">
+                  <div className="git-inline">
                     <div>
                       <code>{git.branch ?? "detached HEAD"}</code>
-                      <span>{git.upstream ?? "No upstream"}</span>
+                      <span>{git.upstream ?? "No upstream configured"}</span>
                     </div>
-                    <span className="git-sync-mini">
-                      ↑{git.ahead} ↓{git.behind}
-                    </span>
+                    <div className="git-sync">
+                      <span>↑ {git.ahead}</span>
+                      <span>↓ {git.behind}</span>
+                    </div>
                   </div>
                   <div className="git-count-grid">
                     <div>
@@ -412,54 +417,50 @@ export function ProjectView({
                       <strong>{git.deleted}</strong>
                     </div>
                   </div>
-                  <div className="changed-file-list">
-                    {git.changedFiles.slice(0, 5).map((file) => (
-                      <span key={file} title={file}>
-                        <GitCommitHorizontal size={12} />
-                        {shortPath(file, 3)}
-                      </span>
-                    ))}
-                    {git.changedFiles.length > 5 ? (
-                      <span className="muted">
-                        +{git.changedFiles.length - 5} more
-                      </span>
-                    ) : null}
-                  </div>
+                  {git.changedFiles.length > 0 ? (
+                    <div className="changed-list">
+                      {git.changedFiles.slice(0, 4).map((file) => (
+                        <div className="changed-row" key={file} title={file}>
+                          {shortPath(file, 3)}
+                        </div>
+                      ))}
+                      {git.changedFiles.length > 4 ? (
+                        <div className="changed-more">
+                          +{git.changedFiles.length - 4} more
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </>
               ) : (
-                <p className="muted small">
+                <p className="panel-note">
                   This folder is not a git repository. Initialize one or open a
                   git-backed workspace.
                 </p>
               )}
-            </section>
+            </Panel>
 
-            <section className="panel">
-              <div className="panel-head">
-                <div>
-                  <span className="panel-kicker">Context</span>
-                  <h2>Editor activity</h2>
-                </div>
-                <Clock3 size={16} className="panel-icon" />
-              </div>
+            <Panel title="Editor activity">
               {activity?.activeFile ? (
-                <div className="activity-card">
-                  <span className="active-dot" />
+                <div className="editor-current">
+                  <span className="editor-dot" />
                   <div>
-                    <strong>{shortPath(activity.activeFile, 4)}</strong>
+                    <strong title={activity.activeFile}>
+                      {shortPath(activity.activeFile, 4)}
+                    </strong>
                     <span>
-                      {activity.languageId ?? "unknown language"} · updated{" "}
+                      {activity.languageId ?? "unknown language"} ·{" "}
                       {relativeTime(activity.updatedAt)}
                     </span>
                   </div>
                 </div>
               ) : (
-                <p className="muted small">
+                <p className="panel-note">
                   No active editor has been reported yet. Open a file in the
                   connected IDE.
                 </p>
               )}
-              <div className="meta-list">
+              <div className="definition-list">
                 <div>
                   <span>IDE</span>
                   <strong>
@@ -475,63 +476,56 @@ export function ProjectView({
                   <strong>{relativeTime(snapshot.updatedAt)}</strong>
                 </div>
               </div>
-            </section>
+            </Panel>
           </div>
 
-          <section className={`score-panel tone-${tone}`}>
-            <div className="score-icon">
-              <Gauge size={20} />
-            </div>
-            <div className="score-copy">
-              <h2>How the health score is calculated</h2>
-              <p>
-                Start at 100. Errors cost 6 points, warnings 1.5, information
-                0.25, and hints 0.05. The score is a triage aid — not a substitute
-                for tests or review.
-              </p>
-            </div>
-            <div className="score-formula">
+          <div className="score-note">
+            <div>
+              <strong>Health score</strong>
               <span>
-                <strong>{analysis.errors}</strong> × 6
+                100 − errors×6 − warnings×1.5 − info×0.25 − hints×0.05, clamped
+                to 0–100.
               </span>
-              <span>
-                <strong>{analysis.warnings}</strong> × 1.5
-              </span>
-              <span>
-                <strong>{analysis.information}</strong> × 0.25
-              </span>
-              <span className="formula-total">
-                = <strong>{analysis.healthScore}</strong>
-              </span>
+              <code>
+                100 − {analysis.errors}×6 − {analysis.warnings}×1.5 −{" "}
+                {analysis.information}×0.25 − {analysis.hints}×0.05 ={" "}
+                {analysis.healthScore}
+              </code>
             </div>
             <button
               type="button"
-              className="button secondary"
+              className="link-button"
               onClick={() => onNavigate({ name: "diagnostics" })}
             >
               Open global queue
-              <SlidersHorizontal size={14} />
             </button>
-          </section>
+          </div>
         </div>
       ) : null}
 
       {tab === "diagnostics" ? (
-        <div className="project-stack">
+        <div className="tab-body">
           <div className="toolbar">
-            <div className="filter-chips" role="group" aria-label="Filter by severity">
+            <div
+              className="filter-tabs"
+              role="group"
+              aria-label="Filter by severity"
+            >
               {SEVERITIES.map((item) => {
                 const count =
                   item.value === "all"
                     ? snapshot.diagnostics.length
                     : snapshot.diagnostics.filter(
-                        (diagnostic) => diagnostic.severity === item.value
+                        (diagnostic) =>
+                          diagnostic.severity === item.value
                       ).length;
                 return (
                   <button
                     key={item.value}
                     type="button"
-                    className={`filter-chip${severity === item.value ? " active" : ""}`}
+                    className={`filter-tab${
+                      severity === item.value ? " active" : ""
+                    }`}
                     onClick={() => setSeverity(item.value)}
                   >
                     {item.label}
@@ -540,69 +534,64 @@ export function ProjectView({
                 );
               })}
             </div>
-            <span className="toolbar-note">
+            <span className="toolbar-meta">
               {query ? `Filtered by “${query}” · ` : ""}
               {issues.length} shown
             </span>
           </div>
 
           {issues.length === 0 ? (
-            <EmptyState
-              icon={FileCode2}
-              title="No diagnostics match these filters"
-              description="Try a different severity or clear the global search."
-            />
+            <Panel>
+              <EmptyState
+                icon={FileCode2}
+                title="No diagnostics match these filters"
+                description="Try a different severity or clear the global search."
+              />
+            </Panel>
           ) : (
-            <IssuesTable
-              issues={issues}
-              showProject={false}
-              emptyTitle="No diagnostics"
-              emptyDescription="This project is clean."
-            />
+            <Panel flush>
+              <IssuesTable
+                issues={issues}
+                showProject={false}
+                emptyTitle="No diagnostics"
+                emptyDescription="This project is clean."
+              />
+            </Panel>
           )}
         </div>
       ) : null}
 
       {tab === "git" ? (
-        <div className="project-stack">
+        <div className="tab-body">
           {git?.isRepository ? (
             <>
-              <section className="git-detail-hero">
+              <div className="git-branch-bar">
                 <div>
-                  <span className="panel-kicker">Current branch</span>
-                  <h2>
-                    <GitBranch size={18} />
+                  <span className="field-label">Current branch</span>
+                  <strong>
+                    <GitBranch size={12} />
                     {git.branch ?? "detached HEAD"}
-                  </h2>
-                  <span className="git-upstream">
+                  </strong>
+                  <span className="branch-upstream">
                     {git.upstream ?? "No upstream configured"}
                   </span>
                 </div>
-                <div className="git-detail-sync">
-                  <div>
-                    <span>Ahead</span>
-                    <strong>{git.ahead}</strong>
-                  </div>
-                  <div>
-                    <span>Behind</span>
-                    <strong>{git.behind}</strong>
-                  </div>
-                  <div>
-                    <span>Changed</span>
-                    <strong>{changes}</strong>
-                  </div>
+                <div className="git-sync-large">
+                  <span>
+                    Ahead <strong>{git.ahead}</strong>
+                  </span>
+                  <span>
+                    Behind <strong>{git.behind}</strong>
+                  </span>
+                  <span>
+                    Changed <strong>{changes}</strong>
+                  </span>
                 </div>
-              </section>
+              </div>
 
-              <div className="project-detail-grid">
-                <section className="panel">
-                  <div className="panel-head">
-                    <div>
-                      <span className="panel-kicker">Working tree</span>
-                      <h2>Change breakdown</h2>
-                    </div>
-                  </div>
-                  <div className="git-breakdown">
+              <div className="detail-grid">
+                <Panel title="Change breakdown">
+                  <div className="git-count-grid five">
                     <div>
                       <span>Staged</span>
                       <strong>{git.staged}</strong>
@@ -624,50 +613,62 @@ export function ProjectView({
                       <strong>{git.renamed}</strong>
                     </div>
                   </div>
-                  <p className="muted small">
+                  <p className="panel-note">
                     Collected {relativeTime(git.collectedAt)} from the
                     workspace's git binary.
                   </p>
-                </section>
+                </Panel>
 
-                <section className="panel">
-                  <div className="panel-head">
-                    <div>
-                      <span className="panel-kicker">Files</span>
-                      <h2>Changed paths</h2>
-                    </div>
-                  </div>
+                <Panel
+                  title="Changed paths"
+                  meta={`${git.changedFiles.length}`}
+                  flush
+                >
                   {git.changedFiles.length === 0 ? (
-                    <p className="muted small">The working tree is clean.</p>
+                    <div className="table-empty">
+                      The working tree is clean.
+                    </div>
                   ) : (
-                    <div className="changed-file-list stack">
-                      {git.changedFiles.map((file) => (
-                        <span key={file} title={file}>
-                          <GitCommitHorizontal size={12} />
-                          {file}
-                        </span>
-                      ))}
+                    <div className="table-wrap">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">File</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {git.changedFiles.map((file) => (
+                            <tr key={file}>
+                              <td>
+                                <span className="path-cell" title={file}>
+                                  {file}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
                   )}
-                </section>
+                </Panel>
               </div>
             </>
           ) : (
-            <EmptyState
-              icon={GitBranch}
-              title="Not a git repository"
-              description="Developaa reads repository state with your installed git binary. This workspace does not appear to be a repository."
-            />
+            <Panel>
+              <EmptyState
+                icon={GitBranch}
+                title="Not a git repository"
+                description="Developaa reads repository state with your installed git binary. This workspace does not appear to be a repository."
+              />
+            </Panel>
           )}
         </div>
       ) : null}
 
-      <div className="project-footer-note">
-        <SeverityBadge severity="information" compact />
-        <span>
-          Source contents are never sent by the IDE connector. Only diagnostics,
-          git state, and file paths are shared with the local core.
-        </span>
+      <div className="privacy-line">
+        <ShieldCheck size={11} />
+        Source contents are never sent by the IDE connector. Only diagnostics,
+        git state, file paths, and timestamps are shared with the local core.
       </div>
     </div>
   );

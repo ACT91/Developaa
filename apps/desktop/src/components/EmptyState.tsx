@@ -16,12 +16,12 @@ export function EmptyState({
 }: EmptyStateProps) {
   return (
     <div className="empty-state">
-      <div className="empty-icon">
-        <Icon size={22} />
+      <Icon size={16} className="empty-icon" aria-hidden="true" />
+      <div className="empty-copy">
+        <strong>{title}</strong>
+        <span>{description}</span>
       </div>
-      <h3>{title}</h3>
-      <p>{description}</p>
-      {action}
+      {action ? <div className="empty-action">{action}</div> : null}
     </div>
   );
 }

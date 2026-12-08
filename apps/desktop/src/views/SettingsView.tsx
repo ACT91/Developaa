@@ -1,22 +1,24 @@
 import {
   Check,
   Copy,
-  Cpu,
-  Database,
-  Laptop,
   LockKeyhole,
-  Plug,
-  Server,
+  Moon,
   ShieldCheck,
+  Sun,
   X,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 
-import { PageHeader } from "../components/PageHeader";
 import { relativeTime } from "../lib/format";
+import type { Theme } from "../lib/theme";
 import { useDevelopaa } from "../state/DevelopaaProvider";
 
-export function SettingsView() {
+interface SettingsViewProps {
+  theme: Theme;
+  onThemeChange: (theme: Theme) => void;
+}
+
+export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
   const { runtime, dashboard, api } = useDevelopaa();
   const [copied, setCopied] = useState<string | null>(null);
 
@@ -31,210 +33,193 @@ export function SettingsView() {
   };
 
   return (
-    <div className="page">
-      <PageHeader
-        eyebrow="Local configuration"
-        title="Settings"
-        description="Developaa runs entirely on this machine. This page shows what the desktop knows about the local core and which data the IDE connectors are allowed to share."
-      />
+    <div className="page settings-page">
+      <section className="settings-section">
+        <header className="settings-head">
+          <h2>Appearance</h2>
+        </header>
+        <div className="settings-rows">
+          <div className="theme-setting-row">
+            <div className="theme-setting-copy">
+              <span className="theme-setting-label">Color theme</span>
+              <span className="theme-setting-hint">
+                Applies to the shell, tables, panels, and editor views.
+              </span>
+            </div>
+            <div
+              className="theme-options"
+              role="group"
+              aria-label="Color theme"
+            >
+              <button
+                type="button"
+                className={`theme-option${theme === "dark" ? " active" : ""}`}
+                onClick={() => onThemeChange("dark")}
+                aria-pressed={theme === "dark"}
+              >
+                <Moon size={13} />
+                Dark
+              </button>
+              <button
+                type="button"
+                className={`theme-option${
+                  theme === "light" ? " active" : ""
+                }`}
+                onClick={() => onThemeChange("light")}
+                aria-pressed={theme === "light"}
+              >
+                <Sun size={13} />
+                Light
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
 
-      <div className="settings-grid">
-        <section className="panel settings-card span-2">
-          <div className="panel-head compact">
-            <div>
-              <span className="panel-kicker">Connection</span>
-              <h2>Local core</h2>
-            </div>
-            <span className={`connection-badge ${api?.live ? "live" : "demo"}`}>
-              <span className={`status-dot ${api?.live ? "live" : "demo"}`} />
-              {api?.live ? "Live" : "Demo data"}
-            </span>
-          </div>
+      <section className="settings-section">
+        <header className="settings-head">
+          <h2>Local core</h2>
+          <span className={`connection ${api?.live ? "live" : "demo"}`}>
+            <span className={`status-dot ${api?.live ? "live" : "demo"}`} />
+            {api?.live ? "Connected" : "Demo data"}
+          </span>
+        </header>
+        <div className="settings-rows">
+          <InfoRow
+            label="IPC endpoint"
+            value={runtime?.endpoint ?? "Waiting for the local core"}
+            copyLabel="endpoint"
+            copied={copied}
+            onCopy={copy}
+          />
+          <InfoRow
+            label="Protocol"
+            value={
+              runtime
+                ? `${runtime.protocolVersion} · core ${runtime.serverVersion}`
+                : "Not connected"
+            }
+          />
+          <InfoRow
+            label="Data directory"
+            value={runtime?.dataDir ?? "Resolved by the local core"}
+            copyLabel="data directory"
+            copied={copied}
+            onCopy={copy}
+          />
+          <InfoRow
+            label="IDE connectors"
+            value={
+              runtime
+                ? `${runtime.activeConnections ?? 0} active ${
+                    runtime.activeConnections === 1
+                      ? "connection"
+                      : "connections"
+                  }`
+                : "None"
+            }
+          />
+          <InfoRow
+            label="Core started"
+            value={runtime ? relativeTime(runtime.startedAt) : "—"}
+          />
+        </div>
+      </section>
 
-          <div className="info-rows">
-            <InfoRow
-              icon={<Server size={15} />}
-              label="IPC endpoint"
-              value={runtime?.endpoint ?? "Waiting for the local core"}
-              copyLabel="endpoint"
-              copied={copied}
-              onCopy={copy}
+      <div className="settings-columns">
+        <section className="settings-section">
+          <header className="settings-head">
+            <h2>Workspace</h2>
+          </header>
+          <div className="settings-rows">
+            <SettingRow
+              label="Projects tracked"
+              value={dashboard?.totalProjects ?? 0}
             />
-            <InfoRow
-              icon={<Cpu size={15} />}
-              label="Protocol / server"
-              value={
-                runtime
-                  ? `v${runtime.protocolVersion} · developaa-core ${runtime.serverVersion}`
-                  : "Not connected"
-              }
+            <SettingRow
+              label="Open errors"
+              value={dashboard?.totalErrors ?? 0}
             />
-            <InfoRow
-              icon={<Database size={15} />}
-              label="Data directory"
-              value={runtime?.dataDir ?? "Resolved by the local core"}
-              copyLabel="data directory"
-              copied={copied}
-              onCopy={copy}
+            <SettingRow
+              label="Warnings"
+              value={dashboard?.totalWarnings ?? 0}
             />
-            <InfoRow
-              icon={<Plug size={15} />}
-              label="IDE connectors"
-              value={
-                runtime
-                  ? `${runtime.activeConnections ?? 0} active ${
-                      runtime.activeConnections === 1 ? "connection" : "connections"
-                    }`
-                  : "None"
-              }
-            />
-            <InfoRow
-              icon={<Laptop size={15} />}
-              label="Core started"
-              value={runtime ? relativeTime(runtime.startedAt) : "—"}
+            <SettingRow
+              label="Average health"
+              value={dashboard?.averageHealth ?? 100}
             />
           </div>
-        </section>
-
-        <section className="panel settings-card">
-          <div className="panel-head compact">
-            <div>
-              <span className="panel-kicker">Workspace</span>
-              <h2>Current footprint</h2>
-            </div>
-          </div>
-          <div className="footprint">
-            <div>
-              <strong>{dashboard?.totalProjects ?? 0}</strong>
-              <span>projects tracked</span>
-            </div>
-            <div>
-              <strong>{dashboard?.totalErrors ?? 0}</strong>
-              <span>open errors</span>
-            </div>
-            <div>
-              <strong>{dashboard?.averageHealth ?? 100}</strong>
-              <span>average health</span>
-            </div>
-          </div>
-          <p className="muted small">
-            Projects remain registered while the desktop is open, even if the
+          <p className="settings-note">
+            Projects remain registered while the core is running, even after the
             IDE closes. Disconnecting an IDE does not delete its project data.
           </p>
         </section>
 
-        <section className="panel settings-card span-2">
-          <div className="panel-head compact">
-            <div>
-              <span className="panel-kicker">Privacy</span>
-              <h2>What crosses the boundary</h2>
-            </div>
-            <ShieldCheck size={17} className="panel-icon success-icon" />
-          </div>
-
-          <div className="privacy-grid">
-            <div className="privacy-column allowed">
-              <span className="privacy-heading">
-                <Check size={14} />
-                Collected locally
-              </span>
-              <ul>
-                <li>Language diagnostics and rule codes</li>
-                <li>Git branch, upstream, and change counts</li>
-                <li>Changed file paths and project metadata</li>
-                <li>Active file path and language identifier</li>
-              </ul>
-            </div>
-            <div className="privacy-column blocked">
-              <span className="privacy-heading">
-                <X size={14} />
-                Never collected by default
-              </span>
-              <ul>
-                <li>Source file contents</li>
-                <li>Terminal history and command output</li>
-                <li>.env files, secrets, and credentials</li>
-                <li>Anything uploaded to a cloud service</li>
-              </ul>
-            </div>
-          </div>
-
-          <div className="privacy-note-panel">
-            <LockKeyhole size={16} />
-            <p>
-              The connector sends only the fields listed above to the local Rust
-              core over an authenticated named pipe or Unix domain socket. The
-              token lives in your user-scoped runtime file and never leaves this
-              machine.
-            </p>
-          </div>
-        </section>
-
-        <section className="panel settings-card">
-          <div className="panel-head compact">
-            <div>
-              <span className="panel-kicker">Architecture</span>
-              <h2>Three moving parts</h2>
-            </div>
-          </div>
-          <div className="architecture-list">
-            <div>
-              <span className="arch-index">01</span>
-              <div>
-                <strong>Desktop</strong>
-                <span>React + Tauri. Presentation and local control.</span>
-              </div>
-            </div>
-            <div>
-              <span className="arch-index">02</span>
-              <div>
-                <strong>Core</strong>
-                <span>Rust. IPC, analysis, storage, and permissions.</span>
-              </div>
-            </div>
-            <div>
-              <span className="arch-index">03</span>
-              <div>
-                <strong>Connectors</strong>
-                <span>VS Code now; JetBrains and Neovim next.</span>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section className="panel settings-card">
-          <div className="panel-head compact">
-            <div>
-              <span className="panel-kicker">About</span>
-              <h2>Developaa 0.1.0</h2>
-            </div>
-          </div>
-          <p className="muted small">
-            The first vertical slice: IDE diagnostics arrive over local IPC, the
-            Rust core analyzes and persists them, and this desktop renders the
-            result in real time.
-          </p>
-          <div className="about-tags">
-            <span>React 18</span>
-            <span>Tauri 2</span>
-            <span>Rust</span>
-            <span>JSON-RPC 2.0</span>
+        <section className="settings-section">
+          <header className="settings-head">
+            <h2>About</h2>
+          </header>
+          <div className="settings-rows">
+            <SettingRow label="Version" value="0.1.0" />
+            <SettingRow label="Stack" value="React 18 · Tauri 2 · Rust" mono />
+            <SettingRow label="Transport" value="JSON-RPC 2.0" mono />
+            <SettingRow label="Storage" value="Sled · local only" mono />
           </div>
         </section>
       </div>
+
+      <section className="settings-section">
+        <header className="settings-head">
+          <h2>Privacy boundary</h2>
+          <ShieldCheck size={14} className="settings-head-icon" />
+        </header>
+        <div className="privacy-columns">
+          <div className="privacy-col allowed">
+            <h3>
+              <Check size={12} />
+              Collected locally
+            </h3>
+            <ul>
+              <li>Language diagnostics and rule codes</li>
+              <li>Git branch, upstream, and change counts</li>
+              <li>Changed file paths and project metadata</li>
+              <li>Active file path and language identifier</li>
+            </ul>
+          </div>
+          <div className="privacy-col blocked">
+            <h3>
+              <X size={12} />
+              Never collected
+            </h3>
+            <ul>
+              <li>Source file contents</li>
+              <li>Terminal history and command output</li>
+              <li>.env files, secrets, and credentials</li>
+              <li>Anything uploaded to a cloud service</li>
+            </ul>
+          </div>
+        </div>
+        <div className="settings-note-box">
+          <LockKeyhole size={14} />
+          <p>
+            The connector sends only the fields listed above to the local Rust
+            core over an authenticated named pipe or Unix domain socket. The
+            token lives in your user-scoped runtime file and never leaves this
+            machine.
+          </p>
+        </div>
+      </section>
     </div>
   );
 }
 
 function InfoRow({
-  icon,
   label,
   value,
   copyLabel,
   copied,
   onCopy,
 }: {
-  icon: ReactNode;
   label: string;
   value: string;
   copyLabel?: string;
@@ -243,7 +228,6 @@ function InfoRow({
 }) {
   return (
     <div className="info-row">
-      <span className="info-icon">{icon}</span>
       <span className="info-label">{label}</span>
       <code className="info-value" title={value}>
         {value}
@@ -256,9 +240,28 @@ function InfoRow({
           aria-label={`Copy ${label}`}
           title={`Copy ${label}`}
         >
-          {copied === copyLabel ? <Check size={13} /> : <Copy size={13} />}
+          {copied === copyLabel ? <Check size={12} /> : <Copy size={12} />}
         </button>
       ) : null}
+    </div>
+  );
+}
+
+function SettingRow({
+  label,
+  value,
+  mono = false,
+}: {
+  label: string;
+  value: string | number;
+  mono?: boolean;
+}) {
+  return (
+    <div className="info-row">
+      <span className="info-label">{label}</span>
+      <span className={mono ? "info-value mono" : "info-value plain"}>
+        {value}
+      </span>
     </div>
   );
 }

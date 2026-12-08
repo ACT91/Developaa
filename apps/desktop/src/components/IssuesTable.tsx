@@ -1,5 +1,3 @@
-import { ChevronRight } from "lucide-react";
-
 import { shortPath } from "../lib/format";
 import type { PriorityIssue } from "../lib/types";
 import { EmptyState } from "./EmptyState";
@@ -23,7 +21,6 @@ export function IssuesTable({
   if (issues.length === 0) {
     return (
       <EmptyState
-        icon={ChevronRight}
         title={emptyTitle}
         description={emptyDescription}
       />
@@ -32,14 +29,14 @@ export function IssuesTable({
 
   return (
     <div className="table-wrap">
-      <table className="issues-table">
+      <table className="data-table issues-table">
         <thead>
           <tr>
-            <th>Severity</th>
-            <th>Issue</th>
-            <th>Rule</th>
-            {showProject ? <th>Project</th> : null}
-            <th aria-label="Open" />
+            <th scope="col">Severity</th>
+            <th scope="col">Location</th>
+            <th scope="col">Message</th>
+            <th scope="col">Rule</th>
+            {showProject ? <th scope="col">Project</th> : null}
           </tr>
         </thead>
         <tbody>
@@ -49,7 +46,7 @@ export function IssuesTable({
             return (
               <tr
                 key={`${issue.workspaceId}-${diagnostic.file}-${diagnostic.line}-${diagnostic.column}-${index}`}
-                className={clickable ? "issue-row clickable" : "issue-row"}
+                className={clickable ? "row-clickable" : undefined}
                 onClick={
                   clickable
                     ? () => onOpenProject?.(issue.workspaceId)
@@ -66,40 +63,42 @@ export function IssuesTable({
                     : undefined
                 }
                 tabIndex={clickable ? 0 : undefined}
-                role={clickable ? "button" : undefined}
               >
                 <td>
-                  <SeverityBadge severity={diagnostic.severity} compact />
+                  <SeverityBadge severity={diagnostic.severity} />
                 </td>
                 <td>
-                  <div className="issue-message">{diagnostic.message}</div>
-                  <div className="issue-location">
-                    <span title={diagnostic.file}>
-                      {shortPath(diagnostic.file, 3)}
+                  <span className="location-cell" title={diagnostic.file}>
+                    {shortPath(diagnostic.file, 2)}
+                    <span className="location-pos">
+                      :{diagnostic.line}:{diagnostic.column}
                     </span>
-                    <span className="issue-line">
-                      {diagnostic.line}:{diagnostic.column}
-                    </span>
-                    {diagnostic.source ? (
-                      <span className="issue-source">{diagnostic.source}</span>
-                    ) : null}
-                  </div>
+                  </span>
+                </td>
+                <td>
+                  <span
+                    className="issue-message"
+                    title={diagnostic.message}
+                  >
+                    {diagnostic.message}
+                  </span>
                 </td>
                 <td>
                   {diagnostic.code ? (
-                    <code className="rule-chip">{diagnostic.code}</code>
+                    <code className="rule-code">{diagnostic.code}</code>
+                  ) : diagnostic.source ? (
+                    <span className="rule-code muted">
+                      {diagnostic.source}
+                    </span>
                   ) : (
                     <span className="muted">—</span>
                   )}
                 </td>
                 {showProject ? (
                   <td>
-                    <span className="project-chip">{issue.projectName}</span>
+                    <span className="project-link">{issue.projectName}</span>
                   </td>
                 ) : null}
-                <td className="row-chevron">
-                  {clickable ? <ChevronRight size={15} /> : null}
-                </td>
               </tr>
             );
           })}

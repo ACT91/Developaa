@@ -1,9 +1,9 @@
-import { FolderKanban, Plus } from "lucide-react";
+import { FolderKanban } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { EmptyState } from "../components/EmptyState";
-import { PageHeader } from "../components/PageHeader";
-import { ProjectCard } from "../components/ProjectCard";
+import { Panel } from "../components/Panel";
+import { ProjectTable } from "../components/ProjectTable";
 import { useDevelopaa } from "../state/DevelopaaProvider";
 
 interface ProjectsViewProps {
@@ -42,25 +42,16 @@ export function ProjectsView({ query, onOpenProject }: ProjectsViewProps) {
   }, [dashboard, language, normalizedQuery]);
 
   return (
-    <div className="page">
-      <PageHeader
-        eyebrow="Connected workspaces"
-        title="Projects"
-        description="Every workspace the local core knows about, with its current health, diagnostics, and git state."
-        actions={
-          <div className="header-stat">
-            <FolderKanban size={15} />
-            <strong>{dashboard?.totalProjects ?? 0}</strong>
-            <span>connected</span>
-          </div>
-        }
-      />
-
+    <div className="page page-fill">
       <div className="toolbar">
-        <div className="filter-chips" role="group" aria-label="Filter by language">
+        <div
+          className="filter-tabs"
+          role="group"
+          aria-label="Filter by language"
+        >
           <button
             type="button"
-            className={`filter-chip${language === "all" ? " active" : ""}`}
+            className={`filter-tab${language === "all" ? " active" : ""}`}
             onClick={() => setLanguage("all")}
           >
             All languages
@@ -68,13 +59,14 @@ export function ProjectsView({ query, onOpenProject }: ProjectsViewProps) {
           </button>
           {languages.map((item) => {
             const count =
-              dashboard?.projects.filter((project) => project.language === item)
-                .length ?? 0;
+              dashboard?.projects.filter(
+                (project) => project.language === item
+              ).length ?? 0;
             return (
               <button
                 key={item}
                 type="button"
-                className={`filter-chip${language === item ? " active" : ""}`}
+                className={`filter-tab${language === item ? " active" : ""}`}
                 onClick={() => setLanguage(item)}
               >
                 {item}
@@ -83,39 +75,31 @@ export function ProjectsView({ query, onOpenProject }: ProjectsViewProps) {
             );
           })}
         </div>
-        <span className="toolbar-note">
+        <span className="toolbar-meta">
           {normalizedQuery ? `Filtered by “${query}” · ` : ""}
-          {projects.length} of {dashboard?.totalProjects ?? 0} shown
+          {projects.length} of {dashboard?.totalProjects ?? 0}
         </span>
       </div>
 
-      {projects.length === 0 ? (
-        <EmptyState
-          icon={FolderKanban}
-          title={normalizedQuery ? "No projects match your search" : "No projects yet"}
-          description={
-            normalizedQuery
-              ? "Try clearing the search or selecting another language."
-              : "Open a project in VS Code with the Developaa extension installed. The local core will register it automatically."
-          }
-          action={
-            <button type="button" className="button secondary" disabled>
-              <Plus size={14} />
-              Waiting for an IDE connector
-            </button>
-          }
-        />
-      ) : (
-        <div className="project-grid wide">
-          {projects.map((project) => (
-            <ProjectCard
-              key={project.id}
-              project={project}
-              onOpen={onOpenProject}
-            />
-          ))}
-        </div>
-      )}
+      <Panel flush>
+        {projects.length === 0 ? (
+          <EmptyState
+            icon={FolderKanban}
+            title={
+              normalizedQuery
+                ? "No projects match your search"
+                : "No projects registered"
+            }
+            description={
+              normalizedQuery
+                ? "Try clearing the search or selecting another language."
+                : "Open a project in VS Code with the Developaa extension installed. The local core registers it automatically."
+            }
+          />
+        ) : (
+          <ProjectTable projects={projects} onOpen={onOpenProject} />
+        )}
+      </Panel>
     </div>
   );
 }

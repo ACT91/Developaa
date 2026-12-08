@@ -4,13 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import { EmptyState } from "../components/EmptyState";
 import { IssuesTable } from "../components/IssuesTable";
 import { LoadingState } from "../components/LoadingState";
-import { PageHeader } from "../components/PageHeader";
+import { Panel } from "../components/Panel";
 import type { DiagnosticsFilter } from "../lib/filters";
-import type {
-  PriorityIssue,
-  ProjectSnapshot,
-  Severity,
-} from "../lib/types";
+import type { PriorityIssue, ProjectSnapshot, Severity } from "../lib/types";
 import { useDevelopaa } from "../state/DevelopaaProvider";
 
 interface DiagnosticsViewProps {
@@ -82,7 +78,9 @@ export function DiagnosticsView({
           diagnostic,
         }))
       )
-      .filter((issue) => severity === "all" || issue.diagnostic.severity === severity)
+      .filter(
+        (issue) => severity === "all" || issue.diagnostic.severity === severity
+      )
       .filter(
         (issue) =>
           projectFilter === "all" || issue.workspaceId === projectFilter
@@ -129,27 +127,20 @@ export function DiagnosticsView({
   }, [snapshots]);
 
   return (
-    <div className="page">
-      <PageHeader
-        eyebrow="Across every connected workspace"
-        title="Diagnostics"
-        description="A single queue of language-server, linter, and compiler findings. Nothing is uploaded — analysis happens on your machine."
-        actions={
-          <div className="header-stat">
-            <ListChecks size={15} />
-            <strong>{counts.error + counts.warning}</strong>
-            <span>need triage</span>
-          </div>
-        }
-      />
-
-      <div className="toolbar diagnostics-toolbar">
-        <div className="filter-chips" role="group" aria-label="Filter by severity">
+    <div className="page page-fill">
+      <div className="toolbar">
+        <div
+          className="filter-tabs"
+          role="group"
+          aria-label="Filter by severity"
+        >
           {SEVERITIES.map((item) => (
             <button
               key={item.value}
               type="button"
-              className={`filter-chip${severity === item.value ? " active" : ""}`}
+              className={`filter-tab${
+                severity === item.value ? " active" : ""
+              }`}
               onClick={() => setSeverity(item.value)}
             >
               {item.label}
@@ -161,7 +152,7 @@ export function DiagnosticsView({
         </div>
 
         <label className="select-field">
-          <SlidersHorizontal size={14} />
+          <SlidersHorizontal size={12} />
           <select
             value={projectFilter}
             onChange={(event) => setProjectFilter(event.target.value)}
@@ -175,25 +166,28 @@ export function DiagnosticsView({
             ))}
           </select>
         </label>
+
+        <span className="toolbar-meta">{issues.length} shown</span>
       </div>
 
-      {error ? <p className="inline-note warning-note">{error}</p> : null}
+      {error ? <p className="inline-note">{error}</p> : null}
 
       {loading ? (
-        <LoadingState label="Collecting diagnostics from each workspace…" />
+        <Panel>
+          <LoadingState label="Collecting diagnostics from each workspace…" />
+        </Panel>
       ) : issues.length === 0 ? (
-        <EmptyState
-          icon={ListChecks}
-          title="No diagnostics match these filters"
-          description="Try another severity, project, or search term. A clean queue means your connected workspaces are healthy."
-        />
+        <Panel>
+          <EmptyState
+            icon={ListChecks}
+            title="No diagnostics match these filters"
+            description="Try another severity, project, or search term. A clean queue means your connected workspaces are healthy."
+          />
+        </Panel>
       ) : (
-        <IssuesTable
-          issues={issues}
-          onOpenProject={onOpenProject}
-          emptyTitle="No diagnostics"
-          emptyDescription="Everything is clean."
-        />
+        <Panel flush>
+          <IssuesTable issues={issues} onOpenProject={onOpenProject} />
+        </Panel>
       )}
     </div>
   );

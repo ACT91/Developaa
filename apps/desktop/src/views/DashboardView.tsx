@@ -1,24 +1,12 @@
-import {
-  Activity,
-  AlertCircle,
-  AlertTriangle,
-  ArrowRight,
-  ChevronRight,
-  Cpu,
-  FolderKanban,
-  Gauge,
-  GitBranch,
-  Sparkles,
-  Zap,
-} from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useMemo } from "react";
 
 import { ErrorState } from "../components/ErrorState";
-import { HealthRing } from "../components/HealthRing";
 import { IssuesTable } from "../components/IssuesTable";
 import { LoadingState } from "../components/LoadingState";
-import { ProjectCard } from "../components/ProjectCard";
-import { StatCard } from "../components/StatCard";
+import { Panel } from "../components/Panel";
+import { ProjectTable } from "../components/ProjectTable";
+import { StatStrip } from "../components/StatStrip";
 import { healthTone, relativeTime } from "../lib/format";
 import type { View } from "../lib/types";
 import { useDevelopaa } from "../state/DevelopaaProvider";
@@ -34,8 +22,7 @@ export function DashboardView({
   onNavigate,
   onOpenProject,
 }: DashboardViewProps) {
-  const { dashboard, api, loading, error, refresh, lastUpdated } =
-    useDevelopaa();
+  const { dashboard, loading, error, refresh } = useDevelopaa();
   const normalizedQuery = query.trim().toLowerCase();
 
   const filteredProjects = useMemo(() => {
@@ -82,7 +69,7 @@ export function DashboardView({
     }
     return Array.from(counts.entries())
       .sort((left, right) => right[1] - left[1])
-      .slice(0, 6);
+      .slice(0, 4);
   }, [filteredProjects]);
 
   const activeEditors = useMemo(
@@ -94,7 +81,7 @@ export function DashboardView({
             left.activity?.updatedAt ?? ""
           )
         )
-        .slice(0, 4),
+        .slice(0, 3),
     [filteredProjects]
   );
 
@@ -134,278 +121,191 @@ export function DashboardView({
     );
   }).length;
   const tone = healthTone(dashboard.averageHealth);
+  const stripTone =
+    tone === "good" ? "success" : tone === "fair" ? "warning" : "error";
+  const healthLabel =
+    tone === "good" ? "Healthy" : tone === "fair" ? "Needs attention" : "At risk";
+  const maxSignal = signals[0]?.[1] ?? 1;
 
   return (
-    <div className="page dashboard-page">
-      <header className="hero">
-        <div className="hero-copy">
-          <span className="eyebrow">
-            <Sparkles size={13} />
-            Local developer intelligence
-          </span>
-          <h1>
-            Everything your IDE
-            <br />
-            <span className="gradient-text">can&apos;t see</span> on its own.
-          </h1>
-          <p>
-            Diagnostics, git state, and project health from every workspace —
-            fused by a local Rust engine and kept on this device.
-          </p>
-          <div className="hero-meta">
-            <span>
-              <span className={`status-dot ${api?.live ? "live" : "demo"}`} />
-              {dashboard.totalProjects} projects connected
-            </span>
-            <span>
-              <Cpu size={13} />
-              Analyzed {relativeTime(lastUpdated)}
-            </span>
-            <span>
-              <GitBranch size={13} />
-              {dirtyRepos} dirty {dirtyRepos === 1 ? "repository" : "repositories"}
-            </span>
-          </div>
-        </div>
+    <div className="page">
+      <StatStrip
+        items={[
+          {
+            label: "Projects",
+            value: dashboard.totalProjects,
+            hint: `${activeEditors.length} active`,
+          },
+          {
+            label: "Errors",
+            value: dashboard.totalErrors,
+            tone: dashboard.totalErrors > 0 ? "error" : "default",
+            hint: `${totalDiagnostics} findings`,
+          },
+          {
+            label: "Warnings",
+            value: dashboard.totalWarnings,
+            tone: dashboard.totalWarnings > 0 ? "warning" : "default",
+            hint: `${totalAffected} files affected`,
+          },
+          {
+            label: "Working trees",
+            value: `${dirtyRepos}/${dashboard.totalProjects}`,
+            hint: "with local changes",
+          },
+          {
+            label: "Health",
+            value: dashboard.averageHealth,
+            tone: stripTone,
+            meter: dashboard.averageHealth,
+            hint: healthLabel,
+          },
+        ]}
+      />
 
-        <div className="hero-orbit" aria-hidden="true">
-          <div className="orbit-ring orbit-ring-1" />
-          <div className="orbit-ring orbit-ring-2" />
-          <div className="orbit-core">
-            <span>{dashboard.averageHealth}</span>
-            <small>health</small>
-          </div>
-          <span className="orbit-node node-a" />
-          <span className="orbit-node node-b" />
-          <span className="orbit-node node-c" />
-        </div>
-      </header>
-
-      <section className="stat-grid" aria-label="Workspace summary">
-        <StatCard
-          label="Projects"
-          value={dashboard.totalProjects}
-          hint={`${activeEditors.length} active in the last hour`}
-          icon={FolderKanban}
-          tone="accent"
-        />
-        <StatCard
-          label="Open errors"
-          value={dashboard.totalErrors}
-          hint={
-            dashboard.totalErrors === 0
-              ? "No blocking diagnostics"
-              : "Across all connected workspaces"
-          }
-          icon={AlertCircle}
-          tone={dashboard.totalErrors > 0 ? "error" : "success"}
-        />
-        <StatCard
-          label="Warnings"
-          value={dashboard.totalWarnings}
-          hint={`${totalDiagnostics} total diagnostics`}
-          icon={AlertTriangle}
-          tone={dashboard.totalWarnings > 0 ? "warning" : "success"}
-        />
-        <StatCard
-          label="Environment health"
-          value={dashboard.averageHealth}
-          hint={`${totalAffected} files need attention`}
-          icon={Gauge}
-          tone={tone === "good" ? "success" : tone === "fair" ? "warning" : "error"}
-        />
-      </section>
-
-      <div className="dashboard-grid">
-        <section className="panel projects-panel">
-          <div className="panel-head">
-            <div>
-              <span className="panel-kicker">Workspaces</span>
-              <h2>
-                Projects
-                <span className="count-pill">{filteredProjects.length}</span>
-              </h2>
-            </div>
-            <button
-              type="button"
-              className="link-button"
-              onClick={() => onNavigate({ name: "projects" })}
-            >
-              View all
-              <ChevronRight size={14} />
-            </button>
-          </div>
-
-          {filteredProjects.length === 0 ? (
-            <div className="panel-empty">
-              <FolderKanban size={20} />
-              <strong>No projects match “{query}”</strong>
-              <span>Try a different search or open a workspace in your IDE.</span>
-            </div>
-          ) : (
-            <div className="project-grid">
-              {filteredProjects.slice(0, 4).map((project) => (
-                <ProjectCard
-                  key={project.id}
-                  project={project}
-                  onOpen={onOpenProject}
-                />
-              ))}
-            </div>
-          )}
-        </section>
-
-        <aside className="panel health-panel">
-          <div className="panel-head compact">
-            <div>
-              <span className="panel-kicker">Signals</span>
-              <h2>Environment health</h2>
-            </div>
-            <Activity size={16} className="panel-icon" />
-          </div>
-
-          <div className="health-focus">
-            <HealthRing
-              score={dashboard.averageHealth}
-              size={156}
-              stroke={7}
-              label="score"
-            />
-            <div className="health-copy">
-              <span className={`health-label health-${tone}`}>
-                {tone === "good"
-                  ? "Healthy"
-                  : tone === "fair"
-                    ? "Needs attention"
-                    : "At risk"}
-              </span>
-              <p>
-                {tone === "good"
-                  ? "Your workspace is in good shape. Keep an eye on warnings before they become errors."
-                  : tone === "fair"
-                    ? "A few issues are pulling the score down. The priority queue highlights where to start."
-                    : "Several errors are blocking project health. Resolve the top issues first."}
-              </p>
-            </div>
-          </div>
-
-          <div className="health-breakdown">
-            <div>
-              <span>Errors</span>
-              <strong className="text-error">{dashboard.totalErrors}</strong>
-            </div>
-            <div>
-              <span>Warnings</span>
-              <strong className="text-warning">{dashboard.totalWarnings}</strong>
-            </div>
-            <div>
-              <span>Affected files</span>
-              <strong>{totalAffected}</strong>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            className="button secondary full"
-            onClick={() => onNavigate({ name: "diagnostics" })}
+      <div className="dashboard-workspace">
+        <div className="dashboard-main">
+          <Panel
+            title="Priority queue"
+            meta={`${filteredIssues.length} findings`}
+            action={
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => onNavigate({ name: "diagnostics" })}
+              >
+                All diagnostics
+                <ChevronRight size={12} />
+              </button>
+            }
+            flush
           >
-            Review diagnostics
-            <ArrowRight size={14} />
-          </button>
-        </aside>
+            <IssuesTable
+              issues={filteredIssues.slice(0, 8)}
+              onOpenProject={onOpenProject}
+              emptyTitle={
+                normalizedQuery
+                  ? "No matching issues"
+                  : "Nothing needs attention"
+              }
+              emptyDescription={
+                normalizedQuery
+                  ? "No diagnostics match your search."
+                  : "Your connected workspaces are clean."
+              }
+            />
+          </Panel>
 
-        <section className="panel issues-panel">
-          <div className="panel-head">
-            <div>
-              <span className="panel-kicker">Triage</span>
-              <h2>
-                Priority queue
-                <span className="count-pill">{filteredIssues.length}</span>
-              </h2>
-            </div>
-            <button
-              type="button"
-              className="link-button"
-              onClick={() => onNavigate({ name: "diagnostics" })}
-            >
-              All diagnostics
-              <ChevronRight size={14} />
-            </button>
-          </div>
-          <IssuesTable
-            issues={filteredIssues.slice(0, 6)}
-            onOpenProject={onOpenProject}
-            emptyTitle={
-              normalizedQuery ? "No matching issues" : "Nothing needs attention"
+          <Panel
+            title="Projects"
+            meta={`${filteredProjects.length}`}
+            action={
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => onNavigate({ name: "projects" })}
+              >
+                View all
+                <ChevronRight size={12} />
+              </button>
             }
-            emptyDescription={
-              normalizedQuery
-                ? "No diagnostics match your search."
-                : "Your connected workspaces are clean."
-            }
-          />
-        </section>
+            flush
+          >
+            <ProjectTable
+              projects={filteredProjects.slice(0, 6)}
+              onOpen={onOpenProject}
+              compact
+            />
+          </Panel>
+        </div>
 
-        <aside className="panel signals-panel">
-          <div className="panel-head compact">
-            <div>
-              <span className="panel-kicker">Patterns</span>
-              <h2>Recurring signals</h2>
+        <div className="dashboard-rail">
+          <Panel title="Environment health">
+            <div className="health-summary">
+              <strong className={`health-score tone-${tone}`}>
+                {dashboard.averageHealth}
+              </strong>
+              <div className="health-summary-copy">
+                <span>{healthLabel}</span>
+                <span className="muted">
+                  {totalAffected} files need attention
+                </span>
+              </div>
             </div>
-            <Zap size={16} className="panel-icon" />
-          </div>
+            <div className={`health-meter tone-${tone}`}>
+              <span style={{ width: `${dashboard.averageHealth}%` }} />
+            </div>
+            <div className="health-grid">
+              <div>
+                <span>Errors</span>
+                <strong className="text-error">{dashboard.totalErrors}</strong>
+              </div>
+              <div>
+                <span>Warnings</span>
+                <strong className="text-warning">
+                  {dashboard.totalWarnings}
+                </strong>
+              </div>
+              <div>
+                <span>Findings</span>
+                <strong>{totalDiagnostics}</strong>
+              </div>
+              <div>
+                <span>Dirty repos</span>
+                <strong>{dirtyRepos}</strong>
+              </div>
+            </div>
+          </Panel>
 
-          <div className="signal-list">
+          <Panel title="Recurring signals">
             {signals.length === 0 ? (
-              <p className="muted small">
-                No repeated rules yet. Signals appear when multiple diagnostics
-                share a rule or source.
+              <p className="panel-note">
+                No repeated rules yet. Signals appear when diagnostics share a
+                rule or source.
               </p>
             ) : (
-              signals.map(([rule, count]) => {
-                const max = signals[0][1] || 1;
-                return (
+              <div className="signal-list">
+                {signals.map(([rule, count]) => (
                   <div className="signal-row" key={rule}>
-                    <div className="signal-label">
+                    <div className="signal-head">
                       <code>{rule}</code>
                       <span>{count}</span>
                     </div>
                     <div className="signal-track">
-                      <span style={{ width: `${(count / max) * 100}%` }} />
+                      <span style={{ width: `${(count / maxSignal) * 100}%` }} />
                     </div>
                   </div>
-                );
-              })
+                ))}
+              </div>
             )}
-          </div>
+          </Panel>
 
-          <div className="signal-separator" />
-
-          <div className="active-list">
-            <span className="mini-label">Active editors</span>
+          <Panel title="Active editors">
             {activeEditors.length === 0 ? (
-              <p className="muted small">No active editor context right now.</p>
+              <p className="panel-note">No active editor context right now.</p>
             ) : (
-              activeEditors.map((project) => (
-                <button
-                  key={project.id}
-                  type="button"
-                  className="active-row"
-                  onClick={() => onOpenProject(project.id)}
-                >
-                  <span className="active-dot" />
-                  <span className="active-copy">
-                    <strong>{project.name}</strong>
-                    <span>{project.activity?.activeFile}</span>
-                  </span>
-                  <span className="active-time">
-                    {relativeTime(project.activity?.updatedAt)}
-                  </span>
-                </button>
-              ))
+              <div className="editor-list">
+                {activeEditors.map((project) => (
+                  <button
+                    key={project.id}
+                    type="button"
+                    className="editor-row"
+                    onClick={() => onOpenProject(project.id)}
+                  >
+                    <span className="editor-dot" />
+                    <span className="editor-copy">
+                      <strong>{project.name}</strong>
+                      <span>{project.activity?.activeFile}</span>
+                    </span>
+                    <span className="editor-time">
+                      {relativeTime(project.activity?.updatedAt)}
+                    </span>
+                  </button>
+                ))}
+              </div>
             )}
-          </div>
-        </aside>
+          </Panel>
+        </div>
       </div>
     </div>
   );
