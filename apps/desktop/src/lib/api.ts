@@ -5,6 +5,7 @@ import type {
   HttpResponseSnapshot,
   SecurityFinding,
   DatabaseResultSnapshot,
+  ManagedService,
   ProjectSnapshot,
   RuntimeStatus,
   SourceFile,
@@ -21,7 +22,7 @@ export interface ApiClient {
   sendHttpRequest(request: { method: string; url: string; headers: [string, string][]; body?: string }): Promise<HttpResponseSnapshot>;
   startScript(workspaceId: string, script: string): Promise<number>;
   stopScript(pid: number): Promise<void>;
-  listManagedServices(): Promise<number[]>;
+  listManagedServices(): Promise<ManagedService[]>;
   scanProjectSecurity(workspaceId: string): Promise<SecurityFinding[]>;
   inspectPostgres(connectionUrl: string, query?: string): Promise<DatabaseResultSnapshot>;
   getRuntimeStatus(): Promise<RuntimeStatus>;
@@ -56,7 +57,7 @@ class BrowserApi implements ApiClient {
   async sendHttpRequest(): Promise<HttpResponseSnapshot> { throw new Error("API Inspector requires the desktop application."); }
   async startScript(): Promise<number> { throw new Error("Service management requires the desktop application."); }
   async stopScript(): Promise<void> { throw new Error("Service management requires the desktop application."); }
-  async listManagedServices(): Promise<number[]> { return []; }
+  async listManagedServices(): Promise<ManagedService[]> { return []; }
   async scanProjectSecurity(): Promise<SecurityFinding[]> { throw new Error("Security scanning requires the desktop application."); }
   async inspectPostgres(): Promise<DatabaseResultSnapshot> { throw new Error("Database inspection requires the desktop application."); }
 
@@ -130,9 +131,9 @@ class TauriApi implements ApiClient {
     await invoke("stop_project_script", { pid });
   }
 
-  async listManagedServices(): Promise<number[]> {
+  async listManagedServices(): Promise<ManagedService[]> {
     const { invoke } = await import("@tauri-apps/api/core");
-    return invoke<number[]>("list_managed_services");
+    return invoke<ManagedService[]>("list_managed_services");
   }
 
   async scanProjectSecurity(workspaceId: string): Promise<SecurityFinding[]> {

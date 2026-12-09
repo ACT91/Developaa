@@ -17,7 +17,9 @@ machine, and connects IDE collectors through authenticated local IPC.
 - Environment inspection for installed Git, Node.js, npm, Python, Rust, and
   Docker versions, project manifests, and npm scripts.
 - Project service runner for starting and stopping declared npm scripts, with
-  live stdout/stderr output and process IDs.
+  process IDs, start times, and live stdout/stderr captured in memory for the
+  current session. Arbitrary commands, containers, and persisted log history
+  are not supported.
 - PostgreSQL inspector for schema discovery and read-only SELECT, WITH, and
   EXPLAIN queries, with bounded results and timeouts.
 - Local project security scan for likely credential assignments, private key
@@ -27,6 +29,9 @@ machine, and connects IDE collectors through authenticated local IPC.
   custom headers and bodies, response status/headers/body, and timing.
 - Read-only Monaco source preview scoped to registered project roots, with
   traversal, symlink escape, secret-file, binary, encoding, and size checks.
+- Extensions and integrations view reporting live IDE connector state,
+  available built-in capabilities, and the planned plugin platform status
+  without fabricated listings or install actions.
 - Authenticated JSON-RPC 2.0 over a named pipe on Windows or Unix socket on
   Unix-like systems.
 - Headless daemon mode for running the local engine without the desktop window.

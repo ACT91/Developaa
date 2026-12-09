@@ -22,7 +22,23 @@ struct DesktopState {
     shutdown: Mutex<Option<watch::Sender<bool>>>,
     runtime_file: PathBuf,
     token: String,
-    services: Mutex<HashMap<u32, Child>>,
+    services: Mutex<HashMap<u32, ManagedService>>,
+}
+
+struct ManagedService {
+    child: Child,
+    workspace_id: String,
+    script: String,
+    started_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ManagedServiceInfo {
+    pid: u32,
+    workspace_id: String,
+    script: String,
+    started_at: String,
 }
 
 struct RuntimeDetail {
@@ -349,7 +365,7 @@ async fn start_project_script(
     workspace_id: String,
     script: String,
 ) -> Result<u32, String> {
-    let id = WorkspaceId::from_string(workspace_id);
+    let id = WorkspaceId::from_string(workspace_id.clone());
     let snapshot = state.core.snapshot(&id).await.map_err(|error| error.to_string())?;
     let root = Path::new(&snapshot.project.root_path).canonicalize().map_err(|error| error.to_string())?;
     let package_path = root.join("package.json");
@@ -374,10 +390,22 @@ async fn start_project_script(
     let pid = child.id();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    let _ = app.emit("developaa://service", serde_json::json!({"type":"started","pid":pid,"script":script}));
+    let started_at = now();
+    let _ = app.emit("developaa://service", serde_json::json!({
+        "type": "started",
+        "pid": pid,
+        "workspaceId": workspace_id,
+        "script": script,
+        "startedAt": started_at
+    }));
     if let Some(stream) = stdout { spawn_service_reader(stream, app.clone(), pid, "stdout"); }
     if let Some(stream) = stderr { spawn_service_reader(stream, app.clone(), pid, "stderr"); }
-    state.services.lock().map_err(|_| "Service manager is unavailable.".to_string())?.insert(pid, child);
+    state.services.lock().map_err(|_| "Service manager is unavailable.".to_string())?.insert(pid, ManagedService {
+        child,
+        workspace_id,
+        script,
+        started_at,
+    });
     Ok(pid)
 }
 
@@ -392,28 +420,39 @@ fn spawn_service_reader<R: Read + Send + 'static>(stream: R, app: tauri::AppHand
 #[tauri::command]
 async fn stop_project_script(state: State<'_, DesktopState>, pid: u32) -> Result<(), String> {
     let mut services = state.services.lock().map_err(|_| "Service manager is unavailable.".to_string())?;
-    let mut child = services.remove(&pid).ok_or_else(|| "This process is no longer managed by Developaa.".to_string())?;
+    let mut service = services.remove(&pid).ok_or_else(|| "This process is no longer managed by Developaa.".to_string())?;
     #[cfg(windows)]
     {
         let _ = Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).status();
     }
-    child.kill().map_err(|error| format!("Could not stop process: {error}"))?;
-    let _ = child.wait();
+    service.child.kill().map_err(|error| format!("Could not stop process: {error}"))?;
+    let _ = service.child.wait();
     Ok(())
 }
 
 #[tauri::command]
-async fn list_managed_services(state: State<'_, DesktopState>) -> Result<Vec<u32>, String> {
+async fn list_managed_services(
+    app: tauri::AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<Vec<ManagedServiceInfo>, String> {
     let mut services = state.services.lock().map_err(|_| "Service manager is unavailable.".to_string())?;
     let mut active = Vec::new();
     let mut finished = Vec::new();
-    for (pid, child) in services.iter_mut() {
-        match child.try_wait() {
+    for (pid, service) in services.iter_mut() {
+        match service.child.try_wait() {
             Ok(Some(_)) => finished.push(*pid),
-            Ok(None) | Err(_) => active.push(*pid),
+            Ok(None) | Err(_) => active.push(ManagedServiceInfo {
+                pid: *pid,
+                workspace_id: service.workspace_id.clone(),
+                script: service.script.clone(),
+                started_at: service.started_at.clone(),
+            }),
         }
     }
-    for pid in finished { services.remove(&pid); }
+    for pid in finished {
+        services.remove(&pid);
+        let _ = app.emit("developaa://service", serde_json::json!({"type":"exited","pid":pid}));
+    }
     Ok(active)
 }
 
@@ -654,10 +693,10 @@ pub fn run() {
                 let _ = sender.send(true);
             }
             if let Ok(mut services) = state.services.lock() {
-                for (pid, child) in services.iter_mut() {
+                for (pid, service) in services.iter_mut() {
                     #[cfg(windows)]
                     let _ = Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).status();
-                    let _ = child.kill();
+                    let _ = service.child.kill();
                 }
                 services.clear();
             }

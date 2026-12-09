@@ -121,6 +121,25 @@ scoped Tauri command. Only files inside a registered project root are eligible,
 and sensitive/dependency/build files are denied. The viewer is not a general
 file browser. See [security/privacy.md](../security/privacy.md).
 
+### Local tool notes
+
+The environment, services, API, database, and security views require the desktop
+runtime. They are not available in the browser preview.
+
+- **Environment** runs fixed version probes and reads manifests at the project
+  root. No runtime installation is performed.
+- **Services** can launch only npm scripts declared by the project. Starting one
+  executes that project's code with your user privileges.
+- **API inspector** sends requests directly from the local engine to the URL you
+  enter.
+- **PostgreSQL inspector** opens a read-only transaction. Use a development
+  connection string and keep it out of source control.
+- **Security inspection** reads bounded files only when a scan is started and
+  never displays the matched value.
+
+The existing VS Code connector documents are unrelated to these desktop tool
+surfaces. It remains a metadata-only collector.
+
 ## 3. Build and run the VS Code connector
 
 ```bash

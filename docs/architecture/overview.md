@@ -18,22 +18,31 @@ pipeline.
   workers.
 - Tauri 2 shell in `src-tauri`.
 - Embeds `developaa-core` and the IPC server in-process.
-- Exposes four commands to the webview:
-  - `get_dashboard` → `DashboardSnapshot`
-  - `get_project` → `ProjectSnapshot`
-  - `get_runtime_status` → connection and storage metadata
-  - `read_project_source` → scoped, read-only source text for the viewer
-- Bridges `CoreEvent` values to the webview on `developaa://event`.
+- Exposes the desktop command surface to the webview:
+  - registry and intelligence: `get_dashboard`, `get_project`,
+    `get_runtime_status`, `register_project`, `read_project_source`;
+  - environment and services: `inspect_environment`, `start_project_script`,
+    `stop_project_script`, `list_managed_services`;
+  - network and data tools: `send_http_request`, `inspect_postgres`;
+  - local inspection: `scan_project_security`.
+- Bridges engine events to the webview on `developaa://event` and service
+  lifecycle/output events on `developaa://service`.
 - Requires the embedded desktop runtime for workspace data. Browser mode is a
   UI shell and never fabricates project, diagnostic, Git, or runtime data.
 
-`read_project_source` is the only command that reads a project file. It accepts
-only paths inside a project root registered with the core, canonicalizes the
-path, rejects traversal and symlink/reparse-point escapes, applies a sensitive
-and dependency/build deny list, enforces size/UTF-8/binary limits, and returns
-the text for display only. It does not write the file, persist the contents, or
-send them through the JSON-RPC connector protocol. See
-[security/privacy.md](../security/privacy.md).
+`read_project_source` accepts only paths inside a project root registered with
+the engine, canonicalizes the path, rejects traversal and symlink/reparse-point
+escapes, applies a sensitive and dependency/build deny list, enforces
+size/UTF-8/binary limits, and returns the text for display only. It does not
+write the file, persist the contents, or send them through the JSON-RPC
+connector protocol.
+
+The remaining adapters are explicit developer actions: environment probing runs
+version commands; service launch executes a declared npm script; the API
+inspector opens an HTTP connection; the database inspector opens a read-only
+PostgreSQL connection; the security scan reads bounded text files under a
+registered root. None of them runs from an IDE event, and none uploads data.
+See [security/privacy.md](../security/privacy.md).
 
 The desktop presentation layer has no CDN dependency: fonts, icons, and Monaco
 are bundled by Vite. The React UI presents results; it does not reimplement
@@ -85,21 +94,35 @@ Connectors are deliberately thin. The VS Code extension:
 It never reads file contents, terminals, or environment files. JetBrains and
 Neovim connectors are planned; none exists today.
 
+### Desktop tool adapters (available)
+
+The desktop shell also hosts bounded local workflows that are not IDE
+collection:
+
+- environment probing for six common toolchains;
+- npm script launch with stdout/stderr capture and process-tree stop;
+- HTTP requests through the local engine;
+- read-only PostgreSQL schema and query access;
+- local pattern-based security scanning;
+- scoped source viewing.
+
+These adapters are invoked only by explicit user action. They do not extend the
+IPC protocol and do not give IDE connectors additional capabilities.
+
 ### Extension platform (planned)
 
-The desktop includes an Extensions view that presents an illustrative catalog of
-integrations, development extensions, and custom plugins. It has no download,
-install, permission prompt, or execution path. Every listing is marked as a
-concept.
+The desktop Extensions view reports IDE connector state, built-in capabilities,
+and the honest status of the plugin platform. It contains no invented catalog,
+install control, or simulated marketplace.
 
-The platform behind that view is planned. It distinguishes **integrations**,
-which connect external tools such as Docker or PostgreSQL, from **plugins**,
-which add new functionality. All extension types are intended to share one
-manifest, permission model, signing pipeline, and lifecycle.
+The platform is planned. It distinguishes **integrations**, which connect
+external tools such as Docker or PostgreSQL, from **plugins**, which add new
+functionality. All extension types are intended to share one manifest,
+permission model, signing pipeline, and lifecycle.
 
 The proposed architecture puts a **Plugin Host** between extension code and the
-core. WASM/Wasmtime is the default sandbox; trusted native plugins would run in a
-separate process. The host would verify signatures and compatibility, enforce
+engine. WASM/Wasmtime is the default sandbox; trusted native plugins would run in
+a separate process. The host would verify signatures and compatibility, enforce
 resource limits, mediate versioned capabilities, require explicit permission
 approval, and keep a local audit log. A public marketplace, SDK, and CLI are
 later stages. None of this exists yet. See
@@ -136,6 +159,21 @@ There is no write path, no database write, no connector notification, and no
 upload. The source text is not added to analysis snapshots or the project
 registry. The boundary above is the contract enforced by the current desktop
 build.
+
+## Local tools flow
+
+These workflows bypass the connector protocol and are owned by the desktop:
+
+1. React invokes a specific Tauri command from an explicit user action.
+2. The shell resolves the registered project root or validates the submitted
+   connection details.
+3. The adapter performs one bounded operation: probe a toolchain, spawn a
+   declared script, send one HTTP request, run one read-only query, scan bounded
+   files, or read one source file.
+4. The result returns to the webview for display. Service output continues over
+   `developaa://service` until the process exits or is stopped.
+5. Nothing is uploaded. Only engine records are persisted, and these tool
+   results are not among them.
 
 ## Analysis
 
@@ -176,20 +214,23 @@ migration that exists today. Source-viewer contents are never written to Sled.
 | --- | --- | --- |
 | `apps/desktop` shell | Current | Tauri 2, embedded core and IPC server |
 | Desktop UI stack | Current | React 19, TypeScript, Vite, Tailwind CSS v4, shadcn/ui-style components, Radix, `lucide-react`, bundled fonts |
-| Extensions concept view | Current UI concept | Discover, Installed, Updates, My Extensions, Categories, and Developer Center; illustrative local catalog only, no install or execution |
+| Extensions and integrations view | Current | Live IDE connector state, built-in capabilities, and plugin-platform status; no catalog or install path |
 | Read-only source viewer | Current | Monaco, lazy-loaded; scoped `read_project_source`; no persistence or upload |
-| Rust core, IPC, diagnostics, git, projects, analysis | Current | The `0.1.0` vertical slice |
+| Rust core, IPC, diagnostics, git, projects, analysis | Current | Local intelligence foundation |
 | Sled persistence | Current | One record per workspace and data kind |
 | VS Code connector | Current | Metadata only; no source contents |
+| Environment inspector | Current | Six toolchain probes, manifests, and npm scripts per workspace |
+| Service manager | Current | Declared npm scripts, process metadata, stdout/stderr, process-tree stop |
+| API inspector | Current | HTTP/HTTPS requests, headers, bodies, response inspection, timing |
+| PostgreSQL inspector | Current | Schema metadata and read-only SELECT, WITH, EXPLAIN |
+| Security inspection | Current | Local pattern scan; no dependency advisories or SBOM |
 | Headless daemon | Current | Same core and IPC server as the desktop |
 | Task-oriented CLI | Planned | No CLI binary exists; the daemon is not a CLI |
-| Plugin Host, SDK, and public extension API | Planned | No manifest parser, loader, sandbox, SDK, or capability router; only the desktop concept UI exists |
+| Plugin Host, SDK, and public extension API | Planned | No manifest parser, loader, sandbox, SDK, or capability router |
 | Extension marketplace | Planned | No registry, publisher verification, reviews, downloads, or update service |
-| Environment & runtime manager | Planned | No runtime discovery or process manager |
-| API inspector | Planned | No HTTP client, collections, or request store |
-| Database inspector | Planned | No database drivers or schema browser |
-| Logs & service monitoring | Planned | No log tailing or service control |
-| Security & dependency intelligence | Planned | No security engine or scanner |
+| Runtime switching and environment profiles | Planned | Inspection only; no install or switch workflow |
+| Additional database drivers | Planned | PostgreSQL is the only driver |
+| Dependency advisory intelligence | Planned | No advisory feed or SBOM generator |
 | AI development assistant integration | Planned | No AI provider or context assembly |
 | JetBrains and Neovim connectors | Planned | No connector code |
 | SQLite storage | Planned | Not used anywhere in the current tree |
@@ -206,18 +247,25 @@ migration that exists today. Source-viewer contents are never written to Sled.
 
 ## Design constraints
 
-- Analysis logic stays in Rust; React only presents results.
-- All collection is push-based from connectors; the core does not crawl source
-  trees or read files.
-- The only source-file read path is the desktop's scoped `read_project_source`
-  command for the read-only viewer. It is not used by connectors or analysis and
-  never persists contents.
+- Analysis logic stays in Rust; React presents results and collects explicit
+  form input for local tools.
+- Workspace metadata collection is push-based from connectors. The engine does
+  not crawl source trees or read project files on its own.
+- Source-file reads for display use only the scoped `read_project_source`
+  command. Contents are never persisted.
+- Environment inspection reads manifests and executes version probes.
+- The security scan reads bounded text files only when the developer starts a
+  scan, and never returns matched values.
+- API and database adapters open connections only for a submitted request or
+  query. They are not background network activity.
+- Service output and database credentials are session-scoped and are not written
+  to Sled.
 - Cross-platform paths and transports are isolated behind
   `developaa-common::paths` and `developaa-ipc::transport`.
 - New connectors implement the same JSON-RPC surface; no core changes should be
   required for another editor.
-- Planned capability adapters must define their data contract, storage policy,
-  and privacy boundary before they are added.
+- New capability adapters must define their data contract, storage policy, and
+  privacy boundary before they are added.
 - Planned plugins go through the Plugin Host and versioned capabilities. They do
   not receive raw desktop commands, arbitrary file access, credentials, or the
   local IPC token.

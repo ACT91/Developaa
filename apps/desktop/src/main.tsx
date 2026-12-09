@@ -11,6 +11,7 @@ import App from "./App";
 import "./index.css";
 import { applyTheme, getInitialTheme } from "./lib/theme";
 import { DevelopaaProvider } from "./state/DevelopaaProvider";
+import { WorkspaceToolsProvider } from "./state/WorkspaceToolsProvider";
 
 applyTheme(getInitialTheme(), false);
 
@@ -22,7 +23,9 @@ if (!root) {
 createRoot(root).render(
   <StrictMode>
     <DevelopaaProvider>
-      <App />
+      <WorkspaceToolsProvider>
+        <App />
+      </WorkspaceToolsProvider>
     </DevelopaaProvider>
   </StrictMode>
 );

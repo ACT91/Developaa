@@ -1,9 +1,10 @@
 # Extension platform architecture
 
-> **Status:** Planned direction. Nothing in this document is implemented except
-> the desktop's concept-preview UI. There is no plugin host, manifest parser,
+> **Status:** Planned direction. There is no plugin host, manifest parser,
 > sandbox, permission prompt, signing pipeline, SDK, registry, or marketplace.
-> No package can be installed or executed today.
+> No package can be installed or executed today. The desktop Extensions view
+> reports live connector and built-in capability status plus this platform's
+> design stage; it contains no simulated listings or install controls.
 
 This document defines the intended architecture for Developaa extensions:
 integrations, development extensions, and custom functionality plugins. It
@@ -53,8 +54,8 @@ labeled an "integration."
 
 | Area | Status | Notes |
 | --- | --- | --- |
-| Extensions concept view | Current UI concept | `apps/desktop/src/views/ExtensionsView.tsx` presents Discover, Installed, Updates, My Extensions, Categories, and Developer Center |
-| Illustrative catalog | Current local data | `apps/desktop/src/lib/extensions.ts`; none of these are published packages |
+| Extensions and integrations view | Current UI | `apps/desktop/src/views/ExtensionsView.tsx` reports live IDE connectors, built-in capabilities, and planned platform status |
+| Simulated catalog or install flow | Not present | The application does not fabricate listings or accept plugin packages |
 | Manifest specification | Proposed | Example fields in this document are not final |
 | Official SDK (`@developaa/sdk`) | Planned | No package exists |
 | `developaa plugin` CLI | Proposed | No CLI binary exists |
@@ -66,9 +67,9 @@ labeled an "integration."
 | Reviews and publisher verification | Planned | No account or publisher identity system |
 | Paid plugins | Optional, later | Not designed and not committed |
 
-The desktop concept view is deliberately honest: it labels every listing as a
-concept and shows that installation is not implemented. It must not be wired to
-a fake install flow.
+The desktop view is deliberately honest: it shows the live connector state and
+labels the plugin host, SDK, marketplace, and third-party execution as not
+implemented. It must not be wired to a simulated install flow.
 
 ## 3. Extension package
 

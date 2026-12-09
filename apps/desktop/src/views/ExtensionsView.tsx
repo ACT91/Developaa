@@ -1,1076 +1,526 @@
 import {
-  Atom,
-  BadgeCheck,
-  BookOpen,
-  Bot,
   Boxes,
   Braces,
   Cable,
-  ChevronRight,
-  CircleCheck,
-  Container,
+  CheckCircle2,
   Database,
-  Download,
-  Flame,
-  Gauge,
-  GitPullRequest,
-  Hexagon,
-  Info,
+  FolderTree,
+  GitBranch,
+  Globe,
   Layers,
-  LayoutGrid,
-  Lock,
+  LockKeyhole,
   PackageOpen,
+  Play,
   Puzzle,
-  Rocket,
-  ScanSearch,
   ShieldCheck,
-  Store,
   Terminal,
-  Users,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo } from "react";
 
-import { Button } from "../components/ui/button";
-import {
-  EXTENSION_CATALOG,
-  KIND_META,
-  PERMISSION_RISK,
-  type ExtensionEntry,
-  type ExtensionIcon,
-  type ExtensionKind,
-  type ExtensionPermission,
-  type PermissionRisk,
-} from "../lib/extensions";
-import type { ExtensionsSection } from "../lib/types";
+import { Panel } from "../components/Panel";
+import { StatStrip } from "../components/StatStrip";
+import { relativeTime } from "../lib/format";
+import type { View } from "../lib/types";
 import { cn } from "../lib/utils";
+import {
+  collectIdeBridges,
+  fileName,
+  isRecentlyActive,
+} from "../lib/workspace";
+import { useDevelopaa } from "../state/DevelopaaProvider";
 
 interface ExtensionsViewProps {
   query: string;
-  section?: ExtensionsSection;
+  onNavigate: (view: View) => void;
+  onOpenProject: (id: string) => void;
 }
 
-const TABS: { id: ExtensionsSection; label: string; icon: LucideIcon }[] = [
-  { id: "discover", label: "Discover", icon: Store },
-  { id: "installed", label: "Installed", icon: PackageOpen },
-  { id: "updates", label: "Updates", icon: Download },
-  { id: "mine", label: "My Extensions", icon: Users },
-  { id: "categories", label: "Categories", icon: LayoutGrid },
-  { id: "developer", label: "Developer Center", icon: Terminal },
-];
-
-const KINDS: { id: ExtensionKind | "all"; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "integration", label: "Integrations" },
-  { id: "development", label: "Development" },
-  { id: "plugin", label: "Custom plugins" },
-];
-
-const EXTENSION_ICONS: Record<ExtensionIcon, LucideIcon> = {
-  container: Container,
-  github: GitPullRequest,
-  database: Database,
-  redis: Boxes,
-  kubernetes: Hexagon,
-  supabase: Flame,
-  laravel: Braces,
-  flutter: Layers,
-  react: Atom,
-  rust: Gauge,
-  security: ShieldCheck,
-  ai: Bot,
-};
-
-const RISK_ORDER: Record<PermissionRisk, number> = {
-  low: 0,
-  medium: 1,
-  high: 2,
-};
-
-const DEV_STEPS = [
-  {
-    title: "Internal architecture",
-    body: "Define the plugin host, capability contracts, permission model, and two internal plugins without publishing an SDK.",
-  },
-  {
-    title: "Official SDK",
-    body: "Ship the manifest specification, @developaa/sdk, and the developaa plugin CLI for local development.",
-  },
-  {
-    title: "Local installation",
-    body: "Enable signed local installs, approval prompts, enable/disable, and audit logs before any public registry.",
-  },
-  {
-    title: "Public marketplace",
-    body: "Open discovery, reviews, publisher verification, compatibility checks, and update channels.",
-  },
-  {
-    title: "Community ecosystem",
-    body: "Support third-party publishers, paid extensions, and long-term API compatibility guarantees.",
-  },
-];
-
-function highestRisk(permissions: ExtensionPermission[]): PermissionRisk {
-  return permissions.reduce<PermissionRisk>(
-    (highest, permission) =>
-      RISK_ORDER[permission.risk] > RISK_ORDER[highest]
-        ? permission.risk
-        : highest,
-    "low"
-  );
+interface Capability {
+  id: string;
+  name: string;
+  summary: string;
+  icon: LucideIcon;
+  action: View;
+  actionLabel: string;
+  keywords: string;
 }
 
-function matchesQuery(extension: ExtensionEntry, normalized: string): boolean {
-  if (!normalized) {
-    return true;
-  }
-  return [
-    extension.name,
-    extension.publisher,
-    extension.summary,
-    extension.description,
-    extension.kind,
-    KIND_META[extension.kind].label,
-    ...extension.capabilities,
-    ...extension.permissions.map((permission) => permission.label),
-    ...extension.permissions.map((permission) => permission.id),
-    ...extension.contributes,
-  ]
-    .join(" ")
-    .toLowerCase()
-    .includes(normalized);
-}
+const CAPABILITIES: Capability[] = [
+  {
+    id: "project-intelligence",
+    name: "Project intelligence",
+    summary:
+      "Cross-project diagnostics, git state, editor activity, health, and priority triage.",
+    icon: Layers,
+    action: { name: "dashboard" },
+    actionLabel: "Open overview",
+    keywords: "dashboard diagnostics health priority",
+  },
+  {
+    id: "environment",
+    name: "Environment inspection",
+    summary:
+      "Installed toolchains, package managers, manifests, and declared scripts per workspace.",
+    icon: Boxes,
+    action: { name: "environment" },
+    actionLabel: "Inspect environment",
+    keywords: "runtime toolchain node python rust docker manifest",
+  },
+  {
+    id: "services",
+    name: "Service management",
+    summary:
+      "Run declared npm scripts, track managed processes, and read local stdout and stderr.",
+    icon: Play,
+    action: { name: "services" },
+    actionLabel: "Open services",
+    keywords: "process logs script run stdout stderr",
+  },
+  {
+    id: "api",
+    name: "API inspector",
+    summary:
+      "Send HTTP requests with headers and bodies, then inspect status, headers, body, and timing.",
+    icon: Globe,
+    action: { name: "api" },
+    actionLabel: "Open API inspector",
+    keywords: "http request response postman rest",
+  },
+  {
+    id: "database",
+    name: "PostgreSQL inspector",
+    summary:
+      "Browse schema metadata and run read-only SELECT, WITH, and EXPLAIN statements with bounds.",
+    icon: Database,
+    action: { name: "database" },
+    actionLabel: "Open database inspector",
+    keywords: "sql postgres schema query",
+  },
+  {
+    id: "security",
+    name: "Security inspection",
+    summary:
+      "Scan bounded local text files for credential patterns and disabled TLS verification.",
+    icon: ShieldCheck,
+    action: { name: "security" },
+    actionLabel: "Open security",
+    keywords: "secret credential tls vulnerability scan",
+  },
+  {
+    id: "git",
+    name: "Git workspace state",
+    summary:
+      "Branch, upstream, ahead/behind, staged, modified, deleted, renamed, and untracked paths.",
+    icon: GitBranch,
+    action: { name: "git" },
+    actionLabel: "Open git activity",
+    keywords: "repository branch changes diff",
+  },
+  {
+    id: "source",
+    name: "Local source preview",
+    summary:
+      "Open one source file on demand from a registered project root in a read-only viewer.",
+    icon: Braces,
+    action: { name: "projects" },
+    actionLabel: "Choose a project",
+    keywords: "monaco read source file viewer",
+  },
+];
 
-export function ExtensionsView({ query, section }: ExtensionsViewProps) {
-  const [tab, setTab] = useState<ExtensionsSection>(section ?? "discover");
-  const [kind, setKind] = useState<ExtensionKind | "all">("all");
-  const [selectedId, setSelectedId] = useState(EXTENSION_CATALOG[0].id);
+const PLATFORM_KINDS = [
+  {
+    name: "Integrations",
+    icon: Cable,
+    description:
+      "Connect external tools and services such as Docker, GitHub, PostgreSQL, Redis, or Kubernetes to the same project context.",
+  },
+  {
+    name: "Development extensions",
+    icon: Braces,
+    description:
+      "Add language and framework intelligence for Laravel, Flutter, Django, Rust, .NET, or other ecosystems the core does not ship.",
+  },
+  {
+    name: "Custom plugins",
+    icon: Puzzle,
+    description:
+      "Introduce new panels and workflows, such as dependency hygiene, deployment, migrations, or log visualisation.",
+  },
+];
 
-  useEffect(() => {
-    if (section) {
-      setTab(section);
-    }
-  }, [section]);
+const PLATFORM_STAGES = [
+  "Define the plugin host, capability contracts, permissions, and two internal plugins.",
+  "Publish the manifest specification, SDK, and plugin development CLI.",
+  "Enable signed local installation, approval prompts, and audit records.",
+  "Open public discovery, compatibility checks, and publisher verification.",
+];
 
-  const normalizedQuery = query.trim().toLowerCase();
+export function ExtensionsView({
+  query,
+  onNavigate,
+  onOpenProject,
+}: ExtensionsViewProps) {
+  const { dashboard, runtime } = useDevelopaa();
+  const projects = dashboard?.projects ?? [];
+  const bridges = useMemo(() => collectIdeBridges(projects), [projects]);
+  const normalized = query.trim().toLowerCase();
 
-  const visible = useMemo(
-    () =>
-      EXTENSION_CATALOG.filter(
-        (extension) =>
-          (kind === "all" || extension.kind === kind) &&
-          matchesQuery(extension, normalizedQuery)
-      ),
-    [kind, normalizedQuery]
-  );
+  const visibleBridges = normalized
+    ? bridges.filter((bridge) =>
+        [bridge.name, bridge.version, bridge.activeFile]
+          .filter(Boolean)
+          .some((value) => value!.toLowerCase().includes(normalized))
+      )
+    : bridges;
 
-  const selected =
-    visible.find((extension) => extension.id === selectedId) ??
-    visible[0] ??
-    null;
+  const visibleCapabilities = normalized
+    ? CAPABILITIES.filter((capability) =>
+        [capability.name, capability.summary, capability.keywords]
+          .join(" ")
+          .toLowerCase()
+          .includes(normalized)
+      )
+    : CAPABILITIES;
 
-  const counts = useMemo(
-    () => ({
-      integration: EXTENSION_CATALOG.filter(
-        (extension) => extension.kind === "integration"
-      ).length,
-      development: EXTENSION_CATALOG.filter(
-        (extension) => extension.kind === "development"
-      ).length,
-      plugin: EXTENSION_CATALOG.filter(
-        (extension) => extension.kind === "plugin"
-      ).length,
-    }),
-    []
-  );
-
-  const browse = () => {
-    setTab("discover");
-    setKind("all");
-  };
-
-  const select = (id: string) => {
-    setSelectedId(id);
-    if (!window.matchMedia("(max-width: 1179px)").matches) {
-      return;
-    }
-    window.requestAnimationFrame(() => {
-      document
-        .getElementById("extension-detail")
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
-    });
-  };
+  const liveBridges = bridges.filter((bridge) => bridge.live).length;
 
   return (
-    <div className="extensions-view mx-auto flex min-h-full w-full max-w-[1800px] flex-col px-[18px] pt-[14px] pb-[22px]">
-      <header className="extensions-head mb-3 flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-[15px] font-semibold tracking-tight text-foreground">
-              Extensions
-            </h1>
-            <span className="inline-flex items-center gap-1 rounded-[3px] border border-warning/30 bg-warning/10 px-1.5 py-0.5 text-[9px] font-medium tracking-wide text-warning uppercase">
-              <Info size={9} />
-              Planned direction
-            </span>
-          </div>
-          <p className="mt-1 max-w-[760px] text-[11px] leading-relaxed text-muted-foreground">
-            Integrations connect external tools to the workspace. Development
-            extensions add language and framework intelligence. Custom plugins
-            introduce new panels and workflows. The plugin host, SDK, and
-            marketplace are not implemented — this catalog describes the
-            intended model.
-          </p>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 text-[9.5px] text-faint">
-          <span className="inline-flex items-center gap-1 rounded-[3px] border border-line bg-surface px-2 py-1">
-            <PackageOpen size={10} />
-            0 installed
-          </span>
-          <span className="inline-flex items-center gap-1 rounded-[3px] border border-line bg-surface px-2 py-1">
-            <ShieldCheck size={10} />
-            Plugin host not implemented
-          </span>
-        </div>
+    <div className="page mx-auto flex w-full max-w-[1500px] flex-col gap-3 px-[18px] pt-[14px] pb-[22px]">
+      <header className="min-w-0">
+        <h1 className="text-[15px] font-semibold tracking-tight">
+          Extensions and integrations
+        </h1>
+        <p className="mt-0.5 max-w-[820px] text-[11px] leading-relaxed text-muted-foreground">
+          What is connected to this installation, which capabilities are built
+          in, and how the plugin platform is being introduced. No third-party
+          code executes inside Developaa in this release.
+        </p>
       </header>
 
-      <div
-        className="extensions-tabs flex flex-wrap items-stretch gap-x-0.5 border-b border-line"
-        role="tablist"
-        aria-label="Extension marketplace sections"
-      >
-        {TABS.map((item) => {
-          const Icon = item.icon;
-          const active = tab === item.id;
-          const count =
-            item.id === "discover"
-              ? EXTENSION_CATALOG.length
-              : item.id === "categories"
-                ? KINDS.length - 1
-                : item.id === "installed" ||
-                    item.id === "updates" ||
-                    item.id === "mine"
-                  ? 0
-                  : null;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              className={cn(
-                "extension-tab relative flex h-[30px] items-center gap-1.5 px-2.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground",
-                active &&
-                  "active text-foreground after:absolute after:inset-x-1.5 after:bottom-0 after:h-[2px] after:rounded-t-sm after:bg-primary"
-              )}
-              role="tab"
-              aria-selected={active}
-              id={`extensions-tab-${item.id}`}
-              onClick={() => setTab(item.id)}
-            >
-              <Icon size={12.5} strokeWidth={1.8} className="shrink-0" />
-              <span>{item.label}</span>
-              {count !== null ? (
-                <span className="rounded-[2px] bg-overlay px-1 text-[9px] leading-[14px] text-faint tabular-nums">
-                  {count}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-
-      <div
-        className="min-h-0 flex-1 pt-3"
-        role="tabpanel"
-        id={`extensions-panel-${tab}`}
-        aria-labelledby={`extensions-tab-${tab}`}
-      >
-        {tab === "discover" ? (
-          <>
-            <div className="extensions-toolbar mb-3 flex flex-wrap items-center gap-2">
-              <div
-                className="extension-categories inline-flex flex-wrap items-center gap-px rounded-[4px] border border-line bg-raised p-px"
-                role="group"
-                aria-label="Filter by extension type"
-              >
-                {KINDS.map((item) => {
-                  const active = kind === item.id;
-                  const count =
-                    item.id === "all"
-                      ? EXTENSION_CATALOG.length
-                      : counts[item.id];
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className={cn(
-                        "extension-category inline-flex h-[23px] items-center gap-1.5 rounded-[2px] px-2.5 text-[11px] whitespace-nowrap text-muted-foreground transition-colors hover:bg-overlay hover:text-foreground",
-                        active && "active bg-primary text-primary-foreground"
-                      )}
-                      aria-pressed={active}
-                      onClick={() => setKind(item.id)}
-                    >
-                      {item.label}
-                      <span
-                        className={cn(
-                          "text-[10px] tabular-nums text-faint",
-                          active && "text-primary-foreground/80"
-                        )}
-                      >
-                        {count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-              <span className="toolbar-meta ml-auto text-[10.5px] whitespace-nowrap text-faint">
-                {normalizedQuery ? `Filtered by “${query}” · ` : ""}
-                {visible.length} concept listing
-                {visible.length === 1 ? "" : "s"} · nothing installable
-              </span>
-            </div>
-
-            <div className="extensions-layout grid items-start gap-3 min-[1180px]:grid-cols-[minmax(0,1fr)_356px]">
-              <div className="extension-list divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
-                {visible.length === 0 ? (
-                  <div className="flex flex-col items-start gap-2 px-4 py-6 text-[11px] text-muted-foreground">
-                    <span className="flex items-center gap-2 text-foreground">
-                      <ScanSearch size={14} className="text-info" />
-                      No concept listings match this search
-                    </span>
-                    <span className="max-w-xl leading-relaxed">
-                      Try a different capability, publisher, or extension type.
-                      The catalog is illustrative and contains no published
-                      packages.
-                    </span>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      className="mt-1 h-6 text-[10.5px]"
-                      onClick={() => setKind("all")}
-                    >
-                      Show all listings
-                    </Button>
-                  </div>
-                ) : (
-                  visible.map((extension) => (
-                    <ExtensionRow
-                      key={extension.id}
-                      extension={extension}
-                      selected={selected?.id === extension.id}
-                      onSelect={() => select(extension.id)}
-                    />
-                  ))
-                )}
-              </div>
-
-              {selected ? (
-                <ExtensionDetail extension={selected} />
-              ) : (
-                <div className="rounded-lg border border-dashed border-line-strong bg-surface p-4 text-[11px] text-faint">
-                  Select a concept listing to inspect its capabilities and
-                  permission model.
-                </div>
-              )}
-            </div>
-          </>
-        ) : null}
-
-        {tab === "installed" ? (
-          <PlannedState
-            icon={PackageOpen}
-            title="Nothing is installed"
-            description="The plugin host does not exist yet. When it does, installed extensions will show their enabled state, granted permissions, version, update channel, and uninstall control here."
-            notes={[
-              "Enable and disable per workspace",
-              "Review granted permissions after every update",
-              "Uninstall removes local plugin data",
-            ]}
-            onBrowse={browse}
-          />
-        ) : null}
-
-        {tab === "updates" ? (
-          <PlannedState
-            icon={Download}
-            title="No update channels"
-            description="Updates require signed packages, compatibility metadata, and a review pipeline. None of that exists today, so there is nothing to check or apply."
-            notes={[
-              "Compatibility is checked before an update is offered",
-              "Permission changes require approval again",
-              "Updates can be pinned or deferred per extension",
-            ]}
-            onBrowse={browse}
-          />
-        ) : null}
-
-        {tab === "mine" ? (
-          <PlannedState
-            icon={Users}
-            title="No publisher profile"
-            description="My Extensions will hold the packages you publish, their version history, review state, and marketplace listing health. The Developer Center below describes the intended toolchain."
-            notes={[
-              "Local development builds before publishing",
-              "Validation for manifest, permissions, and compatibility",
-              "Review status and version rollout controls",
-            ]}
-            onBrowse={browse}
-            onDeveloper={() => setTab("developer")}
-          />
-        ) : null}
-
-        {tab === "categories" ? (
-          <div className="extensions-categories flex flex-col gap-3">
-            <div className="grid gap-3 min-[1080px]:grid-cols-3">
-              <CategoryCard
-                kind="integration"
-                icon={Cable}
-                description="Connect the tools and services a project already uses. Integrations adapt external systems; they do not replace them."
-                onBrowse={() => {
-                  setKind("integration");
-                  setTab("discover");
-                }}
-              />
-              <CategoryCard
-                kind="development"
-                icon={Braces}
-                description="Add language, framework, and platform intelligence through the same plugin contract as every other extension."
-                onBrowse={() => {
-                  setKind("development");
-                  setTab("discover");
-                }}
-              />
-              <CategoryCard
-                kind="plugin"
-                icon={Puzzle}
-                description="Introduce new views, analysis, automation, and workflow surfaces that the core does not ship."
-                onBrowse={() => {
-                  setKind("plugin");
-                  setTab("discover");
-                }}
-              />
-            </div>
-            <section className="overflow-hidden rounded-lg border border-line bg-surface">
-              <header className="flex h-9 items-center gap-1.5 border-b border-line bg-raised/60 px-3">
-                <Info size={12} className="text-info" />
-                <h2 className="text-[11.5px] font-medium text-foreground">
-                  One platform, one trust model
-                </h2>
-              </header>
-              <div className="grid gap-px bg-line min-[1080px]:grid-cols-3">
-                <Guardrail
-                  title="Same manifest and lifecycle"
-                  body="Category affects presentation and review focus, not the permission or signing model."
-                />
-                <Guardrail
-                  title="Explicit permissions"
-                  body="Every category declares capabilities. High-risk permissions are visible and re-approved on change."
-                />
-                <Guardrail
-                  title="Host-mediated execution"
-                  body="WASM by default and native only by exception. No extension receives raw desktop commands."
-                />
-              </div>
-            </section>
-          </div>
-        ) : null}
-
-        {tab === "developer" ? <DeveloperCenter /> : null}
-      </div>
-    </div>
-  );
-}
-
-function ExtensionRow({
-  extension,
-  selected,
-  onSelect,
-}: {
-  extension: ExtensionEntry;
-  selected: boolean;
-  onSelect: () => void;
-}) {
-  const Icon = EXTENSION_ICONS[extension.icon];
-  const kind = KIND_META[extension.kind];
-  const risk = highestRisk(extension.permissions);
-  return (
-    <button
-      type="button"
-      className={cn(
-        "extension-card group flex w-full items-start gap-3 px-3.5 py-3 text-left transition-colors hover:bg-raised/50",
-        selected && "active bg-raised/70"
-      )}
-      aria-pressed={selected}
-      onClick={onSelect}
-    >
-      <span
-        className={cn(
-          "extension-icon grid size-8 shrink-0 place-items-center rounded-md border border-line bg-raised",
-          kind.tone
-        )}
-      >
-        <Icon size={16} strokeWidth={1.7} />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="extension-name truncate text-[12px] font-medium text-foreground">
-            {extension.name}
-          </span>
-          <span
-            className={cn(
-              "rounded-[2px] border px-1 py-px text-[8.5px] font-medium",
-              kind.badge
-            )}
-          >
-            {kind.label}
-          </span>
-          <span className="rounded-[2px] border border-warning/30 bg-warning/10 px-1 py-px text-[8.5px] font-medium text-warning">
-            Concept
-          </span>
-        </span>
-        <span className="extension-publisher mt-0.5 block truncate text-[10px] text-faint">
-          {extension.publisher} · v{extension.version}
-        </span>
-        <span className="extension-summary mt-1 block text-[11px] leading-relaxed text-muted-foreground">
-          {extension.summary}
-        </span>
-        <span className="extension-meta mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[9.5px] text-faint">
-          <span className="inline-flex items-center gap-1">
-            <Lock size={9} />
-            {extension.permissions.length} permissions
-          </span>
-          <span className={PERMISSION_RISK[risk].tone}>
-            {PERMISSION_RISK[risk].label}
-          </span>
-          <span className="truncate">{extension.compatibility}</span>
-        </span>
-      </span>
-      <ChevronRight
-        size={13}
-        className={cn(
-          "mt-1 shrink-0 text-faint transition-transform",
-          selected && "translate-x-0.5 text-muted-foreground"
-        )}
-        aria-hidden="true"
+      <StatStrip
+        band
+        items={[
+          {
+            label: "IDE connectors",
+            value: bridges.length,
+            tone: liveBridges > 0 ? "success" : "default",
+            detail: `${liveBridges} live`,
+          },
+          {
+            label: "Connected workspaces",
+            value: projects.length,
+            detail: "registered",
+          },
+          {
+            label: "Built-in capabilities",
+            value: CAPABILITIES.length,
+            detail: "local",
+          },
+          {
+            label: "Plugin host",
+            value: "Planned",
+            tone: "warning",
+            detail: "not available",
+          },
+        ]}
       />
-    </button>
-  );
-}
 
-function ExtensionDetail({ extension }: { extension: ExtensionEntry }) {
-  const Icon = EXTENSION_ICONS[extension.icon];
-  const kind = KIND_META[extension.kind];
-  return (
-    <aside
-      id="extension-detail"
-      className="extension-detail min-w-0 scroll-mt-3 self-start overflow-hidden rounded-lg border border-line bg-surface min-[1180px]:sticky min-[1180px]:top-3"
-      aria-label={`${extension.name} details`}
-    >
-      <div className="border-b border-line bg-raised/40 px-3.5 py-3">
-        <div className="flex items-start gap-2.5">
-          <span
-            className={cn(
-              "grid size-9 shrink-0 place-items-center rounded-md border border-line bg-surface",
-              kind.tone
-            )}
-          >
-            <Icon size={18} strokeWidth={1.7} />
-          </span>
-          <div className="min-w-0">
-            <h2 className="extension-detail-name truncate text-[12.5px] font-semibold text-foreground">
-              {extension.name}
-            </h2>
-            <p className="truncate text-[10px] text-faint">
-              {extension.publisher} · v{extension.version}
+      <Panel
+        title="IDE connectors"
+        meta={`${visibleBridges.length} detected`}
+        flush
+      >
+        {visibleBridges.length === 0 ? (
+          <div className="px-4 py-7">
+            <div className="flex items-center gap-2 text-[11px] font-medium">
+              <Terminal size={14} className="text-info" />
+              No IDE connector has registered a workspace
+            </div>
+            <p className="mt-1.5 max-w-[700px] text-[11px] leading-relaxed text-muted-foreground">
+              Install the first-party VS Code extension, open a project folder,
+              and start the desktop application. The connector discovers the
+              local engine through its runtime handshake, authenticates with the
+              per-run token, and publishes metadata only.
             </p>
-            <span
-              className={cn(
-                "mt-1 inline-block rounded-[2px] border px-1 py-px text-[8.5px] font-medium",
-                kind.badge
-              )}
-            >
-              {kind.label}
-            </span>
+            <code className="mt-2 inline-block rounded border border-line bg-raised px-2 py-1 font-mono text-[10px] text-muted-foreground">
+              code --install-extension developaa-vscode-0.1.0.vsix
+            </code>
           </div>
-        </div>
-
-        <div className="extension-install mt-3 flex h-7 items-center justify-center gap-1.5 rounded-[4px] border border-dashed border-line-strong bg-surface text-[10.5px] font-medium text-faint">
-          <Lock size={11} />
-          Installation flow not implemented
-        </div>
-        <p className="mt-1.5 text-[9.5px] leading-relaxed text-faint">
-          A future install would verify the publisher signature, check API
-          compatibility, and require approval for every permission below.
-        </p>
-      </div>
-
-      <div className="flex flex-col gap-3 px-3.5 py-3">
-        <DetailSection title="About">
-          <p className="text-[10.5px] leading-relaxed text-muted-foreground">
-            {extension.description}
-          </p>
-        </DetailSection>
-
-        <DetailSection title="Capabilities">
-          <ul className="flex list-none flex-col gap-1">
-            {extension.capabilities.map((capability) => (
+        ) : (
+          <ul className="divide-y divide-line">
+            {visibleBridges.map((bridge) => (
               <li
-                key={capability}
-                className="flex items-start gap-1.5 text-[10.5px] leading-relaxed text-muted-foreground"
+                key={bridge.name}
+                className="flex flex-wrap items-center gap-3 px-3 py-2.5"
               >
-                <CircleCheck
-                  size={11}
-                  className="mt-[3px] shrink-0 text-success"
+                <span
+                  className={cn(
+                    "size-1.5 shrink-0 rounded-full",
+                    bridge.live ? "bg-success" : "bg-line-strong"
+                  )}
                 />
-                {capability}
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-[11.5px] font-medium">
+                      {bridge.name}
+                    </span>
+                    <span className="rounded-[3px] border border-line bg-raised px-1.5 py-px font-mono text-[9px] text-muted-foreground">
+                      {bridge.version || "unknown version"}
+                    </span>
+                    <span
+                      className={cn(
+                        "text-[9.5px]",
+                        bridge.live ? "text-success" : "text-faint"
+                      )}
+                    >
+                      {bridge.live ? "live" : "standby"}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-faint">
+                    <span>
+                      {bridge.projectCount} workspace
+                      {bridge.projectCount === 1 ? "" : "s"}
+                    </span>
+                    <span>·</span>
+                    <span>last metadata {relativeTime(bridge.lastSeenAt)}</span>
+                    {bridge.activeFile ? (
+                      <>
+                        <span>·</span>
+                        <code
+                          className="max-w-[280px] truncate font-mono"
+                          title={bridge.activeFile}
+                        >
+                          {fileName(bridge.activeFile)}
+                        </code>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+                <span className="shrink-0 text-[9.5px] text-faint">
+                  metadata only
+                </span>
               </li>
             ))}
           </ul>
-        </DetailSection>
-
-        <DetailSection title="Permissions">
-          <ul className="flex list-none flex-col gap-1">
-            {extension.permissions.map((permission) => (
-              <PermissionRow key={permission.id} permission={permission} />
-            ))}
-          </ul>
-          <p className="mt-1.5 text-[9px] leading-relaxed text-faint">
-            High-risk permissions are always shown explicitly. A plugin cannot
-            inherit the desktop source-viewer command.
-          </p>
-        </DetailSection>
-
-        <DetailSection title="Contributes">
-          <div className="flex flex-wrap gap-1">
-            {extension.contributes.map((contribution) => (
-              <span
-                key={contribution}
-                className="rounded-[3px] border border-line bg-raised px-1.5 py-0.5 text-[9.5px] text-muted-foreground"
-              >
-                {contribution}
-              </span>
-            ))}
-          </div>
-        </DetailSection>
-
-        <DetailSection title="Listing details">
-          <dl className="grid grid-cols-[88px_minmax(0,1fr)] gap-x-2 gap-y-1 text-[9.5px] leading-relaxed">
-            <dt className="text-faint">Version</dt>
-            <dd className="text-muted-foreground">{extension.version}</dd>
-            <dt className="text-faint">Compatibility</dt>
-            <dd className="text-muted-foreground">
-              {extension.compatibility}
-            </dd>
-            <dt className="text-faint">Source</dt>
-            <dd className="text-muted-foreground">{extension.source}</dd>
-            <dt className="text-faint">License</dt>
-            <dd className="text-muted-foreground">{extension.license}</dd>
-            <dt className="text-faint">Verification</dt>
-            <dd className="flex items-center gap-1 text-warning">
-              <BadgeCheck size={10} />
-              Unverified concept listing
-            </dd>
-            <dt className="text-faint">Reviews</dt>
-            <dd className="text-muted-foreground">
-              None — marketplace not implemented
-            </dd>
-          </dl>
-        </DetailSection>
-      </div>
-    </aside>
-  );
-}
-
-function PermissionRow({ permission }: { permission: ExtensionPermission }) {
-  const risk = PERMISSION_RISK[permission.risk];
-  return (
-    <li className="flex items-start gap-2 rounded-[4px] border border-line/70 bg-raised/40 px-2 py-1.5">
-      <Lock size={10} className={cn("mt-[3px] shrink-0", risk.tone)} />
-      <span className="min-w-0 flex-1">
-        <span className="block text-[10.5px] leading-snug text-foreground">
-          {permission.label}
-        </span>
-        <code className="block truncate font-mono text-[9px] text-faint">
-          {permission.id}
-        </code>
-      </span>
-      <span
-        className={cn(
-          "shrink-0 rounded-[2px] border px-1 py-px text-[8.5px] font-medium",
-          risk.badge
         )}
+        <div className="flex items-start gap-1.5 border-t border-line px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
+          <LockKeyhole size={12} className="mt-0.5 shrink-0" />
+          <span>
+            Connectors publish diagnostics, git state, workspace metadata, and
+            active-file identity. They do not read source contents, terminal
+            history, environment files, or credentials.
+          </span>
+        </div>
+      </Panel>
+
+      <Panel
+        title="Built-in capabilities"
+        meta={`${visibleCapabilities.length} available`}
+        flush
       >
-        {risk.label}
-      </span>
-    </li>
-  );
-}
-
-function DetailSection({
-  title,
-  children,
-}: {
-  title: string;
-  children: ReactNode;
-}) {
-  return (
-    <section className="extension-detail-section">
-      <h3 className="mb-1.5 text-[9.5px] font-semibold tracking-[0.06em] text-faint uppercase">
-        {title}
-      </h3>
-      {children}
-    </section>
-  );
-}
-
-function PlannedState({
-  icon: Icon,
-  title,
-  description,
-  notes,
-  onBrowse,
-  onDeveloper,
-}: {
-  icon: LucideIcon;
-  title: string;
-  description: string;
-  notes: string[];
-  onBrowse: () => void;
-  onDeveloper?: () => void;
-}) {
-  return (
-    <div className="planned-state overflow-hidden rounded-lg border border-line bg-surface">
-      <div className="flex flex-col items-start gap-3 px-5 py-8">
-        <span className="grid size-10 place-items-center rounded-lg border border-line bg-raised text-faint">
-          <Icon size={19} strokeWidth={1.6} />
-        </span>
-        <div className="max-w-[620px]">
-          <h2 className="text-[13px] font-semibold text-foreground">{title}</h2>
-          <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-            {description}
+        {visibleCapabilities.length === 0 ? (
+          <p className="p-4 text-[11px] text-muted-foreground">
+            No built-in capability matches the current search.
           </p>
-        </div>
-        <ul className="flex list-none flex-col gap-1.5">
-          {notes.map((note) => (
-            <li
-              key={note}
-              className="flex items-start gap-1.5 text-[10.5px] leading-relaxed text-muted-foreground"
-            >
-              <CircleCheck size={11} className="mt-[3px] shrink-0 text-faint" />
-              {note}
-            </li>
-          ))}
-        </ul>
-        <div className="mt-1 flex flex-wrap gap-1.5">
-          <Button
-            type="button"
-            size="sm"
-            className="h-6 text-[10.5px]"
-            onClick={onBrowse}
-          >
-            Browse concept catalog
-          </Button>
-          {onDeveloper ? (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="h-6 text-[10.5px]"
-              onClick={onDeveloper}
-            >
-              Open Developer Center
-            </Button>
-          ) : null}
-        </div>
-      </div>
-    </div>
-  );
-}
+        ) : (
+          <div className="grid grid-cols-2 gap-px bg-line max-[900px]:grid-cols-1">
+            {visibleCapabilities.map((capability) => {
+              const Icon = capability.icon;
+              return (
+                <div
+                  key={capability.id}
+                  className="flex items-start gap-2.5 bg-surface px-3 py-3"
+                >
+                  <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-[4px] border border-line bg-raised text-info">
+                    <Icon size={13} strokeWidth={1.7} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-medium">
+                        {capability.name}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[9px] text-success">
+                        <CheckCircle2 size={10} />
+                        local
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[10px] leading-relaxed text-muted-foreground">
+                      {capability.summary}
+                    </p>
+                    <button
+                      type="button"
+                      className="mt-1.5 text-[10px] text-info hover:underline"
+                      onClick={() => onNavigate(capability.action)}
+                    >
+                      {capability.actionLabel} →
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Panel>
 
-function CategoryCard({
-  kind,
-  icon: Icon,
-  description,
-  onBrowse,
-}: {
-  kind: ExtensionKind;
-  icon: LucideIcon;
-  description: string;
-  onBrowse: () => void;
-}) {
-  const meta = KIND_META[kind];
-  const entries = EXTENSION_CATALOG.filter(
-    (extension) => extension.kind === kind
-  );
-  return (
-    <button
-      type="button"
-      className="category-card group flex flex-col rounded-lg border border-line bg-surface p-3.5 text-left transition-colors hover:border-line-strong hover:bg-raised/30"
-      onClick={onBrowse}
-    >
-      <span className="flex items-center gap-2">
-        <span
-          className={cn(
-            "grid size-8 shrink-0 place-items-center rounded-md border border-line bg-raised",
-            meta.tone
-          )}
+      <div className="grid grid-cols-[minmax(0,1.35fr)_minmax(280px,0.8fr)] gap-3 max-[1000px]:grid-cols-1">
+        <Panel
+          title="Plugin platform"
+          meta="Design stage"
+          action={
+            <span className="rounded-[3px] border border-warning/30 bg-warning/10 px-1.5 py-px text-[9px] font-medium text-warning">
+              Not available in 0.1.0
+            </span>
+          }
+          flush
         >
-          <Icon size={16} strokeWidth={1.7} />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-[12px] font-medium text-foreground">
-              {meta.plural}
-            </span>
-            <span className="rounded-[2px] bg-overlay px-1 text-[9px] text-faint tabular-nums">
-              {entries.length}
-            </span>
-          </span>
-          <span className="block text-[9.5px] text-faint">
-            Concept category
-          </span>
-        </span>
-        <ChevronRight
-          size={13}
-          className="shrink-0 text-faint transition-transform group-hover:translate-x-0.5"
-          aria-hidden="true"
-        />
-      </span>
-      <span className="mt-2 block text-[10.5px] leading-relaxed text-muted-foreground">
-        {description}
-      </span>
-      <span className="mt-2 flex flex-wrap gap-1">
-        {entries.slice(0, 3).map((entry) => (
-          <span
-            key={entry.id}
-            className="rounded-[3px] border border-line bg-raised px-1.5 py-0.5 text-[9px] text-faint"
-          >
-            {entry.name}
-          </span>
-        ))}
-        {entries.length > 3 ? (
-          <span className="px-1 py-0.5 text-[9px] text-faint">
-            +{entries.length - 3} more
-          </span>
-        ) : null}
-      </span>
-      <span className="mt-auto pt-2.5 text-[10px] font-medium text-info">
-        Browse {meta.plural.toLowerCase()}
-      </span>
-    </button>
-  );
-}
-
-function Guardrail({ title, body }: { title: string; body: string }) {
-  return (
-    <div className="bg-surface px-3.5 py-2.5">
-      <h3 className="flex items-center gap-1.5 text-[10.5px] font-medium text-foreground">
-        <ShieldCheck size={11} className="text-success" />
-        {title}
-      </h3>
-      <p className="mt-1 text-[9.5px] leading-relaxed text-muted-foreground">
-        {body}
-      </p>
-    </div>
-  );
-}
-
-function DeveloperCenter() {
-  return (
-    <div className="developer-center flex flex-col gap-3">
-      <section className="overflow-hidden rounded-lg border border-line bg-surface">
-        <div className="flex flex-wrap items-start gap-3 border-b border-line bg-raised/40 px-3.5 py-3">
-          <span className="grid size-9 shrink-0 place-items-center rounded-md border border-line bg-surface text-purple">
-            <Puzzle size={17} strokeWidth={1.7} />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-[13px] font-semibold text-foreground">
-                Build on a stable, versioned core
-              </h2>
-              <span className="rounded-[2px] border border-warning/30 bg-warning/10 px-1 py-px text-[8.5px] font-medium text-warning">
-                Proposed
-              </span>
-            </div>
-            <p className="mt-1 max-w-[760px] text-[11px] leading-relaxed text-muted-foreground">
-              Plugins target public, versioned capabilities rather than internal
-              Rust or React implementation details. The plugin host mediates
-              capabilities, permissions, lifecycle, and resource limits, so the
-              core can evolve without breaking installed extensions.
+          <div className="px-3 py-3">
+            <p className="max-w-[760px] text-[11px] leading-relaxed text-muted-foreground">
+              The platform is intended to let the community add capabilities
+              without forking the core. Integrations, development extensions,
+              and custom plugins would share one manifest, permission model,
+              signing path, and lifecycle. Nothing in this section is
+              installable or executable today.
             </p>
           </div>
-        </div>
-
-        <div className="grid gap-px bg-line min-[1080px]:grid-cols-3">
-          <DeveloperCard
-            icon={BookOpen}
-            title="Official SDK"
-            detail="Typed capability calls and a single definition entry point."
-            code={"@developaa/sdk\nimport { definePlugin } from \"@developaa/sdk\";"}
-          />
-          <DeveloperCard
-            icon={Braces}
-            title="Manifest specification"
-            detail="Identity, compatibility, runtime, contributions, and permissions."
-            code={"plugin.json\napiVersion · runtime · permissions"}
-          />
-          <DeveloperCard
-            icon={Terminal}
-            title="Plugin CLI"
-            detail="Scaffold, run, validate, package, and publish from the terminal."
-            code={
-              "developaa plugin init|create|dev\nvalidate|build|publish"
-            }
-          />
-        </div>
-      </section>
-
-      <div className="grid items-start gap-3 min-[1180px]:grid-cols-[minmax(0,1fr)_356px]">
-        <section className="overflow-hidden rounded-lg border border-line bg-surface">
-          <header className="flex h-9 items-center justify-between gap-3 border-b border-line bg-raised/60 px-3">
-            <h2 className="text-[11.5px] font-medium text-foreground">
-              Manifest shape
-            </h2>
-            <span className="text-[9.5px] text-faint">
-              Illustrative · fields not final
-            </span>
-          </header>
-          <pre className="overflow-x-auto px-3.5 py-3 font-mono text-[10px] leading-[1.7] text-muted-foreground">
-            <code>{`{
-  "id": "com.example.docker-monitor",
-  "name": "Docker Monitor",
-  "version": "1.0.0",
-  "publisher": "example",
-  "apiVersion": "1",
-  "runtime": "wasm",
-  "permissions": ["docker.read", "docker.logs"],
-  "contributes": {
-    "views": [{ "id": "docker", "title": "Docker" }]
-  }
-}`}</code>
-          </pre>
-          <p className="border-t border-line bg-raised/30 px-3.5 py-2 text-[9.5px] leading-relaxed text-faint">
-            No manifest parser, validator, loader, or registry exists today.
-            This example defines the intended shape only.
-          </p>
-        </section>
-
-        <section className="overflow-hidden rounded-lg border border-line bg-surface">
-          <header className="flex h-9 items-center gap-1.5 border-b border-line bg-raised/60 px-3">
-            <ShieldCheck size={12} className="text-success" />
-            <h2 className="text-[11.5px] font-medium text-foreground">
-              Host and security model
-            </h2>
-          </header>
-          <ul className="flex list-none flex-col divide-y divide-line">
-            <SecurityRow
-              icon={Container}
-              title="WASM sandbox by default"
-              body="Wasmtime isolates plugin code with no ambient filesystem, process, or network access."
-            />
-            <SecurityRow
-              icon={ScanSearch}
-              title="Native code in a separate process"
-              body="Trusted native plugins run outside the desktop process with explicit, audited capabilities."
-            />
-            <SecurityRow
-              icon={BadgeCheck}
-              title="Signing and integrity"
-              body="Packages are verified before load; publisher identity and update signatures are checked."
-            />
-            <SecurityRow
-              icon={Gauge}
-              title="Resource limits"
-              body="CPU, memory, and time budgets are enforced per plugin and surfaced in the UI."
-            />
-            <SecurityRow
-              icon={Lock}
-              title="Permission approval and audit"
-              body="Every capability is granted explicitly. Disable, uninstall, and audit logs stay available."
-            />
-          </ul>
-        </section>
-      </div>
-
-      <section className="overflow-hidden rounded-lg border border-line bg-surface">
-        <header className="flex h-9 items-center justify-between gap-3 border-b border-line bg-raised/60 px-3">
-          <div className="flex items-center gap-1.5">
-            <Rocket size={12} className="text-info" />
-            <h2 className="text-[11.5px] font-medium text-foreground">
-              Proposed delivery sequence
-            </h2>
+          <div className="grid grid-cols-3 gap-px border-t border-line bg-line max-[800px]:grid-cols-1">
+            {PLATFORM_KINDS.map((kind) => {
+              const Icon = kind.icon;
+              return (
+                <div key={kind.name} className="bg-surface px-3 py-2.5">
+                  <div className="flex items-center gap-1.5 text-[10.5px] font-medium">
+                    <Icon size={12} className="text-purple" />
+                    {kind.name}
+                  </div>
+                  <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
+                    {kind.description}
+                  </p>
+                </div>
+              );
+            })}
           </div>
-          <span className="text-[9.5px] text-faint">
-            No stage has started
-          </span>
-        </header>
-        <ol className="grid list-none gap-px bg-line min-[1080px]:grid-cols-5">
-          {DEV_STEPS.map((step, index) => (
-            <li key={step.title} className="bg-surface px-3 py-2.5">
-              <span className="grid size-5 place-items-center rounded-full border border-line bg-raised text-[9px] font-semibold text-faint tabular-nums">
-                {index + 1}
-              </span>
-              <h3 className="mt-1.5 text-[10.5px] font-medium text-foreground">
-                {step.title}
-              </h3>
-              <p className="mt-0.5 text-[9.5px] leading-relaxed text-muted-foreground">
-                {step.body}
+          <div className="border-t border-line px-3 py-2.5">
+            <h3 className="text-[10px] font-semibold tracking-[0.06em] text-muted-foreground uppercase">
+              Delivery sequence
+            </h3>
+            <ol className="mt-1.5 space-y-1">
+              {PLATFORM_STAGES.map((stage, index) => (
+                <li
+                  key={stage}
+                  className="flex items-start gap-2 text-[10.5px] leading-relaxed text-muted-foreground"
+                >
+                  <span className="mt-px grid size-4 shrink-0 place-items-center rounded-full border border-line bg-raised font-mono text-[8.5px] text-faint">
+                    {index + 1}
+                  </span>
+                  {stage}
+                </li>
+              ))}
+            </ol>
+          </div>
+        </Panel>
+
+        <div className="flex min-w-0 flex-col gap-3">
+          <Panel title="Installation state" meta="This session" flush>
+            <dl className="divide-y divide-line text-[10.5px]">
+              <Row
+                label="Local engine"
+                value={runtime ? `${runtime.serverVersion}` : "Not connected"}
+                good={Boolean(runtime)}
+              />
+              <Row
+                label="IDE connections"
+                value={`${runtime?.activeConnections ?? 0} active`}
+                good={(runtime?.activeConnections ?? 0) > 0}
+              />
+              <Row
+                label="Third-party code"
+                value="None executes"
+                good
+              />
+              <Row
+                label="Plugin host"
+                value="Not implemented"
+                good={false}
+              />
+              <Row
+                label="Marketplace"
+                value="Not implemented"
+                good={false}
+              />
+            </dl>
+          </Panel>
+
+          <Panel title="Workspace connectors" meta={`${projects.length}`} flush>
+            {projects.length === 0 ? (
+              <p className="p-3 text-[10.5px] leading-relaxed text-muted-foreground">
+                No workspace has reported connector metadata yet.
               </p>
-            </li>
-          ))}
-        </ol>
-      </section>
-    </div>
-  );
-}
-
-function DeveloperCard({
-  icon: Icon,
-  title,
-  detail,
-  code,
-}: {
-  icon: LucideIcon;
-  title: string;
-  detail: string;
-  code: string;
-}) {
-  return (
-    <div className="bg-surface px-3.5 py-3">
-      <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-foreground">
-        <Icon size={13} className="text-purple" />
-        {title}
+            ) : (
+              <ul className="divide-y divide-line">
+                {projects.slice(0, 6).map((project) => (
+                  <li key={project.id}>
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-raised/70"
+                      onClick={() => onOpenProject(project.id)}
+                    >
+                      <FolderTree size={12} className="shrink-0 text-faint" />
+                      <span className="min-w-0 flex-1 truncate text-[10.5px]">
+                        {project.name}
+                      </span>
+                      <span
+                        className={cn(
+                          "shrink-0 text-[9px]",
+                          isRecentlyActive(project)
+                            ? "text-success"
+                            : "text-faint"
+                        )}
+                      >
+                        {isRecentlyActive(project) ? "live" : "idle"}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="flex items-center gap-1.5 border-t border-line px-3 py-2 text-[9.5px] text-faint">
+              <PackageOpen size={11} />
+              Connector metadata only
+            </div>
+          </Panel>
+        </div>
       </div>
-      <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
-        {detail}
-      </p>
-      <pre className="mt-2 overflow-x-auto rounded-[4px] border border-line bg-raised/60 px-2 py-1.5 font-mono text-[9px] leading-relaxed whitespace-pre-wrap text-faint">
-        <code>{code}</code>
-      </pre>
     </div>
   );
 }
 
-function SecurityRow({
-  icon: Icon,
-  title,
-  body,
+function Row({
+  label,
+  value,
+  good,
 }: {
-  icon: LucideIcon;
-  title: string;
-  body: string;
+  label: string;
+  value: string;
+  good: boolean;
 }) {
   return (
-    <li className="flex items-start gap-2 px-3 py-2">
-      <Icon size={12} className="mt-0.5 shrink-0 text-info" />
-      <span className="min-w-0">
-        <span className="block text-[10.5px] font-medium text-foreground">
-          {title}
-        </span>
-        <span className="mt-0.5 block text-[9.5px] leading-relaxed text-muted-foreground">
-          {body}
-        </span>
-      </span>
-    </li>
+    <div className="flex items-center justify-between gap-3 px-3 py-2">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd
+        className={cn(
+          "inline-flex items-center gap-1.5 text-right",
+          good ? "text-success" : "text-warning"
+        )}
+      >
+        <span
+          className={cn(
+            "size-1 rounded-full",
+            good ? "bg-success" : "bg-warning"
+          )}
+        />
+        {value}
+      </dd>
+    </div>
   );
 }

@@ -1,12 +1,17 @@
 import {
+  Boxes,
   Bug,
+  CirclePlay,
+  Database,
   FileCode2,
   FolderTree,
   GitBranch,
+  Globe,
   LayoutDashboard,
   Play,
   Puzzle,
   Settings,
+  ShieldCheck,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -33,10 +38,20 @@ function tabIcon(view: View): LucideIcon {
       return FolderTree;
     case "project":
       return FileCode2;
+    case "environment":
+      return Boxes;
+    case "services":
+      return CirclePlay;
     case "diagnostics":
       return Bug;
     case "git":
       return GitBranch;
+    case "api":
+      return Globe;
+    case "database":
+      return Database;
+    case "security":
+      return ShieldCheck;
     case "extensions":
       return Puzzle;
     case "settings":
@@ -52,9 +67,19 @@ function tabTone(view: View): string {
       return "text-purple";
     case "project":
       return "text-success";
+    case "environment":
+      return "text-info";
+    case "services":
+      return "text-success";
     case "diagnostics":
       return "text-destructive";
     case "git":
+      return "text-warning";
+    case "api":
+      return "text-info";
+    case "database":
+      return "text-purple";
+    case "security":
       return "text-warning";
     case "extensions":
       return "text-purple";

@@ -27,14 +27,17 @@ import { cn } from "./lib/utils";
 import { viewKey, viewTitle } from "./lib/views";
 import { totalGitChanges } from "./lib/workspace";
 import { useDevelopaa } from "./state/DevelopaaProvider";
-import { DashboardView } from "./views/DashboardView";
 import { ApiView } from "./views/ApiView";
+import { DashboardView } from "./views/DashboardView";
 import { DatabaseView } from "./views/DatabaseView";
 import { DiagnosticsView } from "./views/DiagnosticsView";
+import { EnvironmentView } from "./views/EnvironmentView";
 import { ExtensionsView } from "./views/ExtensionsView";
 import { GitView } from "./views/GitView";
 import { ProjectView } from "./views/ProjectView";
 import { ProjectsView } from "./views/ProjectsView";
+import { SecurityView } from "./views/SecurityView";
+import { ServicesView } from "./views/ServicesView";
 import { SettingsView } from "./views/SettingsView";
 
 const HOME_VIEW: View = { name: "dashboard" };
@@ -302,6 +305,20 @@ export default function App() {
       run: () => navigate({ name: "projects" }),
     },
     {
+      id: "go.environment",
+      label: "Inspect Development Environment",
+      detail: "Tools",
+      keywords: "runtime toolchain manifests scripts",
+      run: () => navigate({ name: "environment" }),
+    },
+    {
+      id: "go.services",
+      label: "Open Services & Logs",
+      detail: "Tools",
+      keywords: "process output scripts run stop",
+      run: () => navigate({ name: "services" }),
+    },
+    {
       id: "go.diagnostics",
       label: "Go to Diagnostics",
       detail: "Navigation",
@@ -316,18 +333,18 @@ export default function App() {
     { id: "go.api", label: "Open API Inspector", detail: "Tools", run: () => navigate({ name: "api" }) },
     { id: "go.database", label: "Open Database Inspector", detail: "Tools", run: () => navigate({ name: "database" }) },
     {
-      id: "go.extensions",
-      label: "Go to Extensions",
-      detail: "Navigation",
-      keywords: "marketplace plugins integrations catalog",
-      run: () => navigate({ name: "extensions" }),
+      id: "go.security",
+      label: "Open Security Inspection",
+      detail: "Tools",
+      keywords: "scan credentials secrets tls",
+      run: () => navigate({ name: "security" }),
     },
     {
-      id: "go.developer-center",
-      label: "Open Extension Developer Center",
-      detail: "Extensions",
-      keywords: "sdk manifest cli plugin publish",
-      run: () => navigate({ name: "extensions", section: "developer" }),
+      id: "go.extensions",
+      label: "Open Extensions & Integrations",
+      detail: "Navigation",
+      keywords: "plugins connectors capabilities platform",
+      run: () => navigate({ name: "extensions" }),
     },
     {
       id: "go.settings",
@@ -512,6 +529,16 @@ export default function App() {
               {view.name === "project" ? (
                 <ProjectView projectId={view.id} query={query} />
               ) : null}
+              {view.name === "environment" ? (
+                <EnvironmentView onNavigate={navigate} />
+              ) : null}
+              {view.name === "services" ? (
+                <ServicesView
+                  query={query}
+                  onNavigate={navigate}
+                  onOpenProject={openProject}
+                />
+              ) : null}
               {view.name === "diagnostics" ? (
                 <DiagnosticsView query={query} onOpenProject={openProject} />
               ) : null}
@@ -520,8 +547,15 @@ export default function App() {
               ) : null}
               {view.name === "api" ? <ApiView /> : null}
               {view.name === "database" ? <DatabaseView /> : null}
+              {view.name === "security" ? (
+                <SecurityView query={query} onOpenProject={openProject} />
+              ) : null}
               {view.name === "extensions" ? (
-                <ExtensionsView query={query} section={view.section} />
+                <ExtensionsView
+                  query={query}
+                  onNavigate={navigate}
+                  onOpenProject={openProject}
+                />
               ) : null}
               {view.name === "settings" ? (
                 <SettingsView theme={theme} onThemeChange={setTheme} />

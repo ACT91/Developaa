@@ -94,11 +94,47 @@ export interface ProjectSnapshot {
   updatedAt: string;
 }
 
+export interface EnvironmentTool {
+  name: string;
+  version?: string;
+  available: boolean;
+}
+
+export interface EnvironmentScript {
+  name: string;
+  command: string;
+}
+
 export interface EnvironmentSnapshot {
-  tools: { name: string; version?: string; available: boolean }[];
-  scripts: { name: string; command: string }[];
+  tools: EnvironmentTool[];
+  scripts: EnvironmentScript[];
   manifests: string[];
 }
+
+export interface ManagedService {
+  pid: number;
+  workspaceId: string;
+  script: string;
+  startedAt: string;
+}
+
+export interface ServiceLogLine {
+  pid: number;
+  stream: "stdout" | "stderr";
+  line: string;
+  at: string;
+}
+
+export type ServiceEvent =
+  | {
+      type: "started";
+      pid: number;
+      workspaceId: string;
+      script: string;
+      startedAt: string;
+    }
+  | { type: "output"; pid: number; stream: "stdout" | "stderr"; line: string }
+  | { type: "exited"; pid: number };
 
 export interface HttpResponseSnapshot {
   status: number;
@@ -159,21 +195,16 @@ export type CoreEventPayload =
   | { type: "projectsChanged"; payload: ProjectSummary[] }
   | { type: "projectRemoved"; payload: string };
 
-export type ExtensionsSection =
-  | "discover"
-  | "installed"
-  | "updates"
-  | "mine"
-  | "categories"
-  | "developer";
-
 export type View =
   | { name: "dashboard" }
   | { name: "projects" }
   | { name: "project"; id: string }
+  | { name: "environment" }
+  | { name: "services" }
   | { name: "diagnostics" }
   | { name: "git" }
   | { name: "api" }
   | { name: "database" }
-  | { name: "extensions"; section?: ExtensionsSection }
+  | { name: "security" }
+  | { name: "extensions" }
   | { name: "settings" };

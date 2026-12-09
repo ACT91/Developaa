@@ -68,26 +68,30 @@ function ProjectServices({ projectId, scripts }: { projectId: string; scripts: {
     let cancelled = false;
     const sync = async () => {
       try {
-        const pids = await api.listManagedServices();
-        if (!cancelled) setRunning((items) => {
-          const known = new Map(items.map((item) => [item.pid, item]));
-          return pids.map((pid) => known.get(pid) ?? { pid, script: "managed process" });
-        });
+        const active = await api.listManagedServices();
+        if (!cancelled) {
+          setRunning(
+            active
+              .filter((service) => service.workspaceId === projectId)
+              .map((service) => ({ pid: service.pid, script: service.script }))
+          );
+        }
       } catch { }
     };
     void sync();
     const timer = window.setInterval(() => void sync(), 2_000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [api]);
+  }, [api, projectId]);
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
     let unlisten: (() => void) | undefined;
-    void import("@tauri-apps/api/event").then(({ listen }) => listen<{ type: string; pid: number; script?: string; stream?: string; line?: string }>("developaa://service", ({ payload }) => {
-      if (payload.type === "started") setRunning((items) => [...items, { pid: payload.pid, script: payload.script ?? "script" }]);
+    void import("@tauri-apps/api/event").then(({ listen }) => listen<{ type: string; pid: number; workspaceId?: string; script?: string; stream?: string; line?: string }>("developaa://service", ({ payload }) => {
+      if (payload.type === "started" && payload.workspaceId === projectId) setRunning((items) => items.some((item) => item.pid === payload.pid) ? items : [...items, { pid: payload.pid, script: payload.script ?? "script" }]);
+      if (payload.type === "exited") setRunning((items) => items.filter((item) => item.pid !== payload.pid));
       if (payload.type === "output") setOutput((items) => [...items.slice(-499), `[${payload.pid} ${payload.stream}] ${payload.line ?? ""}`]);
     }).then((stop) => { unlisten = stop; }));
     return () => unlisten?.();
-  }, []);
+  }, [projectId]);
   const start = async (script: string) => {
     try { setError(null); await api?.startScript(projectId, script); }
     catch (caught) { setError(caught instanceof Error ? caught.message : String(caught)); }

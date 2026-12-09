@@ -1,19 +1,19 @@
 import {
+  Boxes,
   Bug,
+  CirclePlay,
   Command,
-  Download,
+  Database,
   FolderTree,
   GitBranch,
+  Globe,
   LayoutDashboard,
-  LayoutGrid,
   Moon,
-  PackageOpen,
   Puzzle,
   RefreshCw,
   Settings,
+  ShieldCheck,
   Sun,
-  Terminal,
-  Users,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -22,7 +22,6 @@ import type { DashboardSnapshot, View } from "../lib/types";
 import type { Theme } from "../lib/theme";
 import { cn } from "../lib/utils";
 import { gitChangeCount, totalGitChanges } from "../lib/workspace";
-import type { ActivityTarget } from "./ActivityBar";
 
 interface TopNavProps {
   view: View;
@@ -45,24 +44,37 @@ interface MenuEntry {
   run: () => void;
 }
 
-const NAV_ITEMS: {
-  target: Exclude<ActivityTarget, "settings">;
-  label: string;
-}[] = [
+type NavTarget =
+  | "dashboard"
+  | "projects"
+  | "diagnostics"
+  | "tools"
+  | "git"
+  | "extensions"
+  | "settings";
+
+const NAV_ITEMS: { target: NavTarget; label: string }[] = [
   { target: "dashboard", label: "Overview" },
   { target: "projects", label: "Projects" },
   { target: "diagnostics", label: "Diagnostics" },
+  { target: "tools", label: "Tools" },
   { target: "git", label: "Git" },
   { target: "extensions", label: "Extensions" },
 ];
 
-function activeTarget(view: View): ActivityTarget {
+function activeTarget(view: View): NavTarget {
   switch (view.name) {
     case "project":
     case "projects":
       return "projects";
     case "diagnostics":
       return "diagnostics";
+    case "environment":
+    case "services":
+    case "api":
+    case "database":
+    case "security":
+      return "tools";
     case "git":
       return "git";
     case "extensions":
@@ -88,7 +100,7 @@ export function TopNav({
   onToggleTheme,
   onOpenPalette,
 }: TopNavProps) {
-  const [open, setOpen] = useState<ActivityTarget | null>(null);
+  const [open, setOpen] = useState<NavTarget | null>(null);
   const navRef = useRef<HTMLElement>(null);
   const active = activeTarget(view);
   const projects = dashboard?.projects ?? [];
@@ -113,7 +125,7 @@ export function TopNav({
       run: () => onNavigate({ name: "project", id: project.id }),
     }));
 
-  const menus: Record<ActivityTarget, MenuEntry[]> = {
+  const menus: Record<NavTarget, MenuEntry[]> = {
     dashboard: [
       {
         id: "overview",
@@ -179,6 +191,44 @@ export function TopNav({
         run: onRefresh,
       },
     ],
+    tools: [
+      {
+        id: "environment",
+        label: "Development Environment",
+        detail: "Toolchains, manifests, and scripts",
+        icon: Boxes,
+        run: () => onNavigate({ name: "environment" }),
+      },
+      {
+        id: "services",
+        label: "Services & Process Output",
+        detail: "Run scripts and inspect managed processes",
+        icon: CirclePlay,
+        run: () => onNavigate({ name: "services" }),
+      },
+      {
+        id: "api",
+        label: "API Inspector",
+        detail: "HTTP requests and responses",
+        icon: Globe,
+        separatorBefore: true,
+        run: () => onNavigate({ name: "api" }),
+      },
+      {
+        id: "database",
+        label: "Database Inspector",
+        detail: "PostgreSQL schema and read-only queries",
+        icon: Database,
+        run: () => onNavigate({ name: "database" }),
+      },
+      {
+        id: "security",
+        label: "Security Inspection",
+        detail: "Local credential and TLS pattern scan",
+        icon: ShieldCheck,
+        run: () => onNavigate({ name: "security" }),
+      },
+    ],
     git: [
       {
         id: "git",
@@ -194,56 +244,38 @@ export function TopNav({
         separatorBefore: index === 0,
       })),
     ],
-    api: [],
-    database: [],
     extensions: [
       {
-        id: "discover-extensions",
-        label: "Extension Marketplace",
-        detail: "Concept catalog · nothing installable",
+        id: "extensions",
+        label: "Extensions & Integrations",
+        detail: "Connectors, built-in capabilities, platform status",
         icon: Puzzle,
-        run: () => onNavigate({ name: "extensions", section: "discover" }),
+        run: () => onNavigate({ name: "extensions" }),
       },
       {
-        id: "installed-extensions",
-        label: "Installed",
-        detail: "Plugin host not implemented",
-        icon: PackageOpen,
-        disabled: true,
-        run: () => onNavigate({ name: "extensions", section: "installed" }),
-      },
-      {
-        id: "extension-updates",
-        label: "Updates",
-        detail: "No signed packages exist",
-        icon: Download,
-        disabled: true,
-        run: () => onNavigate({ name: "extensions", section: "updates" }),
-      },
-      {
-        id: "my-extensions",
-        label: "My Extensions",
-        detail: "No publisher profile",
-        icon: Users,
+        id: "plugin-platform",
+        label: "Plugin Platform Status",
+        detail: "Design stage · not installable",
+        icon: ShieldCheck,
         separatorBefore: true,
-        run: () => onNavigate({ name: "extensions", section: "mine" }),
-      },
-      {
-        id: "extension-categories",
-        label: "Categories",
-        detail: "Integrations, development, custom plugins",
-        icon: LayoutGrid,
-        run: () => onNavigate({ name: "extensions", section: "categories" }),
-      },
-      {
-        id: "developer-center",
-        label: "Developer Center",
-        detail: "SDK, manifest, and CLI direction",
-        icon: Terminal,
-        run: () => onNavigate({ name: "extensions", section: "developer" }),
+        run: () => onNavigate({ name: "extensions" }),
       },
     ],
-    settings: [],
+    settings: [
+      {
+        id: "settings",
+        label: "Settings",
+        detail: "Appearance, local core, and privacy",
+        icon: Settings,
+        run: () => onNavigate({ name: "settings" }),
+      },
+      {
+        id: "theme-setting",
+        label: `Switch to ${theme === "dark" ? "Light" : "Dark"} theme`,
+        icon: theme === "dark" ? Sun : Moon,
+        run: onToggleTheme,
+      },
+    ],
   };
 
   useEffect(() => {

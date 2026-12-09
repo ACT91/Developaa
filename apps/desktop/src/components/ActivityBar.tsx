@@ -1,13 +1,16 @@
 import {
+  Boxes,
   Bug,
+  CirclePlay,
+  Database,
   FolderTree,
   GitBranch,
   Globe,
-  Database,
   LayoutDashboard,
   LockKeyhole,
   Puzzle,
   Settings,
+  ShieldCheck,
   type LucideIcon,
 } from "lucide-react";
 
@@ -18,10 +21,13 @@ import type { View } from "../lib/types";
 export type ActivityTarget =
   | "dashboard"
   | "projects"
+  | "environment"
+  | "services"
   | "diagnostics"
   | "git"
   | "api"
   | "database"
+  | "security"
   | "extensions"
   | "settings";
 
@@ -37,11 +43,14 @@ interface ActivityBarProps {
 const ITEMS: { target: ActivityTarget; label: string; icon: LucideIcon }[] = [
   { target: "dashboard", label: "Project Overview", icon: LayoutDashboard },
   { target: "projects", label: "Projects", icon: FolderTree },
+  { target: "environment", label: "Environment", icon: Boxes },
+  { target: "services", label: "Services & Logs", icon: CirclePlay },
   { target: "diagnostics", label: "Diagnostics", icon: Bug },
   { target: "git", label: "Git Activity", icon: GitBranch },
   { target: "api", label: "API Inspector", icon: Globe },
   { target: "database", label: "Database Inspector", icon: Database },
-  { target: "extensions", label: "Extensions", icon: Puzzle },
+  { target: "security", label: "Security Inspection", icon: ShieldCheck },
+  { target: "extensions", label: "Extensions & Integrations", icon: Puzzle },
 ];
 
 function badgeCount(value: number): string | null {
@@ -83,7 +92,7 @@ export function ActivityBar({
               key={item.target}
               type="button"
               className={cn(
-                "activity-item relative grid h-12 w-full place-items-center text-muted-foreground transition-colors hover:bg-raised/70 hover:text-foreground",
+                "activity-item relative grid h-11 w-full place-items-center text-muted-foreground transition-colors hover:bg-raised/70 hover:text-foreground",
                 selected &&
                   "active text-foreground before:absolute before:inset-y-2.5 before:left-0 before:w-[2px] before:rounded-r-sm before:bg-primary"
               )}

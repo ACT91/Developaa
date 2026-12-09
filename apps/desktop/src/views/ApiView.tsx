@@ -8,7 +8,7 @@ const field = "min-w-0 rounded border border-line bg-raised px-2.5 py-2 text-[11
 export function ApiView() {
   const { api } = useDevelopaa();
   const [method, setMethod] = useState("GET");
-  const [url, setUrl] = useState("http://localhost:3000/");
+  const [url, setUrl] = useState("");
   const [headersText, setHeadersText] = useState("");
   const [body, setBody] = useState("");
   const [response, setResponse] = useState<HttpResponseSnapshot | null>(null);

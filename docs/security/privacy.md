@@ -1,19 +1,22 @@
 # Security and privacy
 
 Developaa is a local-only tool. There is no account, no telemetry endpoint, and
-no code path that uploads workspace data. The current `0.1.0` slice has two
-implemented local data paths:
+no code path that uploads workspace data. Its implemented data paths are:
 
 1. **IDE metadata collection.** The VS Code connector sends project metadata to
-   the local core over an authenticated local socket. It never sends source
+   the local engine over an authenticated local socket. It never sends source
    contents.
-2. **Desktop read-only source viewing.** The desktop includes a read-only Monaco
-   source viewer. It can read one local source file on demand. The file must be
-   inside a registered project root, and its contents are never persisted or
-   uploaded.
+2. **Desktop source viewing.** The read-only Monaco viewer reads one local source
+   file on demand. The file must be inside a registered project root, and its
+   contents are never persisted or uploaded.
+3. **Desktop tool actions.** Environment probes, npm script launch, HTTP
+   requests, PostgreSQL queries, and the pattern-based security scan run only
+   when the developer explicitly invokes them. Their results are session-scoped,
+   with the exceptions described below.
 
 The distinction matters. The extension is not a source collector, and the
-desktop viewer is not a protocol feature available to IDE connectors.
+desktop viewer and local tools are not protocol features available to IDE
+connectors.
 
 ## What the VS Code extension collects
 
@@ -91,11 +94,63 @@ exposure of sensitive project files; it does not defend against a compromised
 webview, a compromised same-user process, or a malicious local plugin. There is
 no plugin system today.
 
+## Desktop local tools
+
+These workflows are separate from IDE metadata collection. Each starts from an
+explicit action in the desktop UI and runs on the local machine.
+
+### Environment inspection
+
+For a selected registered workspace, the desktop reads recognised manifest
+files and `package.json` scripts to report declared tooling. It also executes
+fixed version probes for Git, Node.js, npm, Python, Rust, and Docker. It does not
+read `.env` files or credentials, and it does not install or switch runtimes.
+Probe results are held in the desktop session and are not persisted.
+
+### Service management
+
+Only scripts declared in the selected project's `package.json` can be launched.
+Starting a script executes project-defined code with the developer's operating
+system privileges, exactly as running the same npm command in a terminal would.
+It is not sandboxed.
+
+Managed process metadata and captured stdout/stderr are held in memory for the
+current desktop session. They are not written to the engine store or to log
+files. Stopping a managed process terminates its process tree on Windows and the
+child process on other platforms. Containers and arbitrary shell commands are
+outside this boundary.
+
+### API inspector
+
+The local engine sends the submitted HTTP or HTTPS request directly. There is no
+proxy service and no upload path, but the target receives whatever URL, headers,
+and body the developer enters. A request can reach a local or private network
+address; Developaa does not impose a URL allowlist. Request and response data are
+displayed in memory and are not persisted. Saved collections and environment
+profiles are not implemented.
+
+### PostgreSQL inspector
+
+The developer supplies a connection URL. It is kept in the desktop view for the
+current session and is not persisted by Developaa. The connection is opened in a
+read-only transaction; queries are limited to `SELECT`, `WITH`, and `EXPLAIN`,
+with a statement timeout and bounded rows. Result data is displayed in memory
+and is not written to the engine store. PostgreSQL is the only supported driver.
+
+### Security inspection
+
+The scan reads bounded text files under a registered project root, looking for
+private key blocks, likely credential assignments, cloud credential markers, and
+disabled TLS verification. It returns rule, file, line, and a description, never
+the matched value. Results are capped and remain in the desktop session; they are
+not persisted. The scanner is pattern-based and does not query a vulnerability
+database or generate an SBOM.
+
 ## Plugin boundary (planned)
 
-No third-party extension runs inside the desktop today. The Extensions view is a
-concept preview backed by a local, illustrative catalog; it has no download,
-install, permission prompt, or execution path.
+No third-party extension runs inside the desktop today. The Extensions view
+reports live connector and capability state; it has no downloadable catalog,
+install control, permission prompt, or execution path.
 
 The planned extension platform would add a **Plugin Host** between extension
 code and the core. Under that design:
@@ -147,11 +202,19 @@ The token protects against accidental cross-user or casual local access. It is
 and connect, just as it can read the Sled database. Developaa is not designed to
 defend a machine against a compromised local account.
 
-The read-only source viewer adds a local file-read surface. Its containment and
-deny-list checks are the relevant controls. A compromised desktop webview could
-invoke the registered Tauri command, so the command must enforce its checks in
-Rust rather than relying on the React UI. The CSP limits remote content but is
-not a substitute for command-level validation.
+The desktop tools add explicit local surfaces: file reads (source viewer and
+security scan), process execution (npm scripts), and outbound connections (API
+and PostgreSQL). Their containment, read-only, script allowlist, and
+session-scoped storage rules are the relevant controls. A compromised desktop
+webview could invoke the registered Tauri commands, so validation must be
+enforced in Rust rather than relying on the React UI. The CSP limits remote
+content but is not a substitute for command-level validation.
+
+Starting a project script is equivalent to running that project's code. The
+developer should treat the project as trusted before launching a service. The
+API inspector can address any HTTP target reachable from the machine, including
+private network services; this is intentional for local development and is not
+an SSRF protection layer.
 
 There is no encryption at rest and no process sandbox. See the limitations
 below.
@@ -202,19 +265,24 @@ React app does not load remote scripts, frames, fonts, or source-viewer assets
 from a CDN. Inter, JetBrains Mono, icons, and Monaco are bundled with the
 frontend. Monaco is loaded only when a source preview is opened.
 
-The desktop command surface is deliberately small:
+The desktop command surface is deliberately bounded:
 
-- `get_dashboard` — read-only dashboard snapshot
-- `get_project` — read-only project snapshot
-- `get_runtime_status` — read-only connection and storage metadata
-- `read_project_source` — scoped, read-only source viewer access
+- `get_dashboard`, `get_project`, `get_runtime_status` — read-only snapshots;
+- `register_project` — adds a selected directory to the local registry;
+- `read_project_source` — one scoped, read-only file for the viewer;
+- `inspect_environment` — version probes and manifest metadata for a registered
+  workspace;
+- `start_project_script`, `stop_project_script`, `list_managed_services` — npm
+  script lifecycle and metadata;
+- `send_http_request` — one explicit HTTP/HTTPS request;
+- `inspect_postgres` — one read-only PostgreSQL query;
+- `scan_project_security` — bounded local pattern scan.
 
-No command executes shell commands, opens arbitrary paths, or provides a general
-file browser. `read_project_source` is the only command that reads a project
-file, and it enforces the registered-root, containment, deny-list, and
-size/UTF-8/binary checks described above. The Tauri capability file grants only
-the default core permissions; the custom commands are registered by the desktop
-shell.
+No command provides a general file browser, arbitrary shell execution, or
+unrestricted process control. `read_project_source` enforces the
+registered-root, containment, deny-list, and size/UTF-8/binary checks described
+above. The Tauri capability file grants only the default core permissions; the
+custom commands are registered by the desktop shell.
 
 The source viewer is part of the current desktop. Any change to the viewer must
 preserve this boundary; documentation must not describe it as a general-purpose

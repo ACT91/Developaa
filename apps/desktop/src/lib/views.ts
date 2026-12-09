@@ -17,6 +17,10 @@ export function viewTitle(
   switch (view.name) {
     case "projects":
       return "Projects";
+    case "environment":
+      return "Environment";
+    case "services":
+      return "Services";
     case "diagnostics":
       return "Diagnostics";
     case "git":
@@ -25,8 +29,10 @@ export function viewTitle(
       return "API Inspector";
     case "database":
       return "Database Inspector";
+    case "security":
+      return "Security";
     case "extensions":
-      return "Extensions";
+      return "Extensions & Integrations";
     case "settings":
       return "Settings";
     default:
@@ -39,10 +45,13 @@ export function activityForView(
 ):
   | "dashboard"
   | "projects"
+  | "environment"
+  | "services"
   | "diagnostics"
   | "git"
   | "api"
   | "database"
+  | "security"
   | "extensions"
   | "settings" {
   return view.name === "project" ? "projects" : view.name;

@@ -1,86 +1,65 @@
 # Documentation
 
-This directory holds the product, architecture, protocol, security, and
-development documentation for Developaa. The current codebase is an early
-`0.1.0` vertical slice; documents distinguish implemented behavior from planned
-or proposed direction.
+This directory contains the product, architecture, protocol, security, and
+development documentation for Developaa. Documents distinguish implemented
+behavior from planned work. When the application and a document disagree, the
+application and its tests are authoritative.
 
 ## Start here
 
 | Guide | Description |
 | --- | --- |
-| [Product and technical vision](product/vision.md) | Positioning, the fragmentation problem, the eight proposed capability areas, five architecture layers, IDE strategy, desktop UX, CLI direction, plugins, roadmap, and v0.1 acceptance criteria |
-| [Architecture overview](architecture/overview.md) | Components, data flow, persistence, the desktop command surface, current vs planned modules, and process model |
-| [Extension platform](architecture/plugins.md) | Planned integrations/plugins model, manifest, SDK, CLI, Plugin Host, sandbox and permission design, marketplace, and staged roadmap |
+| [Root README](../README.md) | Product overview, available capabilities, limitations, architecture, and setup |
+| [Architecture overview](architecture/overview.md) | Components, command surface, data flow, process model, persistence, and status |
 | [Local IPC protocol](protocol/ipc.md) | Transport, handshake, methods, events, errors, and limits |
-| [Security and privacy](security/privacy.md) | What is collected, the desktop read-only source-viewer boundary, threat model, transport security, and data at rest |
-| [Getting started](development/getting-started.md) | Prerequisites, build, run, test, UI dependency notes, and troubleshooting |
+| [Security and privacy](security/privacy.md) | Metadata collection, source viewing, network actions, process output, database credentials, and local data |
+| [Getting started](development/getting-started.md) | Prerequisites, build, run, test, and troubleshooting |
+| [Product direction](product/vision.md) | Long-form positioning and future capability direction |
+| [Extension platform](architecture/plugins.md) | Planned plugin model, manifest, SDK, host, sandbox, permissions, and marketplace |
 
-## By topic
+## Current scope
 
-### Product and status
+Available in the desktop application:
 
-- [Product and technical vision](product/vision.md) — the long-form product
-  direction, including explicit labels for available, in-progress, planned, and
-  proposed work.
-- [Root README](../README.md) — the short version, with an "Available today"
-  list and the planned capability areas.
+- project registry, dashboard, diagnostics, git state, activity, and health;
+- environment inspection for local toolchains, manifests, and npm scripts;
+- managed npm scripts with stdout/stderr capture;
+- HTTP API inspector;
+- read-only PostgreSQL schema and query inspection;
+- local pattern-based security scan;
+- scoped, read-only source preview;
+- VS Code metadata connector and headless engine.
 
-### Architecture and protocol
+Not implemented:
 
-- [Architecture overview](architecture/overview.md) — the desktop shell, Rust
-  core, IPC server, connectors, data flow, Sled persistence, and the current vs
-  planned module table.
-- [Extension platform](architecture/plugins.md) — the planned distinction between
-  integrations and plugins, the three extension categories, marketplace
-  surfaces, manifest and SDK direction, Plugin Host, WASM-first isolation,
-  signing, permissions, audit, and the staged roadmap. Nothing except the
-  desktop concept UI exists today.
-- [Local IPC protocol](protocol/ipc.md) — newline-delimited JSON-RPC 2.0 over a
-  named pipe or Unix domain socket, the runtime handshake, method table, and
-  event notifications.
-- [`schemas/`](../schemas) — JSON schemas for the runtime handshake and core
-  events.
+- task-oriented CLI;
+- JetBrains or Neovim connectors;
+- plugin host, SDK, third-party execution, or marketplace;
+- dependency advisory engine or SBOM;
+- AI assistant integration;
+- cloud accounts, telemetry, or upload paths.
 
-### Security and privacy
-
-- [Security and privacy](security/privacy.md) — metadata collection, source
-  viewer limits, transport authentication, local data at rest, and the threat
-  model's boundaries. Developaa does not claim encryption at rest or sandboxing.
-
-### Development
-
-- [Getting started](development/getting-started.md) — prerequisites, Rust
-  builds and tests, desktop development and production builds, the VS Code
-  connector, headless mode, data locations, and troubleshooting.
+The Extensions view reports connector and capability status from the live
+installation. It does not display invented listings or simulate installation.
 
 ## Quick map
 
 - Desktop UI: `apps/desktop/src`
-- Tauri shell and embedded core: `apps/desktop/src-tauri`
+- Tauri shell and embedded engine: `apps/desktop/src-tauri`
 - Rust engine: `crates/developaa-core`
 - IPC: `crates/developaa-ipc`
 - Protocol types: `crates/developaa-protocol`
-- Storage: `crates/developaa-storage` (Sled today; SQLite is only a planned
-  evolution)
+- Storage: `crates/developaa-storage` (Sled; SQLite is a future option)
 - VS Code connector: `extensions/vscode`
 - End-to-end smoke test: `tests/ipc-smoke.mjs`
-
-There is no CLI implementation, Plugin Host, SDK, marketplace, API inspector,
-database inspector, process manager, security engine, or JetBrains/Neovim
-connector in the repository today. Those are documented as planned or proposed
-and do not have source directories in this tree. The desktop Extensions view is
-a concept preview with an illustrative local catalog; it cannot install or
-execute anything.
 
 ## Status vocabulary
 
 - **Available** — implemented in the current codebase.
-- **In progress** — actively being integrated and not yet complete across every
+- **In progress** — actively being integrated and not complete across every
   surface.
 - **Planned** — intended direction; not implemented.
-- **Proposed** — a design option under discussion; not committed and not
-  implemented.
+- **Proposed** — a design option under discussion; not committed.
 
-When a document describes future behavior, it should use one of these labels
-rather than presenting the behavior as shipped.
+Future behavior must use one of these labels rather than being presented as
+shipped.
