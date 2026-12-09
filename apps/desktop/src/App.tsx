@@ -1,6 +1,5 @@
 import { Check, X } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import type { CSSProperties } from "react";
 
 import { ActivityBar, type ActivityTarget } from "./components/ActivityBar";
 import { BottomPanel } from "./components/BottomPanel";
@@ -24,11 +23,15 @@ import {
 } from "./lib/layout";
 import { applyTheme, getInitialTheme, type Theme } from "./lib/theme";
 import type { View } from "./lib/types";
+import { cn } from "./lib/utils";
 import { viewKey, viewTitle } from "./lib/views";
 import { totalGitChanges } from "./lib/workspace";
 import { useDevelopaa } from "./state/DevelopaaProvider";
 import { DashboardView } from "./views/DashboardView";
+import { ApiView } from "./views/ApiView";
+import { DatabaseView } from "./views/DatabaseView";
 import { DiagnosticsView } from "./views/DiagnosticsView";
+import { ExtensionsView } from "./views/ExtensionsView";
 import { GitView } from "./views/GitView";
 import { ProjectView } from "./views/ProjectView";
 import { ProjectsView } from "./views/ProjectsView";
@@ -70,7 +73,13 @@ function navigationReducer(
     case "push": {
       const tabs = ensureTab(state.tabs, action.view);
       if (viewKey(state.current) === viewKey(action.view)) {
-        return { ...state, tabs };
+        return {
+          ...state,
+          tabs: tabs.map((tab) =>
+            viewKey(tab) === viewKey(action.view) ? action.view : tab
+          ),
+          current: action.view,
+        };
       }
       const history = [
         ...state.history.slice(0, state.index + 1),
@@ -304,6 +313,22 @@ export default function App() {
       detail: "Navigation",
       run: () => navigate({ name: "git" }),
     },
+    { id: "go.api", label: "Open API Inspector", detail: "Tools", run: () => navigate({ name: "api" }) },
+    { id: "go.database", label: "Open Database Inspector", detail: "Tools", run: () => navigate({ name: "database" }) },
+    {
+      id: "go.extensions",
+      label: "Go to Extensions",
+      detail: "Navigation",
+      keywords: "marketplace plugins integrations catalog",
+      run: () => navigate({ name: "extensions" }),
+    },
+    {
+      id: "go.developer-center",
+      label: "Open Extension Developer Center",
+      detail: "Extensions",
+      keywords: "sdk manifest cli plugin publish",
+      run: () => navigate({ name: "extensions", section: "developer" }),
+    },
     {
       id: "go.settings",
       label: "Go to Settings",
@@ -379,11 +404,17 @@ export default function App() {
   ];
 
   return (
-    <div className={`app-shell${sidebarOpen ? "" : " sidebar-hidden"}`}>
+    <div
+      className={cn(
+        "app-shell grid h-screen min-h-0 grid-rows-[42px_minmax(0,1fr)_26px] overflow-hidden bg-background text-foreground",
+        !sidebarOpen && "sidebar-hidden"
+      )}
+    >
       <TitleBar
         query={query}
         onQuery={setQuery}
         view={view}
+        dashboard={dashboard}
         onNavigate={navigate}
         canGoBack={canGoBack}
         canGoForward={canGoForward}
@@ -395,20 +426,14 @@ export default function App() {
         onRefresh={refresh}
         theme={theme}
         onToggleTheme={toggleTheme}
+        onOpenPalette={() => setPaletteOpen(true)}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen((open) => !open)}
         panelOpen={panelOpen}
         onTogglePanel={() => setPanelOpen((open) => !open)}
       />
 
-      <div
-        className="workbench"
-        style={
-          {
-            "--explorer-width": `${explorer.size}px`,
-          } as CSSProperties
-        }
-      >
+      <div className="workbench flex min-h-0 gap-1.5 overflow-hidden px-1.5 pb-1.5">
         <ActivityBar
           view={view}
           live={live}
@@ -419,7 +444,10 @@ export default function App() {
         />
 
         {sidebarOpen ? (
-          <div className="explorer-pane">
+          <div
+            className="explorer-pane relative mt-1.5 flex min-h-0 min-w-0"
+            style={{ width: explorer.size }}
+          >
             <WorkspaceSidebar
               view={view}
               dashboard={dashboard}
@@ -439,8 +467,8 @@ export default function App() {
           </div>
         ) : null}
 
-        <div className="editor-shell">
-          <div className="editor-card">
+        <div className="editor-shell mt-1.5 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-line bg-surface">
+          <div className="editor-card flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface">
             <EditorTabs
               tabs={tabs}
               view={view}
@@ -452,15 +480,25 @@ export default function App() {
             />
 
             {error ? (
-              <div className="banner" role="alert">
-                <span>{error}</span>
-                <button type="button" className="link-button" onClick={refresh}>
+              <div
+                className="banner flex items-center gap-3 border-b border-destructive/25 bg-destructive/5 px-3 py-1.5 text-[11px]"
+                role="alert"
+              >
+                <span className="min-w-0 flex-1 truncate">{error}</span>
+                <button
+                  type="button"
+                  className="link-button shrink-0 text-info hover:underline"
+                  onClick={refresh}
+                >
                   Retry
                 </button>
               </div>
             ) : null}
 
-            <main className="editor-content" ref={contentRef}>
+            <main
+              className="editor-content min-h-0 flex-1 overflow-auto bg-surface"
+              ref={contentRef}
+            >
               {view.name === "dashboard" ? (
                 <DashboardView
                   query={query}
@@ -479,6 +517,11 @@ export default function App() {
               ) : null}
               {view.name === "git" ? (
                 <GitView query={query} onOpenProject={openProject} />
+              ) : null}
+              {view.name === "api" ? <ApiView /> : null}
+              {view.name === "database" ? <DatabaseView /> : null}
+              {view.name === "extensions" ? (
+                <ExtensionsView query={query} section={view.section} />
               ) : null}
               {view.name === "settings" ? (
                 <SettingsView theme={theme} onThemeChange={setTheme} />
@@ -529,14 +572,17 @@ export default function App() {
       />
 
       {notice ? (
-        <div className="toast" role="status">
-          <span className="toast-icon">
+        <div
+          className="toast fixed right-3.5 bottom-9 z-50 flex max-w-100 items-center gap-2 rounded-md border border-line-strong bg-overlay px-3 py-2 text-[11px] shadow-lg"
+          role="status"
+        >
+          <span className="toast-icon flex text-success">
             <Check size={12} />
           </span>
-          <span>{notice}</span>
+          <span className="min-w-0 flex-1">{notice}</span>
           <button
             type="button"
-            className="toast-close"
+            className="toast-close grid size-4.5 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-raised hover:text-foreground"
             onClick={dismissNotice}
             aria-label="Dismiss notification"
           >

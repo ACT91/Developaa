@@ -1,15 +1,8 @@
-import {
-  GitBranch,
-  LockKeyhole,
-  TriangleAlert,
-} from "lucide-react";
+import { GitBranch, LockKeyhole, TriangleAlert } from "lucide-react";
 
 import { relativeTime } from "../lib/format";
-import type {
-  DashboardSnapshot,
-  RuntimeStatus,
-  View,
-} from "../lib/types";
+import type { DashboardSnapshot, RuntimeStatus, View } from "../lib/types";
+import { cn } from "../lib/utils";
 import { collectIdeBridges, focusProject } from "../lib/workspace";
 
 interface StatusBarProps {
@@ -22,6 +15,9 @@ interface StatusBarProps {
   onOpenDiagnostics: () => void;
   onOpenSettings: () => void;
 }
+
+const item =
+  "status-item inline-flex h-[22px] items-center gap-1.5 rounded-[3px] px-1.5 text-[10.5px] whitespace-nowrap text-muted-foreground transition-colors hover:bg-raised hover:text-foreground";
 
 export function StatusBar({
   dashboard,
@@ -49,11 +45,11 @@ export function StatusBar({
           }`;
 
   return (
-    <footer className="status-bar">
-      <div className="status-group">
+    <footer className="status-bar flex h-[26px] min-w-0 items-center justify-between gap-3 border-t border-line bg-background px-3 text-[10.5px] text-muted-foreground">
+      <div className="status-group flex min-w-0 items-center gap-1">
         <button
           type="button"
-          className="status-item status-action status-git"
+          className={cn(item, "status-action status-git")}
           onClick={onOpenGit}
           title={
             git
@@ -64,7 +60,7 @@ export function StatusBar({
           <GitBranch size={12} />
           <span className="status-branch">{git?.branch ?? "No repository"}</span>
           {git && git.ahead + git.behind > 0 ? (
-            <span className="status-sync">
+            <span className="status-sync font-mono text-[9.5px]">
               ↑{git.ahead} ↓{git.behind}
             </span>
           ) : null}
@@ -72,7 +68,7 @@ export function StatusBar({
 
         <button
           type="button"
-          className="status-item status-action status-privacy"
+          className={cn(item, "status-action status-privacy text-success")}
           onClick={onOpenSettings}
           title="Local-first architecture — review the privacy boundary"
         >
@@ -82,7 +78,7 @@ export function StatusBar({
 
         <button
           type="button"
-          className="status-item status-action status-diagnostics"
+          className={cn(item, "status-action status-diagnostics")}
           onClick={onOpenDiagnostics}
           title="Open diagnostics"
         >
@@ -93,15 +89,23 @@ export function StatusBar({
         </button>
       </div>
 
-      <div className="status-group status-right">
-        <span className="status-meta">
-          <span className={`status-dot ${live ? "live" : "demo"}`} />
+      <div className="status-group status-right flex min-w-0 items-center gap-3">
+        <span className="status-meta inline-flex items-center gap-1.5">
+          <span
+            className={cn(
+              "status-dot size-1.5 rounded-full",
+              live ? "live bg-success" : "bg-warning"
+            )}
+          />
           Engine · {runtime?.serverVersion ?? "not connected"}
         </span>
-        <span className="status-meta" title={bridges.map((bridge) => bridge.name).join(", ")}>
+        <span
+          className="status-meta max-[920px]:hidden"
+          title={bridges.map((bridge) => bridge.name).join(", ")}
+        >
           {bridgeLabel}
         </span>
-        <span className="status-meta">
+        <span className="status-meta max-[760px]:hidden">
           Synced {relativeTime(lastUpdated)}
         </span>
       </div>

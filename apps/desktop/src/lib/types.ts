@@ -94,10 +94,44 @@ export interface ProjectSnapshot {
   updatedAt: string;
 }
 
+export interface EnvironmentSnapshot {
+  tools: { name: string; version?: string; available: boolean }[];
+  scripts: { name: string; command: string }[];
+  manifests: string[];
+}
+
+export interface HttpResponseSnapshot {
+  status: number;
+  statusText: string;
+  durationMs: number;
+  headers: [string, string][];
+  body: string;
+}
+
+export interface SecurityFinding {
+  file: string;
+  line: number;
+  rule: string;
+  severity: string;
+  message: string;
+}
+
+export interface DatabaseResultSnapshot {
+  columns: string[];
+  rows: string[][];
+  durationMs: number;
+}
+
 export interface PriorityIssue {
   workspaceId: string;
   projectName: string;
   diagnostic: Diagnostic;
+}
+
+export interface SourceFile {
+  path: string;
+  content: string;
+  size: number;
 }
 
 export interface DashboardSnapshot {
@@ -117,7 +151,6 @@ export interface RuntimeStatus {
   startedAt: string;
   dataDir: string;
   connected: boolean;
-  simulated: boolean;
   activeConnections?: number;
 }
 
@@ -126,10 +159,21 @@ export type CoreEventPayload =
   | { type: "projectsChanged"; payload: ProjectSummary[] }
   | { type: "projectRemoved"; payload: string };
 
+export type ExtensionsSection =
+  | "discover"
+  | "installed"
+  | "updates"
+  | "mine"
+  | "categories"
+  | "developer";
+
 export type View =
   | { name: "dashboard" }
   | { name: "projects" }
   | { name: "project"; id: string }
   | { name: "diagnostics" }
   | { name: "git" }
+  | { name: "api" }
+  | { name: "database" }
+  | { name: "extensions"; section?: ExtensionsSection }
   | { name: "settings" };

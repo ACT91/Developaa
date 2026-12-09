@@ -1,7 +1,16 @@
 import { shortPath } from "../lib/format";
 import type { PriorityIssue } from "../lib/types";
+import { cn } from "../lib/utils";
 import { EmptyState } from "./EmptyState";
 import { SeverityBadge } from "./SeverityBadge";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "./ui/table";
 
 interface IssuesTableProps {
   issues: PriorityIssue[];
@@ -20,33 +29,49 @@ export function IssuesTable({
 }: IssuesTableProps) {
   if (issues.length === 0) {
     return (
-      <EmptyState
-        title={emptyTitle}
-        description={emptyDescription}
-      />
+      <EmptyState title={emptyTitle} description={emptyDescription} />
     );
   }
 
   return (
-    <div className="table-wrap">
-      <table className="data-table issues-table">
-        <thead>
-          <tr>
-            <th scope="col">Severity</th>
-            <th scope="col">Location</th>
-            <th scope="col">Message</th>
-            <th scope="col">Rule</th>
-            {showProject ? <th scope="col">Project</th> : null}
-          </tr>
-        </thead>
-        <tbody>
+    <div className="table-wrap w-full overflow-x-auto">
+      <Table className="data-table issues-table text-[11.5px]">
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead scope="col" className="w-[92px]">
+              Severity
+            </TableHead>
+            <TableHead scope="col" className="w-[210px]">
+              Location
+            </TableHead>
+            <TableHead scope="col">Message</TableHead>
+            <TableHead
+              scope="col"
+              className="w-[150px] max-[1000px]:hidden"
+            >
+              Rule
+            </TableHead>
+            {showProject ? (
+              <TableHead
+                scope="col"
+                className="w-[130px] max-[860px]:hidden"
+              >
+                Project
+              </TableHead>
+            ) : null}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {issues.map((issue, index) => {
             const diagnostic = issue.diagnostic;
             const clickable = Boolean(onOpenProject);
             return (
-              <tr
+              <TableRow
                 key={`${issue.workspaceId}-${diagnostic.file}-${diagnostic.line}-${diagnostic.column}-${index}`}
-                className={clickable ? "row-clickable" : undefined}
+                className={cn(
+                  clickable &&
+                    "row-clickable cursor-pointer focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ring"
+                )}
                 onClick={
                   clickable
                     ? () => onOpenProject?.(issue.workspaceId)
@@ -64,46 +89,53 @@ export function IssuesTable({
                 }
                 tabIndex={clickable ? 0 : undefined}
               >
-                <td>
+                <TableCell>
                   <SeverityBadge severity={diagnostic.severity} />
-                </td>
-                <td>
-                  <span className="location-cell" title={diagnostic.file}>
+                </TableCell>
+                <TableCell>
+                  <span
+                    className="location-cell block max-w-[220px] truncate font-mono text-[10.5px] text-muted-foreground"
+                    title={diagnostic.file}
+                  >
                     {shortPath(diagnostic.file, 2)}
-                    <span className="location-pos">
+                    <span className="location-pos text-faint">
                       :{diagnostic.line}:{diagnostic.column}
                     </span>
                   </span>
-                </td>
-                <td>
+                </TableCell>
+                <TableCell>
                   <span
-                    className="issue-message"
+                    className="issue-message block max-w-[640px] truncate"
                     title={diagnostic.message}
                   >
                     {diagnostic.message}
                   </span>
-                </td>
-                <td>
+                </TableCell>
+                <TableCell className="max-[1000px]:hidden">
                   {diagnostic.code ? (
-                    <code className="rule-code">{diagnostic.code}</code>
+                    <code className="rule-code font-mono text-[10px] text-info">
+                      {diagnostic.code}
+                    </code>
                   ) : diagnostic.source ? (
-                    <span className="rule-code muted">
+                    <span className="rule-code muted font-mono text-[10px] text-faint">
                       {diagnostic.source}
                     </span>
                   ) : (
-                    <span className="muted">—</span>
+                    <span className="muted text-faint">—</span>
                   )}
-                </td>
+                </TableCell>
                 {showProject ? (
-                  <td>
-                    <span className="project-link">{issue.projectName}</span>
-                  </td>
+                  <TableCell className="max-[860px]:hidden">
+                    <span className="project-link text-[10px] text-muted-foreground">
+                      {issue.projectName}
+                    </span>
+                  </TableCell>
                 ) : null}
-              </tr>
+              </TableRow>
             );
           })}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   );
 }

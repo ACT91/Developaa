@@ -1,11 +1,26 @@
 import { healthTone, relativeTime, shortPath } from "../lib/format";
 import type { ProjectSummary } from "../lib/types";
+import { cn } from "../lib/utils";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "./ui/table";
 
 interface ProjectTableProps {
   projects: ProjectSummary[];
   onOpen: (id: string) => void;
   compact?: boolean;
 }
+
+const TONE: Record<string, string> = {
+  good: "text-success",
+  fair: "text-warning",
+  poor: "text-destructive",
+};
 
 export function ProjectTable({
   projects,
@@ -14,42 +29,56 @@ export function ProjectTable({
 }: ProjectTableProps) {
   if (projects.length === 0) {
     return (
-      <div className="table-empty">
+      <div className="table-empty px-3 py-[22px] text-[11.5px] text-faint">
         No projects match the current filters.
       </div>
     );
   }
 
   return (
-    <div className="table-wrap">
-      <table
-        className={`data-table project-table${compact ? " compact" : ""}`}
+    <div className="table-wrap w-full overflow-x-auto">
+      <Table
+        className={cn(
+          "data-table project-table text-[11.5px]",
+          compact && "compact"
+        )}
       >
-        <thead>
-          <tr>
-            <th scope="col">Project</th>
-            <th scope="col">Language</th>
-            <th scope="col" className="num">
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead scope="col">Project</TableHead>
+            <TableHead scope="col" className="max-[900px]:hidden">
+              Language
+            </TableHead>
+            <TableHead scope="col" className="num text-right">
               Health
-            </th>
-            <th scope="col" className="num">
+            </TableHead>
+            <TableHead scope="col" className="num text-right">
               Errors
-            </th>
-            <th scope="col" className="num">
+            </TableHead>
+            <TableHead scope="col" className="num text-right">
               Warnings
-            </th>
-            <th scope="col" className="col-branch">
+            </TableHead>
+            <TableHead
+              scope="col"
+              className="col-branch max-[1200px]:hidden"
+            >
               Branch
-            </th>
-            <th scope="col" className="num col-changes">
+            </TableHead>
+            <TableHead
+              scope="col"
+              className="num col-changes text-right max-[1040px]:hidden"
+            >
               Changes
-            </th>
-            <th scope="col" className="num col-updated">
+            </TableHead>
+            <TableHead
+              scope="col"
+              className="num col-updated text-right max-[1320px]:hidden"
+            >
               Seen
-            </th>
-          </tr>
-        </thead>
-        <tbody>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {projects.map((project) => {
             const { analysis, git } = project;
             const changes = git
@@ -61,9 +90,9 @@ export function ProjectTable({
               : 0;
             const tone = healthTone(analysis.healthScore);
             return (
-              <tr
+              <TableRow
                 key={project.id}
-                className="row-clickable"
+                className="row-clickable cursor-pointer focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ring"
                 tabIndex={0}
                 onClick={() => onOpen(project.id)}
                 onKeyDown={(event) => {
@@ -73,24 +102,35 @@ export function ProjectTable({
                   }
                 }}
               >
-                <td>
-                  <div className="project-name">{project.name}</div>
-                  <div className="project-path" title={project.rootPath}>
+                <TableCell>
+                  <div className="project-name text-[11.5px] font-medium text-foreground">
+                    {project.name}
+                  </div>
+                  <div
+                    className="project-path truncate font-mono text-[10px] text-faint"
+                    title={project.rootPath}
+                  >
                     {shortPath(project.rootPath, 2)}
                   </div>
-                </td>
-                <td>
-                  <span className="language-cell">
+                </TableCell>
+                <TableCell className="max-[900px]:hidden">
+                  <span className="language-cell inline-flex items-center rounded-[3px] border border-line bg-raised px-1.5 py-px text-[10px] text-muted-foreground">
                     {project.framework ?? project.language}
                   </span>
-                </td>
-                <td className="num">
-                  <span className={`health-inline tone-${tone}`}>
-                    <span className="health-number">
+                </TableCell>
+                <TableCell className="num text-right">
+                  <span
+                    className={cn(
+                      "health-inline inline-flex items-center justify-end gap-1.5",
+                      TONE[tone]
+                    )}
+                  >
+                    <span className="health-number w-6 text-right text-[11px] font-medium tabular-nums">
                       {analysis.healthScore}
                     </span>
-                    <span className="health-bar">
+                    <span className="health-bar inline-block h-[3px] w-10 overflow-hidden rounded-full bg-line-strong/60">
                       <span
+                        className="block h-full rounded-full bg-current"
                         style={{
                           width: `${Math.max(
                             0,
@@ -100,39 +140,50 @@ export function ProjectTable({
                       />
                     </span>
                   </span>
-                </td>
-                <td
-                  className={`num${analysis.errors > 0 ? " text-error" : " muted"}`}
+                </TableCell>
+                <TableCell
+                  className={cn(
+                    "num text-right tabular-nums",
+                    analysis.errors > 0 ? "text-destructive" : "muted text-faint"
+                  )}
                 >
                   {analysis.errors}
-                </td>
-                <td
-                  className={`num${
-                    analysis.warnings > 0 ? " text-warning" : " muted"
-                  }`}
+                </TableCell>
+                <TableCell
+                  className={cn(
+                    "num text-right tabular-nums",
+                    analysis.warnings > 0 ? "text-warning" : "muted text-faint"
+                  )}
                 >
                   {analysis.warnings}
-                </td>
-                <td className="col-branch">
+                </TableCell>
+                <TableCell className="col-branch max-[1200px]:hidden">
                   {git?.isRepository ? (
-                    <span className="branch-cell" title={git.branch}>
+                    <span
+                      className="branch-cell max-w-[180px] truncate font-mono text-[10.5px]"
+                      title={git.branch}
+                    >
                       {git.branch ?? "detached"}
                     </span>
                   ) : (
-                    <span className="muted">—</span>
+                    <span className="muted text-faint">—</span>
                   )}
-                </td>
-                <td className="num col-changes">
-                  {git?.isRepository ? changes : <span className="muted">—</span>}
-                </td>
-                <td className="num col-updated time-cell">
+                </TableCell>
+                <TableCell className="num col-changes text-right tabular-nums max-[1040px]:hidden">
+                  {git?.isRepository ? (
+                    changes
+                  ) : (
+                    <span className="muted text-faint">—</span>
+                  )}
+                </TableCell>
+                <TableCell className="num col-updated time-cell text-right whitespace-nowrap text-muted-foreground max-[1320px]:hidden">
                   {relativeTime(project.lastSeenAt)}
-                </td>
-              </tr>
+                </TableCell>
+              </TableRow>
             );
           })}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   );
 }

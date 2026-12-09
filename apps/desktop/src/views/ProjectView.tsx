@@ -2,10 +2,11 @@ import {
   Check,
   Clock3,
   Copy,
+  Eye,
   FileCode2,
   GitBranch,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
@@ -13,6 +14,15 @@ import { IssuesTable } from "../components/IssuesTable";
 import { LoadingState } from "../components/LoadingState";
 import { Panel } from "../components/Panel";
 import { StatStrip } from "../components/StatStrip";
+import { Button } from "../components/ui/button";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../components/ui/table";
 import {
   healthTone,
   languageColor,
@@ -20,6 +30,7 @@ import {
   shortPath,
 } from "../lib/format";
 import type { PriorityIssue, ProjectSnapshot, Severity } from "../lib/types";
+import { cn } from "../lib/utils";
 import { useDevelopaa } from "../state/DevelopaaProvider";
 
 interface ProjectViewProps {
@@ -27,7 +38,7 @@ interface ProjectViewProps {
   query: string;
 }
 
-type Tab = "overview" | "diagnostics" | "git";
+type Tab = "overview" | "environment" | "services" | "security" | "diagnostics" | "git";
 type SeverityFilter = "all" | Severity;
 
 const SEVERITIES: { value: SeverityFilter; label: string }[] = [
@@ -38,20 +49,94 @@ const SEVERITIES: { value: SeverityFilter; label: string }[] = [
   { value: "hint", label: "Hints" },
 ];
 
-export function ProjectView({
-  projectId,
-  query,
-}: ProjectViewProps) {
+const panelNote =
+  "panel-note text-[11px] leading-relaxed text-muted-foreground";
+
+const SourcePreview = lazy(() =>
+  import("../components/SourcePreview").then((module) => ({
+    default: module.SourcePreview,
+  }))
+);
+
+function ProjectServices({ projectId, scripts }: { projectId: string; scripts: { name: string; command: string }[] }) {
+  const { api } = useDevelopaa();
+  const [running, setRunning] = useState<{ pid: number; script: string }[]>([]);
+  const [output, setOutput] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!api) return;
+    let cancelled = false;
+    const sync = async () => {
+      try {
+        const pids = await api.listManagedServices();
+        if (!cancelled) setRunning((items) => {
+          const known = new Map(items.map((item) => [item.pid, item]));
+          return pids.map((pid) => known.get(pid) ?? { pid, script: "managed process" });
+        });
+      } catch { }
+    };
+    void sync();
+    const timer = window.setInterval(() => void sync(), 2_000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [api]);
+  useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    let unlisten: (() => void) | undefined;
+    void import("@tauri-apps/api/event").then(({ listen }) => listen<{ type: string; pid: number; script?: string; stream?: string; line?: string }>("developaa://service", ({ payload }) => {
+      if (payload.type === "started") setRunning((items) => [...items, { pid: payload.pid, script: payload.script ?? "script" }]);
+      if (payload.type === "output") setOutput((items) => [...items.slice(-499), `[${payload.pid} ${payload.stream}] ${payload.line ?? ""}`]);
+    }).then((stop) => { unlisten = stop; }));
+    return () => unlisten?.();
+  }, []);
+  const start = async (script: string) => {
+    try { setError(null); await api?.startScript(projectId, script); }
+    catch (caught) { setError(caught instanceof Error ? caught.message : String(caught)); }
+  };
+  const stop = async (pid: number) => {
+    try { await api?.stopScript(pid); setRunning((items) => items.filter((item) => item.pid !== pid)); }
+    catch (caught) { setError(caught instanceof Error ? caught.message : String(caught)); }
+  };
+  return <div className="flex flex-col gap-3">
+    <Panel title="Project scripts" meta="Starts selected package.json scripts" flush>
+      {scripts.length ? <div className="divide-y divide-line">{scripts.map((script) => <div key={script.name} className="flex items-center gap-3 px-3 py-2"><span className="min-w-20 text-[11px] font-medium">{script.name}</span><code className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground">{script.command}</code><button className="rounded bg-primary px-2.5 py-1 text-[10px] text-primary-foreground" onClick={() => void start(script.name)}>Start</button></div>)}</div> : <p className="p-4 text-[11px] text-muted-foreground">No npm scripts found. Service launch currently uses scripts defined in package.json.</p>}
+    </Panel>
+    {error ? <div role="alert" className="text-[11px] text-destructive">{error}</div> : null}
+    <Panel title="Managed processes" meta={`${running.length} running`} flush>
+      {running.length ? running.map(({ pid, script }) => <div key={pid} className="flex items-center gap-3 border-b border-line px-3 py-2 text-[11px]"><span className="text-success">●</span><span>{script}</span><code className="text-muted-foreground">PID {pid}</code><button className="ml-auto rounded border border-line px-2 py-1 text-[10px]" onClick={() => void stop(pid)}>Stop</button></div>) : <p className="p-4 text-[11px] text-muted-foreground">No processes started from this project.</p>}
+    </Panel>
+    <Panel title="Process output" meta={`${output.length} lines`} flush><pre className="max-h-72 overflow-auto p-3 font-mono text-[10px] leading-relaxed text-muted-foreground">{output.join("\n") || "Process output appears here when a script starts."}</pre></Panel>
+  </div>;
+}
+
+function ProjectSecurity({ projectId }: { projectId: string }) {
+  const { api } = useDevelopaa();
+  const [findings, setFindings] = useState<import("../lib/types").SecurityFinding[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const scan = async () => {
+    try { setError(null); setFindings(await api!.scanProjectSecurity(projectId)); }
+    catch (caught) { setError(caught instanceof Error ? caught.message : String(caught)); }
+  };
+  return <Panel title="Local security scan" meta={findings ? `${findings.length} findings` : "Manual scan"} flush>
+    <div className="flex items-center justify-between gap-4 border-b border-line px-3 py-2"><p className="text-[10px] text-muted-foreground">Checks bounded local text files for likely hard-coded credentials and weak TLS settings. Secret values are never shown.</p><button className="shrink-0 rounded bg-primary px-2.5 py-1.5 text-[10px] text-primary-foreground" onClick={() => void scan()}>Scan project</button></div>
+    {error ? <p role="alert" className="p-3 text-[11px] text-destructive">{error}</p> : null}
+    {findings?.length ? <div className="divide-y divide-line">{findings.map((finding, index) => <div key={`${finding.file}:${finding.line}:${index}`} className="flex flex-wrap items-center gap-2 px-3 py-2 text-[10px]"><span className="rounded bg-destructive/10 px-1.5 py-0.5 text-destructive uppercase">{finding.severity}</span><span>{finding.message}</span><code className="ml-auto max-w-[45%] truncate text-muted-foreground">{finding.file}:{finding.line}</code></div>)}</div> : findings ? <p className="p-4 text-[11px] text-success">No matching patterns found in the scanned files.</p> : <p className="p-4 text-[11px] text-muted-foreground">Run a scan to check local project files.</p>}
+  </Panel>;
+}
+
+export function ProjectView({ projectId, query }: ProjectViewProps) {
   const { api, revision, refresh } = useDevelopaa();
+  const [environment, setEnvironment] = useState<import("../lib/types").EnvironmentSnapshot | null>(null);
   const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
   const [severity, setSeverity] = useState<SeverityFilter>("all");
   const [copied, setCopied] = useState(false);
+  const [previewPath, setPreviewPath] = useState<string | null>(null);
 
   useEffect(() => {
     setTab("overview");
+    setPreviewPath(null);
   }, [projectId]);
 
   useEffect(() => {
@@ -81,6 +166,13 @@ export function ProjectView({
     return () => {
       cancelled = true;
     };
+  }, [api, projectId, revision]);
+
+  useEffect(() => {
+    if (!api) return;
+    let cancelled = false;
+    void api.inspectEnvironment(projectId).then((value) => { if (!cancelled) setEnvironment(value); }).catch(() => { if (!cancelled) setEnvironment(null); });
+    return () => { cancelled = true; };
   }, [api, projectId, revision]);
 
   const issues = useMemo<PriorityIssue[]>(() => {
@@ -151,30 +243,45 @@ export function ProjectView({
     }
   };
 
+  const tabClass = (value: Tab) =>
+    cn(
+      "tab -mb-px inline-flex h-8 items-center gap-1.5 border-b-2 border-transparent px-3 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground",
+      tab === value && "active border-primary text-foreground"
+    );
+
   return (
-    <div className="page project-page">
-      <header className="project-head">
-        <div className="project-head-main">
-          <div className="project-title-row">
-            <h1>{project.name}</h1>
-            <span className="tag">
+    <div className="page project-page mx-auto w-full max-w-[1800px] px-[18px] pt-[14px] pb-[22px]">
+      <header className="project-head mb-3 rounded-lg border border-line bg-surface p-4">
+        <div className="project-head-main min-w-0">
+          <div className="project-title-row flex flex-wrap items-center gap-2">
+            <h1 className="text-[18px] leading-6 font-semibold tracking-tight">
+              {project.name}
+            </h1>
+            <span className="tag inline-flex items-center gap-1 rounded-[3px] border border-line bg-raised px-1.5 py-px text-[9.5px] text-muted-foreground">
               <span
-                className="language-dot"
+                className="language-dot size-1.5 rounded-full"
                 style={{ background: languageColor(project.language) }}
               />
               {project.language}
             </span>
             {project.framework ? (
-              <span className="tag">{project.framework}</span>
+              <span className="tag inline-flex items-center rounded-[3px] border border-line bg-raised px-1.5 py-px text-[9.5px] text-muted-foreground">
+                {project.framework}
+              </span>
             ) : null}
           </div>
 
-          <div className="project-path-row">
-            <FileCode2 size={12} />
-            <code title={project.rootPath}>{project.rootPath}</code>
+          <div className="project-path-row mt-2 flex min-w-0 items-center gap-1.5 text-muted-foreground">
+            <FileCode2 size={12} className="shrink-0" />
+            <code
+              className="min-w-0 truncate font-mono text-[10.5px]"
+              title={project.rootPath}
+            >
+              {project.rootPath}
+            </code>
             <button
               type="button"
-              className="copy-button"
+              className="copy-button grid size-5 shrink-0 place-items-center rounded-[3px] text-faint hover:bg-raised hover:text-foreground"
               onClick={() => void copyPath()}
               aria-label="Copy project path"
               title="Copy project path"
@@ -183,12 +290,12 @@ export function ProjectView({
             </button>
           </div>
 
-          <div className="project-meta-row">
-            <span>
-              <span className="status-dot live" />
+          <div className="project-meta-row mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10.5px] text-faint">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="status-dot live size-1.5 rounded-full bg-success" />
               {project.ide.name}
             </span>
-            <span>
+            <span className="inline-flex items-center gap-1.5">
               <Clock3 size={11} />
               Seen {relativeTime(project.lastSeenAt)}
             </span>
@@ -199,12 +306,25 @@ export function ProjectView({
         </div>
       </header>
 
-      <div className="tabs" role="tablist" aria-label="Project views">
+      <div
+        className="tabs mb-3 flex items-center gap-px border-b border-line"
+        role="tablist"
+        aria-label="Project views"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "environment"}
+          className={tabClass("environment")}
+          onClick={() => setTab("environment")}
+        >Environment</button>
+        <button type="button" role="tab" aria-selected={tab === "services"} className={tabClass("services")} onClick={() => setTab("services")}>Services</button>
+        <button type="button" role="tab" aria-selected={tab === "security"} className={tabClass("security")} onClick={() => setTab("security")}>Security</button>
         <button
           type="button"
           role="tab"
           aria-selected={tab === "overview"}
-          className={`tab${tab === "overview" ? " active" : ""}`}
+          className={tabClass("overview")}
           onClick={() => setTab("overview")}
         >
           Overview
@@ -213,26 +333,52 @@ export function ProjectView({
           type="button"
           role="tab"
           aria-selected={tab === "diagnostics"}
-          className={`tab${tab === "diagnostics" ? " active" : ""}`}
+          className={tabClass("diagnostics")}
           onClick={() => setTab("diagnostics")}
         >
           Diagnostics
-          <span className="tab-count">{analysis.totalDiagnostics}</span>
+          <span className="tab-count rounded-[3px] bg-overlay px-1 text-[9px] text-muted-foreground tabular-nums">
+            {analysis.totalDiagnostics}
+          </span>
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={tab === "git"}
-          className={`tab${tab === "git" ? " active" : ""}`}
+          className={tabClass("git")}
           onClick={() => setTab("git")}
         >
           Git state
-          <span className="tab-count">{changes}</span>
+          <span className="tab-count rounded-[3px] bg-overlay px-1 text-[9px] text-muted-foreground tabular-nums">
+            {changes}
+          </span>
         </button>
       </div>
 
+      {previewPath ? (
+        <div className="mb-3">
+          <Suspense
+            fallback={
+              <div
+                className="flex h-[320px] items-center justify-center gap-2 rounded-lg border border-line bg-surface text-[11px] text-muted-foreground"
+                role="status"
+              >
+                <span className="size-3.5 animate-spin rounded-full border-2 border-line-strong border-t-primary" />
+                Loading local preview…
+              </div>
+            }
+          >
+            <SourcePreview
+              projectId={project.id}
+              path={previewPath}
+              onClose={() => setPreviewPath(null)}
+            />
+          </Suspense>
+        </div>
+      ) : null}
+
       {tab === "overview" ? (
-        <div className="tab-body">
+        <div className="tab-body flex flex-col gap-3">
           <StatStrip
             items={[
               {
@@ -262,48 +408,59 @@ export function ProjectView({
             ]}
           />
 
-          <div className="detail-grid">
+          <div className="detail-grid grid grid-cols-2 items-start gap-3 max-[1050px]:grid-cols-1">
             <Panel
               title="Files needing attention"
               meta={`${analysis.topFiles.length}`}
               flush
             >
               {analysis.topFiles.length === 0 ? (
-                <div className="table-empty">No file-level findings.</div>
+                <div className="table-empty px-3 py-[22px] text-[11.5px] text-faint">
+                  No file-level findings.
+                </div>
               ) : (
-                <div className="table-wrap">
-                  <table className="data-table rank-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">File</th>
-                        <th scope="col" className="num">
+                <div className="table-wrap w-full overflow-x-auto">
+                  <Table className="data-table rank-table text-[11.5px]">
+                    <TableHeader>
+                      <TableRow className="hover:bg-transparent">
+                        <TableHead scope="col">File</TableHead>
+                        <TableHead scope="col" className="num text-right">
                           Findings
-                        </th>
-                        <th scope="col" className="rank-bar-col" />
-                      </tr>
-                    </thead>
-                    <tbody>
+                        </TableHead>
+                        <TableHead
+                          scope="col"
+                          className="rank-bar-col w-[35%]"
+                        />
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
                       {analysis.topFiles.map((file) => (
-                        <tr key={file.file}>
-                          <td>
-                            <span className="path-cell" title={file.file}>
+                        <TableRow key={file.file}>
+                          <TableCell>
+                            <span
+                              className="path-cell block max-w-[360px] truncate font-mono text-[10.5px]"
+                              title={file.file}
+                            >
                               {shortPath(file.file, 4)}
                             </span>
-                          </td>
-                          <td className="num">{file.count}</td>
-                          <td className="rank-bar-col">
-                            <span className="rank-bar">
+                          </TableCell>
+                          <TableCell className="num text-right tabular-nums">
+                            {file.count}
+                          </TableCell>
+                          <TableCell className="rank-bar-col">
+                            <span className="rank-bar block h-[3px] overflow-hidden rounded-full bg-line-strong/60">
                               <span
+                                className="block h-full rounded-full bg-primary"
                                 style={{
                                   width: `${(file.count / maxFileCount) * 100}%`,
                                 }}
                               />
                             </span>
-                          </td>
-                        </tr>
+                          </TableCell>
+                        </TableRow>
                       ))}
-                    </tbody>
-                  </table>
+                    </TableBody>
+                  </Table>
                 </div>
               )}
             </Panel>
@@ -314,41 +471,49 @@ export function ProjectView({
               flush
             >
               {analysis.topRules.length === 0 ? (
-                <div className="table-empty">
+                <div className="table-empty px-3 py-[22px] text-[11.5px] text-faint">
                   No repeated rules in this project.
                 </div>
               ) : (
-                <div className="table-wrap">
-                  <table className="data-table rank-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">Rule</th>
-                        <th scope="col" className="num">
+                <div className="table-wrap w-full overflow-x-auto">
+                  <Table className="data-table rank-table text-[11.5px]">
+                    <TableHeader>
+                      <TableRow className="hover:bg-transparent">
+                        <TableHead scope="col">Rule</TableHead>
+                        <TableHead scope="col" className="num text-right">
                           Count
-                        </th>
-                        <th scope="col" className="rank-bar-col" />
-                      </tr>
-                    </thead>
-                    <tbody>
+                        </TableHead>
+                        <TableHead
+                          scope="col"
+                          className="rank-bar-col w-[35%]"
+                        />
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
                       {analysis.topRules.map((rule) => (
-                        <tr key={rule.rule}>
-                          <td>
-                            <code className="rule-code">{rule.rule}</code>
-                          </td>
-                          <td className="num">{rule.count}</td>
-                          <td className="rank-bar-col">
-                            <span className="rank-bar">
+                        <TableRow key={rule.rule}>
+                          <TableCell>
+                            <code className="rule-code font-mono text-[10.5px] text-info">
+                              {rule.rule}
+                            </code>
+                          </TableCell>
+                          <TableCell className="num text-right tabular-nums">
+                            {rule.count}
+                          </TableCell>
+                          <TableCell className="rank-bar-col">
+                            <span className="rank-bar block h-[3px] overflow-hidden rounded-full bg-line-strong/60">
                               <span
+                                className="block h-full rounded-full bg-primary"
                                 style={{
                                   width: `${(rule.count / maxRuleCount) * 100}%`,
                                 }}
                               />
                             </span>
-                          </td>
-                        </tr>
+                          </TableCell>
+                        </TableRow>
                       ))}
-                    </tbody>
-                  </table>
+                    </TableBody>
+                  </Table>
                 </div>
               )}
             </Panel>
@@ -356,43 +521,59 @@ export function ProjectView({
             <Panel title="Git state">
               {git?.isRepository ? (
                 <>
-                  <div className="git-inline">
-                    <div>
-                      <code>{git.branch ?? "detached HEAD"}</code>
-                      <span>{git.upstream ?? "No upstream configured"}</span>
+                  <div className="git-inline flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <code className="block truncate font-mono text-[11px] text-foreground">
+                        {git.branch ?? "detached HEAD"}
+                      </code>
+                      <span className="block truncate text-[10px] text-faint">
+                        {git.upstream ?? "No upstream configured"}
+                      </span>
                     </div>
-                    <div className="git-sync">
+                    <div className="git-sync flex shrink-0 items-center gap-2 font-mono text-[10px] text-muted-foreground">
                       <span>↑ {git.ahead}</span>
                       <span>↓ {git.behind}</span>
                     </div>
                   </div>
-                  <div className="git-count-grid">
-                    <div>
-                      <span>Staged</span>
-                      <strong>{git.staged}</strong>
-                    </div>
-                    <div>
-                      <span>Modified</span>
-                      <strong>{git.modified}</strong>
-                    </div>
-                    <div>
-                      <span>Untracked</span>
-                      <strong>{git.untracked}</strong>
-                    </div>
-                    <div>
-                      <span>Deleted</span>
-                      <strong>{git.deleted}</strong>
-                    </div>
+                  <div className="git-count-grid mt-3 grid grid-cols-4 gap-px overflow-hidden rounded-md border border-line bg-line">
+                    {[
+                      ["Staged", git.staged],
+                      ["Modified", git.modified],
+                      ["Untracked", git.untracked],
+                      ["Deleted", git.deleted],
+                    ].map(([label, value]) => (
+                      <div
+                        className="min-w-0 bg-surface px-2 py-1.5"
+                        key={label}
+                      >
+                        <span className="block text-[9.5px] text-faint">
+                          {label}
+                        </span>
+                        <strong className="block text-[12px] font-semibold tabular-nums">
+                          {value}
+                        </strong>
+                      </div>
+                    ))}
                   </div>
                   {git.changedFiles.length > 0 ? (
-                    <div className="changed-list">
+                    <div className="changed-list mt-3 flex flex-col gap-0.5">
                       {git.changedFiles.slice(0, 4).map((file) => (
-                        <div className="changed-row" key={file} title={file}>
-                          {shortPath(file, 3)}
-                        </div>
+                        <button
+                          type="button"
+                          className="changed-row flex h-6 items-center gap-1.5 rounded-[3px] px-1.5 text-left font-mono text-[10px] text-muted-foreground hover:bg-raised hover:text-foreground"
+                          key={file}
+                          title={`Preview ${file}`}
+                          onClick={() => setPreviewPath(file)}
+                        >
+                          <FileCode2 size={11} className="shrink-0 text-faint" />
+                          <span className="min-w-0 flex-1 truncate">
+                            {shortPath(file, 3)}
+                          </span>
+                          <Eye size={11} className="shrink-0 text-faint" />
+                        </button>
                       ))}
                       {git.changedFiles.length > 4 ? (
-                        <div className="changed-more">
+                        <div className="changed-more px-1.5 text-[10px] text-faint">
                           +{git.changedFiles.length - 4} more
                         </div>
                       ) : null}
@@ -400,47 +581,70 @@ export function ProjectView({
                   ) : null}
                 </>
               ) : (
-                <p className="panel-note">
+                <p className={panelNote}>
                   This folder is not a git repository. Initialize one or open a
                   git-backed workspace.
                 </p>
               )}
             </Panel>
 
-            <Panel title="Editor activity">
+            <Panel
+              title="Editor activity"
+              action={
+                activity?.activeFile ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => setPreviewPath(activity.activeFile!)}
+                    title="Open a read-only local preview"
+                  >
+                    <Eye size={11} />
+                    Preview
+                  </Button>
+                ) : undefined
+              }
+            >
               {activity?.activeFile ? (
-                <div className="editor-current">
-                  <span className="editor-dot" />
-                  <div>
-                    <strong title={activity.activeFile}>
+                <div className="editor-current flex items-start gap-2">
+                  <span className="editor-dot mt-1.5 size-1.5 shrink-0 rounded-full bg-success" />
+                  <div className="min-w-0">
+                    <strong
+                      className="block truncate font-mono text-[10.5px] font-medium"
+                      title={activity.activeFile}
+                    >
                       {shortPath(activity.activeFile, 4)}
                     </strong>
-                    <span>
+                    <span className="block text-[10px] text-faint">
                       {activity.languageId ?? "unknown language"} ·{" "}
                       {relativeTime(activity.updatedAt)}
                     </span>
                   </div>
                 </div>
               ) : (
-                <p className="panel-note">
+                <p className={panelNote}>
                   No active editor has been reported yet. Open a file in the
                   connected IDE.
                 </p>
               )}
-              <div className="definition-list">
-                <div>
-                  <span>IDE</span>
-                  <strong>
+              <div className="definition-list mt-3 divide-y divide-line border-t border-line text-[10.5px]">
+                <div className="flex items-center justify-between gap-3 py-1.5">
+                  <span className="text-faint">IDE</span>
+                  <strong className="truncate font-medium">
                     {project.ide.name} {project.ide.version}
                   </strong>
                 </div>
-                <div>
-                  <span>Registered</span>
-                  <strong>{relativeTime(project.registeredAt)}</strong>
+                <div className="flex items-center justify-between gap-3 py-1.5">
+                  <span className="text-faint">Registered</span>
+                  <strong className="font-medium">
+                    {relativeTime(project.registeredAt)}
+                  </strong>
                 </div>
-                <div>
-                  <span>Last analysis</span>
-                  <strong>{relativeTime(snapshot.updatedAt)}</strong>
+                <div className="flex items-center justify-between gap-3 py-1.5">
+                  <span className="text-faint">Last analysis</span>
+                  <strong className="font-medium">
+                    {relativeTime(snapshot.updatedAt)}
+                  </strong>
                 </div>
               </div>
             </Panel>
@@ -448,11 +652,32 @@ export function ProjectView({
         </div>
       ) : null}
 
+      {tab === "environment" ? (
+        <div className="tab-body flex flex-col gap-3">
+          <Panel title="Installed developer tools" meta={`${environment?.tools.filter((tool) => tool.available).length ?? 0} detected`} flush>
+            <div className="grid grid-cols-2 gap-px bg-line sm:grid-cols-3">
+              {(environment?.tools ?? []).map((tool) => <div key={tool.name} className="bg-surface px-3 py-2.5"><div className="text-[11px] font-medium">{tool.name}</div><div className="mt-1 text-[10px] text-muted-foreground">{tool.available ? tool.version : "Not found on PATH"}</div></div>)}
+            </div>
+          </Panel>
+          <Panel title="Project scripts" meta={`${environment?.scripts.length ?? 0}`} flush>
+            {environment?.scripts.length ? <div className="divide-y divide-line">{environment.scripts.map((script) => <div key={script.name} className="flex gap-3 px-3 py-2 text-[11px]"><span className="w-24 shrink-0 font-medium">{script.name}</span><code className="min-w-0 truncate font-mono text-muted-foreground">{script.command}</code></div>)}</div> : <div className="px-3 py-4 text-[11px] text-muted-foreground">No package scripts detected in this project.</div>}
+          </Panel>
+          <Panel title="Project manifests" meta={`${environment?.manifests.length ?? 0}`} flush>
+            <div className="flex flex-wrap gap-1.5 p-3">{(environment?.manifests ?? []).map((manifest) => <code key={manifest} className="rounded border border-line bg-raised px-2 py-1 text-[10px]">{manifest}</code>)}</div>
+          </Panel>
+        </div>
+      ) : null}
+
+      {tab === "services" ? (
+        <ProjectServices projectId={project.id} scripts={environment?.scripts ?? []} />
+      ) : null}
+      {tab === "security" ? <ProjectSecurity projectId={project.id} /> : null}
+
       {tab === "diagnostics" ? (
-        <div className="tab-body">
-          <div className="toolbar">
+        <div className="tab-body flex flex-col gap-3">
+          <div className="toolbar flex min-h-[26px] flex-wrap items-center gap-2">
             <div
-              className="filter-tabs"
+              className="filter-tabs inline-flex items-center gap-px rounded-[4px] border border-line bg-raised p-px"
               role="group"
               aria-label="Filter by severity"
             >
@@ -461,25 +686,34 @@ export function ProjectView({
                   item.value === "all"
                     ? snapshot.diagnostics.length
                     : snapshot.diagnostics.filter(
-                        (diagnostic) =>
-                          diagnostic.severity === item.value
+                        (diagnostic) => diagnostic.severity === item.value
                       ).length;
                 return (
                   <button
                     key={item.value}
                     type="button"
-                    className={`filter-tab${
-                      severity === item.value ? " active" : ""
-                    }`}
+                    className={cn(
+                      "filter-tab inline-flex h-[23px] items-center gap-1.5 rounded-[2px] px-2.5 text-[11px] whitespace-nowrap text-muted-foreground transition-colors hover:bg-overlay hover:text-foreground",
+                      severity === item.value &&
+                        "active bg-primary text-primary-foreground"
+                    )}
                     onClick={() => setSeverity(item.value)}
                   >
                     {item.label}
-                    <span>{count}</span>
+                    <span
+                      className={cn(
+                        "text-[10px] tabular-nums text-faint",
+                        severity === item.value &&
+                          "text-primary-foreground/80"
+                      )}
+                    >
+                      {count}
+                    </span>
                   </button>
                 );
               })}
             </div>
-            <span className="toolbar-meta">
+            <span className="toolbar-meta ml-auto text-[11px] whitespace-nowrap text-faint">
               {query ? `Filtered by “${query}” · ` : ""}
               {issues.length} shown
             </span>
@@ -507,58 +741,70 @@ export function ProjectView({
       ) : null}
 
       {tab === "git" ? (
-        <div className="tab-body">
+        <div className="tab-body flex flex-col gap-3">
           {git?.isRepository ? (
             <>
-              <div className="git-branch-bar">
-                <div>
-                  <span className="field-label">Current branch</span>
-                  <strong>
-                    <GitBranch size={12} />
-                    {git.branch ?? "detached HEAD"}
+              <div className="git-branch-bar flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3">
+                <div className="min-w-0">
+                  <span className="field-label block text-[9.5px] font-medium tracking-wide text-faint uppercase">
+                    Current branch
+                  </span>
+                  <strong className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px] font-medium">
+                    <GitBranch size={12} className="shrink-0 text-warning" />
+                    <span className="truncate">
+                      {git.branch ?? "detached HEAD"}
+                    </span>
                   </strong>
-                  <span className="branch-upstream">
+                  <span className="branch-upstream block truncate text-[10px] text-faint">
                     {git.upstream ?? "No upstream configured"}
                   </span>
                 </div>
-                <div className="git-sync-large">
+                <div className="git-sync-large flex shrink-0 items-center gap-4 text-[10px] text-faint">
                   <span>
-                    Ahead <strong>{git.ahead}</strong>
+                    Ahead{" "}
+                    <strong className="ml-1 text-[12px] text-foreground tabular-nums">
+                      {git.ahead}
+                    </strong>
                   </span>
                   <span>
-                    Behind <strong>{git.behind}</strong>
+                    Behind{" "}
+                    <strong className="ml-1 text-[12px] text-foreground tabular-nums">
+                      {git.behind}
+                    </strong>
                   </span>
                   <span>
-                    Changed <strong>{changes}</strong>
+                    Changed{" "}
+                    <strong className="ml-1 text-[12px] text-warning tabular-nums">
+                      {changes}
+                    </strong>
                   </span>
                 </div>
               </div>
 
-              <div className="detail-grid">
+              <div className="detail-grid grid grid-cols-2 items-start gap-3 max-[1050px]:grid-cols-1">
                 <Panel title="Change breakdown">
-                  <div className="git-count-grid five">
-                    <div>
-                      <span>Staged</span>
-                      <strong>{git.staged}</strong>
-                    </div>
-                    <div>
-                      <span>Modified</span>
-                      <strong>{git.modified}</strong>
-                    </div>
-                    <div>
-                      <span>Untracked</span>
-                      <strong>{git.untracked}</strong>
-                    </div>
-                    <div>
-                      <span>Deleted</span>
-                      <strong>{git.deleted}</strong>
-                    </div>
-                    <div>
-                      <span>Renamed</span>
-                      <strong>{git.renamed}</strong>
-                    </div>
+                  <div className="git-count-grid five grid grid-cols-5 gap-px overflow-hidden rounded-md border border-line bg-line">
+                    {[
+                      ["Staged", git.staged],
+                      ["Modified", git.modified],
+                      ["Untracked", git.untracked],
+                      ["Deleted", git.deleted],
+                      ["Renamed", git.renamed],
+                    ].map(([label, value]) => (
+                      <div
+                        className="min-w-0 bg-surface px-2 py-1.5"
+                        key={label}
+                      >
+                        <span className="block truncate text-[9.5px] text-faint">
+                          {label}
+                        </span>
+                        <strong className="block text-[12px] font-semibold tabular-nums">
+                          {value}
+                        </strong>
+                      </div>
+                    ))}
                   </div>
-                  <p className="panel-note">
+                  <p className={cn(panelNote, "mt-3")}>
                     Collected {relativeTime(git.collectedAt)} from the
                     workspace's git binary.
                   </p>
@@ -570,29 +816,58 @@ export function ProjectView({
                   flush
                 >
                   {git.changedFiles.length === 0 ? (
-                    <div className="table-empty">
+                    <div className="table-empty px-3 py-[22px] text-[11.5px] text-faint">
                       The working tree is clean.
                     </div>
                   ) : (
-                    <div className="table-wrap">
-                      <table className="data-table">
-                        <thead>
-                          <tr>
-                            <th scope="col">File</th>
-                          </tr>
-                        </thead>
-                        <tbody>
+                    <div className="table-wrap w-full overflow-x-auto">
+                      <Table className="data-table text-[11.5px]">
+                        <TableHeader>
+                          <TableRow className="hover:bg-transparent">
+                            <TableHead scope="col">File</TableHead>
+                            <TableHead
+                              scope="col"
+                              className="w-[84px] text-right"
+                            >
+                              Inspect
+                            </TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
                           {git.changedFiles.map((file) => (
-                            <tr key={file}>
-                              <td>
-                                <span className="path-cell" title={file}>
+                            <TableRow
+                              key={file}
+                              className="row-clickable cursor-pointer"
+                              tabIndex={0}
+                              onClick={() => setPreviewPath(file)}
+                              onKeyDown={(event) => {
+                                if (
+                                  event.key === "Enter" ||
+                                  event.key === " "
+                                ) {
+                                  event.preventDefault();
+                                  setPreviewPath(file);
+                                }
+                              }}
+                            >
+                              <TableCell>
+                                <span
+                                  className="path-cell block max-w-[360px] truncate font-mono text-[10.5px] text-muted-foreground"
+                                  title={file}
+                                >
                                   {file}
                                 </span>
-                              </td>
-                            </tr>
+                              </TableCell>
+                              <TableCell className="text-right">
+                                <span className="inline-flex items-center gap-1 text-[9.5px] text-info">
+                                  <Eye size={11} />
+                                  Preview
+                                </span>
+                              </TableCell>
+                            </TableRow>
                           ))}
-                        </tbody>
-                      </table>
+                        </TableBody>
+                      </Table>
                     </div>
                   )}
                 </Panel>

@@ -4,7 +4,16 @@ import { useMemo } from "react";
 import { EmptyState } from "../components/EmptyState";
 import { Panel } from "../components/Panel";
 import { StatStrip } from "../components/StatStrip";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../components/ui/table";
 import { relativeTime, shortPath } from "../lib/format";
+import { cn } from "../lib/utils";
 import { useDevelopaa } from "../state/DevelopaaProvider";
 
 interface GitViewProps {
@@ -61,7 +70,7 @@ export function GitView({ query, onOpenProject }: GitViewProps) {
   }, [projects]);
 
   return (
-    <div className="page page-fill">
+    <div className="page page-fill mx-auto flex min-h-full w-full max-w-[1800px] flex-col px-[18px] pt-[14px] pb-[22px]">
       <StatStrip
         items={[
           { label: "Repositories", value: totals.repos },
@@ -75,11 +84,7 @@ export function GitView({ query, onOpenProject }: GitViewProps) {
         ]}
       />
 
-      <Panel
-        title="Repositories"
-        meta={`${projects.length} tracked`}
-        flush
-      >
+      <Panel title="Repositories" meta={`${projects.length} tracked`} flush>
         {projects.length === 0 ? (
           <EmptyState
             icon={GitBranch}
@@ -95,39 +100,54 @@ export function GitView({ query, onOpenProject }: GitViewProps) {
             }
           />
         ) : (
-          <div className="table-wrap">
-            <table className="data-table git-table">
-              <thead>
-                <tr>
-                  <th scope="col">Project</th>
-                  <th scope="col">Branch</th>
-                  <th scope="col" className="num">
+          <div className="table-wrap w-full overflow-x-auto">
+            <Table className="data-table git-table text-[11.5px]">
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead scope="col">Project</TableHead>
+                  <TableHead scope="col">Branch</TableHead>
+                  <TableHead scope="col" className="num text-right">
                     Ahead
-                  </th>
-                  <th scope="col" className="num">
+                  </TableHead>
+                  <TableHead scope="col" className="num text-right">
                     Behind
-                  </th>
-                  <th scope="col" className="num">
+                  </TableHead>
+                  <TableHead
+                    scope="col"
+                    className="num text-right max-[1280px]:hidden"
+                  >
                     Staged
-                  </th>
-                  <th scope="col" className="num">
+                  </TableHead>
+                  <TableHead
+                    scope="col"
+                    className="num text-right max-[1280px]:hidden"
+                  >
                     Modified
-                  </th>
-                  <th scope="col" className="num">
+                  </TableHead>
+                  <TableHead
+                    scope="col"
+                    className="num text-right max-[1280px]:hidden"
+                  >
                     Untracked
-                  </th>
-                  <th scope="col" className="num">
+                  </TableHead>
+                  <TableHead
+                    scope="col"
+                    className="num text-right max-[1280px]:hidden"
+                  >
                     Deleted
-                  </th>
-                  <th scope="col" className="num">
+                  </TableHead>
+                  <TableHead scope="col" className="num text-right">
                     Changes
-                  </th>
-                  <th scope="col" className="num">
+                  </TableHead>
+                  <TableHead
+                    scope="col"
+                    className="num text-right max-[1150px]:hidden"
+                  >
                     Updated
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {projects.map((project) => {
                   const git = project.git!;
                   const changes =
@@ -137,9 +157,9 @@ export function GitView({ query, onOpenProject }: GitViewProps) {
                     git.deleted +
                     git.renamed;
                   return (
-                    <tr
+                    <TableRow
                       key={project.id}
-                      className="row-clickable"
+                      className="row-clickable cursor-pointer focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ring"
                       tabIndex={0}
                       onClick={() => onOpenProject(project.id)}
                       onKeyDown={(event) => {
@@ -149,60 +169,88 @@ export function GitView({ query, onOpenProject }: GitViewProps) {
                         }
                       }}
                     >
-                      <td>
-                        <div className="project-name">{project.name}</div>
+                      <TableCell>
+                        <div className="project-name text-[11.5px] font-medium text-foreground">
+                          {project.name}
+                        </div>
                         <div
-                          className="project-path"
+                          className="project-path truncate font-mono text-[10px] text-faint"
                           title={project.rootPath}
                         >
                           {shortPath(project.rootPath, 2)}
                         </div>
-                      </td>
-                      <td>
-                        <div className="branch-cell">
+                      </TableCell>
+                      <TableCell>
+                        <div className="branch-cell max-w-[200px] truncate font-mono text-[10.5px] text-foreground">
                           {git.branch ?? "detached HEAD"}
                         </div>
-                        <div className="branch-upstream">
+                        <div className="branch-upstream max-w-[200px] truncate text-[9.5px] text-faint">
                           {git.upstream ?? "no upstream"}
                         </div>
-                      </td>
-                      <td
-                        className={`num${git.ahead > 0 ? " text-success" : " muted"}`}
+                      </TableCell>
+                      <TableCell
+                        className={cn(
+                          "num text-right tabular-nums",
+                          git.ahead > 0
+                            ? "text-success"
+                            : "muted text-faint"
+                        )}
                       >
                         {git.ahead}
-                      </td>
-                      <td
-                        className={`num${git.behind > 0 ? " text-warning" : " muted"}`}
+                      </TableCell>
+                      <TableCell
+                        className={cn(
+                          "num text-right tabular-nums",
+                          git.behind > 0
+                            ? "text-warning"
+                            : "muted text-faint"
+                        )}
                       >
                         {git.behind}
-                      </td>
-                      <td className="num">{git.staged}</td>
-                      <td
-                        className={`num${git.modified > 0 ? " text-warning" : ""}`}
+                      </TableCell>
+                      <TableCell className="num text-right tabular-nums max-[1280px]:hidden">
+                        {git.staged}
+                      </TableCell>
+                      <TableCell
+                        className={cn(
+                          "num text-right tabular-nums max-[1280px]:hidden",
+                          git.modified > 0 && "text-warning"
+                        )}
                       >
                         {git.modified}
-                      </td>
-                      <td
-                        className={`num${git.untracked > 0 ? " text-warning" : ""}`}
+                      </TableCell>
+                      <TableCell
+                        className={cn(
+                          "num text-right tabular-nums max-[1280px]:hidden",
+                          git.untracked > 0 && "text-warning"
+                        )}
                       >
                         {git.untracked}
-                      </td>
-                      <td
-                        className={`num${git.deleted > 0 ? " text-error" : ""}`}
+                      </TableCell>
+                      <TableCell
+                        className={cn(
+                          "num text-right tabular-nums max-[1280px]:hidden",
+                          git.deleted > 0 && "text-destructive"
+                        )}
                       >
                         {git.deleted}
-                      </td>
-                      <td className={`num${changes > 0 ? " text-warning" : ""}`}>
+                      </TableCell>
+                      <TableCell
+                        className={cn(
+                          "num text-right tabular-nums",
+                          changes > 0 && "text-warning"
+                        )}
+                      >
                         {changes}
-                      </td>
-                      <td className="num time-cell">
+                      </TableCell>
+                      <TableCell className="num time-cell text-right whitespace-nowrap text-muted-foreground max-[1150px]:hidden">
                         {relativeTime(git.collectedAt)}
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   );
                 })}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
         )}
       </Panel>

@@ -1,11 +1,26 @@
 import { severityLabel } from "../lib/format";
 import type { Severity } from "../lib/types";
+import { Badge } from "./ui/badge";
+
+const TONE: Record<Severity, "destructive" | "warning" | "info" | "default"> =
+  {
+    error: "destructive",
+    warning: "warning",
+    information: "info",
+    hint: "default",
+  };
 
 export function SeverityBadge({ severity }: { severity: Severity }) {
   return (
-    <span className={`severity severity-${severity}`}>
-      <span className="severity-dot" aria-hidden="true" />
+    <Badge
+      variant={TONE[severity]}
+      className={`severity severity-${severity} tracking-normal normal-case`}
+    >
+      <span
+        className="size-1.5 rounded-full bg-current"
+        aria-hidden="true"
+      />
       {severityLabel(severity)}
-    </span>
+    </Badge>
   );
 }

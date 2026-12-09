@@ -2,12 +2,16 @@ import {
   Bug,
   FolderTree,
   GitBranch,
+  Globe,
+  Database,
   LayoutDashboard,
   LockKeyhole,
+  Puzzle,
   Settings,
   type LucideIcon,
 } from "lucide-react";
 
+import { cn } from "../lib/utils";
 import { activityForView } from "../lib/views";
 import type { View } from "../lib/types";
 
@@ -16,6 +20,9 @@ export type ActivityTarget =
   | "projects"
   | "diagnostics"
   | "git"
+  | "api"
+  | "database"
+  | "extensions"
   | "settings";
 
 interface ActivityBarProps {
@@ -32,6 +39,9 @@ const ITEMS: { target: ActivityTarget; label: string; icon: LucideIcon }[] = [
   { target: "projects", label: "Projects", icon: FolderTree },
   { target: "diagnostics", label: "Diagnostics", icon: Bug },
   { target: "git", label: "Git Activity", icon: GitBranch },
+  { target: "api", label: "API Inspector", icon: Globe },
+  { target: "database", label: "Database Inspector", icon: Database },
+  { target: "extensions", label: "Extensions", icon: Puzzle },
 ];
 
 function badgeCount(value: number): string | null {
@@ -54,8 +64,11 @@ export function ActivityBar({
   const changes = badgeCount(changeCount);
 
   return (
-    <nav className="activity-bar" aria-label="Primary navigation">
-      <div className="activity-group">
+    <nav
+      className="activity-bar flex w-12 shrink-0 flex-col items-center bg-background pb-1"
+      aria-label="Primary navigation"
+    >
+      <div className="activity-group flex w-full flex-col items-center">
         {ITEMS.map((item) => {
           const Icon = item.icon;
           const selected = active === item.target;
@@ -69,44 +82,57 @@ export function ActivityBar({
             <button
               key={item.target}
               type="button"
-              className={`activity-item${selected ? " active" : ""}`}
+              className={cn(
+                "activity-item relative grid h-12 w-full place-items-center text-muted-foreground transition-colors hover:bg-raised/70 hover:text-foreground",
+                selected &&
+                  "active text-foreground before:absolute before:inset-y-2.5 before:left-0 before:w-[2px] before:rounded-r-sm before:bg-primary"
+              )}
               aria-label={item.label}
               aria-current={selected ? "page" : undefined}
               title={item.label}
               onClick={() => onSelect(item.target)}
             >
-              <Icon size={20} strokeWidth={1.6} />
-              {badge ? <span className="activity-badge">{badge}</span> : null}
+              <Icon size={20} strokeWidth={1.55} />
+              {badge ? (
+                <span className="activity-badge absolute top-1.5 right-1.5 min-w-[15px] rounded-full bg-primary px-1 text-center text-[8.5px] leading-[15px] font-semibold text-primary-foreground tabular-nums">
+                  {badge}
+                </span>
+              ) : null}
             </button>
           );
         })}
       </div>
 
-      <span className="activity-spacer" />
-
-      <div className="activity-group">
+      <div className="activity-group mt-auto flex w-full flex-col items-center">
         <button
           type="button"
-          className={`activity-item privacy${live ? " live" : " demo"}`}
+          className={cn(
+            "activity-item privacy grid h-11 w-full place-items-center text-muted-foreground transition-colors hover:bg-raised/70 hover:text-foreground",
+            live ? "live text-success hover:text-success" : "text-warning"
+          )}
           aria-label="Local privacy settings"
           title={
             live
-              ? "Local-first · no source contents collected"
-              : "Demo mode · configure the local engine"
+              ? "Local-first · source files open locally, never uploaded"
+              : "Desktop runtime required · start the local engine"
           }
           onClick={() => onSelect("settings")}
         >
-          <LockKeyhole size={19} strokeWidth={1.6} />
+          <LockKeyhole size={19} strokeWidth={1.55} />
         </button>
         <button
           type="button"
-          className={`activity-item${active === "settings" ? " active" : ""}`}
+          className={cn(
+            "activity-item relative grid h-11 w-full place-items-center text-muted-foreground transition-colors hover:bg-raised/70 hover:text-foreground",
+            active === "settings" &&
+              "active text-foreground before:absolute before:inset-y-2 before:left-0 before:w-[2px] before:rounded-r-sm before:bg-primary"
+          )}
           aria-label="Settings"
           aria-current={active === "settings" ? "page" : undefined}
           title="Settings"
           onClick={() => onSelect("settings")}
         >
-          <Settings size={20} strokeWidth={1.6} />
+          <Settings size={20} strokeWidth={1.55} />
         </button>
       </div>
     </nav>

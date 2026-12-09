@@ -8,7 +8,7 @@ import "@fontsource/jetbrains-mono/latin-400.css";
 import "@fontsource/jetbrains-mono/latin-500.css";
 
 import App from "./App";
-import "./styles.css";
+import "./index.css";
 import { applyTheme, getInitialTheme } from "./lib/theme";
 import { DevelopaaProvider } from "./state/DevelopaaProvider";
 

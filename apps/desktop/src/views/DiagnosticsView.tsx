@@ -7,6 +7,7 @@ import { LoadingState } from "../components/LoadingState";
 import { Panel } from "../components/Panel";
 import type { DiagnosticsFilter } from "../lib/filters";
 import type { PriorityIssue, ProjectSnapshot, Severity } from "../lib/types";
+import { cn } from "../lib/utils";
 import { useDevelopaa } from "../state/DevelopaaProvider";
 
 interface DiagnosticsViewProps {
@@ -127,10 +128,10 @@ export function DiagnosticsView({
   }, [snapshots]);
 
   return (
-    <div className="page page-fill">
-      <div className="toolbar">
+    <div className="page page-fill mx-auto flex min-h-full w-full max-w-[1800px] flex-col px-[18px] pt-[14px] pb-[22px]">
+      <div className="toolbar mb-3 flex min-h-[26px] flex-wrap items-center gap-2">
         <div
-          className="filter-tabs"
+          className="filter-tabs inline-flex items-center gap-px rounded-[4px] border border-line bg-raised p-px"
           role="group"
           aria-label="Filter by severity"
         >
@@ -138,25 +139,33 @@ export function DiagnosticsView({
             <button
               key={item.value}
               type="button"
-              className={`filter-tab${
-                severity === item.value ? " active" : ""
-              }`}
+              className={cn(
+                "filter-tab inline-flex h-[23px] items-center gap-1.5 rounded-[2px] px-2.5 text-[11px] whitespace-nowrap text-muted-foreground transition-colors hover:bg-overlay hover:text-foreground",
+                severity === item.value &&
+                  "active bg-primary text-primary-foreground"
+              )}
               onClick={() => setSeverity(item.value)}
             >
               {item.label}
-              <span>
+              <span
+                className={cn(
+                  "text-[10px] tabular-nums text-faint",
+                  severity === item.value && "text-primary-foreground/80"
+                )}
+              >
                 {item.value === "all" ? counts.total : counts[item.value]}
               </span>
             </button>
           ))}
         </div>
 
-        <label className="select-field">
+        <label className="select-field inline-flex h-[26px] items-center gap-1.5 rounded-[4px] border border-line bg-surface px-2 text-muted-foreground">
           <SlidersHorizontal size={12} />
           <select
             value={projectFilter}
             onChange={(event) => setProjectFilter(event.target.value)}
             aria-label="Filter by project"
+            className="max-w-[180px] cursor-pointer border-0 bg-transparent text-[11px] text-foreground outline-none"
           >
             <option value="all">All projects</option>
             {dashboard?.projects.map((project) => (
@@ -167,10 +176,16 @@ export function DiagnosticsView({
           </select>
         </label>
 
-        <span className="toolbar-meta">{issues.length} shown</span>
+        <span className="toolbar-meta ml-auto text-[11px] whitespace-nowrap text-faint">
+          {issues.length} shown
+        </span>
       </div>
 
-      {error ? <p className="inline-note">{error}</p> : null}
+      {error ? (
+        <p className="inline-note mb-2 rounded-[4px] border border-warning/25 bg-warning/5 px-2.5 py-1.5 text-[10.5px] text-warning">
+          {error}
+        </p>
+      ) : null}
 
       {loading ? (
         <Panel>

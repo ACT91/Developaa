@@ -5,6 +5,7 @@ import {
   GitBranch,
   LayoutDashboard,
   Play,
+  Puzzle,
   Settings,
   X,
   type LucideIcon,
@@ -12,7 +13,9 @@ import {
 import { useEffect, useRef } from "react";
 
 import type { DashboardSnapshot, View } from "../lib/types";
+import { cn } from "../lib/utils";
 import { viewKey, viewTitle } from "../lib/views";
+import { Button } from "./ui/button";
 
 interface EditorTabsProps {
   tabs: View[];
@@ -34,6 +37,8 @@ function tabIcon(view: View): LucideIcon {
       return Bug;
     case "git":
       return GitBranch;
+    case "extensions":
+      return Puzzle;
     case "settings":
       return Settings;
     default:
@@ -44,17 +49,19 @@ function tabIcon(view: View): LucideIcon {
 function tabTone(view: View): string {
   switch (view.name) {
     case "projects":
-      return "tab-icon-purple";
+      return "text-purple";
     case "project":
-      return "tab-icon-green";
+      return "text-success";
     case "diagnostics":
-      return "tab-icon-coral";
+      return "text-destructive";
     case "git":
-      return "tab-icon-amber";
+      return "text-warning";
+    case "extensions":
+      return "text-purple";
     case "settings":
-      return "tab-icon-green";
+      return "text-success";
     default:
-      return "tab-icon-cyan";
+      return "text-info";
   }
 }
 
@@ -101,9 +108,9 @@ export function EditorTabs({
   }, [activeKey, tabs.length]);
 
   return (
-    <div className="editor-tabs-bar">
+    <div className="editor-tabs-bar relative flex h-9 shrink-0 items-stretch bg-background">
       <div
-        className="editor-tabs-scroll"
+        className="editor-tabs-scroll flex min-w-0 flex-1 items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         ref={scrollRef}
         role="tablist"
         aria-label="Editors"
@@ -115,28 +122,37 @@ export function EditorTabs({
           return (
             <div
               key={viewKey(tab)}
-              className={`editor-tab${active ? " active" : ""}`}
+              className={cn(
+                "editor-tab group relative z-10 flex h-full shrink-0 items-center border-r border-line/70 pr-1.5 pl-2 text-[11px] text-muted-foreground transition-colors first:border-l-0 last:border-r-0 hover:bg-raised hover:text-foreground",
+                active &&
+                  "active rounded-t-[3px] border-x border-t border-line bg-surface text-foreground hover:bg-surface"
+              )}
               role="tab"
               aria-selected={active}
               title={title}
             >
               <button
                 type="button"
-                className="editor-tab-main"
+                className="editor-tab-main flex h-full min-w-0 items-center gap-1.5 px-0.5"
                 tabIndex={active ? 0 : -1}
                 onClick={() => onSelect(tab)}
               >
                 <Icon
                   size={13}
                   strokeWidth={1.8}
-                  className={`editor-tab-icon ${tabTone(tab)}`}
+                  className={cn("editor-tab-icon shrink-0", tabTone(tab))}
                 />
-                <span className="editor-tab-label">{title}</span>
+                <span className="editor-tab-label max-w-[180px] truncate">
+                  {title}
+                </span>
               </button>
               {tab.name !== "dashboard" ? (
                 <button
                   type="button"
-                  className="editor-tab-close"
+                  className={cn(
+                    "editor-tab-close ml-1 grid size-4 shrink-0 place-items-center rounded-[3px] text-faint opacity-0 transition-opacity hover:bg-raised hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100",
+                    active && "opacity-100"
+                  )}
                   aria-label={`Close ${title}`}
                   title="Close"
                   onClick={() => onClose(tab)}
@@ -149,18 +165,27 @@ export function EditorTabs({
         })}
       </div>
 
-      <div className="editor-tab-actions">
-        <button
+      <div className="editor-tab-actions flex shrink-0 items-center border-l border-line px-2">
+        <Button
           type="button"
-          className="run-button"
+          size="sm"
+          className="run-button h-6 gap-1.5 px-2.5 text-[10.5px]"
           onClick={onRunDiagnostics}
           disabled={refreshing}
           title="Refresh diagnostics from the IDE bridges"
         >
-          <Play size={12} className={refreshing ? "spin" : undefined} />
+          <Play
+            size={11}
+            className={refreshing ? "animate-spin" : undefined}
+          />
           <span>{refreshing ? "Scanning…" : "Run Diagnostics"}</span>
-        </button>
+        </Button>
       </div>
+
+      <div
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-line"
+        aria-hidden="true"
+      />
     </div>
   );
 }

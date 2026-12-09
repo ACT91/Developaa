@@ -1,6 +1,8 @@
 import { CornerDownLeft, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { cn } from "../lib/utils";
+
 export interface PaletteCommand {
   id: string;
   label: string;
@@ -67,7 +69,7 @@ export function CommandPalette({
 
   return (
     <div
-      className="palette-overlay"
+      className="palette-overlay fixed inset-0 z-[100] flex items-start justify-center bg-black/30 px-4 pt-14 pb-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
           onClose();
@@ -75,14 +77,14 @@ export function CommandPalette({
       }}
     >
       <div
-        className="command-palette"
+        className="command-palette flex max-h-[min(480px,72vh)] w-full max-w-[640px] flex-col overflow-hidden rounded-md border border-line-strong bg-surface shadow-2xl"
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <div className="palette-input-row">
-          <Search size={14} aria-hidden="true" />
+        <div className="palette-input-row flex h-11 shrink-0 items-center gap-2 border-b border-line px-3 text-muted-foreground">
+          <Search size={14} aria-hidden="true" className="shrink-0" />
           <input
             ref={inputRef}
             value={query}
@@ -109,13 +111,21 @@ export function CommandPalette({
             }}
             placeholder="Type a command or search projects…"
             aria-label="Command palette input"
+            className="h-full min-w-0 flex-1 border-0 bg-transparent text-[12px] text-foreground outline-none placeholder:text-faint"
           />
-          <kbd>Esc</kbd>
+          <kbd className="rounded-[3px] border border-line bg-raised px-1.5 py-px font-mono text-[9px] text-faint">
+            Esc
+          </kbd>
         </div>
 
-        <div className="palette-results" role="listbox">
+        <div
+          className="palette-results min-h-0 flex-1 overflow-y-auto p-1"
+          role="listbox"
+        >
           {filtered.length === 0 ? (
-            <p className="palette-empty">No matching commands.</p>
+            <p className="palette-empty px-3 py-6 text-center text-[11px] text-muted-foreground">
+              No matching commands.
+            </p>
           ) : (
             filtered.slice(0, 40).map((command, index) => (
               <button
@@ -123,34 +133,53 @@ export function CommandPalette({
                 type="button"
                 role="option"
                 aria-selected={index === activeIndex}
-                className={`palette-item${
-                  index === activeIndex ? " active" : ""
-                }`}
+                className={cn(
+                  "palette-item flex h-8 w-full items-center gap-3 rounded-[4px] px-2.5 text-left text-[11.5px] text-muted-foreground",
+                  index === activeIndex && "active bg-accent text-foreground"
+                )}
                 onMouseEnter={() => setActiveIndex(index)}
                 onClick={() => run(command)}
               >
-                <span className="palette-label">{command.label}</span>
+                <span className="palette-label min-w-0 flex-1 truncate">
+                  {command.label}
+                </span>
                 {command.detail ? (
-                  <span className="palette-detail">{command.detail}</span>
+                  <span className="palette-detail shrink-0 max-w-[180px] truncate text-[9.5px] text-faint">
+                    {command.detail}
+                  </span>
                 ) : null}
                 {index === activeIndex ? (
-                  <CornerDownLeft size={12} className="palette-enter" />
+                  <CornerDownLeft
+                    size={12}
+                    className="palette-enter shrink-0 text-info"
+                  />
                 ) : null}
               </button>
             ))
           )}
         </div>
 
-        <footer className="palette-footer">
-          <span>
-            <kbd>↑</kbd>
-            <kbd>↓</kbd> navigate
+        <footer className="palette-footer flex h-8 shrink-0 items-center gap-4 border-t border-line bg-raised/50 px-3 text-[9.5px] text-faint">
+          <span className="flex items-center gap-1">
+            <kbd className="rounded-[2px] border border-line bg-surface px-1 font-mono">
+              ↑
+            </kbd>
+            <kbd className="rounded-[2px] border border-line bg-surface px-1 font-mono">
+              ↓
+            </kbd>{" "}
+            navigate
           </span>
-          <span>
-            <kbd>Enter</kbd> run
+          <span className="flex items-center gap-1">
+            <kbd className="rounded-[2px] border border-line bg-surface px-1 font-mono">
+              Enter
+            </kbd>{" "}
+            run
           </span>
-          <span>
-            <kbd>Esc</kbd> close
+          <span className="flex items-center gap-1">
+            <kbd className="rounded-[2px] border border-line bg-surface px-1 font-mono">
+              Esc
+            </kbd>{" "}
+            close
           </span>
         </footer>
       </div>

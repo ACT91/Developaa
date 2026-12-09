@@ -13,6 +13,7 @@ import { LoadingState } from "../components/LoadingState";
 import { StatStrip } from "../components/StatStrip";
 import { healthTone, relativeTime, shortPath } from "../lib/format";
 import type { PriorityIssue, Severity, View } from "../lib/types";
+import { cn } from "../lib/utils";
 import {
   collectIdeBridges,
   dirtyProjectCount,
@@ -28,6 +29,9 @@ interface DashboardViewProps {
   onOpenProject: (id: string) => void;
 }
 
+const linkButton =
+  "link-button inline-flex h-5 items-center gap-0.5 rounded-[3px] px-1 text-[10px] font-medium text-info hover:bg-raised";
+
 function SeverityIcon({ severity }: { severity: Severity }) {
   const Icon =
     severity === "error"
@@ -41,7 +45,16 @@ function SeverityIcon({ severity }: { severity: Severity }) {
     <Icon
       size={13}
       strokeWidth={1.8}
-      className={`dashboard-severity severity-${severity}`}
+      className={cn(
+        "dashboard-severity mt-0.5 shrink-0",
+        severity === "error"
+          ? "text-destructive"
+          : severity === "warning"
+            ? "text-warning"
+            : severity === "information"
+              ? "text-info"
+              : "text-faint"
+      )}
       aria-hidden="true"
     />
   );
@@ -127,7 +140,7 @@ export function DashboardView({
 
   if (loading && !dashboard) {
     return (
-      <div className="page">
+      <div className="page p-3">
         <LoadingState label="Scanning your local workspaces…" />
       </div>
     );
@@ -135,7 +148,7 @@ export function DashboardView({
 
   if (error && !dashboard) {
     return (
-      <div className="page">
+      <div className="page p-3">
         <ErrorState message={error} onRetry={refresh} />
       </div>
     );
@@ -157,7 +170,7 @@ export function DashboardView({
   const diagnosticsCount = dashboard.totalErrors + dashboard.totalWarnings;
 
   return (
-    <div className="dashboard-view">
+    <div className="dashboard-view mx-auto w-full max-w-[1800px] p-3">
       <StatStrip
         band
         items={[
@@ -193,39 +206,52 @@ export function DashboardView({
             label: "Workspace health",
             value: `${dashboard.averageHealth}/100`,
             tone:
-              tone === "good" ? "success" : tone === "fair" ? "warning" : "error",
+              tone === "good"
+                ? "success"
+                : tone === "fair"
+                  ? "warning"
+                  : "error",
             detail: health,
             detailTone:
-              tone === "good" ? "success" : tone === "fair" ? "warning" : "error",
+              tone === "good"
+                ? "success"
+                : tone === "fair"
+                  ? "warning"
+                  : "error",
           },
         ]}
       />
 
-      <div className="dashboard-grid">
+      <div className="dashboard-grid grid grid-cols-[minmax(0,7fr)_minmax(0,5fr)] items-start gap-3 max-[1120px]:grid-cols-1">
         <section
-          className="dashboard-column dashboard-left"
+          className="dashboard-column dashboard-left flex min-w-0 flex-col gap-3"
           aria-label="Diagnostics and recurring rules"
         >
-          <div className="dashboard-section dashboard-diagnostics">
-            <header className="dashboard-section-head">
-              <div className="dashboard-section-title">
+          <div className="dashboard-section dashboard-diagnostics overflow-hidden rounded-lg border border-line bg-surface">
+            <header className="dashboard-section-head flex h-9 items-center justify-between gap-2 border-b border-line bg-raised/60 px-3">
+              <div className="dashboard-section-title flex min-w-0 items-center gap-1.5 text-[11.5px] font-medium">
                 <span>Diagnostics</span>
-                <span className="dashboard-head-count">
+                <span className="dashboard-head-count rounded-[3px] bg-overlay px-1 text-[9.5px] font-medium text-muted-foreground tabular-nums">
                   {normalizedQuery ? filteredIssues.length : diagnosticsCount}
                 </span>
               </div>
-              <div className="dashboard-section-tools">
-                <span className="dashboard-section-meta">
-                  <span className={`status-dot ${live ? "live" : "demo"}`} />
+              <div className="dashboard-section-tools flex shrink-0 items-center gap-2">
+                <span className="dashboard-section-meta flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                  <span
+                    className={cn(
+                      "status-dot size-1.5 rounded-full",
+                      live ? "live bg-success" : "bg-warning"
+                    )}
+                  />
                   {normalizedQuery
                     ? "Filtered results"
                     : live
                       ? "From IDE bridges"
-                      : "Demo data"}
+                      : "Desktop runtime required"}
                 </span>
                 <button
                   type="button"
-                  className="link-button"
+                  className={linkButton}
                   onClick={() => onNavigate({ name: "diagnostics" })}
                 >
                   View all
@@ -235,8 +261,8 @@ export function DashboardView({
             </header>
 
             {filteredIssues.length === 0 ? (
-              <div className="dashboard-empty">
-                <TriangleAlert size={15} />
+              <div className="dashboard-empty flex items-center gap-2 px-3 py-3 text-[11px] text-muted-foreground">
+                <TriangleAlert size={15} className="shrink-0 text-warning" />
                 <span>
                   {normalizedQuery
                     ? "No diagnostics match your search."
@@ -244,32 +270,36 @@ export function DashboardView({
                 </span>
               </div>
             ) : (
-              <ul className="dashboard-diagnostics-list">
+              <ul className="dashboard-diagnostics-list divide-y divide-line">
                 {filteredIssues.slice(0, 5).map((issue, index) => (
-                  <li key={`${issue.workspaceId}-${issue.diagnostic.file}-${issue.diagnostic.line}-${index}`}>
+                  <li
+                    key={`${issue.workspaceId}-${issue.diagnostic.file}-${issue.diagnostic.line}-${index}`}
+                  >
                     <button
                       type="button"
-                      className="dashboard-diagnostic"
+                      className="dashboard-diagnostic flex w-full items-start gap-2 px-3 py-2 text-left transition-colors hover:bg-raised/60"
                       onClick={() => onOpenProject(issue.workspaceId)}
                       title={`Open ${issue.projectName}`}
                     >
                       <SeverityIcon severity={issue.diagnostic.severity} />
-                      <span className="dashboard-diagnostic-copy">
-                        <span className="dashboard-diagnostic-message">
+                      <span className="dashboard-diagnostic-copy min-w-0 flex-1">
+                        <span className="dashboard-diagnostic-message block truncate text-[11.5px] text-foreground">
                           {issue.diagnostic.message}
                         </span>
                         <span
-                          className="dashboard-diagnostic-path"
+                          className="dashboard-diagnostic-path mt-0.5 flex min-w-0 items-center gap-1.5 font-mono text-[10px] text-muted-foreground"
                           title={issue.diagnostic.file}
                         >
-                          {shortPath(issue.diagnostic.file, 3)}:
-                          {issue.diagnostic.line}:{issue.diagnostic.column}
-                          <span className="dashboard-diagnostic-project">
+                          <span className="truncate">
+                            {shortPath(issue.diagnostic.file, 3)}:
+                            {issue.diagnostic.line}:{issue.diagnostic.column}
+                          </span>
+                          <span className="dashboard-diagnostic-project shrink-0 rounded-[2px] bg-raised px-1 font-sans text-[9px] text-faint">
                             {issue.projectName}
                           </span>
                         </span>
                       </span>
-                      <code className="dashboard-diagnostic-code">
+                      <code className="dashboard-diagnostic-code mt-0.5 ml-auto max-w-[150px] shrink-0 truncate font-mono text-[9.5px] text-faint">
                         {issue.diagnostic.code ??
                           issue.diagnostic.source ??
                           "diagnostic"}
@@ -281,16 +311,18 @@ export function DashboardView({
             )}
           </div>
 
-          <div className="dashboard-section dashboard-signals">
-            <header className="dashboard-section-head">
-              <div className="dashboard-section-title">
+          <div className="dashboard-section dashboard-signals overflow-hidden rounded-lg border border-line bg-surface">
+            <header className="dashboard-section-head flex h-9 items-center justify-between gap-2 border-b border-line bg-raised/60 px-3">
+              <div className="dashboard-section-title flex min-w-0 items-center gap-1.5 text-[11.5px] font-medium">
                 <span>Recurring Rules</span>
-                <span className="dashboard-head-count">{signals.length}</span>
+                <span className="dashboard-head-count rounded-[3px] bg-overlay px-1 text-[9.5px] font-medium text-muted-foreground tabular-nums">
+                  {signals.length}
+                </span>
               </div>
-              <div className="dashboard-section-tools">
+              <div className="dashboard-section-tools flex shrink-0 items-center gap-2">
                 <button
                   type="button"
-                  className="link-button"
+                  className={linkButton}
                   onClick={() => onNavigate({ name: "diagnostics" })}
                 >
                   Inspect
@@ -300,8 +332,8 @@ export function DashboardView({
             </header>
 
             {signals.length === 0 ? (
-              <div className="dashboard-empty">
-                <Info size={15} />
+              <div className="dashboard-empty flex items-center gap-2 px-3 py-3 text-[11px] text-muted-foreground">
+                <Info size={15} className="shrink-0 text-info" />
                 <span>
                   {normalizedQuery
                     ? "No recurring rules match your search."
@@ -309,15 +341,23 @@ export function DashboardView({
                 </span>
               </div>
             ) : (
-              <div className="dashboard-rules">
+              <div className="dashboard-rules divide-y divide-line">
                 {signals.map(([rule, count]) => (
-                  <div className="dashboard-rule" key={rule}>
-                    <div className="dashboard-rule-head">
-                      <code title={rule}>{rule}</code>
-                      <span>{count}</span>
+                  <div className="dashboard-rule px-3 py-2" key={rule}>
+                    <div className="dashboard-rule-head flex items-center justify-between gap-3">
+                      <code
+                        className="truncate font-mono text-[10.5px] text-muted-foreground"
+                        title={rule}
+                      >
+                        {rule}
+                      </code>
+                      <span className="shrink-0 text-[9.5px] text-faint tabular-nums">
+                        {count}
+                      </span>
                     </div>
-                    <span className="dashboard-rule-track">
+                    <span className="dashboard-rule-track mt-1.5 block h-[2px] overflow-hidden rounded-full bg-line">
                       <span
+                        className="block h-full rounded-full bg-primary"
                         style={{ width: `${(count / maxSignal) * 100}%` }}
                       />
                     </span>
@@ -329,21 +369,21 @@ export function DashboardView({
         </section>
 
         <section
-          className="dashboard-column dashboard-right"
+          className="dashboard-column dashboard-right flex min-w-0 flex-col gap-3"
           aria-label="Workspace projects, editors, and engine"
         >
-          <div className="dashboard-section dashboard-projects">
-            <header className="dashboard-section-head">
-              <div className="dashboard-section-title">
+          <div className="dashboard-section dashboard-projects overflow-hidden rounded-lg border border-line bg-surface">
+            <header className="dashboard-section-head flex h-9 items-center justify-between gap-2 border-b border-line bg-raised/60 px-3">
+              <div className="dashboard-section-title flex min-w-0 items-center gap-1.5 text-[11.5px] font-medium">
                 <span>Projects</span>
-                <span className="dashboard-head-count">
+                <span className="dashboard-head-count rounded-[3px] bg-overlay px-1 text-[9.5px] font-medium text-muted-foreground tabular-nums">
                   {normalizedQuery ? projects.length : dashboard.totalProjects}
                 </span>
               </div>
-              <div className="dashboard-section-tools">
+              <div className="dashboard-section-tools flex shrink-0 items-center gap-2">
                 <button
                   type="button"
-                  className="link-button"
+                  className={linkButton}
                   onClick={() => onNavigate({ name: "projects" })}
                 >
                   Open all
@@ -353,8 +393,8 @@ export function DashboardView({
             </header>
 
             {projects.length === 0 ? (
-              <div className="dashboard-empty">
-                <Info size={15} />
+              <div className="dashboard-empty flex items-center gap-2 px-3 py-3 text-[11px] text-muted-foreground">
+                <Info size={15} className="shrink-0 text-info" />
                 <span>
                   {normalizedQuery
                     ? "No projects match your search."
@@ -362,7 +402,7 @@ export function DashboardView({
                 </span>
               </div>
             ) : (
-              <ul className="dashboard-project-list">
+              <ul className="dashboard-project-list divide-y divide-line">
                 {projects.slice(0, 4).map((project) => {
                   const projectChanges = gitChangeCount(project.git);
                   const projectTone = healthTone(project.analysis.healthScore);
@@ -370,22 +410,23 @@ export function DashboardView({
                     <li key={project.id}>
                       <button
                         type="button"
-                        className={`dashboard-project${
-                          recent?.id === project.id ? " recent" : ""
-                        }`}
+                        className={cn(
+                          "dashboard-project flex w-full items-center justify-between gap-3 px-3 py-2 text-left transition-colors hover:bg-raised/60",
+                          recent?.id === project.id && "recent bg-raised/60"
+                        )}
                         onClick={() => onOpenProject(project.id)}
                         title={project.rootPath}
                       >
-                        <span className="dashboard-project-copy">
-                          <span className="dashboard-project-name">
+                        <span className="dashboard-project-copy flex min-w-0 flex-col">
+                          <span className="dashboard-project-name truncate text-[11.5px] font-medium text-foreground">
                             {project.name}
                           </span>
-                          <code className="dashboard-project-path">
+                          <code className="dashboard-project-path truncate font-mono text-[10px] text-faint">
                             {shortPath(project.rootPath, 3)}
                           </code>
                         </span>
-                        <span className="dashboard-project-side">
-                          <span className="dashboard-project-branch">
+                        <span className="dashboard-project-side flex shrink-0 flex-col items-end">
+                          <span className="dashboard-project-branch max-w-[130px] truncate font-mono text-[9.5px] text-faint">
                             {project.git?.isRepository
                               ? `${project.git.branch ?? "detached"}${
                                   projectChanges > 0 ? "*" : ""
@@ -393,7 +434,14 @@ export function DashboardView({
                               : "no git"}
                           </span>
                           <span
-                            className={`dashboard-project-health tone-${projectTone}`}
+                            className={cn(
+                              "dashboard-project-health text-[9.5px] font-medium tabular-nums",
+                              projectTone === "good"
+                                ? "tone-good text-success"
+                                : projectTone === "fair"
+                                  ? "tone-fair text-warning"
+                                  : "tone-poor text-destructive"
+                            )}
                           >
                             {project.analysis.healthScore}
                           </span>
@@ -406,46 +454,49 @@ export function DashboardView({
             )}
           </div>
 
-          <div className="dashboard-section dashboard-editors">
-            <header className="dashboard-section-head">
-              <div className="dashboard-section-title">
+          <div className="dashboard-section dashboard-editors overflow-hidden rounded-lg border border-line bg-surface">
+            <header className="dashboard-section-head flex h-9 items-center justify-between gap-2 border-b border-line bg-raised/60 px-3">
+              <div className="dashboard-section-title flex min-w-0 items-center gap-1.5 text-[11.5px] font-medium">
                 <span>Active Editors</span>
-                <span className="dashboard-head-count">
+                <span className="dashboard-head-count rounded-[3px] bg-overlay px-1 text-[9.5px] font-medium text-muted-foreground tabular-nums">
                   {activeEditors.length}
                 </span>
               </div>
             </header>
 
             {activeEditors.length === 0 ? (
-              <div className="dashboard-empty">
-                <Info size={15} />
+              <div className="dashboard-empty flex items-center gap-2 px-3 py-3 text-[11px] text-muted-foreground">
+                <Info size={15} className="shrink-0 text-info" />
                 <span>No active editor context right now.</span>
               </div>
             ) : (
-              <ul className="dashboard-editor-list">
+              <ul className="dashboard-editor-list divide-y divide-line">
                 {activeEditors.map((project) => (
                   <li key={project.id}>
                     <button
                       type="button"
-                      className="dashboard-editor"
+                      className="dashboard-editor flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-raised/60"
                       onClick={() => onOpenProject(project.id)}
                     >
-                      <span className="dashboard-editor-dot" aria-hidden="true" />
-                      <span className="dashboard-editor-copy">
-                        <span className="dashboard-editor-name">
+                      <span
+                        className="dashboard-editor-dot size-1.5 shrink-0 rounded-full bg-success"
+                        aria-hidden="true"
+                      />
+                      <span className="dashboard-editor-copy min-w-0 flex-1">
+                        <span className="dashboard-editor-name flex items-center gap-1.5 truncate text-[11.5px] text-foreground">
                           {project.name}
-                          <span className="dashboard-editor-ide">
+                          <span className="dashboard-editor-ide shrink-0 text-[9px] text-faint">
                             {project.ide.name}
                           </span>
                         </span>
                         <code
-                          className="dashboard-editor-file"
+                          className="dashboard-editor-file block truncate font-mono text-[10px] text-muted-foreground"
                           title={project.activity?.activeFile}
                         >
                           {shortPath(project.activity?.activeFile ?? "", 3)}
                         </code>
                       </span>
-                      <span className="dashboard-editor-time">
+                      <span className="dashboard-editor-time shrink-0 text-[9.5px] whitespace-nowrap text-faint">
                         {relativeTime(project.activity?.updatedAt)}
                       </span>
                     </button>
@@ -455,35 +506,53 @@ export function DashboardView({
             )}
           </div>
 
-          <div className="dashboard-section dashboard-engine">
-            <header className="dashboard-section-head">
-              <div className="dashboard-section-title">
+          <div className="dashboard-section dashboard-engine overflow-hidden rounded-lg border border-line bg-surface">
+            <header className="dashboard-section-head flex h-9 items-center justify-between gap-2 border-b border-line bg-raised/60 px-3">
+              <div className="dashboard-section-title flex min-w-0 items-center gap-1.5 text-[11.5px] font-medium">
                 <span>Local Engine</span>
               </div>
               <span
-                className={`dashboard-engine-state${live ? " live" : " demo"}`}
+                className={cn(
+                  "dashboard-engine-state inline-flex items-center gap-1 text-[10px]",
+                  live ? "live text-success" : "text-warning"
+                )}
               >
-                <span className={`status-dot ${live ? "live" : "demo"}`} />
-                {live ? "Connected" : "Demo data"}
+                <span
+                  className={cn(
+                    "status-dot size-1.5 rounded-full",
+                    live ? "live bg-success" : "bg-warning"
+                  )}
+                />
+                {live ? "Connected" : "Desktop runtime required"}
               </span>
             </header>
 
-            <div className="dashboard-engine-grid">
-              <span>Protocol</span>
-              <code>{runtime?.protocolVersion ?? "waiting"}</code>
-              <span>Core</span>
-              <code>{runtime?.serverVersion ?? "not connected"}</code>
-              <span>IDE links</span>
-              <code>
+            <div className="dashboard-engine-grid grid grid-cols-[88px_minmax(0,1fr)] gap-x-3 gap-y-1 px-3 py-2 text-[10.5px]">
+              <span className="text-muted-foreground">Protocol</span>
+              <code className="truncate font-mono text-foreground">
+                {runtime?.protocolVersion ?? "waiting"}
+              </code>
+              <span className="text-muted-foreground">Core</span>
+              <code className="truncate font-mono text-foreground">
+                {runtime?.serverVersion ?? "not connected"}
+              </code>
+              <span className="text-muted-foreground">IDE links</span>
+              <code className="truncate font-mono text-foreground">
                 {runtime?.activeConnections ?? 0} active · {bridges.length}{" "}
                 known
               </code>
-              <span>Last sync</span>
-              <code>{relativeTime(lastUpdated)}</code>
+              <span className="text-muted-foreground">Last sync</span>
+              <code className="truncate font-mono text-foreground">
+                {relativeTime(lastUpdated)}
+              </code>
             </div>
-            <p className="dashboard-privacy">
-              <LockKeyhole size={12} />
-              Diagnostics and repository metadata stay on this machine.
+            <p className="dashboard-privacy flex items-start gap-1.5 border-t border-line px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
+              <LockKeyhole
+                size={12}
+                className="mt-0.5 shrink-0 text-success"
+              />
+              Diagnostics, git metadata, and locally opened source previews
+              stay on this machine.
             </p>
           </div>
         </section>

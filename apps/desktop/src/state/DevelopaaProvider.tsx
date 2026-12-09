@@ -28,6 +28,7 @@ interface DevelopaaContextValue {
   notice: string | null;
   dismissNotice: () => void;
   refresh: () => void;
+  addProject: () => Promise<void>;
 }
 
 const DevelopaaContext = createContext<DevelopaaContextValue | null>(null);
@@ -137,6 +138,16 @@ export function DevelopaaProvider({ children }: { children: ReactNode }) {
     void load(true);
   }, [load]);
 
+  const addProject = useCallback(async () => {
+    if (!api) return;
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const selected = await open({ directory: true, multiple: false, title: "Select project directory" });
+    if (typeof selected !== "string") return;
+    await api.registerProject(selected);
+    announce("Project added to Developaa");
+    await load(false);
+  }, [api, announce, load]);
+
   const dismissNotice = useCallback(() => {
     setNotice(null);
     if (noticeTimer.current !== undefined) {
@@ -158,6 +169,7 @@ export function DevelopaaProvider({ children }: { children: ReactNode }) {
       notice,
       dismissNotice,
       refresh,
+      addProject,
     }),
     [
       api,
@@ -171,6 +183,7 @@ export function DevelopaaProvider({ children }: { children: ReactNode }) {
       notice,
       dismissNotice,
       refresh,
+      addProject,
     ]
   );
 

@@ -1,21 +1,22 @@
-import {
-  Check,
-  Copy,
-  LockKeyhole,
-  Moon,
-  Sun,
-  X,
-} from "lucide-react";
+import { Check, Copy, LockKeyhole, Moon, Sun, X } from "lucide-react";
 import { useState } from "react";
 
 import { relativeTime } from "../lib/format";
 import type { Theme } from "../lib/theme";
+import { cn } from "../lib/utils";
 import { useDevelopaa } from "../state/DevelopaaProvider";
 
 interface SettingsViewProps {
   theme: Theme;
   onThemeChange: (theme: Theme) => void;
 }
+
+const section =
+  "settings-section overflow-hidden rounded-lg border border-line bg-surface";
+const sectionHead =
+  "settings-head flex min-h-8 items-center justify-between gap-3 border-b border-line bg-raised/60 px-3";
+const sectionTitle =
+  "text-[10px] font-semibold tracking-[0.06em] text-muted-foreground uppercase";
 
 export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
   const { runtime, dashboard, api } = useDevelopaa();
@@ -32,24 +33,32 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
   };
 
   return (
-    <div className="page settings-page">
-      <section className="settings-section">
-        <header className="settings-head">
-          <h2>Appearance</h2>
+    <div className="page settings-page mx-auto flex w-full max-w-[1180px] flex-col gap-3 px-[18px] pt-[14px] pb-[22px]">
+      <section className={section}>
+        <header className={sectionHead}>
+          <h2 className={sectionTitle}>Appearance</h2>
         </header>
-        <div className="settings-rows">
-          <div className="theme-setting-row">
-            <div className="theme-setting-copy">
-              <span className="theme-setting-label">Color theme</span>
+        <div className="settings-rows flex flex-col">
+          <div className="theme-setting-row flex min-h-[52px] items-center gap-4 px-3 py-2">
+            <div className="theme-setting-copy min-w-0 flex-1">
+              <span className="theme-setting-label text-[11px] text-foreground">
+                Color theme
+              </span>
+              <span className="mt-0.5 block text-[10px] text-faint">
+                Stored on this machine and applied before the first paint.
+              </span>
             </div>
             <div
-              className="theme-options"
+              className="theme-options inline-flex items-center gap-1 rounded-md border border-line bg-raised p-0.5"
               role="group"
               aria-label="Color theme"
             >
               <button
                 type="button"
-                className={`theme-option${theme === "dark" ? " active" : ""}`}
+                className={cn(
+                  "theme-option inline-flex h-6 items-center gap-1.5 rounded-[4px] px-2.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground",
+                  theme === "dark" && "active bg-surface text-foreground shadow-sm"
+                )}
                 onClick={() => onThemeChange("dark")}
                 aria-pressed={theme === "dark"}
               >
@@ -58,9 +67,10 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
               </button>
               <button
                 type="button"
-                className={`theme-option${
-                  theme === "light" ? " active" : ""
-                }`}
+                className={cn(
+                  "theme-option inline-flex h-6 items-center gap-1.5 rounded-[4px] px-2.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground",
+                  theme === "light" && "active bg-surface text-foreground shadow-sm"
+                )}
                 onClick={() => onThemeChange("light")}
                 aria-pressed={theme === "light"}
               >
@@ -72,16 +82,26 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
         </div>
       </section>
 
-      <div className="settings-columns">
-        <section className="settings-section">
-          <header className="settings-head">
-            <h2>Local core</h2>
-            <span className={`connection${api?.live ? " live" : " demo"}`}>
-              <span className={`status-dot ${api?.live ? "live" : "demo"}`} />
-              {api?.live ? "Connected" : "Demo data"}
+      <div className="settings-columns grid grid-cols-2 gap-3 max-[900px]:grid-cols-1">
+        <section className={section}>
+          <header className={sectionHead}>
+            <h2 className={sectionTitle}>Local core</h2>
+            <span
+              className={cn(
+                "connection inline-flex items-center gap-1.5 text-[10px]",
+                api?.live ? "live text-success" : "text-warning"
+              )}
+            >
+              <span
+                className={cn(
+                  "status-dot size-1.5 rounded-full",
+                  api?.live ? "live bg-success" : "bg-warning"
+                )}
+              />
+              {api?.live ? "Connected" : "Desktop runtime required"}
             </span>
           </header>
-          <div className="settings-rows">
+          <div className="settings-rows flex flex-col">
             <InfoRow
               label="IPC endpoint"
               value={runtime?.endpoint ?? "Waiting for the local core"}
@@ -123,60 +143,76 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
           </div>
         </section>
 
-        <section className="settings-section">
-          <header className="settings-head">
-            <h2>About</h2>
+        <section className={section}>
+          <header className={sectionHead}>
+            <h2 className={sectionTitle}>About</h2>
           </header>
-          <div className="settings-rows">
+          <div className="settings-rows flex flex-col">
             <SettingRow label="Version" value="0.1.0" />
             <SettingRow
               label="Projects tracked"
               value={dashboard?.totalProjects ?? 0}
             />
-            <SettingRow label="Stack" value="React 18 · Tauri 2 · Rust" mono />
+            <SettingRow
+              label="Stack"
+              value="React 19 · Tailwind 4 · Tauri 2 · Rust"
+              mono
+            />
             <SettingRow label="Transport" value="JSON-RPC 2.0" mono />
             <SettingRow label="Storage" value="Sled · local only" mono />
+            <SettingRow
+              label="Source preview"
+              value="Monaco · read-only · on demand"
+              mono
+            />
           </div>
         </section>
       </div>
 
-      <section className="settings-section">
-        <header className="settings-head">
-          <h2>Privacy boundary</h2>
+      <section className={section}>
+        <header className={sectionHead}>
+          <h2 className={sectionTitle}>Privacy boundary</h2>
         </header>
-        <div className="privacy-columns">
-          <div className="privacy-col allowed">
-            <h3>
+        <div className="privacy-columns grid grid-cols-2 gap-px bg-line max-[800px]:grid-cols-1">
+          <div className="privacy-col allowed bg-surface p-3">
+            <h3 className="mb-2 flex items-center gap-1.5 text-[10px] font-semibold tracking-wide text-success uppercase">
               <Check size={12} />
-              Collected locally
+              Used locally
             </h3>
-            <ul>
+            <ul className="flex list-none flex-col gap-1.5 text-[10.5px] leading-relaxed text-muted-foreground">
               <li>Language diagnostics and rule codes</li>
               <li>Git branch, upstream, and change counts</li>
               <li>Changed file paths and project metadata</li>
               <li>Active file path and language identifier</li>
+              <li>
+                Source files you explicitly preview, read on demand and never
+                stored
+              </li>
             </ul>
           </div>
-          <div className="privacy-col blocked">
-            <h3>
+          <div className="privacy-col blocked bg-surface p-3">
+            <h3 className="mb-2 flex items-center gap-1.5 text-[10px] font-semibold tracking-wide text-destructive uppercase">
               <X size={12} />
-              Never collected
+              Never leaves this machine
             </h3>
-            <ul>
-              <li>Source file contents</li>
+            <ul className="flex list-none flex-col gap-1.5 text-[10.5px] leading-relaxed text-muted-foreground">
+              <li>Any source content or diff</li>
               <li>Terminal history and command output</li>
-              <li>.env files, secrets, and credentials</li>
-              <li>Anything uploaded to a cloud service</li>
+              <li>.env, keys, credentials, and dependency directories</li>
+              <li>Clipboard, keystrokes, browser history, or telemetry</li>
+              <li>Anything sent to a cloud service or third party</li>
             </ul>
           </div>
         </div>
-        <div className="settings-note-box">
-          <LockKeyhole size={14} />
+        <div className="settings-note-box flex items-start gap-2 border-t border-line bg-raised/40 px-3 py-2.5 text-[10px] leading-relaxed text-faint">
+          <LockKeyhole size={14} className="mt-px shrink-0 text-success" />
           <p>
-            The connector sends only the fields listed above to the local Rust
-            core over an authenticated named pipe or Unix domain socket. The
-            token lives in your user-scoped runtime file and never leaves this
-            machine.
+            The connector sends metadata to the local Rust core over an
+            authenticated named pipe or Unix domain socket. Source previews are
+            read directly from a registered project root, only for the file you
+            select, and are refused for sensitive paths, dependency/build
+            directories, symlinks outside the project, binaries, and files over
+            1 MB. Nothing is uploaded or persisted.
           </p>
         </div>
       </section>
@@ -198,15 +234,20 @@ function InfoRow({
   onCopy?: (label: string, value: string) => Promise<void>;
 }) {
   return (
-    <div className="info-row">
-      <span className="info-label">{label}</span>
-      <code className="info-value" title={value}>
+    <div className="info-row flex min-h-8 items-center gap-3 border-b border-line/70 px-3 py-1.5 last:border-b-0">
+      <span className="info-label w-[104px] shrink-0 text-[10px] text-faint">
+        {label}
+      </span>
+      <code
+        className="info-value min-w-0 flex-1 truncate font-mono text-[10.5px] text-foreground"
+        title={value}
+      >
         {value}
       </code>
       {copyLabel && onCopy ? (
         <button
           type="button"
-          className="copy-button"
+          className="copy-button grid size-5 shrink-0 place-items-center rounded-[3px] text-faint hover:bg-raised hover:text-foreground"
           onClick={() => void onCopy(copyLabel, value)}
           aria-label={`Copy ${label}`}
           title={`Copy ${label}`}
@@ -228,9 +269,16 @@ function SettingRow({
   mono?: boolean;
 }) {
   return (
-    <div className="info-row">
-      <span className="info-label">{label}</span>
-      <span className={mono ? "info-value mono" : "info-value plain"}>
+    <div className="info-row flex min-h-8 items-center gap-3 border-b border-line/70 px-3 py-1.5 last:border-b-0">
+      <span className="info-label w-[104px] shrink-0 text-[10px] text-faint">
+        {label}
+      </span>
+      <span
+        className={cn(
+          "info-value min-w-0 flex-1 truncate text-[10.5px]",
+          mono ? "mono font-mono" : "plain"
+        )}
+      >
         {value}
       </span>
     </div>

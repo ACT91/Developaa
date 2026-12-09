@@ -23,6 +23,21 @@ Platform notes:
 - **Linux:** install WebKitGTK and the usual Tauri system packages for your
   distribution.
 - **macOS:** Xcode command-line tools.
+- **Network for the first install:** `npm install` and the first Cargo build need
+  access to the npm and crate registries. After dependencies are present, the
+  desktop's local UI assets do not require a CDN or network connection.
+
+### Desktop UI dependencies
+
+The desktop UI uses React 19, TypeScript, Tailwind CSS v4, shadcn/ui-style
+components with Radix primitives, `lucide-react`, and Monaco Editor. Fonts are
+bundled with `@fontsource` Inter and JetBrains Mono. Icons, fonts, and Monaco are
+part of the frontend build; the app does not load them from a CDN at runtime.
+
+`npm install` in `apps/desktop` installs the UI dependencies, including the
+Monaco packages. Monaco is used only for the read-only local source viewer. It
+is not an editing surface, and the desktop does not persist or upload the files
+it displays. See [security/privacy.md](../security/privacy.md) for the boundary.
 
 ## 1. Build and test the Rust workspace
 
@@ -55,7 +70,7 @@ npm run tauri:dev
 The first Tauri compile downloads and builds the webview shell and can take
 several minutes. When the window opens:
 
-1. The core creates the data directory and opens sled.
+1. The core creates the data directory and opens Sled.
 2. It binds the named pipe or Unix socket.
 3. It writes `runtime.json`.
 4. React loads the dashboard and listens for `developaa://event`.
@@ -70,18 +85,41 @@ cd apps/desktop
 npm run dev
 ```
 
-Open `http://localhost:1420` in a browser. Outside Tauri the app uses realistic
-demo data so you can work on the UI without a core. The badge shows
-**Demo data**. Inside Tauri the app never uses demo data.
+Open `http://localhost:1420` in a browser to inspect the UI shell. The browser
+does not fabricate workspace data and reports that the desktop runtime is
+required. Use Tauri for the working product; the title bar shows **Local
+Engine** when the embedded core is connected.
 
-### Production build
+The preview uses the same bundled UI assets as the desktop build. It does not
+exercise the Rust core or the local source command.
+
+### Type-checking and production build
+
+```bash
+npm run build
+```
+
+`npm run build` runs `tsc --noEmit` for type-checking and then `vite build` for
+the production frontend. There is no separate `typecheck` script in
+`package.json`.
+
+To build the desktop executable and installer bundle:
 
 ```bash
 npm run tauri:build
 ```
 
 Use `npm run tauri:build -- --no-bundle` if you want just the executable, or
-when installer tooling (WiX/NSIS) is not installed.
+when installer tooling (WiX/NSIS) is not installed. The Tauri build invokes
+`npm run build` through its `beforeBuildCommand`, so the same type-check runs
+there too.
+
+### Source viewer notes
+
+The read-only source viewer reads one file on demand through the desktop's
+scoped Tauri command. Only files inside a registered project root are eligible,
+and sensitive/dependency/build files are denied. The viewer is not a general
+file browser. See [security/privacy.md](../security/privacy.md).
 
 ## 3. Build and run the VS Code connector
 
@@ -117,8 +155,10 @@ The extension:
 4. registers the primary workspace folder;
 5. publishes diagnostics, git status, and active-editor activity.
 
-The desktop badge switches to **Live core** and the project appears within a
-second or two.
+The desktop title bar switches to **Local Engine** and the project appears within
+a second or two. The extension sends metadata only; it does not read or transmit
+source contents. The desktop's source viewer is a separate local path and does
+not give the extension source access.
 
 ## 4. Headless mode
 
@@ -134,8 +174,11 @@ cargo run -p developaa-daemon -- --token dev-token
 cargo run -p developaa-daemon -- --no-runtime-file
 ```
 
-The daemon and the desktop cannot run at the same time because sled holds an
+The daemon and the desktop cannot run at the same time because Sled holds an
 exclusive lock on the data directory. Stop one before starting the other.
+
+`developaa-daemon` is a headless core process. It is not the planned
+task-oriented CLI.
 
 ## Data locations
 
@@ -145,13 +188,28 @@ exclusive lock on the data directory. Stop one before starting the other.
 | Runtime handshake | `%LOCALAPPDATA%\Developaa\runtime.json` | `$XDG_RUNTIME_DIR/developaa/runtime.json` or the data dir |
 | IPC endpoint | `\\.\pipe\developaa` | `<runtime dir>/developaa.sock` |
 
+The current store is Sled. SQLite is a planned evolution, not a current
+dependency or migration path.
+
 ## Troubleshooting
 
-### Badge stays on “Demo data”
+### Browser reports that the desktop runtime is required
 
-That is expected in a browser. Inside Tauri, **Demo data** means the app is not
-in a Tauri context; check that you launched it with `npm run tauri:dev`, not
-`npm run dev`.
+That is expected in a browser. Launch the working product with
+`npm run tauri:dev` instead of `npm run dev`.
+
+### TypeScript errors during the desktop build
+
+Run `npm run build` from `apps/desktop`; it performs the `tsc --noEmit` check
+before Vite builds. There is no separate package script for type-checking.
+
+### Missing fonts, icons, or Monaco assets
+
+Confirm that `npm install` completed in `apps/desktop` and that the Vite build
+reports no asset errors. The desktop bundles `@fontsource` fonts, `lucide-react`
+icons, and Monaco with the frontend; it does not fetch them from a CDN. If a
+build replaces or strips local assets, restore the local import/bundling path
+rather than adding a CDN fallback.
 
 ### Connector stays disconnected
 
@@ -192,5 +250,11 @@ Host.
 - New RPC method: `crates/developaa-protocol/src/methods.rs`, then dispatch in
   `crates/developaa-ipc/src/server.rs`
 - New desktop view: `apps/desktop/src/views`, wire it in `App.tsx`
+- UI theme tokens and Tailwind setup: `apps/desktop/src/index.css`
+- Shared UI primitives: `apps/desktop/src/components/ui`
+- Tauri commands and the core bridge: `apps/desktop/src-tauri/src/lib.rs`
 - New connector: implement the handshake and publish methods from
   [docs/protocol/ipc.md](../protocol/ipc.md)
+
+When adding a view, follow the current React 19 and Tailwind v4 patterns in the
+repository rather than introducing a second component or styling system.

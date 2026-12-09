@@ -1,5 +1,7 @@
 import { AlertTriangle, RefreshCw } from "lucide-react";
 
+import { Button } from "./ui/button";
+
 export function ErrorState({
   message,
   onRetry,
@@ -8,17 +10,28 @@ export function ErrorState({
   onRetry?: () => void;
 }) {
   return (
-    <div className="error-state" role="alert">
-      <AlertTriangle size={15} className="error-state-icon" />
-      <div className="error-state-copy">
-        <strong>Could not load intelligence</strong>
-        <p>{message}</p>
+    <div
+      className="flex items-start gap-3 rounded-lg border border-destructive/25 bg-destructive/5 px-3.5 py-3"
+      role="alert"
+    >
+      <AlertTriangle
+        size={15}
+        className="mt-0.5 shrink-0 text-destructive"
+        aria-hidden="true"
+      />
+      <div className="min-w-0 flex-1">
+        <strong className="block text-[11.5px] font-medium">
+          Could not load intelligence
+        </strong>
+        <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+          {message}
+        </p>
       </div>
       {onRetry ? (
-        <button type="button" className="button" onClick={onRetry}>
+        <Button variant="secondary" size="sm" onClick={onRetry}>
           <RefreshCw size={12} />
           Retry
-        </button>
+        </Button>
       ) : null}
     </div>
   );

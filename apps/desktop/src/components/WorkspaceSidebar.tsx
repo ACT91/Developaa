@@ -3,12 +3,14 @@ import {
   ChevronRight,
   Folder,
   FolderOpen,
+  GitBranch,
   RefreshCw,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { relativeTime, shortPath } from "../lib/format";
 import type { DashboardSnapshot, View } from "../lib/types";
+import { cn } from "../lib/utils";
 import {
   collectIdeBridges,
   fileName,
@@ -26,6 +28,9 @@ interface WorkspaceSidebarProps {
 }
 
 type SectionKey = "projects" | "bridges" | "git";
+
+const sectionHead =
+  "context-section-head flex h-7 w-full items-center gap-1.5 rounded-[3px] px-2 text-left text-[10px] font-semibold tracking-[0.08em] text-muted-foreground uppercase transition-colors hover:bg-raised/70 hover:text-foreground";
 
 export function WorkspaceSidebar({
   view,
@@ -58,46 +63,62 @@ export function WorkspaceSidebar({
   };
 
   return (
-    <aside className="explorer" aria-label="Workspace context">
-      <header className="context-head">
-        <h1>Workspace Context</h1>
+    <aside
+      className="explorer flex h-full min-h-0 w-full flex-col overflow-hidden rounded-lg border border-line bg-surface"
+      aria-label="Workspace context"
+    >
+      <header className="context-head flex h-9 shrink-0 items-center justify-between border-b border-line bg-raised/20 pr-2 pl-3">
+        <h1 className="truncate text-[10px] font-semibold tracking-[0.1em] text-muted-foreground uppercase">
+          Workspace Context
+        </h1>
         <button
           type="button"
-          className="context-icon"
+          className="context-icon grid size-5 place-items-center rounded-[4px] text-muted-foreground hover:bg-raised hover:text-foreground disabled:opacity-50"
           onClick={onRefresh}
           disabled={refreshing}
           aria-label="Scan workspace"
           title="Scan workspace"
         >
-          <RefreshCw size={13} className={refreshing ? "spin" : undefined} />
+          <RefreshCw
+            size={13}
+            className={refreshing ? "animate-spin" : undefined}
+          />
         </button>
       </header>
 
-      <div className="context-scroll">
+      <div className="context-scroll min-h-0 flex-1 overflow-y-auto px-1 py-1.5">
         <section className="context-section">
           <button
             type="button"
-            className="context-section-head"
+            className={sectionHead}
             aria-expanded={!collapsed.projects}
             onClick={() => toggleSection("projects")}
           >
             {collapsed.projects ? (
-              <ChevronRight size={12} aria-hidden="true" />
+              <ChevronRight
+                size={12}
+                aria-hidden="true"
+                className="shrink-0 text-faint"
+              />
             ) : (
-              <ChevronDown size={12} aria-hidden="true" />
+              <ChevronDown
+                size={12}
+                aria-hidden="true"
+                className="shrink-0 text-faint"
+              />
             )}
             <span>Projects</span>
-            <span className="context-section-meta">
+            <span className="context-section-meta ml-auto text-[10px] font-normal text-faint tabular-nums">
               {dashboard?.totalProjects ?? 0}
             </span>
           </button>
 
           {collapsed.projects ? null : visibleProjects.length === 0 ? (
-            <p className="context-empty">
+            <p className="context-empty px-3 py-2 text-[10.5px] leading-relaxed text-faint">
               No workspaces yet. Open a folder with the Developaa extension.
             </p>
           ) : (
-            <div className="context-project-list">
+            <div className="context-project-list mt-0.5">
               {visibleProjects.map((project) => {
                 const selected =
                   view.name === "project" && view.id === project.id;
@@ -109,23 +130,35 @@ export function WorkspaceSidebar({
                   <button
                     key={project.id}
                     type="button"
-                    className={`context-project${contextual ? " active" : ""}`}
+                    className={cn(
+                      "context-project relative flex h-7 w-full items-center justify-between gap-2 rounded-[3px] py-0 pr-2 pl-4 text-left text-[11px] text-muted-foreground transition-colors hover:bg-raised/70 hover:text-foreground",
+                      contextual && "active bg-raised/80 text-foreground"
+                    )}
                     onClick={() =>
                       onSelectView({ name: "project", id: project.id })
                     }
+                    aria-current={selected ? "page" : undefined}
                     title={`${project.rootPath} — ${project.framework ?? project.language}`}
                   >
-                    <span className="context-project-main">
+                    <span className="context-project-main flex min-w-0 items-center gap-1.5">
                       {contextual ? (
-                        <FolderOpen size={13} aria-hidden="true" />
+                        <FolderOpen
+                          size={13}
+                          aria-hidden="true"
+                          className="shrink-0 text-info"
+                        />
                       ) : (
-                        <Folder size={13} aria-hidden="true" />
+                        <Folder
+                          size={13}
+                          aria-hidden="true"
+                          className="shrink-0 text-faint"
+                        />
                       )}
-                      <span className="context-project-name">
+                      <span className="context-project-name truncate">
                         {project.name}
                       </span>
                     </span>
-                    <span className="context-project-meta">
+                    <span className="context-project-meta max-w-[92px] shrink-0 truncate font-mono text-[9px] text-faint">
                       {project.git?.isRepository
                         ? `${project.git.branch ?? "detached"}${
                             projectChanges > 0 ? "*" : ""
@@ -138,7 +171,7 @@ export function WorkspaceSidebar({
               {hiddenProjects > 0 ? (
                 <button
                   type="button"
-                  className="context-more"
+                  className="context-more w-full rounded-[4px] px-3 py-1 text-left text-[10px] text-info hover:bg-raised hover:underline"
                   onClick={() => onSelectView({ name: "projects" })}
                 >
                   +{hiddenProjects} more workspaces
@@ -148,23 +181,32 @@ export function WorkspaceSidebar({
           )}
         </section>
 
-        <section className="context-section">
+        <section className="context-section mt-2">
           <button
             type="button"
-            className="context-section-head"
+            className={sectionHead}
             aria-expanded={!collapsed.bridges}
             onClick={() => toggleSection("bridges")}
           >
             {collapsed.bridges ? (
-              <ChevronRight size={12} aria-hidden="true" />
+              <ChevronRight
+                size={12}
+                aria-hidden="true"
+                className="shrink-0 text-faint"
+              />
             ) : (
-              <ChevronDown size={12} aria-hidden="true" />
+              <ChevronDown
+                size={12}
+                aria-hidden="true"
+                className="shrink-0 text-faint"
+              />
             )}
             <span>IDE Bridges</span>
             <span
-              className={`context-section-meta${
-                activeBridges > 0 ? " tone-success" : ""
-              }`}
+              className={cn(
+                "context-section-meta ml-auto text-[10px] font-normal text-faint tabular-nums",
+                activeBridges > 0 && "tone-success text-success"
+              )}
             >
               {activeBridges > 0
                 ? `${activeBridges} active`
@@ -173,27 +215,39 @@ export function WorkspaceSidebar({
           </button>
 
           {collapsed.bridges ? null : bridges.length === 0 ? (
-            <p className="context-empty">Waiting for an IDE connection.</p>
+            <p className="context-empty px-3 py-2 text-[10.5px] text-faint">
+              Waiting for an IDE connection.
+            </p>
           ) : (
-            <ul className="context-ide-list">
+            <ul className="context-ide-list mt-0.5">
               {bridges.map((bridge) => (
                 <li
                   key={bridge.name}
-                  className="context-ide"
+                  className="context-ide flex h-7 items-center gap-2 px-3 text-[11px] text-muted-foreground"
                   title={`${bridge.name} ${bridge.version} · ${
                     bridge.projectCount
                   } workspace${bridge.projectCount === 1 ? "" : "s"} · seen ${relativeTime(
                     bridge.lastSeenAt
                   )}`}
                 >
-                  <span className="context-ide-main">
+                  <span className="context-ide-main flex min-w-0 items-center gap-2">
                     <span
-                      className={`context-dot ${bridge.live ? "live" : "idle"}`}
+                      className={cn(
+                        "context-dot size-1.5 shrink-0 rounded-full",
+                        bridge.live ? "live bg-success" : "idle bg-line-strong"
+                      )}
                       aria-hidden="true"
                     />
-                    <span className="context-ide-name">{bridge.name}</span>
+                    <span className="context-ide-name truncate">
+                      {bridge.name}
+                    </span>
                   </span>
-                  <code className="context-ide-file">
+                  <code
+                    className={cn(
+                      "context-ide-file ml-auto max-w-[116px] truncate font-mono text-[9.5px] text-faint",
+                      bridge.live && "text-muted-foreground"
+                    )}
+                  >
                     {bridge.activeFile ? fileName(bridge.activeFile) : "Standby"}
                   </code>
                 </li>
@@ -202,44 +256,58 @@ export function WorkspaceSidebar({
           )}
         </section>
 
-        <section className="context-section context-git">
+        <section className="context-section context-git mt-2">
           <button
             type="button"
-            className="context-section-head"
+            className={sectionHead}
             aria-expanded={!collapsed.git}
             onClick={() => toggleSection("git")}
           >
             {collapsed.git ? (
-              <ChevronRight size={12} aria-hidden="true" />
+              <ChevronRight
+                size={12}
+                aria-hidden="true"
+                className="shrink-0 text-faint"
+              />
             ) : (
-              <ChevronDown size={12} aria-hidden="true" />
+              <ChevronDown
+                size={12}
+                aria-hidden="true"
+                className="shrink-0 text-faint"
+              />
             )}
             <span>Git Activity</span>
             {git ? (
-              <span className="context-branch" title={git.upstream}>
-                {branch}
+              <span className="context-section-meta ml-auto text-[10px] font-normal text-faint tabular-nums">
+                {changes} {changes === 1 ? "change" : "changes"}
               </span>
             ) : (
-              <span className="context-section-meta">—</span>
+              <span className="context-section-meta ml-auto text-[10px] text-faint">
+                —
+              </span>
             )}
           </button>
 
           {collapsed.git ? null : !git ? (
-            <p className="context-empty">
+            <p className="context-empty px-3 py-2 text-[10.5px] leading-relaxed text-faint">
               No repository state reported for these workspaces.
             </p>
           ) : (
             <>
-              <div className="context-git-summary">
-                <span>
-                  <strong>{changes}</strong> changes
+              <div className="context-git-summary flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1.5 text-[10.5px] text-muted-foreground">
+                <span
+                  className="flex min-w-0 max-w-[150px] items-center gap-1 text-info"
+                  title={git.upstream}
+                >
+                  <GitBranch size={10} className="shrink-0" />
+                  <span className="truncate">{branch}</span>
                 </span>
-                <span>
+                <span className="font-mono text-[9px] text-faint">
                   ↑{git.ahead} ↓{git.behind}
                 </span>
                 <button
                   type="button"
-                  className="context-git-open"
+                  className="context-git-open ml-auto max-w-[92px] truncate text-info hover:underline"
                   onClick={() =>
                     repository &&
                     onSelectView({ name: "project", id: repository.id })
@@ -249,13 +317,22 @@ export function WorkspaceSidebar({
                 </button>
               </div>
               {git.changedFiles.length === 0 ? (
-                <p className="context-empty">Working tree is clean.</p>
+                <p className="context-empty px-3 py-1.5 text-[10.5px] text-faint">
+                  Working tree is clean.
+                </p>
               ) : (
                 <ul className="context-git-list">
                   {git.changedFiles.slice(0, 4).map((file) => (
-                    <li key={file} title={file}>
-                      <span className="context-git-dot" aria-hidden="true" />
-                      <span>{shortPath(file, 2)}</span>
+                    <li
+                      key={file}
+                      className="flex items-center gap-1.5 px-3 py-0.5 font-mono text-[10px] text-muted-foreground"
+                      title={file}
+                    >
+                      <span
+                        className="context-git-dot size-1 shrink-0 rounded-full bg-warning"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{shortPath(file, 2)}</span>
                     </li>
                   ))}
                 </ul>
@@ -263,7 +340,7 @@ export function WorkspaceSidebar({
               {git.changedFiles.length > 4 ? (
                 <button
                   type="button"
-                  className="context-more"
+                  className="context-more w-full rounded-[4px] px-3 py-1 text-left text-[10px] text-info hover:bg-raised hover:underline"
                   onClick={() =>
                     repository &&
                     onSelectView({ name: "project", id: repository.id })

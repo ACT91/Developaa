@@ -1,8 +1,13 @@
 # Developaa — VS Code connector
 
 Connects Visual Studio Code to the Developaa desktop app. Developaa is a local
-developer-intelligence dashboard: this extension is the collector that feeds it
-diagnostics, git state, and editor activity over an authenticated local socket.
+developer-intelligence dashboard: this extension is the metadata collector that
+feeds it diagnostics, git state, and editor activity over an authenticated local
+socket.
+
+The extension does not read or transmit source file contents. The desktop app
+has a separate, scoped read-only source viewer; the extension is not involved in
+that path.
 
 ## Requirements
 
@@ -10,6 +15,8 @@ diagnostics, git state, and editor activity over an authenticated local socket.
 - No account, network access, or cloud service is involved.
 
 ## What it sends
+
+Metadata only:
 
 - Language diagnostics across open workspace files: severity, message, rule
   code, source, file path, line, and column.
@@ -23,6 +30,12 @@ diagnostics, git state, and editor activity over an authenticated local socket.
 Source file contents, diffs, terminal history or output, `.env` files, secrets,
 or credentials. The extension does not crawl the source tree; it listens to
 VS Code diagnostic events and runs `git status`.
+
+The desktop's read-only Monaco viewer is a separate local feature. When the user
+opens a source reference there, the desktop may read one file on demand from a
+registered project root, with containment and deny-list checks. The extension
+never receives that file, never reads it on the desktop's behalf, and has no API
+to request it.
 
 ## Settings
 
@@ -58,5 +71,7 @@ disabled, or error.
 ## Privacy
 
 All data stays on this machine. The core is bound to a named pipe or Unix
-domain socket, authenticated with a per-run token. See the repository's
-`docs/security/privacy.md` for the full policy.
+domain socket, authenticated with a per-run token. This extension sends metadata
+only and never sends source contents. The desktop's source viewer is local and
+on-demand; it does not persist or upload the file it displays. See the
+repository's `docs/security/privacy.md` for the full policy.

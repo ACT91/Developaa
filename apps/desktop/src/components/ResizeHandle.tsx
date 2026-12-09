@@ -3,6 +3,8 @@ import type {
   PointerEvent as ReactPointerEvent,
 } from "react";
 
+import { cn } from "../lib/utils";
+
 interface ResizeHandleProps {
   orientation: "vertical" | "horizontal";
   value: number;
@@ -41,7 +43,12 @@ export function ResizeHandle({
 
   return (
     <div
-      className={`resize-handle ${orientation}`}
+      className={cn(
+        "resize-handle group relative z-20 outline-none",
+        vertical
+          ? "vertical absolute inset-y-0 right-0 w-1 cursor-col-resize"
+          : "horizontal h-1 w-full shrink-0 cursor-row-resize"
+      )}
       role="separator"
       aria-label={label}
       aria-orientation={orientation}
@@ -51,6 +58,16 @@ export function ResizeHandle({
       tabIndex={0}
       onPointerDown={onPointerDown}
       onKeyDown={onKeyDown}
-    />
+    >
+      <span
+        className={cn(
+          "absolute bg-primary opacity-0 transition-opacity group-hover:opacity-70 group-focus-visible:opacity-100",
+          vertical
+            ? "inset-y-0 right-0 w-px"
+            : "inset-x-0 top-1/2 h-px -translate-y-1/2"
+        )}
+        aria-hidden="true"
+      />
+    </div>
   );
 }
