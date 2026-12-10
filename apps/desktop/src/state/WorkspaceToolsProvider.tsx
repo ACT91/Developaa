@@ -11,6 +11,7 @@ import {
 
 import type {
   EnvironmentSnapshot,
+  ListeningPort,
   ManagedService,
   ServiceEvent,
   ServiceLogLine,
@@ -35,6 +36,10 @@ interface WorkspaceToolsValue {
   stopService: (pid: number) => Promise<void>;
   clearLogs: () => void;
   refreshServices: () => Promise<void>;
+  ports: ListeningPort[];
+  portsLoading: boolean;
+  portsError: string | null;
+  refreshPorts: () => Promise<void>;
 }
 
 const WorkspaceToolsContext = createContext<WorkspaceToolsValue | null>(null);
@@ -59,6 +64,9 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
   const [logs, setLogs] = useState<ServiceLogLine[]>([]);
   const [servicesLoading, setServicesLoading] = useState(false);
   const [servicesError, setServicesError] = useState<string | null>(null);
+  const [ports, setPorts] = useState<ListeningPort[]>([]);
+  const [portsLoading, setPortsLoading] = useState(false);
+  const [portsError, setPortsError] = useState<string | null>(null);
   const environmentsRef = useRef(environments);
   const inflight = useRef(new Set<string>());
 
@@ -131,6 +139,21 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
     }
   }, [api]);
 
+  const refreshPorts = useCallback(async () => {
+    if (!api?.live) {
+      return;
+    }
+    setPortsLoading(true);
+    try {
+      setPorts(await api.listListeningPorts());
+      setPortsError(null);
+    } catch (caught) {
+      setPortsError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setPortsLoading(false);
+    }
+  }, [api]);
+
   useEffect(() => {
     if (!api) {
       return;
@@ -141,6 +164,17 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
     }, 3_000);
     return () => window.clearInterval(timer);
   }, [api, refreshServices]);
+
+  useEffect(() => {
+    if (!api?.live) {
+      return;
+    }
+    void refreshPorts();
+    const timer = window.setInterval(() => {
+      void refreshPorts();
+    }, 8_000);
+    return () => window.clearInterval(timer);
+  }, [api, refreshPorts]);
 
   useEffect(() => {
     if (!api?.live || !("__TAURI_INTERNALS__" in window)) {
@@ -242,6 +276,10 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
       stopService,
       clearLogs,
       refreshServices,
+      ports,
+      portsLoading,
+      portsError,
+      refreshPorts,
     }),
     [
       environments,
@@ -254,6 +292,10 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
       stopService,
       clearLogs,
       refreshServices,
+      ports,
+      portsLoading,
+      portsError,
+      refreshPorts,
     ]
   );
 

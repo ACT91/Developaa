@@ -1,0 +1,24 @@
+{
+  "manifestVersion": "1",
+  "id": "dev.developaa.git-hygiene",
+  "name": "Git Hygiene Check",
+  "description": "Reports dirty registered repositories and can show a local notification.",
+  "version": "0.1.0",
+  "publisher": "Developaa",
+  "apiVersion": "1",
+  "runtime": "wasm32-wasip2",
+  "entrypoint": "plugin.wasm",
+  "capabilities": [
+    { "id": "git.status.read", "version": "1", "reason": "Check local working-tree counts for registered projects." },
+    { "id": "notifications.create", "version": "1", "reason": "Notify the developer when one or more repositories have uncommitted changes." },
+    { "id": "ui.panel", "version": "1", "reason": "Show the generated repository status report in the host-owned panel." },
+    { "id": "ui.command", "version": "1", "reason": "Let the developer run the check from its named command." }
+  ],
+  "ui": {
+    "panels": [{ "id": "repository-status", "title": "Repository status", "capability": "ui.panel" }],
+    "commands": [{ "id": "check-repositories", "title": "Check repositories", "capability": "ui.command" }]
+  },
+  "files": {
+    "plugin.wasm": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

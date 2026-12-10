@@ -1,0 +1,17 @@
+{
+  "manifestVersion": "1",
+  "id": "{{plugin_id}}",
+  "name": "{{plugin_name}}",
+  "description": "A Rust WASM plugin built with the Developaa SDK.",
+  "version": "0.1.0",
+  "publisher": "{{publisher}}",
+  "apiVersion": "1",
+  "runtime": "wasm32-wasip2",
+  "entrypoint": "plugin.wasm",
+  "capabilities": [
+    { "id": "workspace.projects.read", "version": "1", "reason": "Summarize registered projects." }
+  ],
+  "files": {
+    "plugin.wasm": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

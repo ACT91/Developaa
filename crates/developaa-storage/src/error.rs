@@ -10,6 +10,9 @@ pub enum Error {
 
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+
+    #[error("storage schema error: {0}")]
+    Schema(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

@@ -1,0 +1,14 @@
+[package]
+name = "developaa-plugin-git-hygiene"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[lib]
+name = "git_hygiene"
+crate-type = ["cdylib"]
+
+[dependencies]
+developaa-plugin-sdk.workspace = true
+serde_json.workspace = true
+wit-bindgen.workspace = true

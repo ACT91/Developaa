@@ -20,9 +20,11 @@ pipeline.
 - Embeds `developaa-core` and the IPC server in-process.
 - Exposes the desktop command surface to the webview:
   - registry and intelligence: `get_dashboard`, `get_project`,
-    `get_runtime_status`, `register_project`, `read_project_source`;
-  - environment and services: `inspect_environment`, `start_project_script`,
-    `stop_project_script`, `list_managed_services`;
+    `get_runtime_status`, `register_project`, `remove_project`,
+    `refresh_project`, `read_project_source`;
+  - environment and inventory: `inspect_environment`, `inspect_dependencies`;
+  - services and ports: `start_project_script`, `stop_project_script`,
+    `list_managed_services`, `list_listening_ports`;
   - network and data tools: `send_http_request`, `inspect_postgres`;
   - local inspection: `scan_project_security`.
 - Bridges engine events to the webview on `developaa://event` and service
@@ -38,11 +40,13 @@ write the file, persist the contents, or send them through the JSON-RPC
 connector protocol.
 
 The remaining adapters are explicit developer actions: environment probing runs
-version commands; service launch executes a declared npm script; the API
-inspector opens an HTTP connection; the database inspector opens a read-only
-PostgreSQL connection; the security scan reads bounded text files under a
-registered root. None of them runs from an IDE event, and none uploads data.
-See [security/privacy.md](../security/privacy.md).
+version commands; dependency inventory reads supported manifests; service launch
+executes a declared npm script; port inspection reads the operating system's
+listener table; the API inspector opens an HTTP connection; the database
+inspector opens a read-only PostgreSQL connection; the security scan reads
+bounded text files under a registered root; and project removal stops managed
+processes before unregistering metadata. None of them runs from an IDE event,
+and none uploads data. See [security/privacy.md](../security/privacy.md).
 
 The desktop presentation layer has no CDN dependency: fonts, icons, and Monaco
 are bundled by Vite. The React UI presents results; it does not reimplement
@@ -52,20 +56,25 @@ analysis or health scoring.
 
 The core is a library, not an HTTP service. It owns:
 
-- the project registry (`developaa-projects`)
-- normalized diagnostics (`developaa-diagnostics`)
-- git status snapshots (`developaa-git`)
-- editor activity
-- analysis summaries and the dashboard (`developaa-analysis`)
-- Sled persistence (`developaa-storage`)
-- a `broadcast` event stream for subscribers
+- the project registry and stable path-derived workspace identity
+  (`developaa-projects`);
+- normalized diagnostics (`developaa-diagnostics`);
+- git status snapshots (`developaa-git`), collected by the engine with the
+  installed git executable and optionally refreshed by connector publications;
+- direct dependency inventory parsing (`developaa-projects`);
+- editor activity;
+- analysis summaries and the dashboard (`developaa-analysis`);
+- Sled persistence (`developaa-storage`);
+- a `broadcast` event stream for subscribers.
 
 State is held behind `RwLock` inside `Arc<Core>`, so command handlers and event
 forwarders can share it cheaply.
 
-The core does not crawl source trees, read source files, or invoke the desktop
-source viewer. Its input is metadata pushed by connectors; its output is
-normalized state, analysis, and events.
+The core does not crawl source trees or read arbitrary source files. It reads
+the supported manifests at a registered project root when dependency inventory
+is requested, and runs `git status` in that root when git state is refreshed or
+a project is registered. Its other input is metadata pushed by connectors; its
+output is normalized state, analysis, and events.
 
 ### IPC (`crates/developaa-ipc`)
 
@@ -100,34 +109,34 @@ The desktop shell also hosts bounded local workflows that are not IDE
 collection:
 
 - environment probing for six common toolchains;
+- dependency inventory from direct manifest declarations;
 - npm script launch with stdout/stderr capture and process-tree stop;
+- local TCP listener inspection with exact-PID managed-service correlation;
 - HTTP requests through the local engine;
 - read-only PostgreSQL schema and query access;
 - local pattern-based security scanning;
-- scoped source viewing.
+- scoped source viewing; and
+- project removal, which stops managed processes for that project before
+  unregistering its metadata.
 
 These adapters are invoked only by explicit user action. They do not extend the
 IPC protocol and do not give IDE connectors additional capabilities.
 
-### Extension platform (planned)
+### Local plugin platform
 
-The desktop Extensions view reports IDE connector state, built-in capabilities,
-and the honest status of the plugin platform. It contains no invented catalog,
-install control, or simulated marketplace.
+The desktop can install local `.dap` packages, display requested capabilities,
+persist user grants, run plugins through the Wasmtime host, and enable, disable,
+and uninstall installed versions. The CLI provides the same local developer
+lifecycle. Two internal WASM plugins exercise project/diagnostic reads and Git
+status/notification/UI contributions.
 
-The platform is planned. It distinguishes **integrations**, which connect
-external tools such as Docker or PostgreSQL, from **plugins**, which add new
-functionality. All extension types are intended to share one manifest,
-permission model, signing pipeline, and lifecycle.
-
-The proposed architecture puts a **Plugin Host** between extension code and the
-engine. WASM/Wasmtime is the default sandbox; trusted native plugins would run in
-a separate process. The host would verify signatures and compatibility, enforce
-resource limits, mediate versioned capabilities, require explicit permission
-approval, and keep a local audit log. A public marketplace, SDK, and CLI are
-later stages. None of this exists yet. See
-[plugins.md](plugins.md) for the full direction and status.
-
+The WASI context has no filesystem preopens, inherited streams, environment,
+arguments, TCP, or UDP access. Runtime fuel, memory, instance/table, and payload
+limits are enforced. Plugin packages remain unsigned, and the runtime executes
+inside the application process. Publisher verification, audit logs,
+update/rollback, external security review, and marketplace services are not
+implemented. See [plugins.md](plugins.md) and [plugin-adrs.md](plugin-adrs.md)
+for the v1 contract and security gates.
 ## Data flow
 
 1. The core starts and binds the endpoint.
@@ -137,11 +146,15 @@ later stages. None of this exists yet. See
    `initialize` with the token.
 4. The extension sends `workspace/register` plus `diagnostics/publish`,
    `git/publish`, and `activity/publish`.
-5. The core normalizes diagnostics, updates in-memory state, persists the
+5. Registration normalizes the project path, derives a stable workspace ID,
+   reuses an existing record for the same path, and attempts an engine-side git
+   collection with the local git executable. Connector git publications can
+   still refresh the status.
+6. The core normalizes diagnostics, updates in-memory state, persists the
    affected workspace, and emits `CoreEvent::ProjectUpdated`.
-6. The Tauri bridge serializes the event to the webview; React refetches the
+7. The Tauri bridge serializes the event to the webview; React refetches the
    dashboard and the project view.
-7. On exit, the core removes the handshake file if it still belongs to this
+8. On exit, the core removes the handshake file if it still belongs to this
    process.
 
 ## Source viewer flow
@@ -167,9 +180,10 @@ These workflows bypass the connector protocol and are owned by the desktop:
 1. React invokes a specific Tauri command from an explicit user action.
 2. The shell resolves the registered project root or validates the submitted
    connection details.
-3. The adapter performs one bounded operation: probe a toolchain, spawn a
-   declared script, send one HTTP request, run one read-only query, scan bounded
-   files, or read one source file.
+3. The adapter performs one bounded operation: probe a toolchain, read direct
+   dependency declarations, spawn a declared script, list local TCP listeners,
+   send one HTTP request, run one read-only query, scan bounded files, or read
+   one source file.
 4. The result returns to the webview for display. Service output continues over
    `developaa://service` until the process exits or is stopped.
 5. Nothing is uploaded. Only engine records are persisted, and these tool
@@ -202,7 +216,9 @@ Sled stores one record per workspace and data kind (`project`, `diagnostics`,
 - Unix: `$XDG_DATA_HOME/developaa` or `~/.local/share/developaa`
 
 Projects survive desktop restarts. Removing a workspace through
-`workspace/unregister` deletes its records.
+`workspace/unregister` or the desktop `remove_project` command deletes its
+records. Desktop removal first stops managed processes started from that
+project; it does not delete project files.
 
 Sled is the only current persistence engine. SQLite is a planned evolution for
 future capability needs; it is not a dependency, not a second store, and not a
@@ -214,19 +230,21 @@ migration that exists today. Source-viewer contents are never written to Sled.
 | --- | --- | --- |
 | `apps/desktop` shell | Current | Tauri 2, embedded core and IPC server |
 | Desktop UI stack | Current | React 19, TypeScript, Vite, Tailwind CSS v4, shadcn/ui-style components, Radix, `lucide-react`, bundled fonts |
-| Extensions and integrations view | Current | Live IDE connector state, built-in capabilities, and plugin-platform status; no catalog or install path |
+| Extensions and integrations view | Current | Local package install, capability grants, run, enable/disable, uninstall, and connector status |
 | Read-only source viewer | Current | Monaco, lazy-loaded; scoped `read_project_source`; no persistence or upload |
 | Rust core, IPC, diagnostics, git, projects, analysis | Current | Local intelligence foundation |
-| Sled persistence | Current | One record per workspace and data kind |
+| Sled persistence | Current | Versioned migrations, pre-migration backup, duplicate-path reconciliation |
 | VS Code connector | Current | Metadata only; no source contents |
 | Environment inspector | Current | Six toolchain probes, manifests, and npm scripts per workspace |
+| Dependency inventory | Current | Direct declarations from seven manifest formats; no transitive or advisory data |
 | Service manager | Current | Declared npm scripts, process metadata, stdout/stderr, process-tree stop |
+| Local port inspection | Current | TCP listeners with process metadata; exact-PID correlation to managed services |
 | API inspector | Current | HTTP/HTTPS requests, headers, bodies, response inspection, timing |
 | PostgreSQL inspector | Current | Schema metadata and read-only SELECT, WITH, EXPLAIN |
 | Security inspection | Current | Local pattern scan; no dependency advisories or SBOM |
 | Headless daemon | Current | Same core and IPC server as the desktop |
-| Task-oriented CLI | Planned | No CLI binary exists; the daemon is not a CLI |
-| Plugin Host, SDK, and public extension API | Planned | No manifest parser, loader, sandbox, SDK, or capability router |
+| Plugin development CLI | Current | Scaffold, build, pack, validate, install, list, run, enable, disable, uninstall |
+| Plugin host and Rust SDK | Current | Local Wasmtime host and minimal workspace SDK; unsigned packages and public SDK release remain |
 | Extension marketplace | Planned | No registry, publisher verification, reviews, downloads, or update service |
 | Runtime switching and environment profiles | Planned | Inspection only; no install or switch workflow |
 | Additional database drivers | Planned | PostgreSQL is the only driver |
@@ -234,7 +252,7 @@ migration that exists today. Source-viewer contents are never written to Sled.
 | AI development assistant integration | Planned | No AI provider or context assembly |
 | JetBrains and Neovim connectors | Planned | No connector code |
 | SQLite storage | Planned | Not used anywhere in the current tree |
-| Release automation and signed installers | Planned | Tauri bundle configuration exists; no release pipeline is claimed |
+| Release automation | Partial | Cross-platform CI and a Windows signed-release workflow are configured; no signed release has been published |
 
 ## Process model
 
@@ -250,10 +268,17 @@ migration that exists today. Source-viewer contents are never written to Sled.
 - Analysis logic stays in Rust; React presents results and collects explicit
   form input for local tools.
 - Workspace metadata collection is push-based from connectors. The engine does
-  not crawl source trees or read project files on its own.
+  not crawl source trees or read arbitrary project files on its own. It reads
+  supported manifests for dependency inventory and runs `git status` for git
+  collection, both against a registered project root and only on registration,
+  refresh, or an explicit inventory request.
+- Project identity is derived from the normalized path, so the desktop and a
+  connector converge on one workspace record for the same folder.
 - Source-file reads for display use only the scoped `read_project_source`
   command. Contents are never persisted.
 - Environment inspection reads manifests and executes version probes.
+- Dependency inventory reads direct declarations only; it does not resolve
+  transitive packages, installed versions, advisories, or releases.
 - The security scan reads bounded text files only when the developer starts a
   scan, and never returns matched values.
 - API and database adapters open connections only for a submitted request or

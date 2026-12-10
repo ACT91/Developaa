@@ -1,0 +1,765 @@
+use std::cmp::Ordering;
+use std::fs;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+const MAX_MANIFEST_BYTES: u64 = 512 * 1024;
+const MAX_DEPENDENCIES: usize = 5_000;
+const MAX_REQUIREMENT_CHARS: usize = 300;
+
+/// Scope of a declared dependency.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "camelCase")]
+pub enum DependencyKind {
+    Runtime,
+    Development,
+    Build,
+    Peer,
+    Optional,
+}
+
+impl DependencyKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DependencyKind::Runtime => "runtime",
+            DependencyKind::Development => "development",
+            DependencyKind::Build => "build",
+            DependencyKind::Peer => "peer",
+            DependencyKind::Optional => "optional",
+        }
+    }
+}
+
+/// A dependency declared directly in a supported project manifest.
+///
+/// `requirement` is the constraint exactly as declared. Developaa does not
+/// resolve transitive packages, installed versions, or registries here.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Dependency {
+    pub name: String,
+    pub requirement: String,
+    pub kind: DependencyKind,
+    pub manifest: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DependencyInventory {
+    pub dependencies: Vec<Dependency>,
+    /// Manifests that contributed at least one dependency.
+    pub manifests: Vec<String>,
+    /// True when the inventory reached its safety limit.
+    pub truncated: bool,
+}
+
+/// Read the small, declared dependency inventory for a project root.
+///
+/// The collector only inspects manifest files at the project root. It never
+/// reads lockfiles, source files, environment files, or dependency directories.
+pub fn dependency_inventory(root: &Path) -> DependencyInventory {
+    let mut builder = Builder::default();
+    let mut manifests = Vec::new();
+
+    if parse_package_json(root, &mut builder) {
+        manifests.push("package.json".to_string());
+    }
+    if parse_cargo_toml(root, &mut builder) {
+        manifests.push("Cargo.toml".to_string());
+    }
+    if parse_pyproject_toml(root, &mut builder) {
+        manifests.push("pyproject.toml".to_string());
+    }
+    if parse_requirements_txt(root, &mut builder) {
+        manifests.push("requirements.txt".to_string());
+    }
+    if parse_pipfile(root, &mut builder) {
+        manifests.push("Pipfile".to_string());
+    }
+    if parse_go_mod(root, &mut builder) {
+        manifests.push("go.mod".to_string());
+    }
+    if parse_composer_json(root, &mut builder) {
+        manifests.push("composer.json".to_string());
+    }
+
+    builder
+        .dependencies
+        .sort_by(|left, right| match left.manifest.cmp(&right.manifest) {
+            Ordering::Equal => match left.kind.cmp(&right.kind) {
+                Ordering::Equal => match left
+                    .name
+                    .to_ascii_lowercase()
+                    .cmp(&right.name.to_ascii_lowercase())
+                {
+                    Ordering::Equal => left.requirement.cmp(&right.requirement),
+                    order => order,
+                },
+                order => order,
+            },
+            order => order,
+        });
+    builder.dependencies.dedup_by(|left, right| {
+        left.manifest == right.manifest
+            && left.name == right.name
+            && left.kind == right.kind
+            && left.requirement == right.requirement
+    });
+
+    DependencyInventory {
+        dependencies: builder.dependencies,
+        manifests,
+        truncated: builder.truncated,
+    }
+}
+
+#[derive(Default)]
+struct Builder {
+    dependencies: Vec<Dependency>,
+    truncated: bool,
+}
+
+impl Builder {
+    fn push(
+        &mut self,
+        name: &str,
+        requirement: &str,
+        kind: DependencyKind,
+        manifest: &str,
+    ) -> bool {
+        let name = name.trim();
+        if name.is_empty() || name.len() > 200 {
+            return false;
+        }
+        if self.dependencies.len() >= MAX_DEPENDENCIES {
+            self.truncated = true;
+            return false;
+        }
+        let requirement = if requirement.trim().is_empty() {
+            "unspecified".to_string()
+        } else {
+            requirement
+                .trim()
+                .chars()
+                .take(MAX_REQUIREMENT_CHARS)
+                .collect()
+        };
+        self.dependencies.push(Dependency {
+            name: name.to_string(),
+            requirement,
+            kind,
+            manifest: manifest.to_string(),
+        });
+        true
+    }
+}
+
+fn read_manifest(path: &Path) -> Option<String> {
+    let metadata = fs::metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_MANIFEST_BYTES {
+        return None;
+    }
+    fs::read_to_string(path).ok()
+}
+
+fn parse_package_json(root: &Path, builder: &mut Builder) -> bool {
+    let Some(text) = read_manifest(&root.join("package.json")) else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    let mut found = false;
+    for (field, kind) in [
+        ("dependencies", DependencyKind::Runtime),
+        ("devDependencies", DependencyKind::Development),
+        ("peerDependencies", DependencyKind::Peer),
+        ("optionalDependencies", DependencyKind::Optional),
+    ] {
+        let Some(entries) = value.get(field).and_then(serde_json::Value::as_object) else {
+            continue;
+        };
+        for (name, requirement) in entries {
+            let requirement = requirement
+                .as_str()
+                .map(str::to_string)
+                .or_else(|| serde_json::to_string(requirement).ok())
+                .unwrap_or_else(|| "unspecified".to_string());
+            builder.push(name, &requirement, kind, "package.json");
+            found = true;
+        }
+    }
+    found
+}
+
+fn parse_cargo_toml(root: &Path, builder: &mut Builder) -> bool {
+    let Some(text) = read_manifest(&root.join("Cargo.toml")) else {
+        return false;
+    };
+    let Ok(value) = toml::from_str::<toml::Value>(&text) else {
+        return false;
+    };
+
+    let mut found = false;
+    for (field, kind) in [
+        ("dependencies", DependencyKind::Runtime),
+        ("dev-dependencies", DependencyKind::Development),
+        ("build-dependencies", DependencyKind::Build),
+    ] {
+        if let Some(table) = value.get(field).and_then(toml::Value::as_table) {
+            found |= collect_cargo_table(table, kind, "Cargo.toml", builder);
+        }
+    }
+
+    if let Some(workspace) = value.get("workspace").and_then(toml::Value::as_table) {
+        if let Some(table) = workspace
+            .get("dependencies")
+            .and_then(toml::Value::as_table)
+        {
+            found |= collect_cargo_table(table, DependencyKind::Runtime, "Cargo.toml", builder);
+        }
+    }
+
+    if let Some(targets) = value.get("target").and_then(toml::Value::as_table) {
+        for target in targets.values() {
+            let Some(table) = target.as_table() else {
+                continue;
+            };
+            for (field, kind) in [
+                ("dependencies", DependencyKind::Runtime),
+                ("dev-dependencies", DependencyKind::Development),
+                ("build-dependencies", DependencyKind::Build),
+            ] {
+                if let Some(entries) = table.get(field).and_then(toml::Value::as_table) {
+                    found |= collect_cargo_table(entries, kind, "Cargo.toml", builder);
+                }
+            }
+        }
+    }
+
+    found
+}
+
+fn collect_cargo_table(
+    table: &toml::map::Map<String, toml::Value>,
+    kind: DependencyKind,
+    manifest: &str,
+    builder: &mut Builder,
+) -> bool {
+    let mut found = false;
+    for (name, spec) in table {
+        let Some(requirement) = cargo_requirement(spec) else {
+            continue;
+        };
+        builder.push(name, &requirement, kind, manifest);
+        found = true;
+    }
+    found
+}
+
+fn cargo_requirement(spec: &toml::Value) -> Option<String> {
+    match spec {
+        toml::Value::String(version) => Some(version.clone()),
+        toml::Value::Table(map) => {
+            if map.get("workspace").and_then(toml::Value::as_bool) == Some(true) {
+                return Some("workspace".to_string());
+            }
+            let mut parts = Vec::new();
+            if let Some(package) = map.get("package").and_then(toml::Value::as_str) {
+                parts.push(format!("package {package}"));
+            }
+            if let Some(version) = map.get("version").and_then(toml::Value::as_str) {
+                parts.push(format!("version {version}"));
+            }
+            if let Some(path) = map.get("path").and_then(toml::Value::as_str) {
+                parts.push(format!("path {path}"));
+            }
+            if let Some(git) = map.get("git").and_then(toml::Value::as_str) {
+                parts.push(format!("git {git}"));
+            }
+            for field in ["branch", "tag", "rev"] {
+                if let Some(value) = map.get(field).and_then(toml::Value::as_str) {
+                    parts.push(format!("{field} {value}"));
+                }
+            }
+            if parts.is_empty() {
+                Some("unspecified".to_string())
+            } else {
+                Some(parts.join(", "))
+            }
+        }
+        _ => None,
+    }
+}
+
+fn parse_pyproject_toml(root: &Path, builder: &mut Builder) -> bool {
+    let Some(text) = read_manifest(&root.join("pyproject.toml")) else {
+        return false;
+    };
+    let Ok(value) = toml::from_str::<toml::Value>(&text) else {
+        return false;
+    };
+
+    let mut found = false;
+    if let Some(project) = value.get("project").and_then(toml::Value::as_table) {
+        if let Some(entries) = project.get("dependencies").and_then(toml::Value::as_array) {
+            found |= collect_python_requirements(
+                entries,
+                DependencyKind::Runtime,
+                "pyproject.toml",
+                builder,
+            );
+        }
+        if let Some(groups) = project
+            .get("optional-dependencies")
+            .and_then(toml::Value::as_table)
+        {
+            for (group, entries) in groups {
+                let Some(entries) = entries.as_array() else {
+                    continue;
+                };
+                found |= collect_python_requirements(
+                    entries,
+                    python_group_kind(group),
+                    "pyproject.toml",
+                    builder,
+                );
+            }
+        }
+    }
+
+    if let Some(groups) = value
+        .get("dependency-groups")
+        .and_then(toml::Value::as_table)
+    {
+        for (group, entries) in groups {
+            let Some(entries) = entries.as_array() else {
+                continue;
+            };
+            found |= collect_python_requirements(
+                entries,
+                python_group_kind(group),
+                "pyproject.toml",
+                builder,
+            );
+        }
+    }
+
+    if let Some(tool) = value.get("tool").and_then(toml::Value::as_table) {
+        if let Some(poetry) = tool.get("poetry").and_then(toml::Value::as_table) {
+            if let Some(table) = poetry.get("dependencies").and_then(toml::Value::as_table) {
+                found |=
+                    collect_poetry_table(table, DependencyKind::Runtime, "pyproject.toml", builder);
+            }
+            if let Some(table) = poetry
+                .get("dev-dependencies")
+                .and_then(toml::Value::as_table)
+            {
+                found |= collect_poetry_table(
+                    table,
+                    DependencyKind::Development,
+                    "pyproject.toml",
+                    builder,
+                );
+            }
+            if let Some(groups) = poetry.get("group").and_then(toml::Value::as_table) {
+                for (group, definition) in groups {
+                    let Some(table) = definition
+                        .get("dependencies")
+                        .and_then(toml::Value::as_table)
+                    else {
+                        continue;
+                    };
+                    found |= collect_poetry_table(
+                        table,
+                        python_group_kind(group),
+                        "pyproject.toml",
+                        builder,
+                    );
+                }
+            }
+        }
+
+        if let Some(pdm) = tool.get("pdm").and_then(toml::Value::as_table) {
+            if let Some(groups) = pdm.get("dev-dependencies").and_then(toml::Value::as_table) {
+                for entries in groups.values() {
+                    let Some(entries) = entries.as_array() else {
+                        continue;
+                    };
+                    found |= collect_python_requirements(
+                        entries,
+                        DependencyKind::Development,
+                        "pyproject.toml",
+                        builder,
+                    );
+                }
+            }
+        }
+    }
+
+    found
+}
+
+fn parse_requirements_txt(root: &Path, builder: &mut Builder) -> bool {
+    let Some(text) = read_manifest(&root.join("requirements.txt")) else {
+        return false;
+    };
+    let mut found = false;
+    for raw in text.lines() {
+        let line = raw.split(" #").next().unwrap_or(raw).trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with('-') {
+            continue;
+        }
+        let Some((name, requirement)) = split_python_requirement(line) else {
+            continue;
+        };
+        builder.push(
+            &name,
+            &requirement,
+            DependencyKind::Runtime,
+            "requirements.txt",
+        );
+        found = true;
+    }
+    found
+}
+
+fn parse_pipfile(root: &Path, builder: &mut Builder) -> bool {
+    let Some(text) = read_manifest(&root.join("Pipfile")) else {
+        return false;
+    };
+    let Ok(value) = toml::from_str::<toml::Value>(&text) else {
+        return false;
+    };
+    let mut found = false;
+    for (field, kind) in [
+        ("packages", DependencyKind::Runtime),
+        ("dev-packages", DependencyKind::Development),
+    ] {
+        if let Some(table) = value.get(field).and_then(toml::Value::as_table) {
+            found |= collect_poetry_table(table, kind, "Pipfile", builder);
+        }
+    }
+    found
+}
+
+fn parse_go_mod(root: &Path, builder: &mut Builder) -> bool {
+    let Some(text) = read_manifest(&root.join("go.mod")) else {
+        return false;
+    };
+    let mut in_require_block = false;
+    let mut found = false;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.starts_with("require (") {
+            in_require_block = true;
+            continue;
+        }
+        if in_require_block && line == ")" {
+            in_require_block = false;
+            continue;
+        }
+        let spec = if let Some(rest) = line.strip_prefix("require ") {
+            Some(rest)
+        } else if in_require_block {
+            Some(line)
+        } else {
+            None
+        };
+        let Some(spec) = spec else {
+            continue;
+        };
+        let spec = spec.split("//").next().unwrap_or(spec).trim();
+        let mut parts = spec.split_whitespace();
+        let (Some(name), Some(version)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        if name.is_empty() || version.is_empty() {
+            continue;
+        }
+        builder.push(name, version, DependencyKind::Runtime, "go.mod");
+        found = true;
+    }
+    found
+}
+
+fn parse_composer_json(root: &Path, builder: &mut Builder) -> bool {
+    let Some(text) = read_manifest(&root.join("composer.json")) else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    let mut found = false;
+    for (field, kind) in [
+        ("require", DependencyKind::Runtime),
+        ("require-dev", DependencyKind::Development),
+    ] {
+        let Some(entries) = value.get(field).and_then(serde_json::Value::as_object) else {
+            continue;
+        };
+        for (name, requirement) in entries {
+            if is_composer_platform(name) {
+                continue;
+            }
+            let requirement = requirement
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| "unspecified".to_string());
+            builder.push(name, &requirement, kind, "composer.json");
+            found = true;
+        }
+    }
+    found
+}
+
+fn is_composer_platform(name: &str) -> bool {
+    matches!(
+        name,
+        "php" | "hhvm" | "composer-plugin-api" | "composer-runtime-api"
+    ) || name.starts_with("ext-")
+        || name.starts_with("lib-")
+}
+
+fn collect_python_requirements(
+    entries: &[toml::Value],
+    kind: DependencyKind,
+    manifest: &str,
+    builder: &mut Builder,
+) -> bool {
+    let mut found = false;
+    for entry in entries {
+        let Some(spec) = entry.as_str() else {
+            continue;
+        };
+        let Some((name, requirement)) = split_python_requirement(spec) else {
+            continue;
+        };
+        builder.push(&name, &requirement, kind, manifest);
+        found = true;
+    }
+    found
+}
+
+fn collect_poetry_table(
+    table: &toml::map::Map<String, toml::Value>,
+    kind: DependencyKind,
+    manifest: &str,
+    builder: &mut Builder,
+) -> bool {
+    let mut found = false;
+    for (name, spec) in table {
+        if name == "python" {
+            continue;
+        }
+        let requirement = poetry_requirement(spec);
+        builder.push(name, &requirement, kind, manifest);
+        found = true;
+    }
+    found
+}
+
+fn poetry_requirement(spec: &toml::Value) -> String {
+    match spec {
+        toml::Value::String(version) => version.clone(),
+        toml::Value::Table(map) => {
+            let mut parts = Vec::new();
+            for field in ["version", "git", "path", "url"] {
+                if let Some(value) = map.get(field).and_then(toml::Value::as_str) {
+                    parts.push(format!("{field} {value}"));
+                }
+            }
+            if parts.is_empty() {
+                "unspecified".to_string()
+            } else {
+                parts.join(", ")
+            }
+        }
+        _ => "unspecified".to_string(),
+    }
+}
+
+fn python_group_kind(group: &str) -> DependencyKind {
+    let name = group.to_ascii_lowercase();
+    if name.contains("dev") || name.contains("test") || name.contains("lint") {
+        DependencyKind::Development
+    } else {
+        DependencyKind::Optional
+    }
+}
+
+fn split_python_requirement(spec: &str) -> Option<(String, String)> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let end = trimmed
+        .find(|character: char| {
+            character.is_whitespace()
+                || matches!(
+                    character,
+                    '<' | '>' | '=' | '!' | '~' | '[' | '(' | ';' | '@' | ','
+                )
+        })
+        .unwrap_or(trimmed.len());
+    let name = trimmed[..end].trim();
+    if name.is_empty() {
+        return None;
+    }
+    let requirement = trimmed[end..].trim();
+    Some((
+        name.to_string(),
+        if requirement.is_empty() {
+            "unspecified".to_string()
+        } else {
+            requirement.to_string()
+        },
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_node_cargo_and_python_declarations() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            directory.path().join("package.json"),
+            r#"{
+                "dependencies": {"react": "^18.3.0", "@types/node": "22.0.0"},
+                "devDependencies": {"typescript": "5.6.0"},
+                "peerDependencies": {"react-dom": ">=18"},
+                "optionalDependencies": {"fsevents": "2.3.3"}
+            }"#,
+        )
+        .expect("package.json");
+        std::fs::write(
+            directory.path().join("Cargo.toml"),
+            "[package]\nname = \"demo\"\n\n[dependencies]\nserde = { version = \"1.0\", features = [\"derive\"] }\n\n[dev-dependencies]\ntempfile = \"3\"\n",
+        )
+        .expect("Cargo.toml");
+        std::fs::write(
+            directory.path().join("requirements.txt"),
+            "# comment\nrequests>=2.31\nflask[async] == 3.0 ; python_version >= \"3.9\"\n",
+        )
+        .expect("requirements.txt");
+
+        let inventory = dependency_inventory(directory.path());
+        assert!(!inventory.truncated);
+        assert_eq!(
+            inventory.manifests,
+            vec!["package.json", "Cargo.toml", "requirements.txt"]
+        );
+        assert!(inventory.dependencies.iter().any(|dependency| {
+            dependency.name == "react"
+                && dependency.kind == DependencyKind::Runtime
+                && dependency.manifest == "package.json"
+        }));
+        assert!(inventory.dependencies.iter().any(|dependency| {
+            dependency.name == "typescript" && dependency.kind == DependencyKind::Development
+        }));
+        assert!(inventory.dependencies.iter().any(|dependency| {
+            dependency.name == "react-dom" && dependency.kind == DependencyKind::Peer
+        }));
+        assert!(inventory.dependencies.iter().any(|dependency| {
+            dependency.name == "serde"
+                && dependency.requirement.contains("version 1.0")
+                && dependency.manifest == "Cargo.toml"
+        }));
+        assert!(inventory.dependencies.iter().any(|dependency| {
+            dependency.name == "flask"
+                && dependency.requirement.contains("[async]")
+                && dependency.manifest == "requirements.txt"
+        }));
+    }
+
+    #[test]
+    fn reads_pyproject_project_and_poetry_sections() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            directory.path().join("pyproject.toml"),
+            r#"
+[project]
+dependencies = ["fastapi>=0.115", "httpx[socks]>=0.27"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.poetry.dependencies]
+python = "^3.12"
+sqlalchemy = "^2.0"
+
+[tool.poetry.group.docs.dependencies]
+mkdocs = "^1.6"
+"#,
+        )
+        .expect("pyproject.toml");
+
+        let inventory = dependency_inventory(directory.path());
+        assert_eq!(inventory.manifests, vec!["pyproject.toml"]);
+        assert!(inventory.dependencies.iter().any(|dependency| {
+            dependency.name == "fastapi" && dependency.kind == DependencyKind::Runtime
+        }));
+        assert!(inventory.dependencies.iter().any(|dependency| {
+            dependency.name == "pytest" && dependency.kind == DependencyKind::Development
+        }));
+        assert!(inventory.dependencies.iter().any(|dependency| {
+            dependency.name == "sqlalchemy" && dependency.requirement == "^2.0"
+        }));
+        assert!(inventory.dependencies.iter().any(|dependency| {
+            dependency.name == "mkdocs" && dependency.kind == DependencyKind::Optional
+        }));
+        assert!(!inventory
+            .dependencies
+            .iter()
+            .any(|dependency| dependency.name == "python"));
+    }
+
+    #[test]
+    fn reads_go_and_composer_declarations() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            directory.path().join("go.mod"),
+            "module example.com/demo\n\ngo 1.23\n\nrequire (\n\tgithub.com/gin-gonic/gin v1.10.0\n\tgolang.org/x/sync v0.8.0 // indirect\n)\n",
+        )
+        .expect("go.mod");
+        std::fs::write(
+            directory.path().join("composer.json"),
+            r#"{"require":{"php":">=8.2","laravel/framework":"^11.0"},"require-dev":{"phpunit/phpunit":"^11.0"}}"#,
+        )
+        .expect("composer.json");
+
+        let inventory = dependency_inventory(directory.path());
+        assert!(inventory.dependencies.iter().any(|dependency| {
+            dependency.name == "github.com/gin-gonic/gin" && dependency.requirement == "v1.10.0"
+        }));
+        assert!(inventory
+            .dependencies
+            .iter()
+            .any(|dependency| dependency.name == "laravel/framework"));
+        assert!(inventory
+            .dependencies
+            .iter()
+            .any(|dependency| dependency.name == "phpunit/phpunit"));
+        assert!(!inventory
+            .dependencies
+            .iter()
+            .any(|dependency| dependency.name == "php"));
+    }
+
+    #[test]
+    fn ignores_missing_or_oversized_manifests() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            directory.path().join("package.json"),
+            vec![b' '; (MAX_MANIFEST_BYTES + 1) as usize],
+        )
+        .expect("large package.json");
+
+        let inventory = dependency_inventory(directory.path());
+        assert!(inventory.dependencies.is_empty());
+        assert!(inventory.manifests.is_empty());
+    }
+}

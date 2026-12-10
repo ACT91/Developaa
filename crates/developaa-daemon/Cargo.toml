@@ -8,11 +8,16 @@ license.workspace = true
 name = "developaa-daemon"
 path = "src/main.rs"
 
+[[bin]]
+name = "developaa"
+path = "src/bin/developaa.rs"
+
 [dependencies]
 developaa-common = { path = "../developaa-common" }
 developaa-core = { path = "../developaa-core" }
 developaa-ipc = { path = "../developaa-ipc" }
 developaa-protocol = { path = "../developaa-protocol" }
+developaa-plugins = { path = "../developaa-plugins" }
 
 anyhow = "1.0"
 clap = { version = "4.5", features = ["derive", "env"] }

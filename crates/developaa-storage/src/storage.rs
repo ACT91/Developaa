@@ -5,13 +5,15 @@ use serde::{de::DeserializeOwned, Serialize};
 use sled::Db;
 
 use crate::error::Result;
+use crate::migration;
 
 const WORKSPACE_PREFIX: &str = "workspace:";
+const VERSION_KEY: &str = "meta:schema_version";
 
 /// Durable local store. The database lives in the user's app-data directory,
 /// not next to the user's source code.
 pub struct Storage {
-    db: Db,
+    pub(crate) db: Db,
     data_dir: PathBuf,
 }
 
@@ -19,8 +21,35 @@ impl Storage {
     pub fn open(data_dir: impl AsRef<Path>) -> Result<Self> {
         let data_dir = data_dir.as_ref().to_path_buf();
         std::fs::create_dir_all(&data_dir)?;
+
+        let previous = migration::marker_version(&data_dir);
+        let backup = if previous < migration::CURRENT_SCHEMA_VERSION {
+            migration::backup_database(&data_dir, previous)?
+        } else {
+            None
+        };
+
         let db = sled::open(data_dir.join("db"))?;
-        Ok(Self { db, data_dir })
+        let storage = Self {
+            db,
+            data_dir: data_dir.clone(),
+        };
+
+        match migration::migrate(&storage) {
+            Ok(version) => {
+                migration::write_marker(storage.data_dir(), version)?;
+                storage.flush()?;
+                Ok(storage)
+            }
+            Err(error) => {
+                // Release the sled lock before restoring the pre-migration copy.
+                drop(storage);
+                if let Some(backup) = backup {
+                    let _ = migration::restore_database(&data_dir, &backup);
+                }
+                Err(error)
+            }
+        }
     }
 
     pub fn open_default() -> Result<Self> {
@@ -29,6 +58,27 @@ impl Storage {
 
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
+    }
+
+    /// Version of the schema currently stored in this database.
+    pub fn schema_version(&self) -> u32 {
+        self.stored_schema_version().unwrap_or(0)
+    }
+
+    pub(crate) fn stored_schema_version(&self) -> Result<u32> {
+        let Some(value) = self.db.get(VERSION_KEY)? else {
+            return Ok(0);
+        };
+        let text = std::str::from_utf8(&value)
+            .map_err(|_| crate::Error::Schema("schema version is not valid UTF-8".to_string()))?;
+        text.parse::<u32>()
+            .map_err(|_| crate::Error::Schema(format!("schema version {text:?} is not a number")))
+    }
+
+    pub(crate) fn write_stored_schema_version(&self, version: u32) -> Result<()> {
+        self.db
+            .insert(VERSION_KEY, version.to_string().as_bytes())?;
+        Ok(())
     }
 
     pub fn get<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {

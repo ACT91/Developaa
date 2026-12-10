@@ -99,6 +99,12 @@ All parameters and results use camelCase JSON.
 notifications (no `id`, no response). `workspace/register` must be a request
 because the connector needs the assigned project info.
 
+`workspace/register` treats the project path as the identity. The core normalizes
+the path, derives a stable `ws-` identifier, and reuses an existing record when
+the same folder is already registered. The `workspaceId` supplied in the request
+is not authoritative; connectors must use the `id` returned in `ProjectInfo` for
+all later publishes and unregisters.
+
 ### Diagnostic shape
 
 ```json

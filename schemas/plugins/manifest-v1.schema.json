@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://developaa.dev/schemas/plugins/manifest-v1.schema.json",
+  "title": "Developaa Plugin Manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["manifestVersion", "id", "name", "version", "publisher", "apiVersion", "runtime", "entrypoint", "capabilities", "files"],
+  "properties": {
+    "manifestVersion": { "const": "1" },
+    "id": { "type": "string", "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)+$", "maxLength": 160 },
+    "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "description": { "type": "string", "maxLength": 500 },
+    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$", "maxLength": 100 },
+    "publisher": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "apiVersion": { "const": "1" },
+    "runtime": { "const": "wasm32-wasip2" },
+    "entrypoint": { "type": "string", "pattern": "^(?!.*//)(?!/)(?!.*(?:^|/)\\.\\.?/)[A-Za-z0-9._/-]+\\.wasm$", "maxLength": 240 },
+    "capabilities": { "type": "array", "uniqueItems": true, "maxItems": 32, "items": { "$ref": "capability-v1.schema.json#/$defs/capabilityRequest" } },
+    "files": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 256,
+      "propertyNames": { "pattern": "^(?!.*//)(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*:)[A-Za-z0-9._/-]+$", "maxLength": 240 },
+      "additionalProperties": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+    },
+    "ui": { "$ref": "capability-v1.schema.json#/$defs/uiContribution" }
+  }
+}

@@ -1,4 +1,4 @@
-import { Check, Copy, LockKeyhole, Moon, Sun, X } from "lucide-react";
+import { Check, Copy, Download, LockKeyhole, Moon, Sun, X } from "lucide-react";
 import { useState } from "react";
 
 import { relativeTime } from "../lib/format";
@@ -21,6 +21,19 @@ const sectionTitle =
 export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
   const { runtime, dashboard, api } = useDevelopaa();
   const [copied, setCopied] = useState<string | null>(null);
+  const [logMessage, setLogMessage] = useState<string | null>(null);
+
+  const exportLogs = async () => {
+    try {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const path = await save({ title: "Export Developaa logs", defaultPath: "developaa.log", filters: [{ name: "Log file", extensions: ["log", "txt"] }] });
+      if (!path) return;
+      await api?.exportLogs(path.toString());
+      setLogMessage("Latest local log exported.");
+    } catch (caught) {
+      setLogMessage(caught instanceof Error ? caught.message : String(caught));
+    }
+  };
 
   const copy = async (label: string, value: string) => {
     try {
@@ -168,6 +181,15 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
           </div>
         </section>
       </div>
+
+      <section className={section}>
+        <header className={sectionHead}><h2 className={sectionTitle}>Diagnostics support</h2></header>
+        <div className="flex min-h-14 items-center gap-3 px-3 py-2">
+          <p className="min-w-0 flex-1 text-[10.5px] text-muted-foreground">Export the latest rotating Developaa application log to a location you choose. Logs remain local unless you share the exported file.</p>
+          <button type="button" className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded border border-line bg-raised px-2.5 text-[10.5px] hover:bg-overlay disabled:opacity-50" onClick={() => void exportLogs()} disabled={!api?.live}><Download size={13}/> Export logs</button>
+        </div>
+        {logMessage ? <p className="border-t border-line px-3 py-2 text-[10px] text-muted-foreground" role="status">{logMessage}</p> : null}
+      </section>
 
       <section className={section}>
         <header className={sectionHead}>

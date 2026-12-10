@@ -1,60 +1,99 @@
-# Developaa
+# Developaa features
 
-Developaa is a local-first developer workspace intelligence tool. The desktop
-application embeds the Rust engine, keeps project data on the developer’s
-machine, and connects IDE collectors through authenticated local IPC.
+Developaa is a local-first developer workspace for project state and everyday
+development tools. The desktop embeds a Rust engine. It works with real local
+projects and does not include sample workspaces or fabricated results.
 
-## Shipped features
+## Project workspace
 
-- Project registry with persistence across restarts.
-- VS Code workspace integration for project metadata, editor activity,
-  diagnostics, and Git state.
-- Diagnostic normalization, deduplication, severity filtering, issue triage,
-  and per-project health scoring.
-- Git branch, upstream, ahead/behind, staged, modified, untracked, deleted,
-  renamed, and changed-file visibility.
-- Dashboard and project views with live updates from the local engine.
-- Environment inspection for installed Git, Node.js, npm, Python, Rust, and
-  Docker versions, project manifests, and npm scripts.
-- Project service runner for starting and stopping declared npm scripts, with
-  process IDs, start times, and live stdout/stderr captured in memory for the
-  current session. Arbitrary commands, containers, and persisted log history
-  are not supported.
-- PostgreSQL inspector for schema discovery and read-only SELECT, WITH, and
-  EXPLAIN queries, with bounded results and timeouts.
-- Local project security scan for likely credential assignments, private key
-  blocks, and disabled TLS verification. Results identify file locations and
-  rules without displaying credential values.
-- HTTP API inspector for GET, POST, PUT, PATCH, DELETE, and HEAD requests,
-  custom headers and bodies, response status/headers/body, and timing.
-- Read-only Monaco source preview scoped to registered project roots, with
-  traversal, symlink escape, secret-file, binary, encoding, and size checks.
-- Extensions and integrations view reporting live IDE connector state,
-  available built-in capabilities, and the planned plugin platform status
-  without fabricated listings or install actions.
-- Authenticated JSON-RPC 2.0 over a named pipe on Windows or Unix socket on
-  Unix-like systems.
-- Headless daemon mode for running the local engine without the desktop window.
-- Bundled desktop assets and production Tauri packaging without CDN runtime
-  dependencies.
+- Register, refresh, and remove project folders. Workspace identity is stable
+  for the normalized path; repeated registration reconciles to the existing
+  project. Removing a project does not delete project files.
+- Persist workspace state with versioned storage, pre-migration backups, and
+  duplicate-path reconciliation.
+- Collect IDE diagnostics and activity through the authenticated VS Code
+  connector; normalize and deduplicate diagnostics and group them by project,
+  severity, file, and rule.
+- Read local Git branch, upstream, ahead/behind counts, and working-tree state.
+- Inspect direct dependencies from `package.json`, `Cargo.toml`, `pyproject.toml`,
+  `requirements.txt`, `Pipfile`, `go.mod`, and `composer.json`.
+- Preview one source file on demand inside a registered project root. The
+  viewer is read-only and checks path containment, symlinks, sensitive files,
+  encoding, binary content, and size.
 
-## Runtime policy
+## Developer tools
 
-The desktop application is the production runtime. Browser mode is a UI shell
-for layout work and never invents project or runtime data. If the local engine
-is unavailable, the application shows an actionable connection error.
+- Inspect installed Git, Node.js, npm, Python, Rust, and Docker versions,
+  project manifests, and declared npm scripts.
+- Start and stop project-declared npm scripts. View process IDs and live output;
+  output remains in memory for the current session.
+- Inspect local TCP listeners and correlate services by exact process ID.
+- Send explicit HTTP/HTTPS API requests with headers and bodies; inspect status,
+  response headers/body, and elapsed time.
+- Connect to PostgreSQL, inspect schema metadata, and run bounded read-only
+  `SELECT`, `WITH`, and `EXPLAIN` queries.
+- Run a local pattern scan for likely credentials, private key blocks, and
+  disabled TLS verification. Findings identify locations without displaying
+  matched credential values.
+- Export the latest local application log to a path the developer chooses.
 
-All source analysis and persistence are local. Source preview is read-only and
-is never sent through the IDE connector protocol or persisted by the desktop
-shell.
+## Plugin development tools
 
-## Start the tool
+Developaa has a local plugin workflow based on Wasmtime WASM components. The
+host validates `.dap` packages and hashes, stores capabilities granted per
+plugin, applies fuel/memory/table/payload limits, and provides only registered
+host capabilities. WASI runs without filesystem preopens, inherited streams,
+environment variables, arguments, or TCP/UDP access.
 
-```bash
+The desktop Extensions view and CLI can install, list, run, enable, disable, and
+uninstall local plugins. Two first-party plugins exercise workspace/diagnostic
+reads and Git status/notification/UI contributions. A Rust guest SDK crate and
+a plugin template are included in the repository.
+
+```sh
+cargo run -p developaa-daemon --bin developaa -- plugin --help
+node scripts/build-internal-plugins.mjs
+node tests/plugin-cli-e2e.mjs
+```
+
+Plugin packages are unsigned. Hash validation checks file integrity, not who
+published a package. The SDK and schemas are present in the repository but are
+not published to a public registry. There is no plugin registry or marketplace.
+
+## Runtime and privacy
+
+- The desktop uses an embedded Rust engine. A headless daemon is available for
+  local workflows; only one engine can own a storage directory at a time.
+- IDE communication uses authenticated JSON-RPC over a Windows named pipe or
+  Unix domain socket.
+- Project data stays local. There is no account, telemetry endpoint, or
+  background upload path.
+- API requests and database connections happen only after an explicit action.
+- Service output and database connection details are session-only. Logs remain
+  local unless the developer exports and shares them.
+
+## Build and run
+
+Requirements: Rust 1.92+, Node.js 20+, and npm 10+. For the desktop shell, use
+the platform's Tauri prerequisites.
+
+```sh
 cd apps/desktop
-npm install
+npm ci
 npm run tauri:dev
 ```
 
-Open a project in VS Code with the Developaa extension installed. The extension
-registers the workspace and publishes live context to the local engine.
+For the headless engine:
+
+```sh
+cargo run -p developaa-daemon
+```
+
+## Current release gates
+
+Cross-platform CI and a Windows signed desktop-release workflow are configured;
+hosted CI has not yet been run from this checkout and no signed desktop release
+has been published. Plugin package signing, publisher verification, lifecycle
+audit logs, update/rollback, external security review, and the external
+Developer Preview remain before a public plugin ecosystem. Marketplace work is
+gated on that preview.

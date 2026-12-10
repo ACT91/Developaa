@@ -39,6 +39,7 @@ export function ServicesView({
     stopService,
     clearLogs,
     refreshServices,
+    ports,
   } = useWorkspaceTools();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -228,6 +229,9 @@ export function ServicesView({
                 const outputCount = logs.filter(
                   (line) => line.pid === service.pid
                 ).length;
+                const listening = ports
+                  .filter((port) => port.pid === service.pid)
+                  .map((port) => port.port);
                 return (
                   <li
                     key={service.pid}
@@ -242,6 +246,11 @@ export function ServicesView({
                         <span className="shrink-0 rounded-[3px] border border-line bg-raised px-1.5 py-px font-mono text-[9px] text-muted-foreground">
                           PID {service.pid}
                         </span>
+                        {listening.length > 0 ? (
+                          <span className="shrink-0 rounded-[3px] border border-success/30 bg-success/10 px-1.5 py-px font-mono text-[9px] text-success">
+                            :{listening.join(", :")}
+                          </span>
+                        ) : null}
                       </div>
                       <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] text-faint">
                         <button

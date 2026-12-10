@@ -53,7 +53,8 @@ type NavigationAction =
   | { type: "push"; view: View }
   | { type: "back" }
   | { type: "forward" }
-  | { type: "close"; view: View };
+  | { type: "close"; view: View }
+  | { type: "removeProject"; id: string };
 
 const INITIAL_NAVIGATION: NavigationState = {
   tabs: [HOME_VIEW],
@@ -139,6 +140,22 @@ function navigationReducer(
       history[state.index] = current;
       return { ...state, tabs, current, history };
     }
+    case "removeProject": {
+      const matches = (tab: View) =>
+        tab.name === "project" && tab.id === action.id;
+      const tabIndex = state.tabs.findIndex(matches);
+      if (tabIndex === -1) {
+        return state;
+      }
+      const tabs = state.tabs.filter((tab) => !matches(tab));
+      const current = matches(state.current)
+        ? tabs[Math.max(0, tabIndex - 1)] ?? HOME_VIEW
+        : state.current;
+      const history = state.history.map((entry) =>
+        matches(entry) ? current : entry
+      );
+      return { ...state, tabs, current, history };
+    }
     default:
       return state;
   }
@@ -215,6 +232,10 @@ export default function App() {
     },
     []
   );
+
+  const handleProjectRemoved = useCallback((id: string) => {
+    dispatch({ type: "removeProject", id });
+  }, []);
 
   const toggleTheme = useCallback(() => {
     setTheme((current) => (current === "dark" ? "light" : "dark"));
@@ -527,7 +548,11 @@ export default function App() {
                 <ProjectsView query={query} onOpenProject={openProject} />
               ) : null}
               {view.name === "project" ? (
-                <ProjectView projectId={view.id} query={query} />
+                <ProjectView
+                  projectId={view.id}
+                  query={query}
+                  onRemoved={handleProjectRemoved}
+                />
               ) : null}
               {view.name === "environment" ? (
                 <EnvironmentView onNavigate={navigate} />

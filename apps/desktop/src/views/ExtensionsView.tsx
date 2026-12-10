@@ -16,12 +16,13 @@ import {
   Terminal,
   type LucideIcon,
 } from "lucide-react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Panel } from "../components/Panel";
 import { StatStrip } from "../components/StatStrip";
 import { relativeTime } from "../lib/format";
 import type { View } from "../lib/types";
+import type { InstalledPlugin, PluginManifest } from "../lib/types";
 import { cn } from "../lib/utils";
 import {
   collectIdeBridges,
@@ -151,10 +152,10 @@ const PLATFORM_KINDS = [
 ];
 
 const PLATFORM_STAGES = [
-  "Define the plugin host, capability contracts, permissions, and two internal plugins.",
-  "Publish the manifest specification, SDK, and plugin development CLI.",
-  "Enable signed local installation, approval prompts, and audit records.",
-  "Open public discovery, compatibility checks, and publisher verification.",
+  "Validate each local package archive, manifest, and declared SHA-256 hash.",
+  "Approve requested capabilities individually before installing.",
+  "Run WASM components with fuel and memory limits and no ambient OS access.",
+  "Marketplace discovery and trusted publisher signatures are not available yet.",
 ];
 
 export function ExtensionsView({
@@ -162,7 +163,117 @@ export function ExtensionsView({
   onNavigate,
   onOpenProject,
 }: ExtensionsViewProps) {
-  const { dashboard, runtime } = useDevelopaa();
+  const { api, dashboard, runtime } = useDevelopaa();
+  const [installedPlugins, setInstalledPlugins] = useState<InstalledPlugin[]>([]);
+  const [preview, setPreview] = useState<{ path: string; manifest: PluginManifest } | null>(null);
+  const [grants, setGrants] = useState<Set<string>>(new Set());
+  const [pluginOutput, setPluginOutput] = useState<Record<string, string>>({});
+  const [pluginError, setPluginError] = useState<string | null>(null);
+  const [pluginBusy, setPluginBusy] = useState(false);
+
+  const reloadPlugins = async () => {
+    if (!api) return;
+    try {
+      setInstalledPlugins(await api.listInstalledPlugins());
+      setPluginError(null);
+    } catch (error) {
+      setPluginError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  useEffect(() => {
+    void reloadPlugins();
+  }, [api]);
+
+  const selectPluginPackage = async () => {
+    if (!api) return;
+    setPluginError(null);
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const path = await open({
+        multiple: false,
+        directory: false,
+        title: "Select a Developaa plugin package",
+        filters: [{ name: "Developaa plugin", extensions: ["dap"] }],
+      });
+      if (typeof path !== "string") return;
+      const manifest = await api.inspectPluginPackage(path);
+      setPreview({ path, manifest });
+      setGrants(new Set());
+    } catch (error) {
+      setPluginError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const installSelectedPlugin = async () => {
+    if (!api || !preview) return;
+    setPluginBusy(true);
+    setPluginError(null);
+    try {
+      await api.installPluginPackage(preview.path, [...grants]);
+      setPreview(null);
+      setGrants(new Set());
+      await reloadPlugins();
+    } catch (error) {
+      setPluginError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPluginBusy(false);
+    }
+  };
+
+  const runInstalledPlugin = async (plugin: InstalledPlugin) => {
+    if (!api) return;
+    const key = `${plugin.manifest.id}@${plugin.manifest.version}`;
+    setPluginBusy(true);
+    setPluginError(null);
+    try {
+      const output = await api.runPlugin(plugin.manifest.id, plugin.manifest.version);
+      setPluginOutput((current) => ({ ...current, [key]: output }));
+    } catch (error) {
+      setPluginError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPluginBusy(false);
+    }
+  };
+
+  const removeInstalledPlugin = async (plugin: InstalledPlugin) => {
+    if (!api) return;
+    const { id, version } = plugin.manifest;
+    if (!window.confirm(`Remove ${id} ${version} and its saved permission grants?`)) return;
+    setPluginBusy(true);
+    setPluginError(null);
+    try {
+      await api.uninstallPlugin(id, version);
+      setPluginOutput((current) => {
+        const next = { ...current };
+        delete next[`${id}@${version}`];
+        return next;
+      });
+      await reloadPlugins();
+    } catch (error) {
+      setPluginError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPluginBusy(false);
+    }
+  };
+
+  const togglePlugin = async (plugin: InstalledPlugin) => {
+    if (!api) return;
+    setPluginBusy(true);
+    setPluginError(null);
+    try {
+      await api.setPluginEnabled(
+        plugin.manifest.id,
+        plugin.manifest.version,
+        !plugin.enabled
+      );
+      await reloadPlugins();
+    } catch (error) {
+      setPluginError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPluginBusy(false);
+    }
+  };
   const projects = dashboard?.projects ?? [];
   const bridges = useMemo(() => collectIdeBridges(projects), [projects]);
   const normalized = query.trim().toLowerCase();
@@ -193,9 +304,8 @@ export function ExtensionsView({
           Extensions and integrations
         </h1>
         <p className="mt-0.5 max-w-[820px] text-[11px] leading-relaxed text-muted-foreground">
-          What is connected to this installation, which capabilities are built
-          in, and how the plugin platform is being introduced. No third-party
-          code executes inside Developaa in this release.
+          Inspect live IDE connections, local capabilities, and installed WASM
+          plugins. Plugin packages run with only the capabilities you approve.
         </p>
       </header>
 
@@ -220,9 +330,9 @@ export function ExtensionsView({
           },
           {
             label: "Plugin host",
-            value: "Planned",
-            tone: "warning",
-            detail: "not available",
+            value: "Available",
+            tone: "success",
+            detail: "local WASM host",
           },
         ]}
       />
@@ -364,24 +474,113 @@ export function ExtensionsView({
         )}
       </Panel>
 
+      <Panel
+        title="Local WASM plugins"
+        meta={`${installedPlugins.length} installed`}
+        action={
+          <button
+            type="button"
+            className="rounded border border-line bg-raised px-2 py-1 text-[10px] hover:bg-surface"
+            onClick={() => void selectPluginPackage()}
+            disabled={!api || pluginBusy}
+          >
+            Install .dap package
+          </button>
+        }
+        flush
+      >
+        <div className="border-b border-line px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
+          Plugins run as WASM components with fuel and memory limits. Local packages are currently unsigned; review their source and approve only capabilities you understand.
+        </div>
+        {pluginError ? (
+          <p role="alert" className="border-b border-line px-3 py-2 text-[10px] text-danger">{pluginError}</p>
+        ) : null}
+        {preview ? (
+          <div className="border-b border-line bg-raised/50 px-3 py-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <div className="text-[11px] font-medium">{preview.manifest.name}</div>
+                <div className="mt-0.5 font-mono text-[9px] text-muted-foreground">
+                  {preview.manifest.id} · {preview.manifest.version} · {preview.manifest.publisher}
+                </div>
+                {preview.manifest.description ? <p className="mt-1 text-[10px] text-muted-foreground">{preview.manifest.description}</p> : null}
+              </div>
+              <div className="flex gap-1.5">
+                <button type="button" className="rounded border border-line px-2 py-1 text-[10px]" onClick={() => setPreview(null)}>Cancel</button>
+                <button type="button" className="rounded border border-info/40 bg-info/10 px-2 py-1 text-[10px] text-info disabled:opacity-50" onClick={() => void installSelectedPlugin()} disabled={pluginBusy}>Install with selected permissions</button>
+              </div>
+            </div>
+            <div className="mt-2 text-[9px] font-medium uppercase tracking-wide text-muted-foreground">Requested permissions</div>
+            {preview.manifest.capabilities.length === 0 ? <p className="mt-1 text-[10px] text-muted-foreground">This plugin requests no host capabilities.</p> : null}
+            <div className="mt-1 grid gap-1 sm:grid-cols-2">
+              {preview.manifest.capabilities.map((capability) => (
+                <label key={capability.id} className="flex items-start gap-2 rounded border border-line bg-surface p-2 text-[10px]">
+                  <input
+                    type="checkbox"
+                    checked={grants.has(capability.id)}
+                    onChange={(event) => setGrants((current) => {
+                      const next = new Set(current);
+                      if (event.target.checked) next.add(capability.id); else next.delete(capability.id);
+                      return next;
+                    })}
+                  />
+                  <span><span className="font-mono">{capability.id}</span><br /><span className="text-muted-foreground">{capability.reason || "No reason supplied by publisher."}</span></span>
+                </label>
+              ))}
+            </div>
+          </div>
+        ) : null}
+        {installedPlugins.length === 0 ? (
+          <p className="px-3 py-5 text-[10.5px] text-muted-foreground">No local plugins installed.</p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {installedPlugins.map((plugin) => {
+              const key = `${plugin.manifest.id}@${plugin.manifest.version}`;
+              return (
+                <li key={key} className="px-3 py-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[10.5px] font-medium">{plugin.manifest.name} <span className="font-mono text-[9px] text-muted-foreground">{plugin.manifest.version}</span></div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[9px] text-faint"><span>{plugin.manifest.id}</span><span className={plugin.enabled ? "text-success" : "text-warning"}>{plugin.enabled ? "enabled" : "disabled"}</span></div>
+                      <div className="mt-1 text-[9px] text-muted-foreground">Granted: {plugin.grantedCapabilities.join(", ") || "none"}</div>
+                    </div>
+                    {plugin.manifest.ui?.commands.length ? plugin.manifest.ui.commands.map((command) => (
+                      <button key={command.id} type="button" className="rounded border border-info/30 bg-info/5 px-2 py-1 text-[9.5px] text-info hover:bg-info/10 disabled:opacity-50" onClick={() => void runInstalledPlugin(plugin)} disabled={pluginBusy || !plugin.enabled}>{command.title}</button>
+                    )) : <button type="button" className="rounded border border-line px-2 py-1 text-[9.5px] hover:bg-raised disabled:opacity-50" onClick={() => void runInstalledPlugin(plugin)} disabled={pluginBusy || !plugin.enabled}>Run</button>}
+                    <button type="button" className="rounded border border-line px-2 py-1 text-[9.5px] hover:bg-raised disabled:opacity-50" onClick={() => void togglePlugin(plugin)} disabled={pluginBusy}>{plugin.enabled ? "Disable" : "Enable"}</button>
+                    <button type="button" className="rounded border border-line px-2 py-1 text-[9.5px] text-danger hover:bg-raised disabled:opacity-50" onClick={() => void removeInstalledPlugin(plugin)} disabled={pluginBusy}>Remove</button>
+                  </div>
+                  {plugin.manifest.ui?.panels.map((panel) => (
+                    <div key={panel.id} className="mt-2 rounded border border-line bg-raised/50 p-2">
+                      <div className="text-[9px] font-medium text-muted-foreground">{panel.title}</div>
+                      {pluginOutput[key] ? <pre className="mt-1 max-h-40 overflow-auto font-mono text-[9px] whitespace-pre-wrap">{pluginOutput[key]}</pre> : <p className="mt-1 text-[9px] text-faint">Run the plugin command to populate this panel.</p>}
+                    </div>
+                  ))}
+                  {!plugin.manifest.ui?.panels.length && pluginOutput[key] ? <pre className="mt-2 max-h-40 overflow-auto rounded border border-line bg-raised p-2 font-mono text-[9px] whitespace-pre-wrap">{pluginOutput[key]}</pre> : null}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Panel>
+
       <div className="grid grid-cols-[minmax(0,1.35fr)_minmax(280px,0.8fr)] gap-3 max-[1000px]:grid-cols-1">
         <Panel
-          title="Plugin platform"
-          meta="Design stage"
+          title="Plugin runtime"
+          meta="Local WASM execution"
           action={
             <span className="rounded-[3px] border border-warning/30 bg-warning/10 px-1.5 py-px text-[9px] font-medium text-warning">
-              Not available in 0.1.0
+              No marketplace
             </span>
           }
           flush
         >
           <div className="px-3 py-3">
             <p className="max-w-[760px] text-[11px] leading-relaxed text-muted-foreground">
-              The platform is intended to let the community add capabilities
-              without forking the core. Integrations, development extensions,
-              and custom plugins would share one manifest, permission model,
-              signing path, and lifecycle. Nothing in this section is
-              installable or executable today.
+              Local plugins use the versioned manifest and capability contract.
+              The installer verifies package contents, persists per-plugin grants,
+              and runs components only after you press Run. Public discovery and
+              publisher signature verification are not shipped.
             </p>
           </div>
           <div className="grid grid-cols-3 gap-px border-t border-line bg-line max-[800px]:grid-cols-1">
@@ -402,7 +601,7 @@ export function ExtensionsView({
           </div>
           <div className="border-t border-line px-3 py-2.5">
             <h3 className="text-[10px] font-semibold tracking-[0.06em] text-muted-foreground uppercase">
-              Delivery sequence
+              Runtime guarantees and limits
             </h3>
             <ol className="mt-1.5 space-y-1">
               {PLATFORM_STAGES.map((stage, index) => (
@@ -435,13 +634,13 @@ export function ExtensionsView({
               />
               <Row
                 label="Third-party code"
-                value="None executes"
-                good
+                value="WASM on explicit Run"
+                good={installedPlugins.length > 0}
               />
               <Row
                 label="Plugin host"
-                value="Not implemented"
-                good={false}
+                value="Available"
+                good
               />
               <Row
                 label="Marketplace"

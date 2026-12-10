@@ -1,0 +1,10 @@
+package developaa:plugin@1.0.0;
+
+interface host {
+  call: func(capability: string, payload-json: string) -> result<string, string>;
+}
+
+world plugin {
+  import host;
+  export run: func() -> string;
+}

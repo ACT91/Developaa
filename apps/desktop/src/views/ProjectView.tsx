@@ -5,6 +5,9 @@ import {
   Eye,
   FileCode2,
   GitBranch,
+  Layers3,
+  RefreshCw,
+  Trash2,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 
@@ -29,16 +32,23 @@ import {
   relativeTime,
   shortPath,
 } from "../lib/format";
-import type { PriorityIssue, ProjectSnapshot, Severity } from "../lib/types";
+import type {
+  DependencyInventory,
+  DependencyKind,
+  PriorityIssue,
+  ProjectSnapshot,
+  Severity,
+} from "../lib/types";
 import { cn } from "../lib/utils";
 import { useDevelopaa } from "../state/DevelopaaProvider";
 
 interface ProjectViewProps {
   projectId: string;
   query: string;
+  onRemoved?: (id: string) => void;
 }
 
-type Tab = "overview" | "environment" | "services" | "security" | "diagnostics" | "git";
+type Tab = "overview" | "environment" | "dependencies" | "services" | "security" | "diagnostics" | "git";
 type SeverityFilter = "all" | Severity;
 
 const SEVERITIES: { value: SeverityFilter; label: string }[] = [
@@ -127,12 +137,240 @@ function ProjectSecurity({ projectId }: { projectId: string }) {
   </Panel>;
 }
 
-export function ProjectView({ projectId, query }: ProjectViewProps) {
-  const { api, revision, refresh } = useDevelopaa();
+const DEPENDENCY_KIND_LABEL: Record<DependencyKind, string> = {
+  runtime: "Runtime",
+  development: "Development",
+  build: "Build",
+  peer: "Peer",
+  optional: "Optional",
+};
+
+const DEPENDENCY_KIND_CLASS: Record<DependencyKind, string> = {
+  runtime: "border-info/30 bg-info/10 text-info",
+  development: "border-warning/30 bg-warning/10 text-warning",
+  build: "border-line-strong bg-raised text-muted-foreground",
+  peer: "border-success/30 bg-success/10 text-success",
+  optional: "border-line bg-surface text-faint",
+};
+
+function ProjectDependencies({
+  projectId,
+  query,
+}: {
+  projectId: string;
+  query: string;
+}) {
+  const { api, revision } = useDevelopaa();
+  const [inventory, setInventory] = useState<DependencyInventory | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!api) {
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    void api
+      .inspectDependencies(projectId)
+      .then((value) => {
+        if (!cancelled) {
+          setInventory(value);
+          setError(null);
+        }
+      })
+      .catch((caught) => {
+        if (!cancelled) {
+          setError(caught instanceof Error ? caught.message : String(caught));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, projectId, revision, attempt]);
+
+  const normalized = query.trim().toLowerCase();
+  const dependencies = useMemo(() => {
+    const items = inventory?.dependencies ?? [];
+    if (!normalized) {
+      return items;
+    }
+    return items.filter((dependency) =>
+      [dependency.name, dependency.requirement, dependency.manifest]
+        .join(" ")
+        .toLowerCase()
+        .includes(normalized)
+    );
+  }, [inventory, normalized]);
+
+  if (loading && !inventory) {
+    return (
+      <Panel>
+        <LoadingState label="Reading declared dependencies…" />
+      </Panel>
+    );
+  }
+
+  if (error && !inventory) {
+    return (
+      <Panel title="Declared dependencies">
+        <div className="flex flex-wrap items-center gap-3 p-4 text-[11px]">
+          <span className="text-destructive" role="alert">
+            {error}
+          </span>
+          <button
+            type="button"
+            className="rounded border border-line bg-raised px-2 py-1 text-[10px] text-muted-foreground hover:text-foreground"
+            onClick={() => setAttempt((value) => value + 1)}
+          >
+            Retry
+          </button>
+        </div>
+      </Panel>
+    );
+  }
+
+  const all = inventory?.dependencies ?? [];
+  const counts = all.reduce<Record<DependencyKind, number>>(
+    (result, dependency) => {
+      result[dependency.kind] += 1;
+      return result;
+    },
+    { runtime: 0, development: 0, build: 0, peer: 0, optional: 0 }
+  );
+
+  return (
+    <div className="tab-body flex flex-col gap-3">
+      <Panel
+        title="Declared dependencies"
+        meta={`${all.length} direct`}
+        action={
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
+            disabled={loading}
+            onClick={() => setAttempt((value) => value + 1)}
+          >
+            <RefreshCw size={11} className={loading ? "animate-spin" : undefined} />
+            Re-read manifests
+          </button>
+        }
+        flush
+      >
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
+          {(["runtime", "development", "build", "peer", "optional"] as const).map(
+            (kind) => (
+              <span
+                key={kind}
+                className="inline-flex items-center gap-1.5 rounded-[3px] border border-line bg-surface px-1.5 py-0.5 text-[9.5px] text-muted-foreground"
+              >
+                {DEPENDENCY_KIND_LABEL[kind]}
+                <strong className="text-foreground tabular-nums">
+                  {counts[kind]}
+                </strong>
+              </span>
+            )
+          )}
+          <span className="ml-auto text-[9.5px] text-faint">
+            {inventory?.manifests.length
+              ? inventory.manifests.join(" · ")
+              : "No supported manifest with dependencies"}
+          </span>
+        </div>
+
+        {dependencies.length === 0 ? (
+          <div className="px-4 py-8 text-center">
+            <Layers3
+              size={20}
+              strokeWidth={1.5}
+              className="mx-auto text-faint"
+            />
+            <p className="mt-2 text-[11px] text-muted-foreground">
+              {all.length === 0
+                ? "No direct dependencies were declared in a supported manifest at the project root."
+                : "No dependency matches the current filter."}
+            </p>
+            <p className="mt-1 text-[10px] text-faint">
+              Supported manifests: package.json, Cargo.toml, pyproject.toml,
+              requirements.txt, Pipfile, go.mod, and composer.json.
+            </p>
+          </div>
+        ) : (
+          <div className="table-wrap w-full overflow-x-auto">
+            <Table className="data-table text-[11.5px]">
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead scope="col">Package</TableHead>
+                  <TableHead scope="col">Declared requirement</TableHead>
+                  <TableHead scope="col" className="w-[112px]">
+                    Scope
+                  </TableHead>
+                  <TableHead scope="col" className="w-[150px]">
+                    Manifest
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {dependencies.map((dependency) => (
+                  <TableRow
+                    key={`${dependency.manifest}:${dependency.kind}:${dependency.name}:${dependency.requirement}`}
+                  >
+                    <TableCell className="font-mono text-[10.5px] font-medium">
+                      {dependency.name}
+                    </TableCell>
+                    <TableCell className="max-w-[380px] truncate font-mono text-[10px] text-muted-foreground">
+                      {dependency.requirement}
+                    </TableCell>
+                    <TableCell>
+                      <span
+                        className={cn(
+                          "inline-flex rounded-[3px] border px-1.5 py-px text-[9px] font-medium",
+                          DEPENDENCY_KIND_CLASS[dependency.kind]
+                        )}
+                      >
+                        {DEPENDENCY_KIND_LABEL[dependency.kind]}
+                      </span>
+                    </TableCell>
+                    <TableCell className="font-mono text-[10px] text-faint">
+                      {dependency.manifest}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </Panel>
+
+      <Panel title="Inventory boundary" flush>
+        <p className="p-3 text-[10.5px] leading-relaxed text-muted-foreground">
+          This inventory lists direct declarations from supported manifests at
+          the project root. It does not resolve transitive packages, installed
+          versions, registry metadata, advisories, or outdated releases.
+          {inventory?.truncated
+            ? " The inventory reached its 5,000 dependency display limit."
+            : ""}
+        </p>
+      </Panel>
+    </div>
+  );
+}
+
+export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
+  const { api, revision, refresh, removeProject } = useDevelopaa();
   const [environment, setEnvironment] = useState<import("../lib/types").EnvironmentSnapshot | null>(null);
   const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [tab, setTab] = useState<Tab>("overview");
   const [severity, setSeverity] = useState<SeverityFilter>("all");
   const [copied, setCopied] = useState(false);
@@ -141,6 +379,7 @@ export function ProjectView({ projectId, query }: ProjectViewProps) {
   useEffect(() => {
     setTab("overview");
     setPreviewPath(null);
+    setActionError(null);
   }, [projectId]);
 
   useEffect(() => {
@@ -247,6 +486,43 @@ export function ProjectView({ projectId, query }: ProjectViewProps) {
     }
   };
 
+  const collectProject = async () => {
+    if (!api) {
+      return;
+    }
+    setRefreshing(true);
+    setActionError(null);
+    try {
+      setSnapshot(await api.refreshProject(project.id));
+      refresh();
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!api) {
+      return;
+    }
+    const confirmed = window.confirm(
+      `Remove ${project.name} from Developaa?\n\nProject files are not deleted. Managed processes started from this project will be stopped.`
+    );
+    if (!confirmed) {
+      return;
+    }
+    setRemoving(true);
+    setActionError(null);
+    try {
+      await removeProject(project.id);
+      onRemoved?.(project.id);
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : String(caught));
+      setRemoving(false);
+    }
+  };
+
   const tabClass = (value: Tab) =>
     cn(
       "tab -mb-px inline-flex h-8 items-center gap-1.5 border-b-2 border-transparent px-3 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground",
@@ -256,7 +532,8 @@ export function ProjectView({ projectId, query }: ProjectViewProps) {
   return (
     <div className="page project-page mx-auto w-full max-w-[1800px] px-[18px] pt-[14px] pb-[22px]">
       <header className="project-head mb-3 rounded-lg border border-line bg-surface p-4">
-        <div className="project-head-main min-w-0">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="project-head-main min-w-0">
           <div className="project-title-row flex flex-wrap items-center gap-2">
             <h1 className="text-[18px] leading-6 font-semibold tracking-tight">
               {project.name}
@@ -307,7 +584,44 @@ export function ProjectView({ projectId, query }: ProjectViewProps) {
               <span>{project.packageManager}</span>
             ) : null}
           </div>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              disabled={refreshing || removing}
+              onClick={() => void collectProject()}
+              title="Collect git state and refresh this project"
+            >
+              <RefreshCw
+                size={11}
+                className={refreshing ? "animate-spin" : undefined}
+              />
+              Refresh state
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="text-muted-foreground hover:text-destructive disabled:opacity-50"
+              disabled={removing}
+              onClick={() => void remove()}
+              title="Remove this project from Developaa"
+            >
+              <Trash2 size={11} />
+              {removing ? "Removing…" : "Remove"}
+            </Button>
+          </div>
         </div>
+        {actionError ? (
+          <div
+            role="alert"
+            className="mt-3 rounded border border-destructive/30 bg-destructive/5 px-3 py-2 text-[10.5px] text-destructive"
+          >
+            {actionError}
+          </div>
+        ) : null}
       </header>
 
       <div
@@ -322,6 +636,15 @@ export function ProjectView({ projectId, query }: ProjectViewProps) {
           className={tabClass("environment")}
           onClick={() => setTab("environment")}
         >Environment</button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "dependencies"}
+          className={tabClass("dependencies")}
+          onClick={() => setTab("dependencies")}
+        >
+          Dependencies
+        </button>
         <button type="button" role="tab" aria-selected={tab === "services"} className={tabClass("services")} onClick={() => setTab("services")}>Services</button>
         <button type="button" role="tab" aria-selected={tab === "security"} className={tabClass("security")} onClick={() => setTab("security")}>Security</button>
         <button
@@ -672,6 +995,10 @@ export function ProjectView({ projectId, query }: ProjectViewProps) {
         </div>
       ) : null}
 
+      {tab === "dependencies" ? (
+        <ProjectDependencies projectId={project.id} query={query} />
+      ) : null}
+
       {tab === "services" ? (
         <ProjectServices projectId={project.id} scripts={environment?.scripts ?? []} />
       ) : null}
@@ -877,13 +1204,36 @@ export function ProjectView({ projectId, query }: ProjectViewProps) {
                 </Panel>
               </div>
             </>
-          ) : (
+          ) : git ? (
             <Panel>
               <EmptyState
                 icon={GitBranch}
                 title="Not a git repository"
                 description="Developaa reads repository state with your installed git binary. This workspace does not appear to be a repository."
               />
+            </Panel>
+          ) : (
+            <Panel title="Git state has not been collected">
+              <div className="flex flex-wrap items-center gap-3">
+                <p className={cn(panelNote, "min-w-0 flex-1")}>
+                  Developaa has not collected repository state for this project
+                  yet. Collection uses the local git executable and does not
+                  contact a remote server.
+                </p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={refreshing}
+                  onClick={() => void collectProject()}
+                >
+                  <RefreshCw
+                    size={11}
+                    className={refreshing ? "animate-spin" : undefined}
+                  />
+                  Collect now
+                </Button>
+              </div>
             </Panel>
           )}
         </div>

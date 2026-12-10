@@ -9,6 +9,8 @@ members = [
     "crates/developaa-storage",
     "crates/developaa-git",
     "crates/developaa-common",
+    "crates/developaa-plugins",
+    "crates/developaa-plugin-sdk",
     "crates/developaa-daemon",
 ]
 resolver = "2"

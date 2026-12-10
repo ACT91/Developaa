@@ -231,6 +231,18 @@ try {
   assert.ok(runtime.token.length >= 32, "runtime token should be strong");
   assert.equal(runtime.pid, daemon.pid);
 
+  log("Rejecting an invalid runtime token");
+  const rejectedClient = createClient(await connectWithRetry(endpoint, 10_000));
+  await assert.rejects(
+    rejectedClient.request("initialize", {
+      token: "incorrect-token",
+      protocolVersion: "1.0",
+      client: { name: "invalid-client", version: "0.1.0", kind: "cli" },
+    }),
+    (error) => String(error).includes("invalid runtime token"),
+  );
+  rejectedClient.close();
+
   log("Connecting and authenticating");
   const socket = await connectWithRetry(endpoint, 10_000);
   client = createClient(socket);
@@ -249,22 +261,23 @@ try {
   log("Registering a project");
   const projectsChanged = client.waitForNotification("projects/changed");
   const project = await client.request("workspace/register", {
-    workspaceId: "ws-smoke",
+    workspaceId: "legacy-smoke-id",
     path: projectDir,
     ide: { name: "Smoke Test", version: "1.0.0" },
     language: "TypeScript",
     framework: "React",
   });
-  assert.equal(project.id, "ws-smoke");
+  assert.match(project.id, /^ws-[a-f0-9]{20}$/);
   assert.equal(project.name, "demo-app");
+  const workspaceId = project.id;
   const changed = await projectsChanged;
   assert.equal(changed.projects.length, 1);
-  assert.equal(changed.projects[0].id, "ws-smoke");
+  assert.equal(changed.projects[0].id, workspaceId);
 
   log("Publishing diagnostics");
   const projectUpdated = client.waitForNotification("project/updated");
   const snapshot = await client.request("diagnostics/publish", {
-    workspaceId: "ws-smoke",
+    workspaceId,
     diagnostics: [
       {
         file: "src/app.tsx",
@@ -301,13 +314,13 @@ try {
   assert.equal(snapshot.analysis.affectedFiles, 2);
   assert.ok(snapshot.analysis.healthScore < 100);
   const event = await projectUpdated;
-  assert.equal(event.snapshot.project.id, "ws-smoke");
+  assert.equal(event.snapshot.project.id, workspaceId);
   assert.equal(event.snapshot.analysis.errors, 1);
   assert.equal(event.snapshot.diagnostics.length, 3);
 
   log("Publishing git state and activity");
   await client.request("git/publish", {
-    workspaceId: "ws-smoke",
+    workspaceId,
     status: {
       isRepository: true,
       branch: "main",
@@ -324,7 +337,7 @@ try {
     },
   });
   client.notify("activity/publish", {
-    workspaceId: "ws-smoke",
+    workspaceId,
     activity: {
       activeFile: "src/app.tsx",
       languageId: "typescriptreact",
@@ -333,7 +346,7 @@ try {
   });
 
   const fetched = await client.request("project/get", {
-    workspaceId: "ws-smoke",
+    workspaceId,
   });
   assert.equal(fetched.diagnostics.length, 3);
   assert.equal(fetched.git.branch, "main");
@@ -348,6 +361,12 @@ try {
   assert.equal(dashboard.priorityIssues[0].diagnostic.severity, "error");
   assert.equal(dashboard.priorityIssues[0].projectName, "demo-app");
   assert.ok(dashboard.averageHealth < 100);
+
+  log("Removing the registered workspace");
+  await client.request("workspace/unregister", { workspaceId });
+  assert.deepEqual(await client.request("project/list"), []);
+  const emptyDashboard = await client.request("dashboard/get");
+  assert.equal(emptyDashboard.totalProjects, 0);
 
   client.close();
   console.log("\n\u2713 IPC smoke test passed");

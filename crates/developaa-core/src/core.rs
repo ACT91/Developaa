@@ -91,20 +91,17 @@ impl Core {
     pub async fn register_workspace(&self, params: WorkspaceRegisterParams) -> Result<ProjectInfo> {
         let project = {
             let mut projects = self.projects.write().await;
-            projects.register(
-                params.workspace_id,
-                params.path,
-                params.ide,
-                params.language,
-                params.framework,
-            )?
+            projects.register(params.path, params.ide, params.language, params.framework)?
         };
 
         self.storage
             .set_workspace_data(&project.id, "project", &project)?;
+        // Collect git state in the engine so a project does not depend on an
+        // IDE connector being open before it has repository information.
+        let _ = self.refresh_git(&project.id).await;
         self.emit(CoreEvent::ProjectsChanged(self.list_projects().await));
 
-        Ok(project)
+        self.project(&project.id).await
     }
 
     pub async fn unregister_workspace(&self, workspace_id: &WorkspaceId) -> Result<()> {
@@ -166,6 +163,30 @@ impl Core {
         let snapshot = self.snapshot(workspace_id).await?;
         self.emit(CoreEvent::ProjectUpdated(Box::new(snapshot)));
         Ok(())
+    }
+
+    /// Collect repository state directly with the developer's local git
+    /// executable. The IDE connector can still publish fresher state, but the
+    /// engine remains useful when no editor is connected.
+    pub async fn refresh_git(&self, workspace_id: &WorkspaceId) -> Result<GitStatus> {
+        let project = self.project(workspace_id).await?;
+        let root = PathBuf::from(&project.root_path);
+        let status = tokio::task::spawn_blocking(move || developaa_git::collect_status(&root))
+            .await
+            .map_err(|error| Error::Internal(format!("git collector task failed: {error}")))??;
+        self.publish_git(workspace_id, status.clone()).await?;
+        Ok(status)
+    }
+
+    pub async fn dependencies(
+        &self,
+        workspace_id: &WorkspaceId,
+    ) -> Result<developaa_projects::DependencyInventory> {
+        let project = self.project(workspace_id).await?;
+        let root = PathBuf::from(&project.root_path);
+        tokio::task::spawn_blocking(move || developaa_projects::dependency_inventory(&root))
+            .await
+            .map_err(|error| Error::Internal(format!("dependency inventory task failed: {error}")))
     }
 
     pub async fn publish_activity(
@@ -391,10 +412,9 @@ mod tests {
         .expect("manifest");
 
         let core = Core::open(directory.path().join("data")).expect("core");
-        let id = WorkspaceId::new();
         let project = core
             .register_workspace(WorkspaceRegisterParams {
-                workspace_id: id.clone(),
+                workspace_id: WorkspaceId::new(),
                 path: project_dir.to_string_lossy().to_string(),
                 ide: Some(IdeInfo {
                     name: "VS Code".to_string(),
@@ -406,6 +426,7 @@ mod tests {
             .await
             .expect("register");
         assert_eq!(project.language, "TypeScript");
+        let id = project.id.clone();
 
         let snapshot = core
             .publish_diagnostics(
@@ -440,19 +461,21 @@ mod tests {
         let project_dir = directory.path().join("demo-app");
         std::fs::create_dir_all(&project_dir).expect("project dir");
         let data_dir = directory.path().join("data");
-        let id = WorkspaceId::new();
+        let id;
 
         {
             let core = Core::open(&data_dir).expect("core");
-            core.register_workspace(WorkspaceRegisterParams {
-                workspace_id: id.clone(),
-                path: project_dir.to_string_lossy().to_string(),
-                ide: None,
-                language: Some("Rust".to_string()),
-                framework: None,
-            })
-            .await
-            .expect("register");
+            let project = core
+                .register_workspace(WorkspaceRegisterParams {
+                    workspace_id: WorkspaceId::new(),
+                    path: project_dir.to_string_lossy().to_string(),
+                    ide: None,
+                    language: Some("Rust".to_string()),
+                    framework: None,
+                })
+                .await
+                .expect("register");
+            id = project.id.clone();
             core.diagnostics
                 .write()
                 .await

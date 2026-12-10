@@ -5,6 +5,7 @@ use developaa_protocol::types::{now, IdeInfo, ProjectInfo, WorkspaceId};
 
 use crate::detect::{detect_project, DetectedProject};
 use crate::error::{Error, Result};
+use crate::identity::{display_path, same_path, stable_workspace_id};
 
 pub struct ProjectManager {
     projects: HashMap<WorkspaceId, ProjectInfo>,
@@ -25,42 +26,62 @@ impl ProjectManager {
 
     pub fn register(
         &mut self,
-        id: WorkspaceId,
         path: String,
         ide: Option<IdeInfo>,
         language: Option<String>,
         framework: Option<String>,
     ) -> Result<ProjectInfo> {
+        let path = display_path(&path);
         let root = Path::new(&path);
         if !root.is_dir() {
             return Err(Error::InvalidPath(path));
         }
 
-        let detected = detect_project(root);
-        let timestamp = now();
-
-        if let Some(existing) = self.projects.get_mut(&id) {
-            existing.last_seen_at = timestamp;
-            if let Some(ide) = ide {
-                existing.ide = ide;
+        // The path is the identity of a project. A connector and the desktop
+        // shell can both register the same folder; reuse the existing record
+        // instead of creating a second project with a different identifier.
+        if let Some(existing_id) = self
+            .projects
+            .values()
+            .find(|project| same_path(&project.root_path, &path))
+            .map(|project| project.id.clone())
+        {
+            let detected = if self
+                .projects
+                .get(&existing_id)
+                .is_some_and(|project| project.language == "Unknown")
+            {
+                Some(detect_project(root))
+            } else {
+                None
+            };
+            if let Some(existing) = self.projects.get_mut(&existing_id) {
+                existing.root_path = path;
+                existing.last_seen_at = now();
+                if let Some(ide) = ide {
+                    existing.ide = ide;
+                }
+                if let Some(language) = language.filter(|value| !value.trim().is_empty()) {
+                    existing.language = language;
+                }
+                if let Some(framework) = framework.filter(|value| !value.trim().is_empty()) {
+                    existing.framework = Some(framework);
+                }
+                if let Some(detected) = detected.as_ref() {
+                    apply_detection(existing, detected);
+                }
+                return Ok(existing.clone());
             }
-            if let Some(language) = language.filter(|value| !value.trim().is_empty()) {
-                existing.language = language;
-            }
-            if let Some(framework) = framework.filter(|value| !value.trim().is_empty()) {
-                existing.framework = Some(framework);
-            }
-            if existing.language == "Unknown" {
-                apply_detection(existing, &detected);
-            }
-            return Ok(existing.clone());
         }
 
+        let detected = detect_project(root);
+        let timestamp = now();
         let name = root
             .file_name()
             .map(|value| value.to_string_lossy().to_string())
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| "Untitled project".to_string());
+        let id = WorkspaceId::from_string(stable_workspace_id(&path));
 
         let mut project = ProjectInfo {
             id: id.clone(),
@@ -148,10 +169,8 @@ mod tests {
         .expect("write manifest");
 
         let mut manager = ProjectManager::new();
-        let id = WorkspaceId::new();
         let project = manager
             .register(
-                id.clone(),
                 directory.path().to_string_lossy().to_string(),
                 Some(IdeInfo {
                     name: "VS Code".to_string(),
@@ -162,22 +181,44 @@ mod tests {
             )
             .expect("register");
 
+        assert!(project.id.as_str().starts_with("ws-"));
         assert_eq!(project.language, "TypeScript");
         assert_eq!(project.framework.as_deref(), Some("React"));
-        assert!(manager.touch(&id).is_some());
+        assert!(manager.touch(&project.id).is_some());
+        assert_eq!(manager.list().len(), 1);
+    }
+
+    #[test]
+    fn reuses_the_existing_project_for_the_same_path() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().to_string_lossy().to_string();
+
+        let mut manager = ProjectManager::new();
+        let first = manager
+            .register(path.clone(), None, None, None)
+            .expect("first");
+        let second = manager
+            .register(
+                format!("{path}{}", std::path::MAIN_SEPARATOR),
+                Some(IdeInfo {
+                    name: "Visual Studio Code".to_string(),
+                    version: "1.95.0".to_string(),
+                }),
+                Some("Rust".to_string()),
+                None,
+            )
+            .expect("second");
+
+        assert_eq!(first.id, second.id);
+        assert_eq!(second.language, "Rust");
+        assert_eq!(second.ide.name, "Visual Studio Code");
         assert_eq!(manager.list().len(), 1);
     }
 
     #[test]
     fn rejects_missing_directory() {
         let mut manager = ProjectManager::new();
-        let result = manager.register(
-            WorkspaceId::new(),
-            "definitely/not/a/real/path".to_string(),
-            None,
-            None,
-            None,
-        );
+        let result = manager.register("definitely/not/a/real/path".to_string(), None, None, None);
         assert!(result.is_err());
     }
 }

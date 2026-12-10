@@ -6,10 +6,15 @@ no code path that uploads workspace data. Its implemented data paths are:
 1. **IDE metadata collection.** The VS Code connector sends project metadata to
    the local engine over an authenticated local socket. It never sends source
    contents.
-2. **Desktop source viewing.** The read-only Monaco viewer reads one local source
+2. **Local repository and process inspection.** Git state is collected by
+   running the developer's installed git executable in a registered project
+   root. Dependency inventory reads supported manifests at that root. Listening
+   port inspection reads the operating system's TCP listener and process
+   tables. None of these paths contacts a remote service.
+3. **Desktop source viewing.** The read-only Monaco viewer reads one local source
    file on demand. The file must be inside a registered project root, and its
    contents are never persisted or uploaded.
-3. **Desktop tool actions.** Environment probes, npm script launch, HTTP
+4. **Desktop tool actions.** Environment probes, npm script launch, HTTP
    requests, PostgreSQL queries, and the pattern-based security scan run only
    when the developer explicitly invokes them. Their results are session-scoped,
    with the exceptions described below.
@@ -31,6 +36,10 @@ The connector and the core exchange metadata only:
 
 Diagnostic messages can contain fragments of code chosen by the compiler or
 linter, but the connector never sends file contents or full source buffers.
+
+The engine can also collect git state directly with the local git executable, so
+a registered project has repository status even when no connector is attached.
+The connector's publication remains a faster path for editor-driven changes.
 
 ## What the extension never collects
 
@@ -91,13 +100,16 @@ any other connector.
 
 The viewer is a file-access boundary, not a sandbox. It reduces accidental
 exposure of sensitive project files; it does not defend against a compromised
-webview, a compromised same-user process, or a malicious local plugin. There is
-no plugin system today.
-
+webview, a compromised same-user process, or malicious plugin code. The local
+plugin runtime is not a complete process-level sandbox and has not received an
+external security review.
 ## Desktop local tools
 
-These workflows are separate from IDE metadata collection. Each starts from an
-explicit action in the desktop UI and runs on the local machine.
+These workflows are separate from IDE metadata collection. Each runs on the
+local machine; environment probes, dependency inventory, port inspection,
+service launch, requests, queries, and scans start from an explicit action.
+Git collection also runs automatically when a project is registered or
+refreshed.
 
 ### Environment inspection
 
@@ -106,6 +118,35 @@ files and `package.json` scripts to report declared tooling. It also executes
 fixed version probes for Git, Node.js, npm, Python, Rust, and Docker. It does not
 read `.env` files or credentials, and it does not install or switch runtimes.
 Probe results are held in the desktop session and are not persisted.
+
+### Dependency inventory
+
+The desktop reads only the supported dependency manifests at the registered
+project root: `package.json`, `Cargo.toml`, `pyproject.toml`,
+`requirements.txt`, `Pipfile`, `go.mod`, and `composer.json`. It returns direct
+declarations, the declared requirement, scope, and source manifest. It does not
+read installed package directories, resolve transitive dependencies, query a
+registry, or check advisories. The inventory is computed on request and is not
+persisted.
+
+### Git collection
+
+Registration and explicit refresh run `git status --porcelain=v2 --branch` with
+the developer's installed git executable inside the registered root. The
+resulting branch, upstream, ahead/behind counts, change counts, and changed file
+paths are stored as part of the workspace git snapshot. Developaa does not
+contact a remote git server, and the connector may publish a fresher snapshot
+from the IDE.
+
+### Listening-port inspection
+
+The desktop asks the operating system for listening TCP sockets: `netstat` and
+`tasklist` on Windows, with `lsof` or `ss` as fallbacks on Unix-like systems. It
+reports address, port, process name, and PID for local listeners. A PID that
+exactly matches a service started by Developaa in the current session is labeled
+with that workspace and script; child processes with different PIDs are not
+attributed. The view does not capture packets, inspect traffic, scan remote
+hosts, or infer port conflicts, and its results are not persisted.
 
 ### Service management
 
@@ -117,7 +158,8 @@ It is not sandboxed.
 Managed process metadata and captured stdout/stderr are held in memory for the
 current desktop session. They are not written to the engine store or to log
 files. Stopping a managed process terminates its process tree on Windows and the
-child process on other platforms. Containers and arbitrary shell commands are
+child process on other platforms. Removing a project first stops every managed
+process started from that project. Containers and arbitrary shell commands are
 outside this boundary.
 
 ### API inspector
@@ -146,39 +188,29 @@ the matched value. Results are capped and remain in the desktop session; they ar
 not persisted. The scanner is pattern-based and does not query a vulnerability
 database or generate an SBOM.
 
-## Plugin boundary (planned)
+## Plugin boundary (local development)
 
-No third-party extension runs inside the desktop today. The Extensions view
-reports live connector and capability state; it has no downloadable catalog,
-install control, permission prompt, or execution path.
+Developaa runs local `.dap` packages as WebAssembly components through Wasmtime.
+The host validates manifests and file hashes, checks each capability call
+against persisted per-plugin grants, and applies fuel, memory, instance, table,
+and payload limits.
 
-The planned extension platform would add a **Plugin Host** between extension
-code and the core. Under that design:
+The configured WASI context has no filesystem preopens, inherited standard
+streams, environment variables, arguments, TCP, or UDP access. Host callbacks
+expose only registered versioned capabilities. Plugins do not receive raw
+Tauri commands, arbitrary filesystem paths, credentials, or the local IPC token.
 
-- plugins do not receive raw Tauri commands, arbitrary filesystem paths,
-  credentials, environment variables, or the local IPC token;
-- WASM/Wasmtime is the default sandbox, with trusted native plugins in a
-  separate process;
-- network access, process execution, credential use, and mutation operations
-  each require a separate explicit permission;
-- high-risk permissions are shown at install and re-approved when widened by an
-  update;
-- packages are signed and integrity-checked, and the host enforces API
-  compatibility and resource limits;
-- installs, permission grants, capability calls, failures, updates, and
-  uninstalls are recorded in a local audit log;
-- disable, rollback, and uninstall remain available to the developer;
-- the plugin host cannot call the desktop's scoped `read_project_source`
-  command, and a future source-reading capability would need its own boundary;
-- marketplace listing review and publisher verification precede public
-  distribution.
+This is a development sandbox boundary, not a security certification. Plugins
+execute in the application process; resource limits and WASM isolation do not
+protect against Wasmtime vulnerabilities or bugs in host capability handlers.
+Packages are unsigned: SHA-256 validates contents but does not establish
+publisher identity. Package signatures, publisher verification, lifecycle audit
+logs, update/rollback, and an external security review remain outstanding.
+Treat third-party `.dap` files as untrusted and install only packages whose code
+you trust.
 
-None of these controls is implemented. The current threat model does not include
-malicious plugins, and the proposed sandbox must not be described as a security
-guarantee. See
-[the extension platform architecture](../architecture/plugins.md) for the full
-design and open questions.
-
+See [the extension platform architecture](../architecture/plugins.md) for the
+host design, API, and remaining security gates.
 ## Transport security
 
 - Windows named pipe `\\.\pipe\developaa`; Unix domain socket with `0600`
@@ -227,10 +259,12 @@ below.
   evolution, not a current dependency.
 - Contents: project metadata, normalized diagnostics, last git status, last
   activity, and the runtime handshake while the core is running.
-- Source-viewer contents are not stored in the database or in Developaa logs.
-- Workspace removal deletes all records for that workspace. Uninstalling the
-  app does not automatically delete the data directory; remove it manually to
-  erase history.
+- Source-viewer contents, dependency inventory results, and listening-port
+  results are not stored in the database or in Developaa logs.
+- Workspace removal deletes all records for that workspace. Desktop removal
+  stops managed processes started from that project first, and never deletes
+  project files. Uninstalling the app does not automatically delete the data
+  directory; remove it manually to erase history.
 - No encryption at rest. Rely on OS full-disk encryption for physical threat
   models.
 - The local token and local transport do not provide confidentiality against a
@@ -268,12 +302,17 @@ frontend. Monaco is loaded only when a source preview is opened.
 The desktop command surface is deliberately bounded:
 
 - `get_dashboard`, `get_project`, `get_runtime_status` — read-only snapshots;
-- `register_project` — adds a selected directory to the local registry;
+- `register_project`, `remove_project`, `refresh_project` — registry mutation,
+  engine git collection, and removal that stops managed processes first;
 - `read_project_source` — one scoped, read-only file for the viewer;
 - `inspect_environment` — version probes and manifest metadata for a registered
   workspace;
+- `inspect_dependencies` — direct declarations from supported manifests in a
+  registered workspace;
 - `start_project_script`, `stop_project_script`, `list_managed_services` — npm
   script lifecycle and metadata;
+- `list_listening_ports` — local TCP listeners with exact-PID managed-service
+  correlation;
 - `send_http_request` — one explicit HTTP/HTTPS request;
 - `inspect_postgres` — one read-only PostgreSQL query;
 - `scan_project_security` — bounded local pattern scan.

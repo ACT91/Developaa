@@ -174,9 +174,10 @@ async function registerAndPublish(): Promise<void> {
     } catch (error) {
       log(`Could not unregister previous workspace: ${errorMessage(error)}`);
     }
+    registeredWorkspaceId = undefined;
   }
 
-  const registered = await client.request<{ name: string; language: string }>(
+  const registered = await client.request<{ id: string; name: string; language: string }>(
     "workspace/register",
     {
       workspaceId: workspace.id,
@@ -190,9 +191,9 @@ async function registerAndPublish(): Promise<void> {
     }
   );
 
-  registeredWorkspaceId = workspace.id;
+  registeredWorkspaceId = registered.id;
   log(
-    `Registered ${registered.name} (${registered.language}) as ${workspace.id}`
+    `Registered ${registered.name} (${registered.language}) as ${registered.id}`
   );
 
   await Promise.all([publishDiagnostics(), publishGit()]);
@@ -203,6 +204,7 @@ async function publishDiagnostics(): Promise<void> {
   if (
     !client.isConnected ||
     !currentWorkspace ||
+    !registeredWorkspaceId ||
     !configuration().get<boolean>("captureDiagnostics", true)
   ) {
     return;
@@ -216,7 +218,7 @@ async function publishDiagnostics(): Promise<void> {
   );
 
   await client.request("diagnostics/publish", {
-    workspaceId: currentWorkspace.id,
+    workspaceId: registeredWorkspaceId,
     diagnostics,
   });
 
@@ -233,6 +235,7 @@ async function publishGit(): Promise<void> {
   if (
     !client.isConnected ||
     !currentWorkspace ||
+    !registeredWorkspaceId ||
     !configuration().get<boolean>("captureGit", true)
   ) {
     return;
@@ -240,7 +243,7 @@ async function publishGit(): Promise<void> {
 
   const status = await collectGitStatus(currentWorkspace.root);
   await client.request("git/publish", {
-    workspaceId: currentWorkspace.id,
+    workspaceId: registeredWorkspaceId,
     status,
   });
   log(
@@ -254,13 +257,14 @@ async function publishActivity(): Promise<void> {
   if (
     !client.isConnected ||
     !currentWorkspace ||
+    !registeredWorkspaceId ||
     !configuration().get<boolean>("captureActivity", true)
   ) {
     return;
   }
 
   client.notify("activity/publish", {
-    workspaceId: currentWorkspace.id,
+    workspaceId: registeredWorkspaceId,
     activity: collectActivity(currentWorkspace.root),
   });
 }

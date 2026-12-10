@@ -1,0 +1,1364 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+pub const MAX_PACKAGE_BYTES: u64 = 20 * 1024 * 1024;
+pub const MAX_PACKAGE_FILES: usize = 256;
+pub const MAX_UNPACKED_BYTES: u64 = 64 * 1024 * 1024;
+pub const MAX_CAPABILITY_PAYLOAD_BYTES: usize = 1024 * 1024;
+static INSTALL_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, thiserror::Error)]
+pub enum PluginError {
+    #[error("plugin package exceeds the 20 MB limit")]
+    PackageTooLarge,
+    #[error("plugin package is invalid: {0}")]
+    InvalidPackage(String),
+    #[error("plugin manifest is invalid: {0}")]
+    InvalidManifest(String),
+    #[error("plugin file hash does not match manifest: {0}")]
+    HashMismatch(String),
+    #[error("plugin requests an unsupported capability: {0}")]
+    UnsupportedCapability(String),
+    #[error("plugin has not been granted capability: {0}")]
+    PermissionDenied(String),
+    #[error("capability payload exceeds the 1 MB limit")]
+    PayloadTooLarge,
+    #[error("no host handler is registered for capability: {0}")]
+    NoHandler(String),
+}
+
+pub type Result<T> = std::result::Result<T, PluginError>;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginManifest {
+    pub manifest_version: String,
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub version: String,
+    pub publisher: String,
+    pub api_version: String,
+    pub runtime: String,
+    pub entrypoint: String,
+    pub capabilities: Vec<CapabilityRequest>,
+    pub files: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ui: Option<UiContribution>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
+pub struct CapabilityRequest {
+    pub id: String,
+    pub version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct UiContribution {
+    #[serde(default)]
+    pub panels: Vec<UiEntry>,
+    #[serde(default)]
+    pub commands: Vec<UiEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct UiEntry {
+    pub id: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capability: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PluginPermissions {
+    pub granted_capabilities: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ValidatedPackage {
+    pub manifest: PluginManifest,
+    pub archive_path: std::path::PathBuf,
+}
+
+#[derive(Debug, Clone)]
+pub struct InstalledPackage {
+    pub manifest: PluginManifest,
+    pub install_path: PathBuf,
+}
+
+pub fn validate_package(path: impl AsRef<Path>) -> Result<ValidatedPackage> {
+    let path = path.as_ref();
+    let metadata =
+        std::fs::metadata(path).map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    if metadata.len() > MAX_PACKAGE_BYTES {
+        return Err(PluginError::PackageTooLarge);
+    }
+    let file = File::open(path).map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    if archive.is_empty() || archive.len() > MAX_PACKAGE_FILES {
+        return Err(PluginError::InvalidPackage(
+            "invalid file count".to_string(),
+        ));
+    }
+
+    let mut seen_names = BTreeSet::new();
+    let mut file_names = BTreeSet::new();
+    let mut total_size = 0_u64;
+    let mut manifest_bytes = None;
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        let Some(enclosed) = entry.enclosed_name() else {
+            return Err(PluginError::InvalidPackage(
+                "archive path escapes package root".into(),
+            ));
+        };
+        let name = enclosed.to_string_lossy().replace('\\', "/");
+        if name.is_empty() || !seen_names.insert(name.clone()) {
+            return Err(PluginError::InvalidPackage(format!(
+                "duplicate or empty archive path: {name}"
+            )));
+        }
+        if entry
+            .unix_mode()
+            .is_some_and(|mode| mode & 0o170000 == 0o120000)
+        {
+            return Err(PluginError::InvalidPackage(format!(
+                "symlink entries are forbidden: {name}"
+            )));
+        }
+        if entry.is_dir() {
+            continue;
+        }
+        file_names.insert(name.clone());
+        total_size = total_size.saturating_add(entry.size());
+        if total_size > MAX_UNPACKED_BYTES {
+            return Err(PluginError::InvalidPackage(
+                "unpacked content exceeds 64 MB".into(),
+            ));
+        }
+        if name == "manifest.json" {
+            if entry.size() > 256 * 1024 {
+                return Err(PluginError::InvalidManifest(
+                    "manifest exceeds 256 KB".into(),
+                ));
+            }
+            let mut bytes = Vec::with_capacity(entry.size() as usize);
+            entry
+                .read_to_end(&mut bytes)
+                .map_err(|error| PluginError::InvalidManifest(error.to_string()))?;
+            manifest_bytes = Some(bytes);
+        }
+    }
+
+    let bytes = manifest_bytes
+        .ok_or_else(|| PluginError::InvalidManifest("manifest.json is missing".into()))?;
+    let manifest: PluginManifest = serde_json::from_slice(&bytes)
+        .map_err(|error| PluginError::InvalidManifest(error.to_string()))?;
+    validate_manifest(&manifest, &file_names)?;
+    verify_hashes(&mut archive, &manifest)?;
+    Ok(ValidatedPackage {
+        manifest,
+        archive_path: path.to_path_buf(),
+    })
+}
+
+pub fn pack_directory(
+    source_directory: impl AsRef<Path>,
+    output_path: impl AsRef<Path>,
+) -> Result<ValidatedPackage> {
+    let source = source_directory
+        .as_ref()
+        .canonicalize()
+        .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    if !source.is_dir() {
+        return Err(PluginError::InvalidPackage(
+            "plugin source path must be a directory".into(),
+        ));
+    }
+    let manifest_path = source.join("manifest.json");
+    let manifest_metadata = fs::symlink_metadata(&manifest_path)
+        .map_err(|error| PluginError::InvalidManifest(error.to_string()))?;
+    if manifest_metadata.file_type().is_symlink()
+        || !manifest_metadata.is_file()
+        || manifest_metadata.len() > 256 * 1024
+    {
+        return Err(PluginError::InvalidManifest(
+            "source manifest is invalid".into(),
+        ));
+    }
+    let mut manifest: PluginManifest = serde_json::from_slice(
+        &fs::read(&manifest_path)
+            .map_err(|error| PluginError::InvalidManifest(error.to_string()))?,
+    )
+    .map_err(|error| PluginError::InvalidManifest(error.to_string()))?;
+
+    let mut files = BTreeMap::new();
+    let mut total_size = 0_u64;
+    let mut archive_names = BTreeSet::from(["manifest.json".to_string()]);
+    for name in manifest.files.keys() {
+        if !valid_archive_path(name)
+            || matches!(name.as_str(), "manifest.json" | "permissions.json")
+        {
+            return Err(PluginError::InvalidManifest(format!(
+                "invalid source file path: {name}"
+            )));
+        }
+        let path = source.join(name);
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|error| PluginError::InvalidManifest(error.to_string()))?;
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(PluginError::InvalidManifest(format!(
+                "source entry is not a regular file: {name}"
+            )));
+        }
+        total_size = total_size.saturating_add(metadata.len());
+        if total_size > MAX_UNPACKED_BYTES {
+            return Err(PluginError::InvalidPackage(
+                "source files exceed 64 MB".into(),
+            ));
+        }
+        let contents =
+            fs::read(&path).map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        files.insert(name.clone(), contents);
+        archive_names.insert(name.clone());
+    }
+    if files.len() + 1 > MAX_PACKAGE_FILES {
+        return Err(PluginError::InvalidPackage(
+            "source contains too many declared files".into(),
+        ));
+    }
+    manifest.files = files
+        .iter()
+        .map(|(name, contents)| (name.clone(), format!("{:x}", Sha256::digest(contents))))
+        .collect();
+    validate_manifest(&manifest, &archive_names)?;
+
+    let output = output_path.as_ref();
+    let parent = output
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent).map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    let parent = parent
+        .canonicalize()
+        .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    let file_name = output
+        .file_name()
+        .ok_or_else(|| PluginError::InvalidPackage("output path must name a file".into()))?;
+    let destination = parent.join(file_name);
+    if destination.exists() {
+        return Err(PluginError::InvalidPackage(
+            "output package already exists".into(),
+        ));
+    }
+    let sequence = INSTALL_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let staging = parent.join(format!(
+        ".developaa-package-{}-{sequence}.tmp",
+        std::process::id()
+    ));
+    let package_result = (|| {
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staging)
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        let mut archive = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        archive
+            .start_file("manifest.json", options)
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        archive
+            .write_all(
+                &serde_json::to_vec_pretty(&manifest)
+                    .map_err(|error| PluginError::InvalidManifest(error.to_string()))?,
+            )
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        for (name, contents) in files {
+            archive
+                .start_file(&name, options)
+                .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+            archive
+                .write_all(&contents)
+                .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        }
+        archive
+            .finish()
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        validate_package(&staging)?;
+        if destination.exists() {
+            return Err(PluginError::InvalidPackage(
+                "output package already exists".into(),
+            ));
+        }
+        fs::hard_link(&staging, &destination)
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        fs::remove_file(&staging)
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        validate_package(&destination)
+    })();
+    if package_result.is_err() {
+        let _ = fs::remove_file(&staging);
+    }
+    package_result
+}
+
+fn validate_manifest(manifest: &PluginManifest, archive_names: &BTreeSet<String>) -> Result<()> {
+    if manifest.manifest_version != "1"
+        || manifest.api_version != "1"
+        || manifest.runtime != "wasm32-wasip2"
+    {
+        return Err(PluginError::InvalidManifest(
+            "unsupported manifest, API, or runtime version".into(),
+        ));
+    }
+    if !valid_plugin_id(&manifest.id)
+        || !valid_semver(&manifest.version)
+        || manifest.version.len() > 100
+        || manifest.name.trim().is_empty()
+        || manifest.name.len() > 80
+        || manifest.publisher.trim().is_empty()
+        || manifest.publisher.len() > 120
+        || manifest
+            .description
+            .as_ref()
+            .is_some_and(|value| value.len() > 500)
+        || manifest.capabilities.len() > 32
+        || manifest.files.len() > MAX_PACKAGE_FILES - 1
+    {
+        return Err(PluginError::InvalidManifest(
+            "invalid plugin identity or version".into(),
+        ));
+    }
+    if !valid_archive_path(&manifest.entrypoint) || !manifest.entrypoint.ends_with(".wasm") {
+        return Err(PluginError::InvalidManifest(
+            "entrypoint must be a safe relative .wasm path".into(),
+        ));
+    }
+    if !manifest.files.contains_key(&manifest.entrypoint) {
+        return Err(PluginError::InvalidManifest(
+            "entrypoint must be listed in files".into(),
+        ));
+    }
+    for (name, hash) in &manifest.files {
+        if !valid_archive_path(name)
+            || matches!(name.as_str(), "manifest.json" | "permissions.json")
+        {
+            return Err(PluginError::InvalidManifest(format!(
+                "invalid declared file path: {name}"
+            )));
+        }
+        if hash.len() != 64
+            || !hash
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        {
+            return Err(PluginError::InvalidManifest(format!(
+                "invalid SHA-256 hash for {name}"
+            )));
+        }
+        if !archive_names.contains(name) {
+            return Err(PluginError::InvalidManifest(format!(
+                "declared file is missing: {name}"
+            )));
+        }
+    }
+    if archive_names.iter().any(|name| {
+        name != "manifest.json" && !name.ends_with('/') && !manifest.files.contains_key(name)
+    }) {
+        return Err(PluginError::InvalidManifest(
+            "package contains undeclared files".into(),
+        ));
+    }
+    let mut capabilities = BTreeSet::new();
+    for capability in &manifest.capabilities {
+        if capability.version != "1"
+            || !supported_capability(&capability.id)
+            || capability
+                .reason
+                .as_ref()
+                .is_some_and(|value| value.len() > 240)
+        {
+            return Err(PluginError::UnsupportedCapability(capability.id.clone()));
+        }
+        if !capabilities.insert(capability.id.clone()) {
+            return Err(PluginError::InvalidManifest(format!(
+                "duplicate capability: {}",
+                capability.id
+            )));
+        }
+    }
+    if let Some(ui) = &manifest.ui {
+        if ui.panels.len() > 8 || ui.commands.len() > 16 {
+            return Err(PluginError::InvalidManifest(
+                "UI contribution limit exceeded".into(),
+            ));
+        }
+        for (items, capability) in [(&ui.panels, "ui.panel"), (&ui.commands, "ui.command")] {
+            if !items.is_empty() && !capabilities.contains(capability) {
+                return Err(PluginError::InvalidManifest(format!(
+                    "UI contribution requires the {capability} capability"
+                )));
+            }
+            let mut ids = BTreeSet::new();
+            for item in items {
+                if item.id.is_empty()
+                    || item.id.len() > 64
+                    || !item.id.as_bytes()[0].is_ascii_lowercase()
+                        && !item.id.as_bytes()[0].is_ascii_digit()
+                    || !item.id.bytes().all(|byte| {
+                        byte.is_ascii_lowercase()
+                            || byte.is_ascii_digit()
+                            || matches!(byte, b'.' | b'_' | b'-')
+                    })
+                    || item.title.trim().is_empty()
+                    || item.title.len() > 80
+                    || item
+                        .capability
+                        .as_deref()
+                        .is_some_and(|value| value != capability)
+                    || !ids.insert(&item.id)
+                {
+                    return Err(PluginError::InvalidManifest(
+                        "invalid or duplicate UI contribution".into(),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn verify_hashes<R: Read + Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    manifest: &PluginManifest,
+) -> Result<()> {
+    for (path, expected) in &manifest.files {
+        let mut entry = archive
+            .by_name(path)
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        let mut hasher = Sha256::new();
+        let mut buffer = [0_u8; 16 * 1024];
+        loop {
+            let read = entry
+                .read(&mut buffer)
+                .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+        let actual = format!("{:x}", hasher.finalize());
+        if actual != *expected {
+            return Err(PluginError::HashMismatch(path.clone()));
+        }
+    }
+    Ok(())
+}
+
+fn valid_archive_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains('\\')
+        && path.split('/').all(|part| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+        })
+        && !path.as_bytes().contains(&0)
+}
+
+pub fn valid_plugin_id(id: &str) -> bool {
+    id.len() <= 160
+        && id.contains('.')
+        && id.split(['.', '-']).all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        })
+}
+
+fn valid_semver(version: &str) -> bool {
+    if version.is_empty()
+        || !version
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+'))
+    {
+        return false;
+    }
+    let mut sections = version.split('+');
+    let before_build = sections.next().unwrap_or_default();
+    let build = sections.next();
+    if sections.next().is_some()
+        || build.is_some_and(|section| section.is_empty() || section.split('.').any(str::is_empty))
+    {
+        return false;
+    }
+    let mut prerelease_parts = before_build.splitn(2, '-');
+    let core = prerelease_parts.next().unwrap_or_default();
+    let prerelease = prerelease_parts.next();
+    if prerelease.is_some_and(|section| {
+        section.is_empty()
+            || section.split('.').any(|part| {
+                part.is_empty()
+                    || (part.len() > 1
+                        && part.starts_with('0')
+                        && part.bytes().all(|byte| byte.is_ascii_digit()))
+            })
+    }) {
+        return false;
+    }
+    let parts: Vec<_> = core.split('.').collect();
+    parts.len() == 3
+        && parts.iter().all(|part| {
+            !part.is_empty()
+                && (part == &"0" || !part.starts_with('0'))
+                && part.bytes().all(|byte| byte.is_ascii_digit())
+        })
+}
+
+pub fn supported_capability(id: &str) -> bool {
+    matches!(
+        id,
+        "workspace.projects.read"
+            | "diagnostics.read"
+            | "git.status.read"
+            | "ui.panel"
+            | "ui.command"
+            | "notifications.create"
+    )
+}
+
+/// Validate and atomically install a `.dap` package into the local plugin store.
+/// The caller is responsible for obtaining user consent before invoking this.
+pub fn install_package(
+    package_path: impl AsRef<Path>,
+    store_path: impl AsRef<Path>,
+) -> Result<PathBuf> {
+    let validated = validate_package(package_path)?;
+    let store_path = store_path.as_ref();
+    fs::create_dir_all(store_path).map_err(|error| {
+        PluginError::InvalidPackage(format!("cannot create plugin store: {error}"))
+    })?;
+    let store = store_path.canonicalize().map_err(|error| {
+        PluginError::InvalidPackage(format!("cannot resolve plugin store: {error}"))
+    })?;
+    let plugin_root = store.join(&validated.manifest.id);
+    match fs::symlink_metadata(&plugin_root) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            return Err(PluginError::InvalidPackage(
+                "plugin store path is not a real directory".into(),
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir(&plugin_root)
+                .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        }
+        Err(error) => return Err(PluginError::InvalidPackage(error.to_string())),
+    }
+    let plugin_root = plugin_root
+        .canonicalize()
+        .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    if plugin_root.parent() != Some(store.as_path()) {
+        return Err(PluginError::InvalidPackage(
+            "plugin path escaped local store".into(),
+        ));
+    }
+    let version = plugin_root.join(&validated.manifest.version);
+    if version.exists() {
+        return Err(PluginError::InvalidPackage(
+            "this plugin version is already installed".into(),
+        ));
+    }
+    let sequence = INSTALL_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let staging = plugin_root.join(format!(".install-{}-{sequence}", std::process::id()));
+    fs::create_dir(&staging).map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    let install_result = extract_validated_package(&validated, &staging);
+    if let Err(error) = install_result {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+    if version.exists() {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(PluginError::InvalidPackage(
+            "this plugin version is already installed".into(),
+        ));
+    }
+    fs::rename(&staging, &version).map_err(|error| {
+        let _ = fs::remove_dir_all(&staging);
+        PluginError::InvalidPackage(format!("could not commit plugin install: {error}"))
+    })?;
+    Ok(version)
+}
+
+pub fn install_package_with_grants(
+    package_path: impl AsRef<Path>,
+    store_path: impl AsRef<Path>,
+    grants: BTreeSet<String>,
+) -> Result<PathBuf> {
+    let validated = validate_package(package_path.as_ref())?;
+    let requested: BTreeSet<_> = validated
+        .manifest
+        .capabilities
+        .iter()
+        .map(|capability| capability.id.clone())
+        .collect();
+    if !grants.is_subset(&requested) {
+        return Err(PluginError::InvalidManifest(
+            "a permission was granted that the plugin did not request".into(),
+        ));
+    }
+    let installed = install_package(package_path, store_path)?;
+    let permissions = PluginPermissions {
+        granted_capabilities: grants,
+    };
+    let encoded = serde_json::to_vec_pretty(&permissions)
+        .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    let permissions_path = installed.join("permissions.json");
+    let write_result = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&permissions_path)?;
+        file.write_all(&encoded)?;
+        file.sync_all()
+    })();
+    if let Err(error) = write_result {
+        let _ = fs::remove_dir_all(&installed);
+        return Err(PluginError::InvalidPackage(format!(
+            "could not save plugin permissions: {error}"
+        )));
+    }
+    Ok(installed)
+}
+
+pub fn read_permissions(installed_path: impl AsRef<Path>) -> Result<PluginPermissions> {
+    let path = installed_path.as_ref().join("permissions.json");
+    let metadata = fs::symlink_metadata(&path)
+        .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > 64 * 1024 {
+        return Err(PluginError::InvalidPackage(
+            "plugin permission record is invalid".into(),
+        ));
+    }
+    let permissions: PluginPermissions = serde_json::from_slice(
+        &fs::read(path).map_err(|error| PluginError::InvalidPackage(error.to_string()))?,
+    )
+    .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    if permissions
+        .granted_capabilities
+        .iter()
+        .any(|capability| !supported_capability(capability))
+    {
+        return Err(PluginError::InvalidPackage(
+            "plugin permission record contains an unsupported capability".into(),
+        ));
+    }
+    Ok(permissions)
+}
+
+pub fn validate_installed_package(path: impl AsRef<Path>) -> Result<InstalledPackage> {
+    let root = path.as_ref();
+    let metadata = fs::symlink_metadata(root)
+        .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(PluginError::InvalidPackage(
+            "installed plugin path is not a real directory".into(),
+        ));
+    }
+    let root = root
+        .canonicalize()
+        .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    let manifest_path = root.join("manifest.json");
+    let manifest_metadata = fs::symlink_metadata(&manifest_path)
+        .map_err(|error| PluginError::InvalidManifest(error.to_string()))?;
+    if manifest_metadata.file_type().is_symlink()
+        || !manifest_metadata.is_file()
+        || manifest_metadata.len() > 256 * 1024
+    {
+        return Err(PluginError::InvalidManifest(
+            "installed manifest is invalid".into(),
+        ));
+    }
+    let manifest: PluginManifest = serde_json::from_slice(
+        &fs::read(&manifest_path)
+            .map_err(|error| PluginError::InvalidManifest(error.to_string()))?,
+    )
+    .map_err(|error| PluginError::InvalidManifest(error.to_string()))?;
+
+    let mut file_paths = BTreeSet::new();
+    let mut total_bytes = 0_u64;
+    let mut count = 0_usize;
+    collect_installed_files(&root, &root, &mut file_paths, &mut total_bytes, &mut count)?;
+    if !file_paths.contains("manifest.json") {
+        return Err(PluginError::InvalidManifest(
+            "installed manifest is missing".into(),
+        ));
+    }
+    let manifest_files: BTreeSet<_> = file_paths
+        .iter()
+        .filter(|path| path.as_str() != "permissions.json")
+        .cloned()
+        .collect();
+    validate_manifest(&manifest, &manifest_files)?;
+    for (relative, expected) in &manifest.files {
+        let mut file = File::open(root.join(relative))
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        let mut hasher = Sha256::new();
+        let mut buffer = [0_u8; 16 * 1024];
+        loop {
+            let read = file
+                .read(&mut buffer)
+                .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+        if format!("{:x}", hasher.finalize()) != *expected {
+            return Err(PluginError::HashMismatch(relative.clone()));
+        }
+    }
+    Ok(InstalledPackage {
+        manifest,
+        install_path: root,
+    })
+}
+
+fn collect_installed_files(
+    root: &Path,
+    current: &Path,
+    files: &mut BTreeSet<String>,
+    total_bytes: &mut u64,
+    count: &mut usize,
+) -> Result<()> {
+    for entry in
+        fs::read_dir(current).map_err(|error| PluginError::InvalidPackage(error.to_string()))?
+    {
+        let entry = entry.map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        let kind = entry
+            .file_type()
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        if kind.is_symlink() {
+            return Err(PluginError::InvalidPackage(
+                "symlinks are forbidden in installed plugins".into(),
+            ));
+        }
+        let path = entry.path();
+        let relative = path
+            .strip_prefix(root)
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        let name = relative.to_string_lossy().replace('\\', "/");
+        if !valid_archive_path(&name) {
+            return Err(PluginError::InvalidPackage(
+                "unsafe installed plugin file path".into(),
+            ));
+        }
+        if kind.is_dir() {
+            collect_installed_files(root, &path, files, total_bytes, count)?;
+        } else if kind.is_file() {
+            *count += 1;
+            if *count > MAX_PACKAGE_FILES {
+                return Err(PluginError::InvalidPackage(
+                    "installed plugin contains too many files".into(),
+                ));
+            }
+            *total_bytes = total_bytes.saturating_add(
+                entry
+                    .metadata()
+                    .map_err(|error| PluginError::InvalidPackage(error.to_string()))?
+                    .len(),
+            );
+            if *total_bytes > MAX_UNPACKED_BYTES {
+                return Err(PluginError::InvalidPackage(
+                    "installed plugin exceeds the 64 MB limit".into(),
+                ));
+            }
+            if !files.insert(name) {
+                return Err(PluginError::InvalidPackage(
+                    "duplicate installed plugin path".into(),
+                ));
+            }
+        } else {
+            return Err(PluginError::InvalidPackage(
+                "unsupported file type in installed plugin".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn extract_validated_package(package: &ValidatedPackage, destination: &Path) -> Result<()> {
+    let mut archive = zip::ZipArchive::new(
+        File::open(&package.archive_path)
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?,
+    )
+    .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        let Some(relative) = entry.enclosed_name() else {
+            return Err(PluginError::InvalidPackage(
+                "archive path escapes package root".into(),
+            ));
+        };
+        if entry.is_dir() {
+            fs::create_dir_all(destination.join(relative))
+                .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+            continue;
+        }
+        let target = destination.join(relative);
+        let parent = target
+            .parent()
+            .ok_or_else(|| PluginError::InvalidPackage("invalid package file path".into()))?;
+        fs::create_dir_all(parent)
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        let mut written = 0_u64;
+        let mut buffer = [0_u8; 16 * 1024];
+        loop {
+            let count = entry
+                .read(&mut buffer)
+                .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+            if count == 0 {
+                break;
+            }
+            written = written.saturating_add(count as u64);
+            if written > MAX_UNPACKED_BYTES {
+                return Err(PluginError::InvalidPackage(
+                    "package extraction limit exceeded".into(),
+                ));
+            }
+            output
+                .write_all(&buffer[..count])
+                .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        }
+    }
+    Ok(())
+}
+
+pub fn list_installed(store_path: impl AsRef<Path>) -> Result<Vec<PathBuf>> {
+    let store = store_path.as_ref().canonicalize().map_err(|error| {
+        PluginError::InvalidPackage(format!("cannot resolve plugin store: {error}"))
+    })?;
+    let entries = fs::read_dir(store).map_err(|error| {
+        PluginError::InvalidPackage(format!("cannot read plugin store: {error}"))
+    })?;
+    let mut versions = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        let metadata = entry
+            .file_type()
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        if !metadata.is_dir() || metadata.is_symlink() {
+            continue;
+        }
+        for version in fs::read_dir(entry.path())
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?
+        {
+            let version =
+                version.map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+            let metadata = version
+                .file_type()
+                .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+            if metadata.is_dir()
+                && !metadata.is_symlink()
+                && version.path().join("manifest.json").is_file()
+            {
+                versions.push(
+                    version
+                        .path()
+                        .canonicalize()
+                        .map_err(|error| PluginError::InvalidPackage(error.to_string()))?,
+                );
+            }
+        }
+    }
+    versions.sort();
+    Ok(versions)
+}
+
+pub fn is_plugin_enabled(
+    installed_path: impl AsRef<Path>,
+    store_path: impl AsRef<Path>,
+) -> Result<bool> {
+    let (store, plugin_id, version) =
+        installed_identity(installed_path.as_ref(), store_path.as_ref())?;
+    let Some(state_dir) = plugin_state_dir(&store, &plugin_id, false)? else {
+        return Ok(true);
+    };
+    let marker = state_dir.join(format!("{version}.disabled"));
+    match fs::symlink_metadata(&marker) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => Err(
+            PluginError::InvalidPackage("plugin enabled-state marker is invalid".into()),
+        ),
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(PluginError::InvalidPackage(error.to_string())),
+    }
+}
+
+pub fn set_plugin_enabled(
+    installed_path: impl AsRef<Path>,
+    store_path: impl AsRef<Path>,
+    enabled: bool,
+) -> Result<()> {
+    validate_installed_package(installed_path.as_ref())?;
+    let (store, plugin_id, version) =
+        installed_identity(installed_path.as_ref(), store_path.as_ref())?;
+    let plugin_state = plugin_state_dir(&store, &plugin_id, true)?.ok_or_else(|| {
+        PluginError::InvalidPackage("plugin state directory is unavailable".into())
+    })?;
+    let marker = plugin_state.join(format!("{version}.disabled"));
+    if enabled {
+        match fs::symlink_metadata(&marker) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+                return Err(PluginError::InvalidPackage(
+                    "plugin enabled-state marker is invalid".into(),
+                ));
+            }
+            Ok(_) => fs::remove_file(marker)
+                .map_err(|error| PluginError::InvalidPackage(error.to_string()))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(PluginError::InvalidPackage(error.to_string())),
+        }
+    } else {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(marker)
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    }
+    Ok(())
+}
+
+fn plugin_state_dir(store: &Path, plugin_id: &str, create: bool) -> Result<Option<PathBuf>> {
+    let root = store.join(".state");
+    let plugin = root.join(plugin_id);
+    for path in [&root, &plugin] {
+        match fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+                return Err(PluginError::InvalidPackage(
+                    "plugin state path is not a real directory".into(),
+                ));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && !create => {
+                return Ok(None);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(path)
+                    .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+            }
+            Err(error) => return Err(PluginError::InvalidPackage(error.to_string())),
+        }
+    }
+    Ok(Some(plugin))
+}
+
+fn installed_identity(
+    installed_path: &Path,
+    store_path: &Path,
+) -> Result<(PathBuf, String, String)> {
+    let store = store_path.canonicalize().map_err(|error| {
+        PluginError::InvalidPackage(format!("cannot resolve plugin store: {error}"))
+    })?;
+    let metadata = fs::symlink_metadata(installed_path)
+        .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(PluginError::InvalidPackage(
+            "installed plugin path is invalid".into(),
+        ));
+    }
+    let installed = installed_path
+        .canonicalize()
+        .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    if installed.parent().and_then(Path::parent) != Some(store.as_path()) {
+        return Err(PluginError::InvalidPackage(
+            "plugin path is outside its store".into(),
+        ));
+    }
+    let plugin_id = installed
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| PluginError::InvalidPackage("invalid plugin ID path".into()))?
+        .to_string();
+    let version = installed
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| PluginError::InvalidPackage("invalid plugin version path".into()))?
+        .to_string();
+    if !valid_plugin_id(&plugin_id) || !valid_semver(&version) {
+        return Err(PluginError::InvalidPackage(
+            "invalid plugin store identity".into(),
+        ));
+    }
+    Ok((store, plugin_id, version))
+}
+
+pub fn uninstall_package(
+    installed_path: impl AsRef<Path>,
+    store_path: impl AsRef<Path>,
+) -> Result<()> {
+    let store = store_path.as_ref().canonicalize().map_err(|error| {
+        PluginError::InvalidPackage(format!("cannot resolve plugin store: {error}"))
+    })?;
+    let installed = installed_path.as_ref();
+    let metadata = fs::symlink_metadata(installed)
+        .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(PluginError::InvalidPackage(
+            "installed plugin path is not a real directory".into(),
+        ));
+    }
+    let installed = installed
+        .canonicalize()
+        .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    if !installed.starts_with(&store) || installed == store {
+        return Err(PluginError::InvalidPackage(
+            "refusing to remove a path outside the plugin store".into(),
+        ));
+    }
+    if installed.parent().and_then(Path::parent) != Some(store.as_path()) {
+        return Err(PluginError::InvalidPackage(
+            "plugin removal must target one installed version".into(),
+        ));
+    }
+    let plugin_id = installed
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| PluginError::InvalidPackage("invalid plugin ID path".into()))?;
+    let version = installed
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| PluginError::InvalidPackage("invalid plugin version path".into()))?;
+    let marker = plugin_state_dir(&store, plugin_id, false)?
+        .map(|state_dir| state_dir.join(format!("{version}.disabled")));
+    if let Some(marker) = &marker {
+        if let Ok(metadata) = fs::symlink_metadata(marker) {
+            if metadata.file_type().is_symlink() || !metadata.is_file() {
+                return Err(PluginError::InvalidPackage(
+                    "plugin enabled-state marker is invalid".into(),
+                ));
+            }
+        }
+    }
+    fs::remove_dir_all(&installed)
+        .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    if let Some(marker) = marker.filter(|path| path.exists()) {
+        fs::remove_file(marker).map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    }
+    Ok(())
+}
+
+type CapabilityHandler = dyn Fn(&serde_json::Value) -> Result<serde_json::Value> + Send + Sync;
+
+pub struct CapabilityRouter {
+    grants: HashMap<String, BTreeSet<String>>,
+    handlers: HashMap<String, Box<CapabilityHandler>>,
+}
+
+impl CapabilityRouter {
+    pub fn new() -> Self {
+        Self {
+            grants: HashMap::new(),
+            handlers: HashMap::new(),
+        }
+    }
+
+    pub fn grant(
+        &mut self,
+        plugin_id: impl Into<String>,
+        capability: impl Into<String>,
+    ) -> Result<()> {
+        let capability = capability.into();
+        if !supported_capability(&capability) {
+            return Err(PluginError::UnsupportedCapability(capability));
+        }
+        self.grants
+            .entry(plugin_id.into())
+            .or_default()
+            .insert(capability);
+        Ok(())
+    }
+
+    pub fn register_handler<F>(&mut self, capability: impl Into<String>, handler: F) -> Result<()>
+    where
+        F: Fn(&serde_json::Value) -> Result<serde_json::Value> + Send + Sync + 'static,
+    {
+        let capability = capability.into();
+        if !supported_capability(&capability) {
+            return Err(PluginError::UnsupportedCapability(capability));
+        }
+        self.handlers.insert(capability, Box::new(handler));
+        Ok(())
+    }
+
+    pub fn dispatch(
+        &self,
+        plugin_id: &str,
+        capability: &str,
+        payload: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let encoded = serde_json::to_vec(payload)
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        if encoded.len() > MAX_CAPABILITY_PAYLOAD_BYTES {
+            return Err(PluginError::PayloadTooLarge);
+        }
+        if !self
+            .grants
+            .get(plugin_id)
+            .is_some_and(|grants| grants.contains(capability))
+        {
+            return Err(PluginError::PermissionDenied(capability.to_string()));
+        }
+        let result = self
+            .handlers
+            .get(capability)
+            .ok_or_else(|| PluginError::NoHandler(capability.to_string()))?(
+            payload
+        )?;
+        if serde_json::to_vec(&result)
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?
+            .len()
+            > MAX_CAPABILITY_PAYLOAD_BYTES
+        {
+            return Err(PluginError::PayloadTooLarge);
+        }
+        Ok(result)
+    }
+}
+
+impl Default for CapabilityRouter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn router_requires_a_grant_and_registered_handler() {
+        let mut router = CapabilityRouter::new();
+        router
+            .register_handler("workspace.projects.read", |_| {
+                Ok(serde_json::json!(["project"]))
+            })
+            .unwrap();
+        let payload = serde_json::Value::Null;
+        assert!(matches!(
+            router.dispatch("sample.plugin", "workspace.projects.read", &payload),
+            Err(PluginError::PermissionDenied(_))
+        ));
+        router
+            .grant("sample.plugin", "workspace.projects.read")
+            .unwrap();
+        assert_eq!(
+            router
+                .dispatch("sample.plugin", "workspace.projects.read", &payload)
+                .unwrap(),
+            serde_json::json!(["project"])
+        );
+    }
+
+    #[test]
+    fn router_rejects_unlisted_capabilities_and_oversized_payloads() {
+        let mut router = CapabilityRouter::new();
+        assert!(matches!(
+            router.grant("sample.plugin", "process.exec"),
+            Err(PluginError::UnsupportedCapability(_))
+        ));
+        router.grant("sample.plugin", "diagnostics.read").unwrap();
+        let payload = serde_json::json!("x".repeat(MAX_CAPABILITY_PAYLOAD_BYTES + 1));
+        assert!(matches!(
+            router.dispatch("sample.plugin", "diagnostics.read", &payload),
+            Err(PluginError::PayloadTooLarge)
+        ));
+    }
+
+    #[test]
+    fn router_bounds_handler_responses_too() {
+        let mut router = CapabilityRouter::new();
+        router
+            .register_handler("diagnostics.read", |_| {
+                Ok(serde_json::json!(
+                    "x".repeat(MAX_CAPABILITY_PAYLOAD_BYTES + 1)
+                ))
+            })
+            .unwrap();
+        router.grant("sample.plugin", "diagnostics.read").unwrap();
+        assert!(matches!(
+            router.dispatch(
+                "sample.plugin",
+                "diagnostics.read",
+                &serde_json::Value::Null
+            ),
+            Err(PluginError::PayloadTooLarge)
+        ));
+    }
+
+    #[test]
+    fn archive_paths_reject_traversal_and_platform_separators() {
+        assert!(valid_archive_path("assets/icon.svg"));
+        assert!(!valid_archive_path("../outside"));
+        assert!(!valid_archive_path("assets\\outside"));
+        assert!(!valid_plugin_id("not-a-domain"));
+        assert!(valid_semver("1.2.3-beta.1"));
+        assert!(!valid_semver("01.2.3"));
+    }
+
+    fn write_package(path: &Path, correct_hash: bool) {
+        use std::io::Write;
+        let wasm = b"\0asm\x01\0\0\0";
+        let mut hash = format!("{:x}", Sha256::digest(wasm));
+        if !correct_hash {
+            let replacement = if &hash[0..1] == "0" { "1" } else { "0" };
+            hash.replace_range(0..1, replacement);
+        }
+        let manifest = serde_json::json!({
+            "manifestVersion": "1", "id": "example.test", "name": "Test",
+            "version": "1.0.0", "publisher": "Developaa", "apiVersion": "1",
+            "runtime": "wasm32-wasip2", "entrypoint": "plugin.wasm",
+            "capabilities": [{"id":"workspace.projects.read", "version":"1"}],
+            "files": {"plugin.wasm": hash}
+        });
+        let file = File::create(path).unwrap();
+        let mut archive = zip::ZipWriter::new(file);
+        archive
+            .start_file("plugin.wasm", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(wasm).unwrap();
+        archive
+            .start_file("manifest.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive
+            .write_all(&serde_json::to_vec(&manifest).unwrap())
+            .unwrap();
+        archive.finish().unwrap();
+    }
+
+    #[test]
+    fn validates_manifest_and_every_package_hash_before_accepting() {
+        let directory = tempfile::tempdir().unwrap();
+        let valid = directory.path().join("valid.dap");
+        write_package(&valid, true);
+        let accepted = validate_package(&valid).unwrap();
+        assert_eq!(accepted.manifest.id, "example.test");
+
+        let tampered = directory.path().join("tampered.dap");
+        write_package(&tampered, false);
+        assert!(matches!(
+            validate_package(&tampered),
+            Err(PluginError::HashMismatch(_))
+        ));
+    }
+
+    #[test]
+    fn local_install_is_listed_and_removable_only_inside_the_store() {
+        let directory = tempfile::tempdir().unwrap();
+        let package = directory.path().join("valid.dap");
+        let store = directory.path().join("plugins");
+        write_package(&package, true);
+
+        let installed = install_package(&package, &store).unwrap();
+        let validated = validate_installed_package(&installed).unwrap();
+        assert_eq!(validated.manifest.id, "example.test");
+        assert!(installed.join("manifest.json").is_file());
+        assert!(installed.join("plugin.wasm").is_file());
+        assert_eq!(list_installed(&store).unwrap(), vec![installed.clone()]);
+        assert!(is_plugin_enabled(&installed, &store).unwrap());
+        set_plugin_enabled(&installed, &store, false).unwrap();
+        assert!(!is_plugin_enabled(&installed, &store).unwrap());
+        set_plugin_enabled(&installed, &store, true).unwrap();
+        assert!(is_plugin_enabled(&installed, &store).unwrap());
+        assert!(install_package(&package, &store).is_err());
+
+        let outside = directory.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        assert!(uninstall_package(&outside, &store).is_err());
+        uninstall_package(&installed, &store).unwrap();
+        assert!(list_installed(&store).unwrap().is_empty());
+    }
+
+    #[test]
+    fn grants_must_be_requested_and_are_persisted() {
+        let directory = tempfile::tempdir().unwrap();
+        let package = directory.path().join("valid.dap");
+        let store = directory.path().join("plugins");
+        write_package(&package, true);
+        assert!(install_package_with_grants(
+            &package,
+            &store,
+            BTreeSet::from(["git.status.read".into()]),
+        )
+        .is_err());
+        let installed = install_package_with_grants(
+            &package,
+            &store,
+            BTreeSet::from(["workspace.projects.read".into()]),
+        )
+        .unwrap();
+        assert_eq!(
+            read_permissions(installed).unwrap().granted_capabilities,
+            BTreeSet::from(["workspace.projects.read".into()])
+        );
+    }
+
+    #[test]
+    fn pack_command_builds_a_hash_checked_archive_without_overwriting_output() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("plugin-source");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("plugin.wasm"), b"component bytes").unwrap();
+        let manifest = serde_json::json!({
+            "manifestVersion": "1", "id": "example.test", "name": "Test",
+            "version": "1.0.0", "publisher": "Developaa", "apiVersion": "1",
+            "runtime": "wasm32-wasip2", "entrypoint": "plugin.wasm",
+            "capabilities": [], "files": {"plugin.wasm": "0".repeat(64)}
+        });
+        fs::write(
+            source.join("manifest.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        let output = directory.path().join("plugin.dap");
+        let packed = pack_directory(&source, &output).unwrap();
+        assert_eq!(packed.manifest.id, "example.test");
+        assert!(validate_package(&output).is_ok());
+        assert!(pack_directory(&source, &output).is_err());
+    }
+}
+pub mod runtime;
+pub use runtime::WasmPluginHost;

@@ -31,8 +31,15 @@ const selectClass =
   "h-7 max-w-[320px] min-w-0 rounded-[4px] border border-line bg-surface px-2 text-[11px] text-foreground outline-none focus:border-line-strong";
 
 export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
-  const { dashboard } = useDevelopaa();
-  const { environments, loadEnvironment } = useWorkspaceTools();
+  const { dashboard, api } = useDevelopaa();
+  const {
+    environments,
+    loadEnvironment,
+    ports,
+    portsLoading,
+    portsError,
+    refreshPorts,
+  } = useWorkspaceTools();
   const projects = dashboard?.projects ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -84,6 +91,11 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
   const available = tools.filter((tool) => tool.available).length;
   const scripts = environment?.scripts ?? [];
   const manifests = environment?.manifests ?? [];
+  const projectNames = useMemo(
+    () => new Map(projects.map((project) => [project.id, project.name])),
+    [projects]
+  );
+  const managedPorts = ports.filter((port) => port.workspaceId).length;
 
   return (
     <div className="page mx-auto flex w-full max-w-[1500px] flex-col gap-3 px-[18px] pt-[14px] pb-[22px]">
@@ -120,7 +132,12 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
             type="button"
             className="inline-flex h-7 items-center gap-1.5 rounded-[4px] border border-line bg-surface px-2 text-[10.5px] text-muted-foreground hover:bg-raised hover:text-foreground disabled:opacity-50"
             disabled={!selected || entry?.loading}
-            onClick={() => selected && void loadEnvironment(selected.id, true)}
+            onClick={() => {
+              if (selected) {
+                void loadEnvironment(selected.id, true);
+              }
+              void refreshPorts();
+            }}
           >
             <RefreshCw
               size={12}
@@ -336,6 +353,117 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
           </Panel>
         </div>
       </div>
+
+      <Panel
+        title="Listening TCP ports"
+        meta={
+          ports.length > 0
+            ? `${ports.length} listeners · ${managedPorts} matched`
+            : "Local machine"
+        }
+        action={
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
+            disabled={portsLoading || !api?.live}
+            onClick={() => void refreshPorts()}
+          >
+            <RefreshCw
+              size={11}
+              className={portsLoading ? "animate-spin" : undefined}
+            />
+            Re-scan
+          </button>
+        }
+        flush
+      >
+        {!api?.live ? (
+          <p className="p-4 text-[11px] text-muted-foreground">
+            Listening-port inspection requires the desktop runtime.
+          </p>
+        ) : portsError ? (
+          <p role="alert" className="p-4 text-[11px] text-destructive">
+            {portsError}
+          </p>
+        ) : portsLoading && ports.length === 0 ? (
+          <div className="p-4">
+            <LoadingState label="Reading local TCP listeners…" />
+          </div>
+        ) : ports.length === 0 ? (
+          <p className="p-4 text-[11px] text-muted-foreground">
+            No listening TCP ports were reported by the local collector.
+          </p>
+        ) : (
+          <div className="max-h-[340px] overflow-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Port</TableHead>
+                  <TableHead>Address</TableHead>
+                  <TableHead>Process</TableHead>
+                  <TableHead>PID</TableHead>
+                  <TableHead>Managed workspace</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {ports.map((port) => (
+                  <TableRow
+                    key={`${port.address}:${port.port}:${port.pid ?? "unknown"}`}
+                  >
+                    <TableCell className="font-mono font-medium tabular-nums">
+                      {port.port}
+                    </TableCell>
+                    <TableCell className="font-mono text-[10px] text-muted-foreground">
+                      {port.address}
+                    </TableCell>
+                    <TableCell className="font-mono text-[10px]">
+                      {port.process ?? "unknown"}
+                    </TableCell>
+                    <TableCell className="font-mono text-[10px] text-faint tabular-nums">
+                      {port.pid ?? "—"}
+                    </TableCell>
+                    <TableCell>
+                      {port.workspaceId ? (
+                        <button
+                          type="button"
+                          className="inline-flex min-w-0 items-center gap-1.5 text-[10.5px] text-info hover:underline"
+                          onClick={() =>
+                            onNavigate({
+                              name: "project",
+                              id: port.workspaceId!,
+                            })
+                          }
+                          title={port.script ?? undefined}
+                        >
+                          <span className="min-w-0 truncate">
+                            {projectNames.get(port.workspaceId) ??
+                              port.workspaceId}
+                          </span>
+                          {port.script ? (
+                            <span className="shrink-0 font-mono text-[9px] text-faint">
+                              {port.script}
+                            </span>
+                          ) : null}
+                        </button>
+                      ) : (
+                        <span className="text-[10px] text-faint">
+                          Not from a managed process
+                        </span>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+        <p className="border-t border-line p-3 text-[10px] leading-relaxed text-faint">
+          Listeners are read from the local operating system. A workspace is
+          shown only when the listening process ID matches a process started by
+          Developaa in this session; child processes launched by a script may
+          have a different PID.
+        </p>
+      </Panel>
     </div>
   );
 }

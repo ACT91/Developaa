@@ -2,9 +2,23 @@ import { createHash } from "crypto";
 import * as path from "path";
 
 export function workspaceIdFor(folderPath: string): string {
-  // Windows paths are case-insensitive; POSIX paths are not.
-  const normalized =
-    process.platform === "win32" ? folderPath.toLowerCase() : folderPath;
+  // Keep this normalization aligned with `path_key` in
+  // crates/developaa-projects/src/identity.rs. Windows paths are
+  // case-insensitive and may arrive with either separator; POSIX paths are
+  // case-sensitive and only lose a redundant trailing separator.
+  let normalized =
+    process.platform === "win32" ? folderPath.replace(/\//g, "\\") : folderPath;
+  if (process.platform === "win32") {
+    normalized = normalized
+      .replace(/^\\\\\?\\UNC\\/i, "\\\\")
+      .replace(/^\\\\\?\\/i, "");
+    if (normalized.length > 3) {
+      normalized = normalized.replace(/\\+$/, "");
+    }
+    normalized = normalized.toLowerCase();
+  } else if (normalized.length > 1) {
+    normalized = normalized.replace(/\/+$/, "");
+  }
   const digest = createHash("sha1").update(normalized).digest("hex").slice(0, 20);
   return `ws-${digest}`;
 }

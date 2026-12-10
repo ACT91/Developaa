@@ -1,0 +1,11 @@
+[workspace]
+members = [
+  "workspace-overview",
+  "git-hygiene",
+]
+resolver = "2"
+
+[workspace.dependencies]
+developaa-plugin-sdk = { path = "../../crates/developaa-plugin-sdk" }
+serde_json = "1.0"
+wit-bindgen = "0.64"

@@ -29,6 +29,7 @@ interface DevelopaaContextValue {
   dismissNotice: () => void;
   refresh: () => void;
   addProject: () => Promise<void>;
+  removeProject: (id: string) => Promise<void>;
 }
 
 const DevelopaaContext = createContext<DevelopaaContextValue | null>(null);
@@ -115,14 +116,16 @@ export function DevelopaaProvider({ children }: { children: ReactNode }) {
       return;
     }
     return api.subscribe((event: CoreEventPayload) => {
-      if (event.type === "projectUpdated") {
+      if (event.type === "pluginNotification") {
+        announce(`${event.payload.title}: ${event.payload.message}`);
+      } else if (event.type === "projectUpdated") {
         announce(`${event.payload.project.name} was re-analyzed`);
       } else if (event.type === "projectsChanged") {
         announce("Project registry changed");
       } else {
         announce("A project was removed");
       }
-      void load(false);
+      if (event.type !== "pluginNotification") void load(false);
     });
   }, [api, load, announce]);
 
@@ -148,6 +151,18 @@ export function DevelopaaProvider({ children }: { children: ReactNode }) {
     await load(false);
   }, [api, announce, load]);
 
+  const removeProject = useCallback(
+    async (id: string) => {
+      if (!api) {
+        throw new Error("The desktop runtime is required to remove a project.");
+      }
+      await api.removeProject(id);
+      announce("Project removed from Developaa");
+      await load(false);
+    },
+    [api, announce, load]
+  );
+
   const dismissNotice = useCallback(() => {
     setNotice(null);
     if (noticeTimer.current !== undefined) {
@@ -170,6 +185,7 @@ export function DevelopaaProvider({ children }: { children: ReactNode }) {
       dismissNotice,
       refresh,
       addProject,
+      removeProject,
     }),
     [
       api,
@@ -184,6 +200,7 @@ export function DevelopaaProvider({ children }: { children: ReactNode }) {
       dismissNotice,
       refresh,
       addProject,
+      removeProject,
     ]
   );
 

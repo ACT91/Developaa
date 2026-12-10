@@ -1,0 +1,18 @@
+{
+  "manifestVersion": "1",
+  "id": "dev.developaa.workspace-overview",
+  "name": "Workspace Overview",
+  "description": "Summarizes registered workspaces and current diagnostics.",
+  "version": "0.1.0",
+  "publisher": "Developaa",
+  "apiVersion": "1",
+  "runtime": "wasm32-wasip2",
+  "entrypoint": "plugin.wasm",
+  "capabilities": [
+    { "id": "workspace.projects.read", "version": "1", "reason": "List registered projects for a local summary." },
+    { "id": "diagnostics.read", "version": "1", "reason": "Count current errors and warnings." }
+  ],
+  "files": {
+    "plugin.wasm": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

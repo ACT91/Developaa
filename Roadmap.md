@@ -1,0 +1,898 @@
+# Developaa Roadmap
+
+> **Status:** Working execution plan. This is not a release promise, a date
+> commitment, or a statement that the described work exists today.
+>
+> **Current baseline:** the local desktop application, embedded Rust engine,
+> VS Code connector, project intelligence, environment and dependency
+> inspection, service management, local port inspection, API and PostgreSQL
+> inspectors, security scan, source viewer, and headless daemon are implemented.
+>
+> **Related documents:**
+> [Product direction](docs/product/vision.md),
+> [architecture overview](docs/architecture/overview.md),
+> [extension platform design](docs/architecture/plugins.md), and
+> [security and privacy](docs/security/privacy.md).
+
+This roadmap answers two questions:
+
+1. What remains before Developaa is a complete, release-grade tool for working
+   developers?
+2. What remains before an outside developer can build, test, install, and
+   eventually publish an extension without access to Developaa's internal code?
+
+The second question has a hard rule: **third-party plugins cannot safely begin
+before the plugin host, permission model, sandbox, and public SDK exist**. A
+marketplace listing is not the starting point; it is the reward for finishing
+the platform underneath it.
+
+---
+
+## 1. The finish line
+
+There are two distinct finish lines.
+
+### Finish line A — Developer-ready product
+
+Developaa is a credible daily tool when:
+
+- it installs cleanly on supported operating systems and upgrades without
+  losing data;
+- the workflows it claims to support work against real local projects;
+- empty, error, loading, and unavailable states are truthful and actionable;
+- a release can be built, tested, signed, and rolled back reproducibly;
+- the local-first boundary is documented and enforced in code.
+
+### Finish line B — Plugin Developer Preview
+
+A developer outside this repository can:
+
+1. install a development build of Developaa;
+2. run a CLI command to scaffold a plugin;
+3. implement a plugin using a published SDK and manifest specification;
+4. run it against a real local Developaa host;
+5. validate permissions, compatibility, and package contents;
+6. build a signed local package;
+7. install, enable, disable, update, roll back, and uninstall it;
+8. read one complete, current developer guide without needing internal code.
+
+Only after Finish line B should the marketplace be treated as the next product
+step. A public registry without a trustworthy host would be a security and
+support liability.
+
+### Finish line C — Public ecosystem
+
+A reviewed third-party extension can be published, discovered, installed,
+updated, suspended, and uninstalled, while the desktop remains fully usable
+offline without an account.
+
+---
+
+## 2. Where the product stands today
+
+### Shipped and working
+
+| Area | Current state |
+| --- | --- |
+| Desktop runtime | Tauri 2 shell with embedded Rust engine and React 19 UI |
+| Local transport | Authenticated JSON-RPC over a named pipe or Unix socket |
+| Persistence | Sled-backed records with schema v2 migrations, pre-migration backups, and duplicate-path reconciliation |
+| Headless mode | `developaa-daemon` |
+| Project lifecycle | Stable path-derived identity, duplicate reuse, refresh, removal |
+| Diagnostics | Normalization, deduplication, severity filtering, health score, priority queue |
+| Git | Engine-side status collection with local git; connector publications |
+| Environment | Git, Node.js, npm, Python, Rust, and Docker probes; manifests; npm scripts |
+| Dependencies | Direct declarations from seven manifest formats |
+| Services | Declared npm scripts, in-memory output, process-tree stop |
+| Ports | Local TCP listeners with process metadata and exact-PID service correlation |
+| API inspector | HTTP/HTTPS requests, headers, body, response, timing |
+| PostgreSQL | Read-only schema and query inspection |
+| Security | Bounded local pattern scan |
+| Source | Read-only Monaco viewer scoped to registered project roots |
+| IDE integration | VS Code metadata connector |
+| Extensions view | Local `.dap` install, permission grants, run, enable/disable, uninstall |
+
+### Known limitations
+
+These are not hidden defects; they are the remaining scope.
+
+- Future schema changes still need additional ordered migrations.
+- Cross-platform CI and a Windows signed-tag release workflow are configured; CI has not yet run on hosted runners and no signed release has been published.
+- CI covers Rust tests, desktop builds, connector compilation, IPC smoke, plugin schemas, and plugin package lifecycle. Broader UI and adapter end-to-end coverage remains.
+- The desktop has been exercised primarily on Windows; macOS and Linux need a
+  full matrix.
+- API requests are not saveable as collections or environments.
+- PostgreSQL has no saved profiles, schema tree, query history, or additional
+  drivers.
+- Service output is session-only; there is no history, health check, restart
+  policy, or container integration.
+- Environment inspection does not install, switch, or pin runtimes.
+- Dependency inventory is direct declarations only. Installed versions,
+  transitive resolution, advisories, outdated checks, and SBOM export are not
+  implemented.
+- Git is status-only. Staging, committing, branch, and history workflows are not
+  implemented.
+- Listening-port correlation is exact-PID only. Child processes may listen under
+  a different PID.
+- The CLI provides plugin development and lifecycle commands; general project/service/API/database workflows do not yet have CLI commands.
+- VS Code is the only IDE connector. JetBrains and Neovim do not exist.
+- The WASM plugin host, manifest validator, capability router, Rust SDK crate, plugin CLI, local install flow, and two internal plugins exist. Plugin-package signatures, publisher verification, rollback/update, lifecycle audit logs, external security review, and marketplace are not implemented.
+- There is no AI integration.
+- Sled data is not encrypted at rest.
+
+---
+
+## 3. What remains now
+
+| Remaining area | Work still required | Milestone |
+| --- | --- | --- |
+| Data safety | Additional ordered migrations; broader corruption recovery | M1 |
+| Runtime reliability | Single-instance behavior, process reaping, shutdown cleanup, missing-project handling, performance budgets | M1 |
+| Release engineering | Execute cross-platform CI; improve end-to-end coverage; publish signed packages; updater; security review | M2 |
+| Daily workflows | API collections and environments, database profiles and schema browsing, service history, runtime profiles, dependency intelligence, onboarding, search | M3 |
+| Reach | Task-oriented CLI, JetBrains and Neovim connectors, connector protocol hardening | M4 |
+| Plugin contracts | ADRs and v1 manifest/capability schemas exist; complete threat model and adversarial fixtures remain | M5 |
+| Plugin runtime | WASM host, capability router, package validation, resource limits, local lifecycle, permission UI; signatures, audit log, update/rollback, stronger isolation remain | M6 |
+| Internal proof | Two internal plugins run through the host; broaden capability and failure coverage | M7 |
+| Developer kit | Rust SDK crate, plugin CLI, template, validation, local install, docs; public SDK release, package signing, update/rollback, external preview remain | M8 |
+| Marketplace | Registry service, publisher identity, review pipeline, discovery, updates, suspension, policy | M9 |
+| Depth | Advisory intelligence, SBOM, trend history, opt-in AI, more integrations | M10 |
+
+### The critical path to outside plugin developers
+
+If the immediate goal is "developers can start adding extensions", the required
+sequence is:
+
+**M1 → M2 → M5 → M6 → M7 → M8**
+
+M3 and M4 improve the product and can run in parallel, but they do not block the
+plugin Developer Preview. M9 must not start before M8 passes.
+
+The shortest honest answer to "what remains now" is:
+
+1. continue validating data and runtime reliability across operating systems;
+2. run CI on hosted runners and complete signed release setup;
+3. define exactly what a plugin is allowed to do;
+4. build a host that enforces those definitions;
+5. prove it with internal plugins;
+6. publish the SDK, CLI, docs, signing, and local install flow.
+
+---
+
+## 4. Milestones
+
+Each milestone has a goal, the reason it exists, the concrete work, and a
+definition of done. A milestone is not complete because code exists; it is
+complete when the tests, UI states, documentation, and security boundary agree
+with the behavior.
+
+**Relative sizes:** S = a focused piece of work; M = a short multi-part effort;
+L = a substantial subsystem; XL = a multi-release program. No calendar dates are
+implied.
+
+---
+
+### Milestone 1 — Reliability and data safety
+
+**Status:** Data-safety work implemented; runtime reliability work remains
+**Relative size:** L
+**Depends on:** nothing
+**Why it matters:** Every later feature, including plugins, adds stored state and
+new failure modes. If the storage and process lifecycle are not versioned and
+tested now, every future release risks data loss or silent corruption.
+
+#### Work
+
+1. **Add a storage schema version and migration runner.**
+   Persist a schema version alongside workspace records. Add ordered migrations
+   that run before the engine accepts work. Back up the data directory before a
+   destructive migration and restore it if migration fails. Test upgrades from
+   the current record shapes.
+
+2. **Reconcile existing workspace identity.**
+   Old installations may contain random workspace IDs or duplicate paths from
+   before stable identity. On startup, detect duplicates by normalized path,
+   keep the most recently seen record, and remove redundant records only after a
+   successful backup. Preserve the existing ID when a path match is unambiguous
+   so open connectors keep working.
+
+3. **Handle unavailable projects honestly.**
+   A registered folder can be deleted, disconnected, or moved. Decide and
+   implement one behavior: keep the record and show "path unavailable" with a
+   repair/remove action. Do not silently delete project metadata or pretend the
+   project is healthy.
+
+4. **Harden the process lifecycle.**
+   Reap exited services, handle already-dead PIDs, terminate process trees
+   correctly on each platform, stop managed processes during application
+   shutdown, and show orphan state when termination fails. Add tests using a
+   controlled fixture script rather than a real project.
+
+5. **Add single-instance behavior.**
+   Two desktop instances currently compete for the same Sled lock. Detect a
+   running instance, focus the existing window, or show a clear actionable error
+   instead of a generic database failure. Keep the desktop/daemon mutual
+   exclusion documented and tested.
+
+6. **Establish performance budgets.**
+   Measure startup time, dashboard load with a large project list, diagnostics at
+   the configured limit, memory use, and port-refresh cost. Record the budgets in
+   the repository and fail a check when a change regresses them materially.
+
+7. **Verify Windows, macOS, and Linux behavior.**
+   Test path normalization, named pipes versus Unix sockets, process trees,
+   port collectors (
+etstat`/`tasklist`, `lsof`, `ss`), file permissions, and
+   the source-viewer containment rules on each platform.
+
+#### Definition of done
+
+- A migration test upgrades the previous persistence shape without data loss.
+- Duplicate persisted paths are reconciled deterministically.
+- A missing project root produces a clear unavailable state.
+- Managed services stop or are reported as orphans on app shutdown.
+- A second desktop instance cannot corrupt state.
+- macOS and Linux builds and tests pass.
+- Performance budgets are documented and measured.
+- README and architecture docs describe the new lifecycle behavior.
+
+---
+
+### Milestone 2 — Release engineering and security baseline
+
+**Status:** CI and local log export implemented; hosted runs, release signing, and security review remain
+**Relative size:** L
+**Depends on:** M1 for stable storage; CI can be started immediately
+**Why it matters:** A tool developers install must be reproducible, signed,
+upgradeable, and diagnosable. A plugin ecosystem amplifies every release and
+security mistake.
+
+#### Work
+
+1. **Add continuous integration.**
+   Run formatting, clippy, Rust tests, desktop type-check/build, extension
+   compile, and the IPC smoke test on Windows, macOS, and Linux. Block merges on
+   failures.
+
+2. **Add end-to-end tests.**
+   Cover handshake authentication, rejected tokens, frame limits, registration,
+   diagnostics and git publication, workspace removal, service start/stop, and
+   the API/PostgreSQL adapters against controlled local fixtures.
+
+3. **Build installable packages.**
+   Produce platform packages from a tag: Windows installer, macOS bundle, and
+   Linux package. Add application icons, version metadata, license files, and
+   third-party notices. Document supported operating-system versions.
+
+4. **Add release versioning and notes.**
+   One version source, a changelog, release notes generated from merged work,
+   and a tag-driven build. Keep the desktop, daemon, protocol, and connector
+   versions aligned and documented.
+
+5. **Design auto-update deliberately.**
+   Updates must be opt-in, signature-verified, and recoverable. Define channels,
+   staged rollout, offline behavior, and rollback before shipping the updater.
+   Do not add telemetry to measure adoption.
+
+6. **Add local diagnostics and log export.**
+   Write rotating local logs without secrets or source contents. Add an explicit
+   "export diagnostics" action that lets a developer inspect what will be shared
+   before sending it to anyone. No automatic upload.
+
+7. **Complete a security review.**
+   Review IPC authentication, Tauri command validation, CSP, path containment,
+   SQL read-only enforcement, HTTP target expectations, process launch, and
+   dependency audit. Record accepted risks and residual limitations.
+
+#### Definition of done
+
+- A tag produces installers on all supported platforms.
+- A clean machine can install, launch, register a project, and remove it.
+- Upgrading preserves existing project data.
+- The CI matrix is green and required.
+- Logs and diagnostic export contain no source contents, secrets, or database
+  credentials.
+- The security review is documented and unresolved findings are either fixed or
+  explicitly accepted.
+
+---
+
+### Milestone 3 — Daily-driver completeness
+
+**Status:** Planned — can run in parallel with the plugin track
+**Relative size:** XL, split into smaller releases
+**Depends on:** M1 and M2 for safe storage and releases
+**Why it matters:** Plugins should extend a complete product, not compensate for
+missing core workflows. This milestone closes the largest gaps between
+"interesting local dashboard" and "tool used every day".
+
+#### Work
+
+1. **API inspector: collections, environments, history, and secrets.**
+   Add saved requests, folders/collections, environment variables, request
+   history, import/export, and authentication helpers. Store secrets in the OS
+   credential store, not in plain project files. Redact secrets in logs and
+   exports. Keep every request an explicit action.
+
+2. **Database inspector: profiles, schema browsing, and more drivers.**
+   Add saved connection profiles backed by the OS credential store, a schema
+   tree, query history, query cancellation, result export, and additional
+   drivers. Keep read-only defaults prominent. Writes and migrations require a
+   separate, explicit boundary if they are ever added.
+
+3. **Services: history, restart, health, and containers.**
+   Add opt-in persisted logs with retention, restart controls, basic health
+   checks, and container integration through a bounded adapter or plugin. Keep
+   arbitrary command execution behind explicit trust and permission.
+
+4. **Environment profiles and runtime management.**
+   Associate a project with an expected runtime/toolchain profile, compare it to
+   what is installed, and surface actionable guidance. Installation or version
+   switching must be explicit, reversible, and never silent.
+
+5. **Dependency intelligence.**
+   Read installed versions from lockfiles, show outdated declarations on an
+   explicit network action, add advisory results and SBOM export (for example
+   CycloneDX or SPDX), and distinguish declared, installed, and resolved states.
+
+6. **Git workspace depth.**
+   Add commit history, changed-file details, and branch visibility. Decide
+   deliberately whether staging and committing belong in Developaa or remain an
+   IDE responsibility. Do not drift into rebuilding an editor.
+
+7. **Onboarding and first-run experience.**
+   A new installation should explain the local-first model, help the developer
+   register a project, show how to install the VS Code connector, and provide a
+   truthful empty state with no sample project.
+
+8. **Cross-project search and commands.**
+   Search project metadata, diagnostics, dependencies, ports, and actions from
+   one place. Keep source indexing out of scope unless it receives its own
+   explicit consent and containment design.
+
+#### Definition of done
+
+- Common API, database, service, and environment workflows survive an app
+  restart.
+- Secrets are stored outside project files and never appear in logs.
+- Every network or mutating action is explicit and visibly identified.
+- The first-run flow works without fabricated content.
+- The product can support a normal local development session without requiring
+  another panel for the workflows it claims to cover.
+
+---
+
+### Milestone 4 — Reach: CLI and more editors
+
+**Status:** Planned — can run in parallel with the plugin track
+**Relative size:** L for the CLI and protocol; XL including two connectors
+**Depends on:** M2 for release distribution; M3 is helpful but not required
+**Why it matters:** Developers work in terminals and editors. A workspace tool
+that only exists in a desktop window will always be a destination they forget to
+open.
+
+#### Work
+
+1. **Build a task-oriented CLI.**
+   Introduce a `developaa` binary with commands such as `status`, `projects`,
+   `project`, `diagnostics`, `dependencies`, `ports`, `environment`, `open`, and
+   `doctor`. Support JSON output and stable exit codes for scripts and CI. The
+   CLI talks to the same engine and data; it is not a second implementation.
+
+2. **Harden the connector protocol.**
+   Add explicit version negotiation, capability discovery, structured errors,
+   backpressure, reconnect behavior, and rate limits. Publish a connector test
+   kit so a new editor can prove conformance.
+
+3. **Ship the JetBrains connector.**
+   Publish diagnostics, git state, workspace metadata, and active-file identity
+   using the same metadata-only contract. No source contents.
+
+4. **Ship the Neovim connector.**
+   Provide the same metadata surface through a Lua connector, with a minimal
+   configuration and an installation guide.
+
+5. **Document connector development.**
+   A connector author should be able to implement the handshake, registration,
+   publication, reconnect, and limits without reading core internals.
+
+#### Definition of done
+
+- The CLI reports real engine state and can be used in a script.
+- At least two IDE connectors beyond VS Code pass the same contract tests.
+- Connector version mismatches fail with an actionable message.
+- The connector guide includes a conformance checklist.
+
+---
+
+### Milestone 5 — Plugin contracts and threat model
+
+**Status:** ADRs and v1 schemas recorded; threat-model review remains
+**Relative size:** M, mostly design and specification
+**Depends on:** nothing technically, but M1 storage decisions should be
+understood
+**Why it matters:** The most expensive plugin mistakes are architectural. Once
+third parties depend on a manifest or permission model, changing it is costly.
+The decisions constrain the implemented local host and identify controls still required before external distribution.
+
+#### Work
+
+1. **Write the architecture decision records.**
+   Decide and record:
+   - runtime model: WASM/Wasmtime as the default, native as a deferred exception;
+   - package archive format and deterministic build rules;
+   - manifest schema and compatibility fields;
+   - capability API v1, versioning, and deprecation policy;
+   - permission taxonomy, risk classes, and consent requirements;
+   - UI contribution model;
+   - plugin storage isolation and quotas;
+   - signing, trust, key rotation, and revocation;
+   - lifecycle states and audit events;
+   - side-loading policy and update channels.
+
+2. **Define manifest v1 and publish a JSON Schema.**
+   The v1 schema defines `manifestVersion`, `id`, `name`, `version`, `publisher`,
+   `apiVersion`, untime`, `entrypoint`, requested capabilities, file hashes, and
+   optional UI contributions. See `schemas/plugins/manifest-v1.schema.json`.
+
+3. **Define capability API v1.**
+   The implemented v1 set is `workspace.projects.read`, `diagnostics.read`,
+   `git.status.read`, `notifications.create`, `ui.panel`, and `ui.command`.
+   Host handlers are registered explicitly; see
+   `schemas/plugins/capability-v1.schema.json`.
+   Defer process execution, credential access, source reading, arbitrary
+   filesystem access, and native plugins until each has its own boundary and
+   threat review. A permission that cannot be enforced must not ship.
+
+4. **Write the threat model.**
+   Cover permission bypass, supply-chain tampering, resource exhaustion,
+   plugin-to-plugin data leakage, malicious UI, update attacks, signature key
+   compromise, data exfiltration, and the native-plugin exception.
+
+5. **Define the UI contribution contract.**
+   Prefer declarative views and host-provided components over arbitrary HTML or
+   React injection. Define theming, keyboard navigation, accessibility, loading
+   and error states, and how a plugin view reports unsupported capabilities.
+
+6. **Decide the trust and distribution model.**
+   Decide whether local side-loading is allowed with a distinct warning, whether
+   the marketplace is the only trust channel, how developer keys differ from
+   publisher keys, and how incompatible or revoked plugins are handled offline.
+
+#### Definition of done
+
+- Manifest schema validates example packages and rejects malformed ones.
+- Capability IDs, versions, requested grants, and UI contributions are schema-defined; operation-specific payload validation is incomplete.
+- Permission names, risk levels, and approval rules are written down.
+- The threat model and abuse cases are reviewed.
+- The UI contribution model has an implementation plan that does not expose the
+  desktop DOM or Tauri command surface.
+- Implemented host behavior and known gaps are described in the ADRs; external security review is still required.
+
+---
+
+### Milestone 6 — Plugin host and sandbox
+
+**Status:** Core host and local lifecycle implemented; security controls and adversarial coverage remain
+**Relative size:** XL
+**Depends on:** M5
+**Why it matters:** This is the security boundary. A plugin host that only works
+for cooperative plugins is not a host; it is a suggestion.
+
+#### Work
+
+1. **Create the plugin host module.**
+   A new core module/crate (working name `developaa-plugins`) owns manifest
+   parsing, package validation, compatibility checks, permission grants,
+   capability routing, lifecycle, and audit events. It must be usable by both
+   the desktop and the headless daemon.
+
+2. **Implement package validation.**
+   Verify the archive structure, manifest schema, entry point, digest, declared
+   files, size limits, and compatibility before load. Reject unknown or
+   undeclared contributions.
+
+3. **Integrate the WASM runtime.**
+   Use Wasmtime or an equivalent reviewed runtime. Define the host ABI and
+   provide only capability calls. Plugins receive no ambient filesystem,
+   environment, process, or network access.
+
+4. **Enforce resource limits.**
+   Apply CPU/fuel, memory, wall-clock, output-size, and cancellation limits.
+   A runaway plugin must be terminated without taking down the desktop or
+   corrupting shared state.
+
+5. **Implement the capability router and permission broker.**
+   Every call checks the manifest declaration, the approved grant, the current
+   workspace scope, and the plugin's state. Undeclared or denied calls return a
+   structured error and are audited.
+
+6. **Add scoped plugin storage.**
+   Namespaced storage with quotas, export, and an uninstall choice: keep or
+   delete plugin-owned data. Plugins cannot read another plugin's namespace.
+
+7. **Build the contribution host.**
+   Render declared views, commands, settings, and status items through
+   host-provided components. A plugin crash or missing capability produces a
+   contained error state, not a blank application.
+
+8. **Implement the lifecycle state machine.**
+   Install, enable, disable, update, roll back, and uninstall. Keep the previous
+   version for rollback. Save state atomically. A failed update leaves the prior
+   version usable.
+
+9. **Add the local audit log.**
+   Record installs, permission grants, capability denials, failures, updates,
+   rollbacks, disables, and uninstalls. Make the log inspectable and exportable
+   by the developer.
+
+10. **Connect the Extensions view to real host state.** Implemented: local packages, capability grants, run, enable/disable, and uninstall reflect installed state.
+
+11. **Build adversarial fixtures.**
+    Test plugins that request an undeclared capability, ignore cancellation,
+    allocate without bound, emit excessive output, panic, return malformed data,
+    or attempt path traversal in package files.
+
+#### Definition of done
+
+- Internal unsigned test packages install, run, disable, enable, and uninstall. Package signing and update/rollback remain open.
+- Undeclared or ungranted capability calls are denied; audit logging is not implemented.
+- Fuel exhaustion and guest traps are surfaced as invocation failures; in-process runtime vulnerabilities remain a risk.
+- Resource limits are enforced and tested.
+- No plugin storage capability is exposed in v1.
+- Lifecycle audit logging is not implemented and remains an M6 gate.
+- The UI displays only real installed state.
+
+---
+
+### Milestone 7 — Internal plugins
+
+**Status:** Two internal plugins implemented; basic lifecycle execution verified
+**Relative size:** L
+**Depends on:** M6
+**Why it matters:** A platform is not proven by a hello-world fixture. Internal
+plugins must use the same public boundary that third parties will use and expose
+every design flaw before the SDK is frozen.
+
+#### Work
+
+1. **Build one read-only plugin.**
+   Choose a real workflow that needs project metadata, manifests, dependencies,
+   diagnostics, or analysis. It must show real engine data and must not use a
+   privileged internal shortcut. A manifest/dependency report or project health
+   report is a reasonable candidate.
+
+2. **Build one action plugin.**
+   Choose a workflow that exercises an explicit permission such as host-mediated
+   HTTP or scoped storage. Do not add process execution merely to make the demo
+   more impressive; use a capability the host can defend.
+
+3. **Consume every v1 capability.**
+   If a capability is never used by a real plugin, remove it from v1. If a
+   plugin needs something missing, add it only after a permission and threat
+   review.
+
+4. **Exercise the full lifecycle.**
+   Install both plugins, approve permissions, disable, enable, run, and uninstall. This basic local lifecycle is covered by `tests/plugin-cli-e2e.mjs`; update, rollback, and audit transitions remain unimplemented.
+
+5. **Measure the developer experience.**
+   Record where the SDK, manifest, error messages, and documentation were
+   confusing. Fix those before external developers see them.
+
+6. **Review security and performance.**
+   Confirm that each plugin has the minimum permissions, that failures are
+   contained, and that plugin views do not degrade desktop responsiveness.
+
+#### Definition of done
+
+- Two internal plugins run on the public host boundary.
+- Every v1 capability has a real consumer.
+- No plugin has a private backdoor into the engine, Tauri commands, or storage.
+- Install, enable, disable, run, and uninstall are exercised; update, rollback, and audit transitions remain unimplemented.
+- The capability list is reduced to what the host can enforce and support.
+
+---
+
+### Milestone 8 — SDK, CLI, and plugin Developer Preview
+
+**Status:** Local SDK, CLI, template, and install flow implemented; public release and external preview remain
+**Relative size:** XL
+**Depends on:** M7
+**Why it matters:** This is the milestone that answers "when can developers
+start adding plugins?"
+
+#### Work
+
+1. **Publish the SDK.**
+   Provide a typed `@developaa/sdk` (or equivalent) with plugin definition,
+   activation/deactivation, capability clients, declarative view and command
+   registration, scoped storage, structured errors, and logging. The SDK must
+   not expose core internals or a path around the host.
+
+2. **Publish the plugin CLI.**
+   Implement `developaa plugin init`, `create`, `dev`, `validate`, `build`, and
+   `package`. `dev` connects to a local host and reports capability denials and
+   lifecycle errors clearly. `publish` is reserved for the marketplace
+   milestone.
+
+3. **Provide templates.**
+   At least a TypeScript/AssemblyScript or Rust WASM template, a minimal
+   manifest, a test setup, and a packaging configuration. Templates must build on
+   a clean machine using documented toolchains.
+
+4. **Publish the developer documentation.**
+   Include getting started, manifest reference, capability reference, permission
+   and risk guidance, UI contribution guide, testing and debugging, packaging,
+   signing, versioning, compatibility, and migration. Keep it versioned with the
+   SDK.
+
+5. **Implement local signing and install.**
+   Developer keys sign local packages. The host verifies the digest and
+   signature, presents requested permissions, and installs only after explicit
+   approval. Side-loading must show a distinct trust warning.
+
+6. **Complete the local lifecycle UI.**
+   Installed plugins show version, publisher, permissions, health, update
+   availability, rollback, disable, and uninstall. Permission widening requires
+   new approval. Audit history is visible.
+
+7. **Define API stability.**
+   Freeze capability API v1 at the Developer Preview boundary. Document
+   deprecation windows and the compatibility policy. Breaking changes require a
+   new major API version.
+
+8. **Run an external developer preview.**
+   Recruit a small number of developers who have not worked on the codebase.
+   Observe them build a real plugin from documentation only. Fix every blocker
+   before calling the preview complete.
+
+#### Definition of done — Plugin Developer Preview
+
+- A developer on a clean machine installs Developaa and the CLI.
+- They scaffold a plugin from a template without repository access.
+- They run it against a real local host.
+- They use only documented public APIs.
+- They validate the manifest, permissions, and package.
+- They sign and install the plugin locally.
+- They update, roll back, disable, and uninstall it.
+- The host enforces permissions and records audit events.
+- The tutorial and reference documentation are current.
+- No demo data or simulated install path exists.
+
+At this point, developers can begin adding plugins.
+
+---
+
+### Milestone 9 — Marketplace and ecosystem
+
+**Status:** Later — gate is M8
+**Relative size:** XL
+**Depends on:** M8, plus a reviewed trust and operations model
+**Why it matters:** Distribution turns a local extension system into an
+ecosystem. It also introduces hosting, identity, abuse, review, and security
+response obligations. Doing it too early would expose users to unverified code.
+
+#### Work
+
+1. **Build the registry service.**
+   Package metadata, versions, compatibility ranges, signing keys, downloads,
+   update channels, and search. The service must be optional; the desktop stays
+   fully usable offline.
+
+2. **Add publisher identity and verification.**
+   Publisher accounts, signing-key association, key rotation, revocation, and a
+   clear distinction between a local developer key and a verified publisher.
+
+3. **Build the review pipeline.**
+   Automated manifest, compatibility, permission, signature, and package
+   validation, followed by human review of permission justification and policy
+   compliance. Define states: draft, submitted, validated, in review, verified,
+   rejected, suspended, delisted.
+
+4. **Build the marketplace UI.**
+   Discover, search, categories, compatibility filtering, Installed, Updates,
+   My Extensions, permission display, source/license links, and offline states.
+   No listing may be fabricated.
+
+5. **Implement update channels and rollback.**
+   Stable/beta channels, permission-change approval, version pinning, staged
+   rollout, and rollback. A suspended or revoked package cannot silently remain
+   active.
+
+6. **Add security response.**
+   Advisory reporting, package suspension, forced disable for critical issues,
+   publisher notification, and a documented incident process.
+
+7. **Define policy and legal surfaces.**
+   Terms, privacy policy, acceptable use, review guidelines, licensing, and
+   support. Paid plugins remain optional and are not committed.
+
+8. **Add community signals carefully.**
+   Reviews, ratings, and aggregate download counts may require a network
+   service. They must not introduce silent desktop telemetry.
+
+#### Definition of done
+
+- A reviewed third-party package can be published, discovered, installed,
+  updated, suspended, and uninstalled.
+- Permission changes require explicit re-approval.
+- Revoked packages cannot run.
+- The marketplace is optional and the core remains offline-first.
+- Security reports and suspension have an owned process.
+- No listing, download count, review, or publisher is fabricated.
+
+---
+
+### Milestone 10 — Deeper intelligence and scale
+
+**Status:** Later — after the platform is stable
+**Relative size:** XL and ongoing
+**Why it matters:** These capabilities differentiate Developaa, but they depend
+on completed data structures, explicit privacy boundaries, and a mature release
+process.
+
+#### Work
+
+1. **Dependency advisory intelligence.**
+   Add advisory feeds, reachability context, and SBOM output. Any network lookup
+   must be explicit, documented, and removable.
+
+2. **Trend history.**
+   Record diagnostics, health, dependency, and service trends with a bounded
+   local retention policy. Provide export and deletion. Do not imply team or
+   cloud analytics.
+
+3. **Opt-in AI assistance.**
+   Require explicit context selection, a preview of exactly what will be shared,
+   provider configuration, and a local-only option. Never silently upload source,
+   diagnostics, credentials, or runtime state.
+
+4. **More first-party and third-party integrations.**
+   Docker, GitHub, cloud services, and other workflows should preferably arrive
+   through the plugin platform rather than expanding the core's permission
+   surface indefinitely.
+
+5. **Scale testing.**
+   Test hundreds of registered projects, large monorepos, thousands of
+   diagnostics, many listening ports, and long-running sessions. Keep the UI
+   responsive and the engine bounded.
+
+6. **Accessibility and localization readiness.**
+   Complete keyboard navigation, screen-reader labels, focus management,
+   contrast, reduced motion, and string externalization where practical.
+
+#### Definition of done
+
+- Each capability ships with its own acceptance criteria, privacy review, and
+  tests.
+- No deeper-intelligence feature weakens the local-first default.
+- The application remains responsive at the documented scale limits.
+
+---
+
+## 5. Recommended order
+
+### Path A — Product first
+
+`M1 → M2 → M3 → M4 → M5 → M6 → M7 → M8 → M9 → M10`
+
+Use this if the priority is a complete developer tool before opening the
+extension ecosystem. It produces the strongest product but delays third-party
+plugin development.
+
+### Path B — Plugin Developer Preview first
+
+`M1 → M2 → M5 → M6 → M7 → M8`, with M3 and M4 in parallel or immediately after.
+
+Use this if the priority is letting developers build plugins as soon as
+possible. It is the shorter path, but the product will still have the daily
+workflow gaps listed in M3 and M4.
+
+### Recommended approach
+
+Run **M1 and M2 now**. Start **M5 design work in parallel** because it is mostly
+specification and can expose decisions that affect storage and permissions.
+Then choose Path A or Path B explicitly. Do not start M9 until M8 is complete,
+regardless of which path is chosen.
+
+---
+
+## 6. Decisions that must be made before coding the host
+
+Record each decision as an ADR and link it from the plugin architecture document.
+
+- [ ] WASM component model, host ABI, and supported authoring languages.
+- [ ] Package archive format and deterministic build rules.
+- [ ] Manifest v1 fields and compatibility semantics.
+- [ ] Capability API v1 and its error model.
+- [ ] Permission names, risk levels, and approval rules.
+- [ ] Declarative UI contribution model.
+- [ ] Plugin storage namespaces, quotas, and uninstall behavior.
+- [ ] Signing format, developer keys, publisher keys, rotation, and revocation.
+- [ ] Side-loading policy and update channels.
+- [ ] Native plugin policy. The recommended first answer is "deferred".
+- [ ] Audit log retention and export format.
+- [ ] Marketplace identity and whether accounts are required for publishing.
+- [ ] Policy for reviews, suspension, and security reports.
+
+A decision is not complete until the schema, documentation, and enforcement plan
+agree.
+
+---
+
+## 7. Risks and how to control them
+
+| Risk | Consequence | Control |
+| --- | --- | --- |
+| Sandbox is weaker than documented | Plugin can read files, execute code, or exfiltrate data | WASM-only v1, no ambient capabilities, adversarial tests, external security review |
+| Capability API expands too early | Permanent compatibility burden and permission sprawl | Narrow v1, remove unused capabilities, freeze only after internal plugins |
+| Marketplace launches before trust controls | Users install malicious or broken packages | M8 gate, signed local install first, review pipeline before public registry |
+| Storage changes without migrations | Lost projects, diagnostics, or plugin state | M1 schema version, backups, migration tests |
+| Native plugin pressure | OS-specific isolation and review complexity | Defer native; require a separate design and explicit exception process |
+| UI contributions become arbitrary webviews | Phishing, data leakage, inconsistent UX | Declarative views; host-rendered components; no desktop DOM access |
+| Cross-platform process and port behavior diverges | Services or ports appear wrong on macOS/Linux | CI matrix and platform-specific tests in M1 |
+| Product gaps delay the plugin platform | Ecosystem arrives before the core is useful | Explicit Path A/Path B choice; do not silently expand scope |
+| Marketplace becomes mandatory | Violates local-first promise | Offline desktop, optional marketplace, no account for local use |
+| Telemetry creeps in through marketplace metrics | Privacy promise becomes false | No desktop telemetry; aggregate registry counts only; document clearly |
+
+---
+
+## 8. Definition of done for every milestone
+
+Use this checklist before marking any milestone complete.
+
+- [ ] The behavior is implemented in Rust or TypeScript, not simulated in the UI.
+- [ ] Unit and integration tests cover the happy path and failure states.
+- [ ] Permission, path, size, timeout, and resource limits are enforced in the
+      owning layer, not only in React.
+- [ ] Loading, empty, error, unavailable, and offline states are truthful.
+- [ ] No demo project, fake service, fabricated listing, or placeholder result
+      was added.
+- [ ] Documentation and limitations are updated.
+- [ ] The security and privacy boundaries are reviewed.
+- [ ] Performance was measured where the change can affect responsiveness.
+- [ ] Release notes and compatibility notes are written.
+- [ ] The change works on every supported operating system or the limitation is
+      documented and tested.
+
+---
+
+## 9. Explicit non-goals
+
+These are not planned unless a future decision changes them.
+
+- A full replacement for VS Code, JetBrains, or Neovim.
+- Compatibility with the full VS Code extension API.
+- Executing arbitrary npm packages or native binaries as plugins.
+- Granting plugins unrestricted filesystem, process, network, or credential
+  access.
+- Letting plugins call the desktop source-viewer command or read source by
+  default.
+- A mandatory marketplace account or network connection for normal use.
+- Silent telemetry, background uploads, or fabricated community content.
+- Paid plugins, until licensing, payouts, refunds, and review are designed.
+- Cloud-hosted project storage or a team analytics service.
+
+---
+
+## 10. Immediate next actions
+
+Start with these, in order:
+
+1. Add a storage schema version and migration tests, including duplicate path
+   reconciliation and backup/restore. **M1 — implemented and tested**
+2. Add the CI matrix, end-to-end test suite, signed packaging, and local log
+   export. **M2 — implementation underway; release signing requires configured secrets**
+3. Write the plugin ADR set: runtime, package, manifest, capabilities,
+   permissions, UI contributions, signing, and lifecycle. **M5 — design recorded; implementation limits documented**
+4. Publish manifest v1 JSON Schema and capability v1 definitions. **M5 — schemas available in-repository; public publication pending**
+5. Complete the plugin threat model, including adversarial fixtures. **M5 — in progress**
+6. Build the `developaa-plugins` host boundary and WASM capability router. **M6 — core host implemented; signing, audit, rollback, and adversarial security coverage remain**
+7. Ship one read-only internal plugin and one action internal plugin. **M7 — both implemented; lifecycle execution verification in CI**
+8. Publish the SDK, CLI, templates, docs, signing, and local install flow. **M8 — local tooling exists; public SDK release and signed plugin packages remain**
+9. Complete the external Developer Preview and fix every blocker. **M8 gate — not started**
+10. Only then begin the marketplace registry, review pipeline, publisher
+    identity, and security response. **M9**
+
+When items 1–9 are complete, developers can start adding plugins. When item 10
+is complete, the ecosystem can begin to grow publicly.

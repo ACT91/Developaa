@@ -4,5 +4,6 @@ pub mod error;
 pub mod events;
 
 pub use core::{open_core, Core};
+pub use developaa_projects::{Dependency, DependencyInventory, DependencyKind};
 pub use error::{Error, Result};
 pub use events::CoreEvent;

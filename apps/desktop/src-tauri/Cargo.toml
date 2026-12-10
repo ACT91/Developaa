@@ -24,9 +24,13 @@ serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json", "chrono"] }
 futures-util = "0.3"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio = { version = "1.35", features = ["sync"] }
 uuid = { version = "1.6", features = ["v4"] }
 developaa-common = { path = "../../../crates/developaa-common" }
 developaa-core = { path = "../../../crates/developaa-core" }
 developaa-ipc = { path = "../../../crates/developaa-ipc" }
 developaa-protocol = { path = "../../../crates/developaa-protocol" }
+developaa-plugins = { path = "../../../crates/developaa-plugins" }

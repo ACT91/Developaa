@@ -1,11 +1,15 @@
 import type {
   CoreEventPayload,
   DashboardSnapshot,
+  DependencyInventory,
   EnvironmentSnapshot,
   HttpResponseSnapshot,
+  ListeningPort,
   SecurityFinding,
   DatabaseResultSnapshot,
   ManagedService,
+  InstalledPlugin,
+  PluginManifest,
   ProjectSnapshot,
   RuntimeStatus,
   SourceFile,
@@ -17,14 +21,25 @@ export interface ApiClient {
   readonly live: boolean;
   getDashboard(): Promise<DashboardSnapshot>;
   registerProject(path: string): Promise<ProjectSnapshot>;
+  removeProject(id: string): Promise<void>;
+  refreshProject(id: string): Promise<ProjectSnapshot>;
   getProject(id: string): Promise<ProjectSnapshot>;
+  inspectDependencies(id: string): Promise<DependencyInventory>;
   inspectEnvironment(id: string): Promise<EnvironmentSnapshot>;
+  listListeningPorts(): Promise<ListeningPort[]>;
   sendHttpRequest(request: { method: string; url: string; headers: [string, string][]; body?: string }): Promise<HttpResponseSnapshot>;
   startScript(workspaceId: string, script: string): Promise<number>;
   stopScript(pid: number): Promise<void>;
   listManagedServices(): Promise<ManagedService[]>;
   scanProjectSecurity(workspaceId: string): Promise<SecurityFinding[]>;
   inspectPostgres(connectionUrl: string, query?: string): Promise<DatabaseResultSnapshot>;
+  exportLogs(destination: string): Promise<void>;
+  inspectPluginPackage(path: string): Promise<PluginManifest>;
+  listInstalledPlugins(): Promise<InstalledPlugin[]>;
+  installPluginPackage(path: string, grantedCapabilities: string[]): Promise<InstalledPlugin>;
+  uninstallPlugin(id: string, version: string): Promise<void>;
+  setPluginEnabled(id: string, version: string, enabled: boolean): Promise<void>;
+  runPlugin(id: string, version: string): Promise<string>;
   getRuntimeStatus(): Promise<RuntimeStatus>;
   readSource(projectId: string, path: string): Promise<SourceFile>;
   subscribe(handler: (event: CoreEventPayload) => void): () => void;
@@ -60,9 +75,32 @@ class BrowserApi implements ApiClient {
   async listManagedServices(): Promise<ManagedService[]> { return []; }
   async scanProjectSecurity(): Promise<SecurityFinding[]> { throw new Error("Security scanning requires the desktop application."); }
   async inspectPostgres(): Promise<DatabaseResultSnapshot> { throw new Error("Database inspection requires the desktop application."); }
+  async exportLogs(): Promise<void> { throw new Error("Log export requires the desktop application."); }
+  async inspectPluginPackage(): Promise<PluginManifest> { throw new Error("Plugin management requires the desktop application."); }
+  async listInstalledPlugins(): Promise<InstalledPlugin[]> { return []; }
+  async installPluginPackage(): Promise<InstalledPlugin> { throw new Error("Plugin management requires the desktop application."); }
+  async uninstallPlugin(): Promise<void> { throw new Error("Plugin management requires the desktop application."); }
+  async setPluginEnabled(): Promise<void> { throw new Error("Plugin management requires the desktop application."); }
+  async runPlugin(): Promise<string> { throw new Error("Plugin execution requires the desktop application."); }
 
   async registerProject(_path: string): Promise<ProjectSnapshot> {
     throw new Error("Project registration is available in the desktop application.");
+  }
+
+  async removeProject(_id: string): Promise<void> {
+    throw new Error("Project removal is available in the desktop application.");
+  }
+
+  async refreshProject(_id: string): Promise<ProjectSnapshot> {
+    throw new Error("Project refresh is available in the desktop application.");
+  }
+
+  async inspectDependencies(_id: string): Promise<DependencyInventory> {
+    throw new Error("Dependency inventory is available in the desktop application.");
+  }
+
+  async listListeningPorts(): Promise<ListeningPort[]> {
+    return [];
   }
 
   async getRuntimeStatus(): Promise<RuntimeStatus> {
@@ -106,14 +144,36 @@ class TauriApi implements ApiClient {
     return invoke<ProjectSnapshot>("register_project", { path });
   }
 
+  async removeProject(id: string): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("remove_project", { workspaceId: id });
+  }
+
+  async refreshProject(id: string): Promise<ProjectSnapshot> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ProjectSnapshot>("refresh_project", { workspaceId: id });
+  }
+
   async getProject(id: string): Promise<ProjectSnapshot> {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<ProjectSnapshot>("get_project", { workspaceId: id });
   }
 
+  async inspectDependencies(id: string): Promise<DependencyInventory> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<DependencyInventory>("inspect_dependencies", {
+      workspaceId: id,
+    });
+  }
+
   async inspectEnvironment(id: string): Promise<EnvironmentSnapshot> {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<EnvironmentSnapshot>("inspect_environment", { workspaceId: id });
+  }
+
+  async listListeningPorts(): Promise<ListeningPort[]> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ListeningPort[]>("list_listening_ports");
   }
 
   async sendHttpRequest(request: { method: string; url: string; headers: [string, string][]; body?: string }): Promise<HttpResponseSnapshot> {
@@ -144,6 +204,41 @@ class TauriApi implements ApiClient {
   async inspectPostgres(connectionUrl: string, query?: string): Promise<DatabaseResultSnapshot> {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<DatabaseResultSnapshot>("inspect_postgres", { connectionUrl, query: query || null });
+  }
+
+  async exportLogs(destination: string): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("export_logs", { destination });
+  }
+
+  async inspectPluginPackage(path: string): Promise<PluginManifest> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<PluginManifest>("inspect_plugin_package", { path });
+  }
+
+  async listInstalledPlugins(): Promise<InstalledPlugin[]> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<InstalledPlugin[]>("list_installed_plugins");
+  }
+
+  async installPluginPackage(path: string, grantedCapabilities: string[]): Promise<InstalledPlugin> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<InstalledPlugin>("install_plugin_package", { path, grantedCapabilities });
+  }
+
+  async uninstallPlugin(id: string, version: string): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("uninstall_plugin", { id, version });
+  }
+
+  async setPluginEnabled(id: string, version: string, enabled: boolean): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("set_installed_plugin_enabled", { id, version, enabled });
+  }
+
+  async runPlugin(id: string, version: string): Promise<string> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<string>("run_plugin", { id, version });
   }
 
   async getRuntimeStatus(): Promise<RuntimeStatus> {

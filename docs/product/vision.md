@@ -95,29 +95,40 @@ context shared, inspectable, and privacy-preserving across categories.
 
 The developer opens a project directory through a connected IDE. Developaa
 registers the workspace and identifies languages, frameworks, manifests,
-package scripts, git state, and available runtime information.
+package scripts, git state, and available runtime information. Registration
+normalizes the path and derives a stable workspace identity, so the desktop and
+the connector converge on one record for the same folder. The engine collects
+git state with the local git executable when a project is registered or
+refreshed, even if no IDE is attached.
 
-**Current:** available through the VS Code connector. Manual registration from
-the desktop is also supported.
+**Current:** available through the VS Code connector. Manual registration,
+refresh, and removal from the desktop are also supported. Removal stops managed
+processes for that project before deleting its engine records; project files are
+not touched.
 
 ### Step 2 — Understand the environment
 
 The desktop probes installed Git, Node.js, npm, Python, Rust, and Docker versions
 for a selected workspace. It lists manifests at the project root and scripts
-declared in `package.json`.
+declared in `package.json`. A dependency inventory reads direct declarations
+from supported manifests and shows package, requirement, scope, and source file.
 
-**Current:** inspection is available. Runtime installation, version switching,
-and environment profiles are planned.
+**Current:** inspection and dependency inventory are available. The inventory
+does not resolve transitive packages, installed versions, advisories, or
+outdated releases. Runtime installation, version switching, and environment
+profiles are planned.
 
 ### Step 3 — Run and monitor services
 
 Declared npm scripts can be started from the desktop. Developaa associates each
 process with its project, shows PID and start time, captures stdout and stderr,
-and can stop the process tree.
+and can stop the process tree. A local port view lists TCP listeners and labels
+exact PID matches to managed services.
 
 **Current:** npm scripts only. Container control, arbitrary commands, and
 persistent service history are planned. A broken script can be investigated
-beside its output and project metadata.
+beside its output, its listeners, and project metadata. Child processes that
+listen under a different PID are not attributed.
 
 ### Step 4 — Inspect APIs
 
@@ -158,9 +169,11 @@ generation, and package reachability analysis are planned.
 
 | Area | Status | Current scope |
 | --- | --- | --- |
-| Project Intelligence | Available | Dashboard, diagnostics, git state, activity, health score, project views |
+| Project Intelligence | Available | Dashboard, diagnostics, engine-collected git state, activity, health score, project views |
 | Environment Inspector | Available | Six toolchain probes, manifests, npm scripts per workspace |
+| Dependency Inventory | Available | Direct declarations from seven manifest formats; no transitive or advisory data |
 | Services & Process Output | Available | Declared npm scripts, process metadata, stdout/stderr, process stop |
+| Local Ports | Available | TCP listeners with process metadata and exact-PID managed-service correlation |
 | API Inspector | Available | HTTP/HTTPS requests, headers, body, response, timing |
 | PostgreSQL Inspector | Available | Schema metadata and read-only queries |
 | Git Workspace | Partial | Status only; staging, commit, branch, and history workflows are planned |
@@ -174,7 +187,9 @@ generation, and package reachability analysis are planned.
 
 The engine normalizes diagnostics from the connector, deduplicates findings,
 tracks git state and active-editor activity, computes an explainable health score,
-and exposes a cross-project priority queue.
+and exposes a cross-project priority queue. Git state can be collected directly
+with the local git executable, and project identity is derived from the
+normalized path so repeated registration does not create duplicate workspaces.
 
 The health score is a triage aid, not a quality verdict. The product should show
 the evidence behind a summary, not a score in isolation.
@@ -188,6 +203,11 @@ It reports fixed tool probes, manifests, and declared scripts. It does not
 install, switch, or pin runtimes. Environment profiles and toolchain management
 are planned and should be introduced only with clear versioning and rollback.
 
+The dependency inventory is a declaration view, not a package manager. It reads
+direct declarations from supported manifests and labels their scope. Transitive
+resolution, installed versions, registry lookups, advisories, and outdated
+checks remain future work.
+
 ### 5.3 Services and logs
 
 Service management currently targets declared npm scripts. It is deliberately
@@ -197,6 +217,11 @@ processes.
 The service view shows managed process state and captures output for the current
 session. Output is not persisted. Process history, health checks, container
 integration, and log retention are planned.
+
+Local port inspection complements the service list with the operating system's
+listening TCP sockets. It reports address, port, process name, and PID, and
+labels a listener only when its PID exactly matches a service started by
+Developaa. It does not capture traffic, scan remote hosts, or infer conflicts.
 
 ### 5.4 API inspector
 
@@ -253,42 +278,25 @@ dependency-aware impact analysis are future work.
 
 ## 7. Extension platform
 
-The platform is planned and not available in this release. No third-party code
-executes inside Developaa today.
+The repository now includes a local Wasmtime plugin host, Rust SDK crate,
+plugin CLI and template, local installation UI, and two internal WASM plugins.
+The runtime applies fuel and memory limits and routes only individually granted
+capabilities. Plugin packages remain unsigned, publisher verification and
+update/rollback are unavailable, and external security review remains a gate.
 
-The intended model distinguishes:
-
-- **Integrations** that connect external tools and services;
-- **Development extensions** that add language or framework intelligence;
-- **Custom plugins** that add new panels and workflows.
-
-All three would share one manifest, permission model, signing path, and
-lifecycle. A plugin host would sit between extension code and the engine, with
-versioned capabilities rather than raw commands or arbitrary file access. WASM is
-the proposed default sandbox; trusted native plugins would run in a separate
-process.
-
-The staged sequence is:
-
-1. Internal plugin architecture and two internal plugins.
-2. Official manifest specification, SDK, and development CLI.
-3. Signed local installation with approval and audit records.
-4. Public discovery, compatibility checks, and publisher verification.
-5. Community ecosystem. Paid plugins remain optional and are not committed.
-
-See [the extension platform architecture](../architecture/plugins.md) for the
-detailed design.
-
+The external Developer Preview must pass before marketplace work begins. See
+[the plugin architecture](../architecture/plugins.md) for the implementation
+boundary and outstanding gates.
 ## 8. Architecture
 
 ```text
-Experience          Desktop (available) · CLI (planned) · IDE connectors (VS Code available)
+Experience          Desktop (available) · plugin CLI (available) · IDE connectors (VS Code available)
                     │
 Interface           Tauri command surface · authenticated local JSON-RPC
                     │
 Intelligence        Rust engine: registry · diagnostics · git · activity · analysis
                     │
-Tool adapters       Environment · services · HTTP · PostgreSQL · security · source preview
+Tool adapters       Environment · dependencies · services · ports · HTTP · PostgreSQL · security · source preview
                     │
 Platform            Tokio · Sled · local runtime handshake · Tauri packaging
 ```
@@ -313,6 +321,10 @@ adapters are explicit local actions and are not exposed to connectors.
 
 - No account, telemetry endpoint, or background upload path.
 - IDE connectors publish metadata only and never source contents.
+- Git state is collected locally with the installed git executable; dependency
+  inventory reads supported manifests at a registered project root; port
+  inspection reads the operating system's listener table. None of these paths
+  contacts a remote service.
 - The source viewer reads one file on demand inside a registered project root,
   with containment, deny-list, encoding, binary, and size checks. Contents are
   never persisted.
@@ -331,8 +343,9 @@ The full policy is in [security and privacy](../security/privacy.md).
 No dates or delivery commitments are implied.
 
 1. **Foundation — current.** Project intelligence, VS Code connector, environment
-   inspection, npm service management, API and PostgreSQL inspectors, local
-   security scan, source preview, and headless engine.
+   and dependency inspection, npm service management, local port inspection, API
+   and PostgreSQL inspectors, local security scan, source preview, and headless
+   engine.
 2. **Hardening — in progress.** Process lifecycle tests, network and database
    limits, packaging, accessibility, and documentation accuracy.
 3. **Reach.** Task-oriented CLI, additional IDE connectors, and environment
@@ -357,12 +370,12 @@ No dates or delivery commitments are implied.
 
 ## 13. Current status
 
-The desktop application, Rust engine, VS Code metadata connector, project
-intelligence workspace, environment and service tooling, API inspector,
-PostgreSQL inspector, local security scan, source viewer, and headless daemon are
-implemented.
-
-The CLI, plugin host, SDK, marketplace, JetBrains and Neovim connectors, runtime
-management, dependency advisory intelligence, and AI integration are not.
+The desktop application, Rust engine, VS Code connector, project intelligence,
+developer tool views, plugin host, local Rust SDK, plugin CLI, template, and two
+internal plugins are implemented. The host supports local package installation
+and execution. The external Developer Preview is not ready: package signing,
+publisher verification, lifecycle audit logs, update/rollback, adversarial
+security testing, and external review remain. Marketplace work is gated on that
+preview.
 
 There is no demo mode, sample workspace, or fabricated project data.

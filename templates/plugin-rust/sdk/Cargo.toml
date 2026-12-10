@@ -1,0 +1,9 @@
+[package]
+name = "developaa-plugin-sdk"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Rust guest SDK for Developaa WASM plugins"
+
+[dependencies]
+serde_json = "1.0"

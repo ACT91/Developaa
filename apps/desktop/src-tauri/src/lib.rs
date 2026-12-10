@@ -1,13 +1,19 @@
-use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex};
 use std::collections::HashMap;
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
 
 use developaa_common::paths;
 use developaa_common::version::{PROTOCOL_VERSION, SERVER_VERSION};
-use developaa_core::{open_core, Core};
+use developaa_core::{open_core, Core, DependencyInventory};
 use developaa_ipc::{IpcListener, IpcServer, IpcServerConfig};
+use developaa_plugins::{
+    install_package_with_grants, is_plugin_enabled, list_installed, read_permissions,
+    set_plugin_enabled, uninstall_package, validate_installed_package, validate_package,
+    CapabilityRouter, PluginManifest, PluginPermissions, WasmPluginHost,
+};
 use developaa_protocol::runtime::RuntimeInfo;
 use developaa_protocol::types::{now, DashboardSnapshot, ProjectSnapshot, WorkspaceId};
 use serde::Serialize;
@@ -23,6 +29,17 @@ struct DesktopState {
     runtime_file: PathBuf,
     token: String,
     services: Mutex<HashMap<u32, ManagedService>>,
+    plugin_host: Arc<WasmPluginHost>,
+    plugin_store: PathBuf,
+    _log_guard: tracing_appender::non_blocking::WorkerGuard,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InstalledPluginInfo {
+    manifest: PluginManifest,
+    granted_capabilities: BTreeSet<String>,
+    enabled: bool,
 }
 
 struct ManagedService {
@@ -116,6 +133,21 @@ struct DatabaseResult {
     columns: Vec<String>,
     rows: Vec<Vec<String>>,
     duration_ms: u128,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct ListeningPort {
+    address: String,
+    port: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    process: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    script: Option<String>,
 }
 
 const MAX_SOURCE_BYTES: u64 = 1_048_576;
@@ -256,11 +288,10 @@ async fn register_project(
     if !root.is_dir() {
         return Err("Select a project directory.".into());
     }
-    let id = WorkspaceId::from_string(format!("local-{}", uuid::Uuid::new_v4()));
-    state
+    let project = state
         .core
         .register_workspace(developaa_protocol::methods::WorkspaceRegisterParams {
-            workspace_id: id.clone(),
+            workspace_id: WorkspaceId::new(),
             path: root.to_string_lossy().into_owned(),
             ide: None,
             language: None,
@@ -268,7 +299,340 @@ async fn register_project(
         })
         .await
         .map_err(|error| error.to_string())?;
-    state.core.snapshot(&id).await.map_err(|error| error.to_string())
+    state
+        .core
+        .snapshot(&project.id)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn remove_project(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+) -> Result<(), String> {
+    let id = WorkspaceId::from_string(workspace_id.clone());
+
+    // Stop processes that were started for this project before removing its
+    // metadata. Killing is best-effort; the project record is still removed if
+    // a process has already exited.
+    let pids: Vec<u32> = {
+        let services = state
+            .services
+            .lock()
+            .map_err(|_| "Service manager is unavailable.".to_string())?;
+        services
+            .iter()
+            .filter(|(_, service)| service.workspace_id == workspace_id)
+            .map(|(pid, _)| *pid)
+            .collect()
+    };
+    for pid in pids {
+        let service = state
+            .services
+            .lock()
+            .map_err(|_| "Service manager is unavailable.".to_string())?
+            .remove(&pid);
+        if let Some(mut service) = service {
+            terminate_service(&mut service);
+        }
+    }
+
+    state
+        .core
+        .unregister_workspace(&id)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn refresh_project(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+) -> Result<ProjectSnapshot, String> {
+    let id = WorkspaceId::from_string(workspace_id);
+    state
+        .core
+        .refresh_git(&id)
+        .await
+        .map_err(|error| error.to_string())?;
+    state
+        .core
+        .snapshot(&id)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn inspect_dependencies(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+) -> Result<DependencyInventory, String> {
+    let id = WorkspaceId::from_string(workspace_id);
+    state
+        .core
+        .dependencies(&id)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn list_listening_ports(
+    state: State<'_, DesktopState>,
+) -> Result<Vec<ListeningPort>, String> {
+    let managed: HashMap<u32, (String, String)> = {
+        let services = state
+            .services
+            .lock()
+            .map_err(|_| "Service manager is unavailable.".to_string())?;
+        services
+            .iter()
+            .map(|(pid, service)| {
+                (
+                    *pid,
+                    (service.workspace_id.clone(), service.script.clone()),
+                )
+            })
+            .collect()
+    };
+
+    let ports = tokio::task::spawn_blocking(collect_listening_ports)
+        .await
+        .map_err(|error| format!("Port inspection task failed: {error}"))??;
+    let mut ports = ports;
+    for port in &mut ports {
+        if let Some(pid) = port.pid {
+            if let Some((workspace_id, script)) = managed.get(&pid) {
+                port.workspace_id = Some(workspace_id.clone());
+                port.script = Some(script.clone());
+            }
+        }
+    }
+    Ok(ports)
+}
+
+#[cfg(windows)]
+fn collect_listening_ports() -> Result<Vec<ListeningPort>, String> {
+    let output = Command::new("netstat")
+        .args(["-ano", "-p", "tcp"])
+        .output()
+        .map_err(|error| format!("Could not run netstat: {error}"))?;
+    if !output.status.success() {
+        return Err("netstat could not list local TCP listeners.".into());
+    }
+    let mut ports = parse_netstat_output(&String::from_utf8_lossy(&output.stdout));
+
+    let names = Command::new("tasklist")
+        .args(["/FO", "CSV", "/NH"])
+        .output()
+        .ok()
+        .filter(|result| result.status.success())
+        .map(|result| parse_tasklist_output(&String::from_utf8_lossy(&result.stdout)))
+        .unwrap_or_default();
+    for port in &mut ports {
+        port.process = port.pid.and_then(|pid| names.get(&pid).cloned());
+    }
+    Ok(ports)
+}
+
+#[cfg(not(windows))]
+fn collect_listening_ports() -> Result<Vec<ListeningPort>, String> {
+    if let Ok(output) = Command::new("lsof")
+        .args(["-nP", "-iTCP", "-sTCP:LISTEN", "-FpcPn"])
+        .output()
+    {
+        if output.status.success() {
+            let ports = parse_lsof_output(&String::from_utf8_lossy(&output.stdout));
+            if !ports.is_empty() {
+                return Ok(ports);
+            }
+        }
+    }
+    if let Ok(output) = Command::new("ss").args(["-ltnp"]).output() {
+        if output.status.success() {
+            let ports = parse_ss_output(&String::from_utf8_lossy(&output.stdout));
+            if !ports.is_empty() {
+                return Ok(ports);
+            }
+        }
+    }
+    Err("Port inspection requires the lsof or ss command on this platform.".into())
+}
+
+#[cfg(windows)]
+fn parse_netstat_output(output: &str) -> Vec<ListeningPort> {
+    let mut ports = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for line in output.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 5 || !fields[0].eq_ignore_ascii_case("tcp") {
+            continue;
+        }
+        let listening = fields
+            .iter()
+            .any(|field| field.eq_ignore_ascii_case("LISTENING"))
+            || fields
+                .get(2)
+                .and_then(|value| value.rsplit_once(':'))
+                .is_some_and(|(_, port)| port == "0");
+        if !listening {
+            continue;
+        }
+        let Some((address, port)) = parse_socket_address(fields[1]) else {
+            continue;
+        };
+        let pid = fields.last().and_then(|value| value.parse::<u32>().ok());
+        if seen.insert((address.clone(), port, pid)) {
+            ports.push(ListeningPort {
+                address,
+                port,
+                pid,
+                process: None,
+                workspace_id: None,
+                script: None,
+            });
+        }
+    }
+    sort_ports(ports)
+}
+
+#[cfg(windows)]
+fn parse_tasklist_output(output: &str) -> HashMap<u32, String> {
+    let mut processes = HashMap::new();
+    for line in output.lines() {
+        let fields = parse_csv_fields(line);
+        if fields.len() < 2 {
+            continue;
+        }
+        if let Ok(pid) = fields[1].trim().parse::<u32>() {
+            processes.insert(pid, fields[0].trim().to_string());
+        }
+    }
+    processes
+}
+
+#[cfg(windows)]
+fn parse_csv_fields(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut characters = line.chars().peekable();
+    while let Some(character) = characters.next() {
+        match character {
+            '"' if quoted && characters.peek() == Some(&'"') => {
+                current.push('"');
+                characters.next();
+            }
+            '"' => quoted = !quoted,
+            ',' if !quoted => {
+                fields.push(std::mem::take(&mut current));
+            }
+            other => current.push(other),
+        }
+    }
+    fields.push(current);
+    fields
+}
+
+#[cfg(not(windows))]
+fn parse_lsof_output(output: &str) -> Vec<ListeningPort> {
+    let mut ports = Vec::new();
+    let mut pid = None;
+    let mut process = None;
+    for line in output.lines() {
+        let mut characters = line.chars();
+        let Some(tag) = characters.next() else {
+            continue;
+        };
+        let value = characters.as_str();
+        match tag {
+            'p' => {
+                pid = value.parse::<u32>().ok();
+                process = None;
+            }
+            'c' => process = Some(value.to_string()),
+            'n' => {
+                if let Some((address, port)) = parse_socket_address(value) {
+                    ports.push(ListeningPort {
+                        address,
+                        port,
+                        pid,
+                        process: process.clone(),
+                        workspace_id: None,
+                        script: None,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    sort_ports(ports)
+}
+
+#[cfg(not(windows))]
+fn parse_ss_output(output: &str) -> Vec<ListeningPort> {
+    let mut ports = Vec::new();
+    for line in output.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 4 || !fields[0].eq_ignore_ascii_case("LISTEN") {
+            continue;
+        }
+        let Some((address, port)) = parse_socket_address(fields[3]) else {
+            continue;
+        };
+        let details = fields[4..].join(" ");
+        let pid = details.find("pid=").and_then(|index| {
+            details[index + 4..]
+                .split(|character: char| !character.is_ascii_digit())
+                .next()
+                .and_then(|value| value.parse::<u32>().ok())
+        });
+        let process = details
+            .split('"')
+            .nth(1)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        ports.push(ListeningPort {
+            address,
+            port,
+            pid,
+            process,
+            workspace_id: None,
+            script: None,
+        });
+    }
+    sort_ports(ports)
+}
+
+fn parse_socket_address(value: &str) -> Option<(String, u16)> {
+    let value = value.trim();
+    let (host, port) = value.rsplit_once(':')?;
+    let port = port.parse::<u16>().ok()?;
+    if port == 0 {
+        return None;
+    }
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    Some((
+        if host.is_empty() || host == "::" {
+            "*".to_string()
+        } else {
+            host.to_string()
+        },
+        port,
+    ))
+}
+
+fn sort_ports(mut ports: Vec<ListeningPort>) -> Vec<ListeningPort> {
+    ports.sort_by(|left, right| {
+        left.port
+            .cmp(&right.port)
+            .then_with(|| left.address.cmp(&right.address))
+            .then_with(|| left.pid.cmp(&right.pid))
+    });
+    ports.dedup_by(|left, right| {
+        left.address == right.address && left.port == right.port && left.pid == right.pid
+    });
+    ports
 }
 
 #[tauri::command]
@@ -421,13 +785,18 @@ fn spawn_service_reader<R: Read + Send + 'static>(stream: R, app: tauri::AppHand
 async fn stop_project_script(state: State<'_, DesktopState>, pid: u32) -> Result<(), String> {
     let mut services = state.services.lock().map_err(|_| "Service manager is unavailable.".to_string())?;
     let mut service = services.remove(&pid).ok_or_else(|| "This process is no longer managed by Developaa.".to_string())?;
+    terminate_service(&mut service);
+    Ok(())
+}
+
+fn terminate_service(service: &mut ManagedService) {
+    let pid = service.child.id();
     #[cfg(windows)]
     {
         let _ = Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).status();
     }
-    service.child.kill().map_err(|error| format!("Could not stop process: {error}"))?;
+    let _ = service.child.kill();
     let _ = service.child.wait();
-    Ok(())
 }
 
 #[tauri::command]
@@ -454,6 +823,27 @@ async fn list_managed_services(
         let _ = app.emit("developaa://service", serde_json::json!({"type":"exited","pid":pid}));
     }
     Ok(active)
+}
+
+#[tauri::command]
+async fn export_logs(destination: String, state: State<'_, DesktopState>) -> Result<(), String> {
+    let log_directory = state.core.data_dir().join("logs");
+    let mut files = std::fs::read_dir(&log_directory)
+        .map_err(|error| format!("No Developaa logs are available: {error}"))?
+        .filter_map(std::result::Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("developaa.log"))
+        .collect::<Vec<_>>();
+    files.sort_by_key(|entry| entry.metadata().and_then(|metadata| metadata.modified()).ok());
+    let source = files.last().ok_or_else(|| "No Developaa log file was found.".to_string())?.path();
+    if std::fs::metadata(&source).map_err(|error| error.to_string())?.len() > 50 * 1_048_576 {
+        return Err("The latest log file exceeds the 50 MB export limit.".into());
+    }
+    let target = PathBuf::from(destination);
+    if target.exists() && target.canonicalize().ok() == source.canonicalize().ok() {
+        return Err("Choose a destination outside the Developaa log directory.".into());
+    }
+    std::fs::copy(source, &target).map_err(|error| format!("Could not export logs: {error}"))?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -568,6 +958,203 @@ async fn get_runtime_status(state: State<'_, DesktopState>) -> Result<RuntimeSta
 }
 
 #[tauri::command]
+fn inspect_plugin_package(path: String) -> Result<PluginManifest, String> {
+    validate_package(&path)
+        .map(|package| package.manifest)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn list_installed_plugins(
+    state: State<'_, DesktopState>,
+) -> Result<Vec<InstalledPluginInfo>, String> {
+    std::fs::create_dir_all(&state.plugin_store).map_err(|error| error.to_string())?;
+    list_installed(&state.plugin_store)
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .map(|path| {
+            let installed = validate_installed_package(&path).map_err(|error| error.to_string())?;
+            let permissions = read_permissions(&path).map_err(|error| error.to_string())?;
+            verify_grants(&installed.manifest, &permissions)?;
+            Ok(InstalledPluginInfo {
+                manifest: installed.manifest,
+                granted_capabilities: permissions.granted_capabilities,
+                enabled: is_plugin_enabled(&path, &state.plugin_store)
+                    .map_err(|error| error.to_string())?,
+            })
+        })
+        .collect()
+}
+
+#[tauri::command]
+fn install_plugin_package(
+    state: State<'_, DesktopState>,
+    path: String,
+    granted_capabilities: Vec<String>,
+) -> Result<InstalledPluginInfo, String> {
+    let preview = validate_package(&path).map_err(|error| error.to_string())?;
+    let grants: BTreeSet<_> = granted_capabilities.into_iter().collect();
+    install_package_with_grants(&path, &state.plugin_store, grants.clone())
+        .map_err(|error| error.to_string())?;
+    Ok(InstalledPluginInfo {
+        manifest: preview.manifest,
+        granted_capabilities: grants,
+        enabled: true,
+    })
+}
+
+#[tauri::command]
+fn uninstall_plugin(
+    state: State<'_, DesktopState>,
+    id: String,
+    version: String,
+) -> Result<(), String> {
+    let path = find_installed_plugin(&state.plugin_store, &id, &version)?;
+    uninstall_package(path, &state.plugin_store).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_installed_plugin_enabled(
+    state: State<'_, DesktopState>,
+    id: String,
+    version: String,
+    enabled: bool,
+) -> Result<(), String> {
+    let path = find_installed_plugin(&state.plugin_store, &id, &version)?;
+    set_plugin_enabled(path, &state.plugin_store, enabled).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn run_plugin(
+    app: tauri::AppHandle,
+    state: State<'_, DesktopState>,
+    id: String,
+    version: String,
+) -> Result<String, String> {
+    let installed_path = find_installed_plugin(&state.plugin_store, &id, &version)?;
+    let package = validate_installed_package(&installed_path).map_err(|error| error.to_string())?;
+    let permissions = read_permissions(&installed_path).map_err(|error| error.to_string())?;
+    verify_grants(&package.manifest, &permissions)?;
+    if !is_plugin_enabled(&installed_path, &state.plugin_store)
+        .map_err(|error| error.to_string())?
+    {
+        return Err(format!("plugin {id} {version} is disabled"));
+    }
+
+    let dashboard = state.core.dashboard().await;
+    let projects = serde_json::to_value(&dashboard.projects).map_err(|error| error.to_string())?;
+    let mut diagnostics = Vec::new();
+    for project in &dashboard.projects {
+        let snapshot = state
+            .core
+            .snapshot(&project.id)
+            .await
+            .map_err(|error| error.to_string())?;
+        diagnostics.extend(snapshot.diagnostics.into_iter().map(|diagnostic| {
+            serde_json::json!({
+                "workspaceId": project.id,
+                "projectName": project.name,
+                "diagnostic": diagnostic,
+            })
+        }));
+    }
+    let projects_for_router = projects.clone();
+    let diagnostics_for_router = serde_json::Value::Array(diagnostics);
+    let git_for_router = serde_json::Value::Array(
+        dashboard
+            .projects
+            .iter()
+            .filter_map(|project| {
+                project.git.as_ref().map(|git| {
+                    serde_json::json!({
+                        "workspaceId": project.id,
+                        "projectName": project.name,
+                        "git": git,
+                    })
+                })
+            })
+            .collect(),
+    );
+
+    let mut router = CapabilityRouter::new();
+    for capability in &permissions.granted_capabilities {
+        router
+            .grant(&package.manifest.id, capability)
+            .map_err(|error| error.to_string())?;
+    }
+    router
+        .register_handler("workspace.projects.read", move |_| Ok(projects_for_router.clone()))
+        .map_err(|error| error.to_string())?;
+    router
+        .register_handler("diagnostics.read", move |_| {
+            Ok(diagnostics_for_router.clone())
+        })
+        .map_err(|error| error.to_string())?;
+    router
+        .register_handler("git.status.read", move |_| Ok(git_for_router.clone()))
+        .map_err(|error| error.to_string())?;
+    let plugin_id = package.manifest.id.clone();
+    router
+        .register_handler("notifications.create", move |payload| {
+            let title = payload
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .filter(|value| !value.trim().is_empty() && value.len() <= 80)
+                .ok_or_else(|| developaa_plugins::PluginError::InvalidPackage(
+                    "notification title must be 1 to 80 characters".into(),
+                ))?;
+            let message = payload
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .filter(|value| value.len() <= 500)
+                .ok_or_else(|| developaa_plugins::PluginError::InvalidPackage(
+                    "notification message must be at most 500 characters".into(),
+                ))?;
+            app.emit(
+                "developaa://event",
+                serde_json::json!({
+                    "type": "pluginNotification",
+                    "payload": { "pluginId": plugin_id, "title": title, "message": message }
+                }),
+            )
+            .map_err(|error| developaa_plugins::PluginError::InvalidPackage(error.to_string()))?;
+            Ok(serde_json::json!({ "delivered": true }))
+        })
+        .map_err(|error| error.to_string())?;
+
+    let host = state.plugin_host.clone();
+    tauri::async_runtime::spawn_blocking(move || host.invoke_installed(&package, router, "run"))
+        .await
+        .map_err(|error| format!("plugin host task failed: {error}"))?
+        .map_err(|error| error.to_string())
+}
+
+fn verify_grants(
+    manifest: &PluginManifest,
+    permissions: &PluginPermissions,
+) -> Result<(), String> {
+    let requested: BTreeSet<_> = manifest
+        .capabilities
+        .iter()
+        .map(|capability| capability.id.clone())
+        .collect();
+    if !permissions.granted_capabilities.is_subset(&requested) {
+        return Err("saved plugin grants do not match its requested capabilities".into());
+    }
+    Ok(())
+}
+
+fn find_installed_plugin(store: &Path, id: &str, version: &str) -> Result<PathBuf, String> {
+    for path in list_installed(store).map_err(|error| error.to_string())? {
+        let package = validate_installed_package(&path).map_err(|error| error.to_string())?;
+        if package.manifest.id == id && package.manifest.version == version {
+            return Ok(path);
+        }
+    }
+    Err(format!("plugin {id} {version} is not installed"))
+}
+
+#[tauri::command]
 async fn read_project_source(
     state: State<'_, DesktopState>,
     workspace_id: String,
@@ -596,22 +1183,52 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_dashboard,
             register_project,
+            remove_project,
             get_project,
+            refresh_project,
+            inspect_dependencies,
             inspect_environment,
+            list_listening_ports,
             send_http_request,
             start_project_script,
             stop_project_script,
             list_managed_services,
+            export_logs,
             scan_project_security,
             inspect_postgres,
             get_runtime_status,
+            inspect_plugin_package,
+            list_installed_plugins,
+            install_plugin_package,
+            uninstall_plugin,
+            set_installed_plugin_enabled,
+            run_plugin,
             read_project_source
         ])
         .setup(|app| {
             app.handle().plugin(tauri_plugin_dialog::init())?;
             paths::ensure_directories()?;
 
+            let log_directory = paths::data_dir().join("logs");
+            std::fs::create_dir_all(&log_directory)?;
+            let (writer, log_guard) = tracing_appender::non_blocking(
+                tracing_appender::rolling::daily(&log_directory, "developaa.log"),
+            );
+            let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("developaa=info"));
+            let _ = tracing_subscriber::fmt()
+                .with_env_filter(filter)
+                .with_target(false)
+                .with_writer(writer)
+                .try_init();
+
             let core = open_core(None)?;
+            let plugin_store = paths::data_dir().join("plugins");
+            std::fs::create_dir_all(&plugin_store)?;
+            let plugin_host = Arc::new(
+                WasmPluginHost::new()
+                    .map_err(|error| std::io::Error::other(error.to_string()))?,
+            );
             let endpoint = paths::default_endpoint();
             let runtime_file = paths::runtime_info_path();
             let token = format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
@@ -671,6 +1288,9 @@ pub fn run() {
                 runtime_file,
                 token,
                 services: Mutex::new(HashMap::new()),
+                plugin_host,
+                plugin_store,
+                _log_guard: log_guard,
             });
 
             Ok(())
@@ -731,5 +1351,61 @@ mod source_tests {
         assert_eq!(file.size, file.content.len() as u64);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod port_tests {
+    use super::*;
+
+    #[test]
+    fn parses_socket_addresses() {
+        assert_eq!(
+            parse_socket_address("127.0.0.1:3000"),
+            Some(("127.0.0.1".to_string(), 3000))
+        );
+        assert_eq!(
+            parse_socket_address("[::1]:5173"),
+            Some(("::1".to_string(), 5173))
+        );
+        assert_eq!(
+            parse_socket_address("[::]:8080"),
+            Some(("*".to_string(), 8080))
+        );
+        assert_eq!(parse_socket_address("0.0.0.0:0"), None);
+        assert_eq!(parse_socket_address("not-a-socket"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn parses_netstat_and_tasklist_output() {
+        let ports = parse_netstat_output(
+            "  TCP    0.0.0.0:3000           0.0.0.0:0              LISTENING       4321\n\
+             \x20 TCP    [::]:3000              [::]:0                 LISTENING       4321\n\
+             \x20 TCP    127.0.0.1:5173         0.0.0.0:0              LISTENING       9876\n\
+             \x20 TCP    127.0.0.1:55000        127.0.0.1:3000         ESTABLISHED     4321\n\
+             \x20 TCP    0.0.0.0:8080           0.0.0.0:0              ABHÖREN         1111\n",
+        );
+        assert_eq!(ports.len(), 4);
+        assert!(ports.iter().any(|port| port.port == 8080));
+        let ipv4 = ports
+            .iter()
+            .find(|port| port.address == "0.0.0.0")
+            .expect("ipv4 listener");
+        assert_eq!(ipv4.port, 3000);
+        assert_eq!(ipv4.pid, Some(4321));
+        let ipv6 = ports
+            .iter()
+            .find(|port| port.address == "*")
+            .expect("ipv6 listener");
+        assert_eq!(ipv6.port, 3000);
+        assert!(ports.iter().any(|port| port.port == 5173));
+
+        let processes = parse_tasklist_output(
+            "\"node.exe\",\"4321\",\"Console\",\"1\",\"120,000 K\"\n\
+             \"vite.exe\",\"9876\",\"Console\",\"1\",\"80,000 K\"\n",
+        );
+        assert_eq!(processes.get(&4321).map(String::as_str), Some("node.exe"));
+        assert_eq!(processes.get(&9876).map(String::as_str), Some("vite.exe"));
     }
 }

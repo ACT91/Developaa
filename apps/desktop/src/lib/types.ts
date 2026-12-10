@@ -111,6 +111,35 @@ export interface EnvironmentSnapshot {
   manifests: string[];
 }
 
+export type DependencyKind =
+  | "runtime"
+  | "development"
+  | "build"
+  | "peer"
+  | "optional";
+
+export interface Dependency {
+  name: string;
+  requirement: string;
+  kind: DependencyKind;
+  manifest: string;
+}
+
+export interface DependencyInventory {
+  dependencies: Dependency[];
+  manifests: string[];
+  truncated: boolean;
+}
+
+export interface ListeningPort {
+  address: string;
+  port: number;
+  pid?: number;
+  process?: string;
+  workspaceId?: string;
+  script?: string;
+}
+
 export interface ManagedService {
   pid: number;
   workspaceId: string;
@@ -190,10 +219,41 @@ export interface RuntimeStatus {
   activeConnections?: number;
 }
 
+export interface PluginCapabilityRequest {
+  id: string;
+  version: string;
+  reason?: string;
+}
+
+export interface PluginManifest {
+  manifestVersion: string;
+  id: string;
+  name: string;
+  description?: string;
+  version: string;
+  publisher: string;
+  apiVersion: string;
+  runtime: string;
+  entrypoint: string;
+  capabilities: PluginCapabilityRequest[];
+  files: Record<string, string>;
+  ui?: {
+    panels: { id: string; title: string; capability?: string }[];
+    commands: { id: string; title: string; capability?: string }[];
+  };
+}
+
+export interface InstalledPlugin {
+  manifest: PluginManifest;
+  grantedCapabilities: string[];
+  enabled: boolean;
+}
+
 export type CoreEventPayload =
   | { type: "projectUpdated"; payload: ProjectSnapshot }
   | { type: "projectsChanged"; payload: ProjectSummary[] }
-  | { type: "projectRemoved"; payload: string };
+  | { type: "projectRemoved"; payload: string }
+  | { type: "pluginNotification"; payload: { pluginId: string; title: string; message: string } };
 
 export type View =
   | { name: "dashboard" }
