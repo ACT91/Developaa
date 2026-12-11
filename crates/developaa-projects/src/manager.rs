@@ -19,7 +19,10 @@ impl ProjectManager {
     }
 
     pub fn restore(&mut self, projects: impl IntoIterator<Item = ProjectInfo>) {
-        for project in projects {
+        for mut project in projects {
+            // A registered folder can be moved or disconnected between runs.
+            // Report that state instead of assuming a restored record is usable.
+            project.available = Path::new(&project.root_path).is_dir();
             self.projects.insert(project.id.clone(), project);
         }
     }
@@ -57,6 +60,7 @@ impl ProjectManager {
             };
             if let Some(existing) = self.projects.get_mut(&existing_id) {
                 existing.root_path = path;
+                existing.available = true;
                 existing.last_seen_at = now();
                 if let Some(ide) = ide {
                     existing.ide = ide;
@@ -94,6 +98,7 @@ impl ProjectManager {
                 name: "Developaa Core".to_string(),
                 version: env!("CARGO_PKG_VERSION").to_string(),
             }),
+            available: true,
             registered_at: timestamp.clone(),
             last_seen_at: timestamp,
         };
@@ -119,6 +124,7 @@ impl ProjectManager {
     pub fn touch(&mut self, id: &WorkspaceId) -> Option<ProjectInfo> {
         let project = self.projects.get_mut(id)?;
         project.last_seen_at = now();
+        project.available = Path::new(&project.root_path).is_dir();
         Some(project.clone())
     }
 

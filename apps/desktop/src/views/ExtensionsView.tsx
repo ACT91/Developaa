@@ -22,7 +22,11 @@ import { Panel } from "../components/Panel";
 import { StatStrip } from "../components/StatStrip";
 import { relativeTime } from "../lib/format";
 import type { View } from "../lib/types";
-import type { InstalledPlugin, PluginManifest } from "../lib/types";
+import type {
+  InstalledPlugin,
+  PluginAuditEvent,
+  PluginPackagePreview,
+} from "../lib/types";
 import { cn } from "../lib/utils";
 import {
   collectIdeBridges,
@@ -155,7 +159,7 @@ const PLATFORM_STAGES = [
   "Validate each local package archive, manifest, and declared SHA-256 hash.",
   "Approve requested capabilities individually before installing.",
   "Run WASM components with fuel and memory limits and no ambient OS access.",
-  "Marketplace discovery and trusted publisher signatures are not available yet.",
+  "Verify local Ed25519 signatures when present; publisher identity and marketplace discovery are not available yet.",
 ];
 
 export function ExtensionsView({
@@ -165,16 +169,22 @@ export function ExtensionsView({
 }: ExtensionsViewProps) {
   const { api, dashboard, runtime } = useDevelopaa();
   const [installedPlugins, setInstalledPlugins] = useState<InstalledPlugin[]>([]);
-  const [preview, setPreview] = useState<{ path: string; manifest: PluginManifest } | null>(null);
+  const [preview, setPreview] = useState<{ path: string; package: PluginPackagePreview } | null>(null);
   const [grants, setGrants] = useState<Set<string>>(new Set());
   const [pluginOutput, setPluginOutput] = useState<Record<string, string>>({});
+  const [auditEvents, setAuditEvents] = useState<PluginAuditEvent[]>([]);
   const [pluginError, setPluginError] = useState<string | null>(null);
   const [pluginBusy, setPluginBusy] = useState(false);
 
   const reloadPlugins = async () => {
     if (!api) return;
     try {
-      setInstalledPlugins(await api.listInstalledPlugins());
+      const [plugins, audit] = await Promise.all([
+        api.listInstalledPlugins(),
+        api.listPluginAudit(40),
+      ]);
+      setInstalledPlugins(plugins);
+      setAuditEvents(audit);
       setPluginError(null);
     } catch (error) {
       setPluginError(error instanceof Error ? error.message : String(error));
@@ -197,8 +207,8 @@ export function ExtensionsView({
         filters: [{ name: "Developaa plugin", extensions: ["dap"] }],
       });
       if (typeof path !== "string") return;
-      const manifest = await api.inspectPluginPackage(path);
-      setPreview({ path, manifest });
+      const inspected = await api.inspectPluginPackage(path);
+      setPreview({ path, package: inspected });
       setGrants(new Set());
     } catch (error) {
       setPluginError(error instanceof Error ? error.message : String(error));
@@ -274,6 +284,39 @@ export function ExtensionsView({
       setPluginBusy(false);
     }
   };
+
+  const rollbackPlugin = async (plugin: InstalledPlugin) => {
+    if (!api) return;
+    setPluginBusy(true);
+    setPluginError(null);
+    try {
+      await api.rollbackPlugin(plugin.manifest.id, plugin.manifest.version);
+      await reloadPlugins();
+    } catch (error) {
+      setPluginError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPluginBusy(false);
+    }
+  };
+
+  const exportAudit = async () => {
+    if (!api) return;
+    setPluginError(null);
+    try {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const path = await save({
+        title: "Export plugin audit log",
+        defaultPath: "developaa-plugin-audit.jsonl",
+        filters: [{ name: "JSON Lines", extensions: ["jsonl", "log", "txt"] }],
+      });
+      if (!path) return;
+      const count = await api.exportPluginAudit(path.toString());
+      setPluginError(null);
+      window.alert(`Exported ${count} plugin audit events.`);
+    } catch (error) {
+      setPluginError(error instanceof Error ? error.message : String(error));
+    }
+  };
   const projects = dashboard?.projects ?? [];
   const bridges = useMemo(() => collectIdeBridges(projects), [projects]);
   const normalized = query.trim().toLowerCase();
@@ -296,6 +339,11 @@ export function ExtensionsView({
     : CAPABILITIES;
 
   const liveBridges = bridges.filter((bridge) => bridge.live).length;
+  const previewExistingVersions = preview
+    ? installedPlugins
+        .filter((plugin) => plugin.manifest.id === preview.package.manifest.id)
+        .map((plugin) => plugin.manifest.version)
+    : [];
 
   return (
     <div className="page mx-auto flex w-full max-w-[1500px] flex-col gap-3 px-[18px] pt-[14px] pb-[22px]">
@@ -490,7 +538,7 @@ export function ExtensionsView({
         flush
       >
         <div className="border-b border-line px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
-          Plugins run as WASM components with fuel and memory limits. Local packages are currently unsigned; review their source and approve only capabilities you understand.
+          Plugins run as WASM components with fuel and memory limits. Signed local packages are verified before install; the first version of a plugin may be side-loaded unsigned. Installing another version requires a signature and makes it active, keeping older versions for rollback. Neither signature proves publisher identity, so review the source and approve only capabilities you understand.
         </div>
         {pluginError ? (
           <p role="alert" className="border-b border-line px-3 py-2 text-[10px] text-danger">{pluginError}</p>
@@ -499,21 +547,34 @@ export function ExtensionsView({
           <div className="border-b border-line bg-raised/50 px-3 py-3">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <div className="text-[11px] font-medium">{preview.manifest.name}</div>
+                <div className="text-[11px] font-medium">{preview.package.manifest.name}</div>
                 <div className="mt-0.5 font-mono text-[9px] text-muted-foreground">
-                  {preview.manifest.id} · {preview.manifest.version} · {preview.manifest.publisher}
+                  {preview.package.manifest.id} · {preview.package.manifest.version} · {preview.package.manifest.publisher}
                 </div>
-                {preview.manifest.description ? <p className="mt-1 text-[10px] text-muted-foreground">{preview.manifest.description}</p> : null}
+                {preview.package.manifest.description ? <p className="mt-1 text-[10px] text-muted-foreground">{preview.package.manifest.description}</p> : null}
+                <div className={cn("mt-1.5 inline-flex items-center gap-1 rounded border px-1.5 py-px text-[9px]", preview.package.signature ? "border-success/30 bg-success/5 text-success" : "border-warning/30 bg-warning/10 text-warning")}>
+                  <ShieldCheck size={10} />
+                  {preview.package.signature
+                    ? `Signed locally by ${preview.package.signature.keyId}`
+                    : "Unsigned side-load"}
+                </div>
+                {previewExistingVersions.length > 0 ? (
+                  <p className="mt-1.5 max-w-[560px] text-[9px] leading-relaxed text-muted-foreground">
+                    Installed versions: {previewExistingVersions.join(", ")}. This package becomes
+                    the active version and older versions stay available for rollback.
+                    {preview.package.signature ? "" : " Additional versions must be signed before installation."}
+                  </p>
+                ) : null}
               </div>
               <div className="flex gap-1.5">
                 <button type="button" className="rounded border border-line px-2 py-1 text-[10px]" onClick={() => setPreview(null)}>Cancel</button>
-                <button type="button" className="rounded border border-info/40 bg-info/10 px-2 py-1 text-[10px] text-info disabled:opacity-50" onClick={() => void installSelectedPlugin()} disabled={pluginBusy}>Install with selected permissions</button>
+                <button type="button" className="rounded border border-info/40 bg-info/10 px-2 py-1 text-[10px] text-info disabled:opacity-50" onClick={() => void installSelectedPlugin()} disabled={pluginBusy}>Install and activate</button>
               </div>
             </div>
             <div className="mt-2 text-[9px] font-medium uppercase tracking-wide text-muted-foreground">Requested permissions</div>
-            {preview.manifest.capabilities.length === 0 ? <p className="mt-1 text-[10px] text-muted-foreground">This plugin requests no host capabilities.</p> : null}
+            {preview.package.manifest.capabilities.length === 0 ? <p className="mt-1 text-[10px] text-muted-foreground">This plugin requests no host capabilities.</p> : null}
             <div className="mt-1 grid gap-1 sm:grid-cols-2">
-              {preview.manifest.capabilities.map((capability) => (
+              {preview.package.manifest.capabilities.map((capability) => (
                 <label key={capability.id} className="flex items-start gap-2 rounded border border-line bg-surface p-2 text-[10px]">
                   <input
                     type="checkbox"
@@ -541,12 +602,17 @@ export function ExtensionsView({
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="text-[10.5px] font-medium">{plugin.manifest.name} <span className="font-mono text-[9px] text-muted-foreground">{plugin.manifest.version}</span></div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[9px] text-faint"><span>{plugin.manifest.id}</span><span className={plugin.enabled ? "text-success" : "text-warning"}>{plugin.enabled ? "enabled" : "disabled"}</span></div>
-                      <div className="mt-1 text-[9px] text-muted-foreground">Granted: {plugin.grantedCapabilities.join(", ") || "none"}</div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[9px] text-faint"><span>{plugin.manifest.id}</span><span className={plugin.enabled ? "text-success" : "text-warning"}>{plugin.enabled ? "enabled" : "disabled"}</span><span className={plugin.active ? "text-info" : "text-faint"}>{plugin.active ? "active" : "inactive"}</span></div>
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[9px] text-muted-foreground">
+                        <span>Granted: {plugin.grantedCapabilities.join(", ") || "none"}</span>
+                        <span>·</span>
+                        <span className={plugin.signature ? "text-success" : "text-warning"}>{plugin.signature ? `signed ${plugin.signature.keyId}` : "unsigned side-load"}</span>
+                      </div>
                     </div>
                     {plugin.manifest.ui?.commands.length ? plugin.manifest.ui.commands.map((command) => (
-                      <button key={command.id} type="button" className="rounded border border-info/30 bg-info/5 px-2 py-1 text-[9.5px] text-info hover:bg-info/10 disabled:opacity-50" onClick={() => void runInstalledPlugin(plugin)} disabled={pluginBusy || !plugin.enabled}>{command.title}</button>
-                    )) : <button type="button" className="rounded border border-line px-2 py-1 text-[9.5px] hover:bg-raised disabled:opacity-50" onClick={() => void runInstalledPlugin(plugin)} disabled={pluginBusy || !plugin.enabled}>Run</button>}
+                      <button key={command.id} type="button" className="rounded border border-info/30 bg-info/5 px-2 py-1 text-[9.5px] text-info hover:bg-info/10 disabled:opacity-50" onClick={() => void runInstalledPlugin(plugin)} disabled={pluginBusy || !plugin.enabled || !plugin.active}>{command.title}</button>
+                    )) : <button type="button" className="rounded border border-line px-2 py-1 text-[9.5px] hover:bg-raised disabled:opacity-50" onClick={() => void runInstalledPlugin(plugin)} disabled={pluginBusy || !plugin.enabled || !plugin.active}>Run</button>}
+                    {!plugin.active ? <button type="button" className="rounded border border-line px-2 py-1 text-[9.5px] hover:bg-raised disabled:opacity-50" onClick={() => void rollbackPlugin(plugin)} disabled={pluginBusy}>Make active</button> : null}
                     <button type="button" className="rounded border border-line px-2 py-1 text-[9.5px] hover:bg-raised disabled:opacity-50" onClick={() => void togglePlugin(plugin)} disabled={pluginBusy}>{plugin.enabled ? "Disable" : "Enable"}</button>
                     <button type="button" className="rounded border border-line px-2 py-1 text-[9.5px] text-danger hover:bg-raised disabled:opacity-50" onClick={() => void removeInstalledPlugin(plugin)} disabled={pluginBusy}>Remove</button>
                   </div>
@@ -560,6 +626,53 @@ export function ExtensionsView({
                 </li>
               );
             })}
+          </ul>
+        )}
+      </Panel>
+
+      <Panel
+        title="Plugin audit log"
+        meta={`${auditEvents.length} recent event${auditEvents.length === 1 ? "" : "s"}`}
+        action={
+          <button
+            type="button"
+            className="rounded border border-line bg-raised px-2 py-1 text-[10px] hover:bg-surface disabled:opacity-50"
+            onClick={() => void exportAudit()}
+            disabled={!api || auditEvents.length === 0}
+          >
+            Export JSONL
+          </button>
+        }
+        flush
+      >
+        <div className="border-b border-line px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
+          Lifecycle changes and capability denials are recorded locally in
+          <code className="mx-1 font-mono text-[9px]">.state/audit.log</code>. Payloads and workspace data are never recorded.
+        </div>
+        {auditEvents.length === 0 ? (
+          <p className="px-3 py-5 text-[10.5px] text-muted-foreground">No plugin audit events recorded yet.</p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {[...auditEvents].reverse().map((event, index) => (
+              <li key={`${event.timestamp}-${event.pluginId}-${index}`} className="flex flex-wrap items-start gap-2 px-3 py-2 text-[10px]">
+                <span
+                  className={cn(
+                    "mt-0.5 rounded-[3px] border px-1 py-px font-mono text-[8.5px] uppercase",
+                    event.outcome === "success"
+                      ? "border-success/30 bg-success/5 text-success"
+                      : "border-warning/30 bg-warning/10 text-warning"
+                  )}
+                >
+                  {event.outcome}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="font-medium">{event.action}</span>{" "}
+                  <span className="font-mono text-[9px] text-muted-foreground">{event.pluginId} {event.version}</span>
+                  {event.detail ? <span className="block text-[9px] text-faint">{event.detail}</span> : null}
+                </span>
+                <span className="shrink-0 text-[9px] text-faint">{relativeTime(event.timestamp)}</span>
+              </li>
+            ))}
           </ul>
         )}
       </Panel>
@@ -578,9 +691,10 @@ export function ExtensionsView({
           <div className="px-3 py-3">
             <p className="max-w-[760px] text-[11px] leading-relaxed text-muted-foreground">
               Local plugins use the versioned manifest and capability contract.
-              The installer verifies package contents, persists per-plugin grants,
-              and runs components only after you press Run. Public discovery and
-              publisher signature verification are not shipped.
+              The installer verifies package contents and local Ed25519
+              signatures when present, persists per-plugin grants, and runs
+              components only after you press Run. Public discovery, publisher
+              identity, and marketplace trust are not shipped.
             </p>
           </div>
           <div className="grid grid-cols-3 gap-px border-t border-line bg-line max-[800px]:grid-cols-1">
@@ -640,6 +754,11 @@ export function ExtensionsView({
               <Row
                 label="Plugin host"
                 value="Available"
+                good
+              />
+              <Row
+                label="Local signatures"
+                value="Verified when signed"
                 good
               />
               <Row

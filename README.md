@@ -28,6 +28,9 @@ cargo run -p developaa-daemon
 ```
 
 The desktop and daemon share a local storage directory. Run only one at a time.
+A second desktop launch focuses the existing window instead of opening another
+engine. A registered project whose folder is deleted or disconnected is shown as
+`Path unavailable`; its stored metadata remains and it can still be removed.
 
 ## Plugin development
 
@@ -40,9 +43,14 @@ node scripts/build-internal-plugins.mjs
 node tests/plugin-cli-e2e.mjs
 ```
 
-Packages can be installed locally and granted specific host capabilities. Plugin
-packages are currently unsigned; public publisher verification, registry
-distribution, and marketplace features are not available.
+Packages can be installed locally and granted specific host capabilities.
+`plugin keygen` creates an Ed25519 developer key and `plugin sign` produces a
+signed package that the host verifies before install. The first version of a
+plugin may be side-loaded unsigned; installing another version requires a
+signature. Update, rollback, and a local lifecycle audit log are implemented.
+Local signatures prove integrity, not publisher identity; public publisher
+verification, registry distribution, and marketplace features are not
+available.
 
 ## Feature guide and project status
 

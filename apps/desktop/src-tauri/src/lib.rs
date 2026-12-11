@@ -10,9 +10,10 @@ use developaa_common::version::{PROTOCOL_VERSION, SERVER_VERSION};
 use developaa_core::{open_core, Core, DependencyInventory};
 use developaa_ipc::{IpcListener, IpcServer, IpcServerConfig};
 use developaa_plugins::{
-    install_package_with_grants, is_plugin_enabled, list_installed, read_permissions,
-    set_plugin_enabled, uninstall_package, validate_installed_package, validate_package,
-    CapabilityRouter, PluginManifest, PluginPermissions, WasmPluginHost,
+    append_audit_event, install_package_with_grants, is_plugin_active, is_plugin_enabled,
+    list_installed, read_audit_log, read_permissions, set_active_version, set_plugin_enabled,
+    uninstall_package, validate_installed_package, validate_package, AuditEvent, CapabilityRouter,
+    PluginManifest, PluginPermissions, PluginSignature, WasmPluginHost,
 };
 use developaa_protocol::runtime::RuntimeInfo;
 use developaa_protocol::types::{now, DashboardSnapshot, ProjectSnapshot, WorkspaceId};
@@ -40,6 +41,15 @@ struct InstalledPluginInfo {
     manifest: PluginManifest,
     granted_capabilities: BTreeSet<String>,
     enabled: bool,
+    active: bool,
+    signature: Option<PluginSignature>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PluginPackagePreview {
+    manifest: PluginManifest,
+    signature: Option<PluginSignature>,
 }
 
 struct ManagedService {
@@ -958,9 +968,12 @@ async fn get_runtime_status(state: State<'_, DesktopState>) -> Result<RuntimeSta
 }
 
 #[tauri::command]
-fn inspect_plugin_package(path: String) -> Result<PluginManifest, String> {
+fn inspect_plugin_package(path: String) -> Result<PluginPackagePreview, String> {
     validate_package(&path)
-        .map(|package| package.manifest)
+        .map(|package| PluginPackagePreview {
+            manifest: package.manifest,
+            signature: package.signature,
+        })
         .map_err(|error| error.to_string())
 }
 
@@ -981,6 +994,9 @@ fn list_installed_plugins(
                 granted_capabilities: permissions.granted_capabilities,
                 enabled: is_plugin_enabled(&path, &state.plugin_store)
                     .map_err(|error| error.to_string())?,
+                active: is_plugin_active(&path, &state.plugin_store)
+                    .map_err(|error| error.to_string())?,
+                signature: installed.signature,
             })
         })
         .collect()
@@ -994,13 +1010,77 @@ fn install_plugin_package(
 ) -> Result<InstalledPluginInfo, String> {
     let preview = validate_package(&path).map_err(|error| error.to_string())?;
     let grants: BTreeSet<_> = granted_capabilities.into_iter().collect();
-    install_package_with_grants(&path, &state.plugin_store, grants.clone())
-        .map_err(|error| error.to_string())?;
+    let installed = install_package_with_grants(&path, &state.plugin_store, grants.clone())
+        .map_err(|error| {
+            let _ = record_plugin_audit(
+                &state.plugin_store,
+                "install",
+                &preview.manifest,
+                "failed",
+                Some(error.to_string()),
+            );
+            error.to_string()
+        })?;
+    record_plugin_audit(
+        &state.plugin_store,
+        "install",
+        &preview.manifest,
+        "success",
+        Some(format!("installed at {}", installed.display())),
+    )?;
     Ok(InstalledPluginInfo {
         manifest: preview.manifest,
         granted_capabilities: grants,
         enabled: true,
+        active: true,
+        signature: preview.signature,
     })
+}
+
+#[tauri::command]
+fn rollback_plugin(
+    state: State<'_, DesktopState>,
+    id: String,
+    version: String,
+) -> Result<(), String> {
+    let path = find_installed_plugin(&state.plugin_store, &id, &version)?;
+    let package = validate_installed_package(&path).map_err(|error| error.to_string())?;
+    set_active_version(&state.plugin_store, &id, &version).map_err(|error| error.to_string())?;
+    set_plugin_enabled(&path, &state.plugin_store, true).map_err(|error| error.to_string())?;
+    record_plugin_audit(
+        &state.plugin_store,
+        "rollback",
+        &package.manifest,
+        "success",
+        Some(format!("activated version {version}")),
+    )
+}
+
+#[tauri::command]
+fn list_plugin_audit(
+    state: State<'_, DesktopState>,
+    limit: usize,
+) -> Result<Vec<AuditEvent>, String> {
+    read_audit_log(&state.plugin_store, limit.clamp(1, 1_000)).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn export_plugin_audit(
+    state: State<'_, DesktopState>,
+    destination: String,
+) -> Result<usize, String> {
+    let events = read_audit_log(&state.plugin_store, 1_000).map_err(|error| error.to_string())?;
+    let mut output = Vec::new();
+    for event in &events {
+        output.extend_from_slice(
+            &serde_json::to_vec(event).map_err(|error| error.to_string())?,
+        );
+        output.push(b'\n');
+    }
+    std::fs::write(&destination, output).map_err(|error| {
+        format!("could not export plugin audit log to {destination}: {error}")
+    })?;
+    Ok(events.len())
 }
 
 #[tauri::command]
@@ -1009,8 +1089,15 @@ fn uninstall_plugin(
     id: String,
     version: String,
 ) -> Result<(), String> {
-    let path = find_installed_plugin(&state.plugin_store, &id, &version)?;
-    uninstall_package(path, &state.plugin_store).map_err(|error| error.to_string())
+    let (path, manifest) = find_installed_plugin_manifest(&state.plugin_store, &id, &version)?;
+    uninstall_package(path, &state.plugin_store).map_err(|error| error.to_string())?;
+    record_plugin_audit(
+        &state.plugin_store,
+        "uninstall",
+        &manifest,
+        "success",
+        Some(format!("removed version {version}")),
+    )
 }
 
 #[tauri::command]
@@ -1021,7 +1108,18 @@ fn set_installed_plugin_enabled(
     enabled: bool,
 ) -> Result<(), String> {
     let path = find_installed_plugin(&state.plugin_store, &id, &version)?;
-    set_plugin_enabled(path, &state.plugin_store, enabled).map_err(|error| error.to_string())
+    let package = validate_installed_package(&path).map_err(|error| error.to_string())?;
+    set_plugin_enabled(&path, &state.plugin_store, enabled).map_err(|error| error.to_string())?;
+    record_plugin_audit(
+        &state.plugin_store,
+        if enabled { "enable" } else { "disable" },
+        &package.manifest,
+        "success",
+        Some(format!(
+            "{} version {version}",
+            if enabled { "enabled" } else { "disabled" }
+        )),
+    )
 }
 
 #[tauri::command]
@@ -1038,6 +1136,13 @@ async fn run_plugin(
     if !is_plugin_enabled(&installed_path, &state.plugin_store)
         .map_err(|error| error.to_string())?
     {
+        let _ = record_plugin_audit(
+            &state.plugin_store,
+            "run",
+            &package.manifest,
+            "failed",
+            Some("plugin is disabled".into()),
+        );
         return Err(format!("plugin {id} {version} is disabled"));
     }
 
@@ -1122,11 +1227,63 @@ async fn run_plugin(
         })
         .map_err(|error| error.to_string())?;
 
+    router.enable_audit(
+        &state.plugin_store,
+        &package.manifest.id,
+        &package.manifest.version,
+        &package.manifest.publisher,
+    );
     let host = state.plugin_host.clone();
-    tauri::async_runtime::spawn_blocking(move || host.invoke_installed(&package, router, "run"))
-        .await
-        .map_err(|error| format!("plugin host task failed: {error}"))?
-        .map_err(|error| error.to_string())
+    let audit_manifest = package.manifest.clone();
+    let audit_store = state.plugin_store.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        host.invoke_installed(&package, router, "run")
+    })
+    .await
+    .map_err(|error| format!("plugin host task failed: {error}"))?
+    .map_err(|error| error.to_string());
+    match &result {
+        Ok(_) => {
+            let _ = record_plugin_audit(
+                &audit_store,
+                "run",
+                &audit_manifest,
+                "success",
+                None,
+            );
+        }
+        Err(error) => {
+            let _ = record_plugin_audit(
+                &audit_store,
+                "run",
+                &audit_manifest,
+                "failed",
+                Some(error.clone()),
+            );
+        }
+    }
+    result
+}
+
+fn record_plugin_audit(
+    store: &Path,
+    action: &str,
+    manifest: &PluginManifest,
+    outcome: &str,
+    detail: Option<String>,
+) -> Result<(), String> {
+    append_audit_event(
+        store,
+        &AuditEvent::new(
+            action,
+            &manifest.id,
+            &manifest.version,
+            &manifest.publisher,
+            outcome,
+            detail,
+        ),
+    )
+    .map_err(|error| error.to_string())
 }
 
 fn verify_grants(
@@ -1149,6 +1306,26 @@ fn find_installed_plugin(store: &Path, id: &str, version: &str) -> Result<PathBu
         let package = validate_installed_package(&path).map_err(|error| error.to_string())?;
         if package.manifest.id == id && package.manifest.version == version {
             return Ok(path);
+        }
+    }
+    Err(format!("plugin {id} {version} is not installed"))
+}
+
+/// Find an installed version for removal without validating its payload.
+/// A corrupt or tampered package must still be removable by the developer.
+fn find_installed_plugin_manifest(
+    store: &Path,
+    id: &str,
+    version: &str,
+) -> Result<(PathBuf, PluginManifest), String> {
+    for path in list_installed(store).map_err(|error| error.to_string())? {
+        let manifest: PluginManifest = serde_json::from_slice(
+            &std::fs::read(path.join("manifest.json"))
+                .map_err(|error| format!("could not read {}: {error}", path.display()))?,
+        )
+        .map_err(|error| format!("invalid installed manifest at {}: {error}", path.display()))?;
+        if manifest.id == id && manifest.version == version {
+            return Ok((path, manifest));
         }
     }
     Err(format!("plugin {id} {version} is not installed"))
@@ -1180,6 +1357,15 @@ fn remove_own_runtime_file(state: &DesktopState) {
 
 pub fn run() {
     tauri::Builder::default()
+        // Register this first: a second launch must focus the existing window
+        // instead of competing for the same Sled database.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             get_dashboard,
             register_project,
@@ -1202,11 +1388,13 @@ pub fn run() {
             install_plugin_package,
             uninstall_plugin,
             set_installed_plugin_enabled,
+            rollback_plugin,
+            list_plugin_audit,
+            export_plugin_audit,
             run_plugin,
             read_project_source
         ])
         .setup(|app| {
-            app.handle().plugin(tauri_plugin_dialog::init())?;
             paths::ensure_directories()?;
 
             let log_directory = paths::data_dir().join("logs");

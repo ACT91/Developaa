@@ -11,6 +11,9 @@ projects and does not include sample workspaces or fabricated results.
   project. Removing a project does not delete project files.
 - Persist workspace state with versioned storage, pre-migration backups, and
   duplicate-path reconciliation.
+- Report a registered folder that was deleted, moved, or disconnected as
+  `Path unavailable`. Stored metadata is retained, and the workspace can be
+  removed without treating the missing folder as healthy.
 - Collect IDE diagnostics and activity through the authenticated VS Code
   connector; normalize and deduplicate diagnostics and group them by project,
   severity, file, and rule.
@@ -45,25 +48,35 @@ plugin, applies fuel/memory/table/payload limits, and provides only registered
 host capabilities. WASI runs without filesystem preopens, inherited streams,
 environment variables, arguments, or TCP/UDP access.
 
-The desktop Extensions view and CLI can install, list, run, enable, disable, and
-uninstall local plugins. Two first-party plugins exercise workspace/diagnostic
-reads and Git status/notification/UI contributions. A Rust guest SDK crate and
-a plugin template are included in the repository.
+The desktop Extensions view and CLI can install, list, run, enable, disable,
+update, roll back, and uninstall local plugins. Two first-party plugins exercise
+workspace/diagnostic reads and Git status/notification/UI contributions. A Rust
+guest SDK crate and a plugin template are included in the repository.
 
 ```sh
 cargo run -p developaa-daemon --bin developaa -- plugin --help
+cargo run -p developaa-daemon --bin developaa -- plugin keygen developer.key
+cargo run -p developaa-daemon --bin developaa -- plugin sign \
+  plugin.dap --key developer.key --output plugin-signed.dap
+cargo run -p developaa-daemon --bin developaa -- plugin audit --limit 50
 node scripts/build-internal-plugins.mjs
 node tests/plugin-cli-e2e.mjs
 ```
 
-Plugin packages are unsigned. Hash validation checks file integrity, not who
-published a package. The SDK and schemas are present in the repository but are
-not published to a public registry. There is no plugin registry or marketplace.
+Local Ed25519 signatures are verified when present. The first version of a
+plugin can be side-loaded unsigned; installing another version requires a
+signature. A package signature checks the manifest and declared file hashes, not
+the publisher's identity. The host also records installs, updates, rollbacks,
+enable/disable, uninstalls, run outcomes, and capability denials in a local JSONL
+audit log that can be inspected or exported. The SDK and schemas are present in
+the repository but are not published to a public registry. There is no plugin
+registry or marketplace.
 
 ## Runtime and privacy
 
 - The desktop uses an embedded Rust engine. A headless daemon is available for
-  local workflows; only one engine can own a storage directory at a time.
+  local workflows; only one engine can own a storage directory at a time. A
+  second desktop launch focuses the running window.
 - IDE communication uses authenticated JSON-RPC over a Windows named pipe or
   Unix domain socket.
 - Project data stays local. There is no account, telemetry endpoint, or
@@ -93,7 +106,9 @@ cargo run -p developaa-daemon
 
 Cross-platform CI and a Windows signed desktop-release workflow are configured;
 hosted CI has not yet been run from this checkout and no signed desktop release
-has been published. Plugin package signing, publisher verification, lifecycle
-audit logs, update/rollback, external security review, and the external
-Developer Preview remain before a public plugin ecosystem. Marketplace work is
-gated on that preview.
+has been published. Trusted plugin publisher identity, adversarial runtime
+fixtures for denied host calls and filesystem/network access, external security
+review, and the external Developer Preview remain before a public plugin
+ecosystem. Local package signatures, update/rollback, and
+the lifecycle audit log are implemented. Marketplace work is gated on that
+preview.

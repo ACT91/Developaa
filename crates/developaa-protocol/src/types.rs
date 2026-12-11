@@ -53,8 +53,16 @@ pub struct ProjectInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub package_manager: Option<String>,
     pub ide: IdeInfo,
+    /// Whether the registered root directory exists and is reachable right now.
+    /// Older persisted records default to true and are corrected on restore.
+    #[serde(default = "default_available")]
+    pub available: bool,
     pub registered_at: String,
     pub last_seen_at: String,
+}
+
+fn default_available() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -204,6 +212,7 @@ pub struct ProjectSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub framework: Option<String>,
     pub ide: IdeInfo,
+    pub available: bool,
     pub analysis: AnalysisSummary,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub git: Option<GitStatus>,

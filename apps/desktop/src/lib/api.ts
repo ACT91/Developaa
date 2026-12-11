@@ -9,7 +9,8 @@ import type {
   DatabaseResultSnapshot,
   ManagedService,
   InstalledPlugin,
-  PluginManifest,
+  PluginAuditEvent,
+  PluginPackagePreview,
   ProjectSnapshot,
   RuntimeStatus,
   SourceFile,
@@ -34,11 +35,14 @@ export interface ApiClient {
   scanProjectSecurity(workspaceId: string): Promise<SecurityFinding[]>;
   inspectPostgres(connectionUrl: string, query?: string): Promise<DatabaseResultSnapshot>;
   exportLogs(destination: string): Promise<void>;
-  inspectPluginPackage(path: string): Promise<PluginManifest>;
+  inspectPluginPackage(path: string): Promise<PluginPackagePreview>;
   listInstalledPlugins(): Promise<InstalledPlugin[]>;
   installPluginPackage(path: string, grantedCapabilities: string[]): Promise<InstalledPlugin>;
   uninstallPlugin(id: string, version: string): Promise<void>;
   setPluginEnabled(id: string, version: string, enabled: boolean): Promise<void>;
+  rollbackPlugin(id: string, version: string): Promise<void>;
+  listPluginAudit(limit?: number): Promise<PluginAuditEvent[]>;
+  exportPluginAudit(destination: string): Promise<number>;
   runPlugin(id: string, version: string): Promise<string>;
   getRuntimeStatus(): Promise<RuntimeStatus>;
   readSource(projectId: string, path: string): Promise<SourceFile>;
@@ -76,11 +80,14 @@ class BrowserApi implements ApiClient {
   async scanProjectSecurity(): Promise<SecurityFinding[]> { throw new Error("Security scanning requires the desktop application."); }
   async inspectPostgres(): Promise<DatabaseResultSnapshot> { throw new Error("Database inspection requires the desktop application."); }
   async exportLogs(): Promise<void> { throw new Error("Log export requires the desktop application."); }
-  async inspectPluginPackage(): Promise<PluginManifest> { throw new Error("Plugin management requires the desktop application."); }
+  async inspectPluginPackage(): Promise<PluginPackagePreview> { throw new Error("Plugin management requires the desktop application."); }
   async listInstalledPlugins(): Promise<InstalledPlugin[]> { return []; }
   async installPluginPackage(): Promise<InstalledPlugin> { throw new Error("Plugin management requires the desktop application."); }
   async uninstallPlugin(): Promise<void> { throw new Error("Plugin management requires the desktop application."); }
   async setPluginEnabled(): Promise<void> { throw new Error("Plugin management requires the desktop application."); }
+  async rollbackPlugin(): Promise<void> { throw new Error("Plugin management requires the desktop application."); }
+  async listPluginAudit(): Promise<PluginAuditEvent[]> { return []; }
+  async exportPluginAudit(): Promise<number> { throw new Error("Plugin audit export requires the desktop application."); }
   async runPlugin(): Promise<string> { throw new Error("Plugin execution requires the desktop application."); }
 
   async registerProject(_path: string): Promise<ProjectSnapshot> {
@@ -211,9 +218,9 @@ class TauriApi implements ApiClient {
     await invoke("export_logs", { destination });
   }
 
-  async inspectPluginPackage(path: string): Promise<PluginManifest> {
+  async inspectPluginPackage(path: string): Promise<PluginPackagePreview> {
     const { invoke } = await import("@tauri-apps/api/core");
-    return invoke<PluginManifest>("inspect_plugin_package", { path });
+    return invoke<PluginPackagePreview>("inspect_plugin_package", { path });
   }
 
   async listInstalledPlugins(): Promise<InstalledPlugin[]> {
@@ -234,6 +241,21 @@ class TauriApi implements ApiClient {
   async setPluginEnabled(id: string, version: string, enabled: boolean): Promise<void> {
     const { invoke } = await import("@tauri-apps/api/core");
     await invoke("set_installed_plugin_enabled", { id, version, enabled });
+  }
+
+  async rollbackPlugin(id: string, version: string): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("rollback_plugin", { id, version });
+  }
+
+  async listPluginAudit(limit = 100): Promise<PluginAuditEvent[]> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<PluginAuditEvent[]>("list_plugin_audit", { limit });
+  }
+
+  async exportPluginAudit(destination: string): Promise<number> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<number>("export_plugin_audit", { destination });
   }
 
   async runPlugin(id: string, version: string): Promise<string> {

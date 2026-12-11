@@ -193,6 +193,7 @@ mod tests {
                 name: "test".to_string(),
                 version: "1".to_string(),
             },
+            available: true,
             registered_at: seen.to_string(),
             last_seen_at: seen.to_string(),
         }

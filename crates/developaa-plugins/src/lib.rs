@@ -7,11 +7,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod audit;
+mod signing;
+
+pub use audit::{append_audit_event, audit_log_path, read_audit_log, AuditEvent};
+pub use signing::{create_developer_key, sign_package, DeveloperKeyInfo, PluginSignature};
+
+pub use signing::verify_signature as verify_plugin_signature;
+
 pub const MAX_PACKAGE_BYTES: u64 = 20 * 1024 * 1024;
 pub const MAX_PACKAGE_FILES: usize = 256;
 pub const MAX_UNPACKED_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_CAPABILITY_PAYLOAD_BYTES: usize = 1024 * 1024;
-static INSTALL_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+const SIGNATURE_FILE: &str = "signature.json";
+pub(crate) static INSTALL_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, thiserror::Error)]
 pub enum PluginError {
@@ -93,12 +102,14 @@ pub struct PluginPermissions {
 pub struct ValidatedPackage {
     pub manifest: PluginManifest,
     pub archive_path: std::path::PathBuf,
+    pub signature: Option<PluginSignature>,
 }
 
 #[derive(Debug, Clone)]
 pub struct InstalledPackage {
     pub manifest: PluginManifest,
     pub install_path: PathBuf,
+    pub signature: Option<PluginSignature>,
 }
 
 pub fn validate_package(path: impl AsRef<Path>) -> Result<ValidatedPackage> {
@@ -121,6 +132,7 @@ pub fn validate_package(path: impl AsRef<Path>) -> Result<ValidatedPackage> {
     let mut file_names = BTreeSet::new();
     let mut total_size = 0_u64;
     let mut manifest_bytes = None;
+    let mut signature_bytes = None;
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
@@ -165,6 +177,17 @@ pub fn validate_package(path: impl AsRef<Path>) -> Result<ValidatedPackage> {
                 .read_to_end(&mut bytes)
                 .map_err(|error| PluginError::InvalidManifest(error.to_string()))?;
             manifest_bytes = Some(bytes);
+        } else if name == SIGNATURE_FILE {
+            if entry.size() > 8 * 1024 {
+                return Err(PluginError::InvalidPackage(
+                    "package signature exceeds 8 KB".into(),
+                ));
+            }
+            let mut bytes = Vec::with_capacity(entry.size() as usize);
+            entry
+                .read_to_end(&mut bytes)
+                .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+            signature_bytes = Some(bytes);
         }
     }
 
@@ -174,9 +197,20 @@ pub fn validate_package(path: impl AsRef<Path>) -> Result<ValidatedPackage> {
         .map_err(|error| PluginError::InvalidManifest(error.to_string()))?;
     validate_manifest(&manifest, &file_names)?;
     verify_hashes(&mut archive, &manifest)?;
+    let signature = match signature_bytes {
+        Some(bytes) => {
+            let signature: PluginSignature = serde_json::from_slice(&bytes).map_err(|error| {
+                PluginError::InvalidPackage(format!("package signature is invalid: {error}"))
+            })?;
+            signing::verify_signature(&manifest, &signature)?;
+            Some(signature)
+        }
+        None => None,
+    };
     Ok(ValidatedPackage {
         manifest,
         archive_path: path.to_path_buf(),
+        signature,
     })
 }
 
@@ -215,7 +249,10 @@ pub fn pack_directory(
     let mut archive_names = BTreeSet::from(["manifest.json".to_string()]);
     for name in manifest.files.keys() {
         if !valid_archive_path(name)
-            || matches!(name.as_str(), "manifest.json" | "permissions.json")
+            || matches!(
+                name.as_str(),
+                "manifest.json" | "permissions.json" | SIGNATURE_FILE
+            )
         {
             return Err(PluginError::InvalidManifest(format!(
                 "invalid source file path: {name}"
@@ -360,7 +397,10 @@ fn validate_manifest(manifest: &PluginManifest, archive_names: &BTreeSet<String>
     }
     for (name, hash) in &manifest.files {
         if !valid_archive_path(name)
-            || matches!(name.as_str(), "manifest.json" | "permissions.json")
+            || matches!(
+                name.as_str(),
+                "manifest.json" | "permissions.json" | SIGNATURE_FILE
+            )
         {
             return Err(PluginError::InvalidManifest(format!(
                 "invalid declared file path: {name}"
@@ -382,7 +422,10 @@ fn validate_manifest(manifest: &PluginManifest, archive_names: &BTreeSet<String>
         }
     }
     if archive_names.iter().any(|name| {
-        name != "manifest.json" && !name.ends_with('/') && !manifest.files.contains_key(name)
+        name != "manifest.json"
+            && name != SIGNATURE_FILE
+            && !name.ends_with('/')
+            && !manifest.files.contains_key(name)
     }) {
         return Err(PluginError::InvalidManifest(
             "package contains undeclared files".into(),
@@ -619,6 +662,7 @@ pub fn install_package_with_grants(
     store_path: impl AsRef<Path>,
     grants: BTreeSet<String>,
 ) -> Result<PathBuf> {
+    let store_path = store_path.as_ref().to_path_buf();
     let validated = validate_package(package_path.as_ref())?;
     let requested: BTreeSet<_> = validated
         .manifest
@@ -631,7 +675,14 @@ pub fn install_package_with_grants(
             "a permission was granted that the plugin did not request".into(),
         ));
     }
-    let installed = install_package(package_path, store_path)?;
+    if !installed_plugin_versions(&store_path, &validated.manifest.id)?.is_empty()
+        && validated.signature.is_none()
+    {
+        return Err(PluginError::InvalidManifest(
+            "installing another version of an installed plugin requires a signed package".into(),
+        ));
+    }
+    let installed = install_package(package_path, &store_path)?;
     let permissions = PluginPermissions {
         granted_capabilities: grants,
     };
@@ -651,6 +702,14 @@ pub fn install_package_with_grants(
         return Err(PluginError::InvalidPackage(format!(
             "could not save plugin permissions: {error}"
         )));
+    }
+    if let Err(error) = set_active_version(
+        &store_path,
+        &validated.manifest.id,
+        &validated.manifest.version,
+    ) {
+        let _ = fs::remove_dir_all(&installed);
+        return Err(error);
     }
     Ok(installed)
 }
@@ -720,7 +779,7 @@ pub fn validate_installed_package(path: impl AsRef<Path>) -> Result<InstalledPac
     }
     let manifest_files: BTreeSet<_> = file_paths
         .iter()
-        .filter(|path| path.as_str() != "permissions.json")
+        .filter(|path| path.as_str() != "permissions.json" && path.as_str() != SIGNATURE_FILE)
         .cloned()
         .collect();
     validate_manifest(&manifest, &manifest_files)?;
@@ -742,9 +801,34 @@ pub fn validate_installed_package(path: impl AsRef<Path>) -> Result<InstalledPac
             return Err(PluginError::HashMismatch(relative.clone()));
         }
     }
+    let signature = match fs::symlink_metadata(root.join(SIGNATURE_FILE)) {
+        Ok(metadata)
+            if metadata.file_type().is_symlink()
+                || !metadata.is_file()
+                || metadata.len() > 8 * 1024 =>
+        {
+            return Err(PluginError::InvalidPackage(
+                "installed package signature is invalid".into(),
+            ));
+        }
+        Ok(_) => {
+            let signature: PluginSignature = serde_json::from_slice(
+                &fs::read(root.join(SIGNATURE_FILE))
+                    .map_err(|error| PluginError::InvalidPackage(error.to_string()))?,
+            )
+            .map_err(|error| {
+                PluginError::InvalidPackage(format!("installed signature is invalid: {error}"))
+            })?;
+            signing::verify_signature(&manifest, &signature)?;
+            Some(signature)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(PluginError::InvalidPackage(error.to_string())),
+    };
     Ok(InstalledPackage {
         manifest,
         install_path: root,
+        signature,
     })
 }
 
@@ -866,7 +950,11 @@ fn extract_validated_package(package: &ValidatedPackage, destination: &Path) -> 
 }
 
 pub fn list_installed(store_path: impl AsRef<Path>) -> Result<Vec<PathBuf>> {
-    let store = store_path.as_ref().canonicalize().map_err(|error| {
+    let store_path = store_path.as_ref();
+    if !store_path.exists() {
+        return Ok(Vec::new());
+    }
+    let store = store_path.canonicalize().map_err(|error| {
         PluginError::InvalidPackage(format!("cannot resolve plugin store: {error}"))
     })?;
     let entries = fs::read_dir(store).map_err(|error| {
@@ -903,6 +991,40 @@ pub fn list_installed(store_path: impl AsRef<Path>) -> Result<Vec<PathBuf>> {
         }
     }
     versions.sort();
+    Ok(versions)
+}
+
+/// Return the installed versions of one plugin in ascending SemVer order.
+///
+/// A missing plugin store is treated as empty. Invalid manifests in the store
+/// are surfaced instead of being silently skipped.
+pub fn installed_plugin_versions(
+    store_path: impl AsRef<Path>,
+    plugin_id: &str,
+) -> Result<Vec<String>> {
+    if !valid_plugin_id(plugin_id) {
+        return Err(PluginError::InvalidPackage("invalid plugin ID".into()));
+    }
+    let store_path = store_path.as_ref();
+    if !store_path.exists() {
+        return Ok(Vec::new());
+    }
+    let mut versions = Vec::new();
+    for path in list_installed(store_path)? {
+        let manifest: PluginManifest = serde_json::from_slice(
+            &fs::read(path.join("manifest.json"))
+                .map_err(|error| PluginError::InvalidManifest(error.to_string()))?,
+        )
+        .map_err(|error| PluginError::InvalidManifest(error.to_string()))?;
+        if manifest.id == plugin_id {
+            versions.push(manifest.version);
+        }
+    }
+    versions.sort_by(|left, right| {
+        semver::Version::parse(left)
+            .ok()
+            .cmp(&semver::Version::parse(right).ok())
+    });
     Ok(versions)
 }
 
@@ -958,6 +1080,118 @@ pub fn set_plugin_enabled(
             .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
     }
     Ok(())
+}
+
+/// Read the installed version selected for normal launch and UI display.
+///
+/// Older stores have no pointer. In that case every installed version remains
+/// usable and `is_plugin_active` reports true for compatibility.
+pub fn read_active_version(
+    store_path: impl AsRef<Path>,
+    plugin_id: &str,
+) -> Result<Option<String>> {
+    if !valid_plugin_id(plugin_id) {
+        return Err(PluginError::InvalidPackage("invalid plugin ID".into()));
+    }
+    let store = store_path.as_ref();
+    let Some(state_dir) = plugin_state_dir(store, plugin_id, false)? else {
+        return Ok(None);
+    };
+    let path = state_dir.join("active");
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(PluginError::InvalidPackage(error.to_string())),
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > 100 {
+        return Err(PluginError::InvalidPackage(
+            "plugin active-version marker is invalid".into(),
+        ));
+    }
+    let version = fs::read_to_string(&path)
+        .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    let version = version.trim();
+    if !valid_semver(version) {
+        return Err(PluginError::InvalidPackage(
+            "plugin active-version marker is invalid".into(),
+        ));
+    }
+    Ok(Some(version.to_string()))
+}
+
+/// Select an already installed version as the active version.
+pub fn set_active_version(
+    store_path: impl AsRef<Path>,
+    plugin_id: &str,
+    version: &str,
+) -> Result<()> {
+    if !valid_plugin_id(plugin_id) || !valid_semver(version) {
+        return Err(PluginError::InvalidPackage(
+            "invalid plugin identity for active version".into(),
+        ));
+    }
+    let store = store_path.as_ref();
+    let version_path = store.join(plugin_id).join(version);
+    let metadata = fs::symlink_metadata(&version_path)
+        .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    if metadata.file_type().is_symlink()
+        || !metadata.is_dir()
+        || !version_path.join("manifest.json").is_file()
+    {
+        return Err(PluginError::InvalidPackage(format!(
+            "plugin {plugin_id} {version} is not installed"
+        )));
+    }
+    let state_dir = plugin_state_dir(store, plugin_id, true)?.ok_or_else(|| {
+        PluginError::InvalidPackage("plugin state directory is unavailable".into())
+    })?;
+    let marker = state_dir.join("active");
+    if let Ok(metadata) = fs::symlink_metadata(&marker) {
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(PluginError::InvalidPackage(
+                "plugin active-version marker is invalid".into(),
+            ));
+        }
+    }
+    let sequence = INSTALL_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let temporary = state_dir.join(format!(".active-{}-{sequence}.tmp", std::process::id()));
+    fs::write(&temporary, version.as_bytes())
+        .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    if marker.exists() {
+        fs::remove_file(&marker).map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+    }
+    fs::rename(&temporary, &marker).map_err(|error| {
+        let _ = fs::remove_file(&temporary);
+        PluginError::InvalidPackage(error.to_string())
+    })
+}
+
+pub fn is_plugin_active(
+    installed_path: impl AsRef<Path>,
+    store_path: impl AsRef<Path>,
+) -> Result<bool> {
+    let (store, plugin_id, version) =
+        installed_identity(installed_path.as_ref(), store_path.as_ref())?;
+    Ok(read_active_version(&store, &plugin_id)?
+        .map(|active| active == version)
+        .unwrap_or(true))
+}
+
+fn clear_active_version(store: &Path, plugin_id: &str) -> Result<()> {
+    let Some(state_dir) = plugin_state_dir(store, plugin_id, false)? else {
+        return Ok(());
+    };
+    let marker = state_dir.join("active");
+    match fs::symlink_metadata(&marker) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => Err(
+            PluginError::InvalidPackage("plugin active-version marker is invalid".into()),
+        ),
+        Ok(_) => {
+            fs::remove_file(marker).map_err(|error| PluginError::InvalidPackage(error.to_string()))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(PluginError::InvalidPackage(error.to_string())),
+    }
 }
 
 fn plugin_state_dir(store: &Path, plugin_id: &str, create: bool) -> Result<Option<PathBuf>> {
@@ -1073,19 +1307,67 @@ pub fn uninstall_package(
             }
         }
     }
+    let plugin_root = installed
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| PluginError::InvalidPackage("invalid plugin path".into()))?;
     fs::remove_dir_all(&installed)
         .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
     if let Some(marker) = marker.filter(|path| path.exists()) {
         fs::remove_file(marker).map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
     }
+    if read_active_version(&store, plugin_id)?.as_deref() == Some(version) {
+        let remaining = installed_versions_in(&plugin_root)?;
+        if let Some(next) = remaining.last() {
+            set_active_version(&store, plugin_id, next)?;
+        } else {
+            clear_active_version(&store, plugin_id)?;
+        }
+    }
     Ok(())
+}
+
+fn installed_versions_in(plugin_root: &Path) -> Result<Vec<String>> {
+    let mut versions = Vec::new();
+    for entry in
+        fs::read_dir(plugin_root).map_err(|error| PluginError::InvalidPackage(error.to_string()))?
+    {
+        let entry = entry.map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        let metadata = entry
+            .file_type()
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        if !metadata.is_dir() || metadata.is_symlink() {
+            continue;
+        }
+        let Some(version) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        if valid_semver(&version) && entry.path().join("manifest.json").is_file() {
+            versions.push(version);
+        }
+    }
+    versions.sort_by(|left, right| {
+        semver::Version::parse(left)
+            .ok()
+            .cmp(&semver::Version::parse(right).ok())
+    });
+    Ok(versions)
 }
 
 type CapabilityHandler = dyn Fn(&serde_json::Value) -> Result<serde_json::Value> + Send + Sync;
 
+#[derive(Clone)]
+struct AuditContext {
+    store: PathBuf,
+    plugin_id: String,
+    version: String,
+    publisher: String,
+}
+
 pub struct CapabilityRouter {
     grants: HashMap<String, BTreeSet<String>>,
     handlers: HashMap<String, Box<CapabilityHandler>>,
+    audit: Option<AuditContext>,
 }
 
 impl CapabilityRouter {
@@ -1093,7 +1375,24 @@ impl CapabilityRouter {
         Self {
             grants: HashMap::new(),
             handlers: HashMap::new(),
+            audit: None,
         }
+    }
+
+    /// Record denied or failed capability calls in the local plugin audit log.
+    pub fn enable_audit(
+        &mut self,
+        store_path: impl AsRef<Path>,
+        plugin_id: impl Into<String>,
+        version: impl Into<String>,
+        publisher: impl Into<String>,
+    ) {
+        self.audit = Some(AuditContext {
+            store: store_path.as_ref().to_path_buf(),
+            plugin_id: plugin_id.into(),
+            version: version.into(),
+            publisher: publisher.into(),
+        });
     }
 
     pub fn grant(
@@ -1125,6 +1424,26 @@ impl CapabilityRouter {
     }
 
     pub fn dispatch(
+        &self,
+        plugin_id: &str,
+        capability: &str,
+        payload: &serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let result = self.dispatch_inner(plugin_id, capability, payload);
+        if let (Err(error), Some(audit)) = (&result, &self.audit) {
+            audit::append_audit_failure(
+                &audit.store,
+                &audit.plugin_id,
+                &audit.version,
+                &audit.publisher,
+                capability,
+                error,
+            );
+        }
+        result
+    }
+
+    fn dispatch_inner(
         &self,
         plugin_id: &str,
         capability: &str,
@@ -1240,6 +1559,10 @@ mod tests {
     }
 
     fn write_package(path: &Path, correct_hash: bool) {
+        write_package_version(path, "1.0.0", correct_hash);
+    }
+
+    fn write_package_version(path: &Path, version: &str, correct_hash: bool) {
         use std::io::Write;
         let wasm = b"\0asm\x01\0\0\0";
         let mut hash = format!("{:x}", Sha256::digest(wasm));
@@ -1249,7 +1572,7 @@ mod tests {
         }
         let manifest = serde_json::json!({
             "manifestVersion": "1", "id": "example.test", "name": "Test",
-            "version": "1.0.0", "publisher": "Developaa", "apiVersion": "1",
+            "version": version, "publisher": "Developaa", "apiVersion": "1",
             "runtime": "wasm32-wasip2", "entrypoint": "plugin.wasm",
             "capabilities": [{"id":"workspace.projects.read", "version":"1"}],
             "files": {"plugin.wasm": hash}
@@ -1292,6 +1615,7 @@ mod tests {
         let store = directory.path().join("plugins");
         write_package(&package, true);
 
+        assert!(list_installed(&store).unwrap().is_empty());
         let installed = install_package(&package, &store).unwrap();
         let validated = validate_installed_package(&installed).unwrap();
         assert_eq!(validated.manifest.id, "example.test");
@@ -1334,6 +1658,77 @@ mod tests {
             read_permissions(installed).unwrap().granted_capabilities,
             BTreeSet::from(["workspace.projects.read".into()])
         );
+    }
+
+    #[test]
+    fn installing_and_switching_versions_updates_the_active_pointer() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path().join("plugins");
+        let first = directory.path().join("first.dap");
+        let second = directory.path().join("second.dap");
+        let signed_second = directory.path().join("second-signed.dap");
+        let key = directory.path().join("developer.key");
+        write_package_version(&first, "1.0.0", true);
+        write_package_version(&second, "2.0.0", true);
+        let grants = BTreeSet::from(["workspace.projects.read".into()]);
+
+        let first_path = install_package_with_grants(&first, &store, grants.clone()).unwrap();
+        assert_eq!(
+            read_active_version(&store, "example.test")
+                .unwrap()
+                .as_deref(),
+            Some("1.0.0")
+        );
+        assert!(is_plugin_active(&first_path, &store).unwrap());
+
+        let unsigned_error =
+            install_package_with_grants(&second, &store, grants.clone()).unwrap_err();
+        assert!(
+            unsigned_error
+                .to_string()
+                .contains("requires a signed package"),
+            "{unsigned_error}"
+        );
+        create_developer_key(&key).unwrap();
+        sign_package(&second, &key, &signed_second).unwrap();
+        let second_path = install_package_with_grants(&signed_second, &store, grants).unwrap();
+        assert!(is_plugin_active(&second_path, &store).unwrap());
+        assert!(!is_plugin_active(&first_path, &store).unwrap());
+
+        set_active_version(&store, "example.test", "1.0.0").unwrap();
+        assert!(is_plugin_active(&first_path, &store).unwrap());
+        assert!(!is_plugin_active(&second_path, &store).unwrap());
+
+        uninstall_package(&first_path, &store).unwrap();
+        assert_eq!(
+            read_active_version(&store, "example.test")
+                .unwrap()
+                .as_deref(),
+            Some("2.0.0")
+        );
+        assert!(is_plugin_active(&second_path, &store).unwrap());
+    }
+
+    #[test]
+    fn capability_denials_are_written_to_the_audit_log() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path().join("plugins");
+        fs::create_dir_all(&store).unwrap();
+        let mut router = CapabilityRouter::new();
+        router.enable_audit(&store, "example.test", "1.0.0", "Developaa");
+        let error = router
+            .dispatch("example.test", "diagnostics.read", &serde_json::Value::Null)
+            .unwrap_err();
+        assert!(matches!(error, PluginError::PermissionDenied(_)));
+        let events = read_audit_log(&store, 10).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action, "capability");
+        assert_eq!(events[0].outcome, "denied");
+        assert!(events[0]
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("diagnostics.read"));
     }
 
     #[test]

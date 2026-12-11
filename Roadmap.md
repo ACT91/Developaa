@@ -116,7 +116,7 @@ These are not hidden defects; they are the remaining scope.
   a different PID.
 - The CLI provides plugin development and lifecycle commands; general project/service/API/database workflows do not yet have CLI commands.
 - VS Code is the only IDE connector. JetBrains and Neovim do not exist.
-- The WASM plugin host, manifest validator, capability router, Rust SDK crate, plugin CLI, local install flow, and two internal plugins exist. Plugin-package signatures, publisher verification, rollback/update, lifecycle audit logs, external security review, and marketplace are not implemented.
+- The WASM plugin host, manifest validator, capability router, Rust SDK crate, plugin CLI, local install flow, local Ed25519 signatures, update/rollback, lifecycle audit log, and two internal plugins exist. Trusted publisher verification, adversarial fixtures for denied host calls and WASI access, external security review, and marketplace are not implemented.
 - There is no AI integration.
 - Sled data is not encrypted at rest.
 
@@ -127,14 +127,14 @@ These are not hidden defects; they are the remaining scope.
 | Remaining area | Work still required | Milestone |
 | --- | --- | --- |
 | Data safety | Additional ordered migrations; broader corruption recovery | M1 |
-| Runtime reliability | Single-instance behavior, process reaping, shutdown cleanup, missing-project handling, performance budgets | M1 |
+| Runtime reliability | Process reaping fixture tests, shutdown cleanup verification, performance budgets, cross-platform verification | M1 |
 | Release engineering | Execute cross-platform CI; improve end-to-end coverage; publish signed packages; updater; security review | M2 |
 | Daily workflows | API collections and environments, database profiles and schema browsing, service history, runtime profiles, dependency intelligence, onboarding, search | M3 |
 | Reach | Task-oriented CLI, JetBrains and Neovim connectors, connector protocol hardening | M4 |
 | Plugin contracts | ADRs and v1 manifest/capability schemas exist; complete threat model and adversarial fixtures remain | M5 |
-| Plugin runtime | WASM host, capability router, package validation, resource limits, local lifecycle, permission UI; signatures, audit log, update/rollback, stronger isolation remain | M6 |
+| Plugin runtime | WASM host, capability router, package validation, resource limits, local lifecycle, permission UI, local signatures, audit log, update/rollback; trusted publisher keys, denied-call/WASI fixtures, stronger isolation remain | M6 |
 | Internal proof | Two internal plugins run through the host; broaden capability and failure coverage | M7 |
-| Developer kit | Rust SDK crate, plugin CLI, template, validation, local install, docs; public SDK release, package signing, update/rollback, external preview remain | M8 |
+| Developer kit | Rust SDK crate, plugin CLI, template, validation, local install, local signing, update/rollback, audit, docs; public SDK release, trusted publisher keys, external preview remain | M8 |
 | Marketplace | Registry service, publisher identity, review pipeline, discovery, updates, suspension, policy | M9 |
 | Depth | Advisory intelligence, SBOM, trend history, opt-in AI, more integrations | M10 |
 
@@ -174,7 +174,7 @@ implied.
 
 ### Milestone 1 — Reliability and data safety
 
-**Status:** Data-safety work implemented; runtime reliability work remains
+**Status:** Data safety, unavailable-project handling, and desktop single-instance protection implemented; process fixture tests, performance budgets, and cross-platform verification remain
 **Relative size:** L
 **Depends on:** nothing
 **Why it matters:** Every later feature, including plugins, adds stored state and
@@ -473,7 +473,7 @@ The decisions constrain the implemented local host and identify controls still r
 
 ### Milestone 6 — Plugin host and sandbox
 
-**Status:** Core host and local lifecycle implemented; security controls and adversarial coverage remain
+**Status:** Core host, local lifecycle, local signatures, audit log, and update/rollback implemented; trusted publisher keys and denied-call/WASI adversarial coverage remain
 **Relative size:** XL
 **Depends on:** M5
 **Why it matters:** This is the security boundary. A plugin host that only works
@@ -535,19 +535,19 @@ for cooperative plugins is not a host; it is a suggestion.
 
 #### Definition of done
 
-- Internal unsigned test packages install, run, disable, enable, and uninstall. Package signing and update/rollback remain open.
-- Undeclared or ungranted capability calls are denied; audit logging is not implemented.
-- Fuel exhaustion and guest traps are surfaced as invocation failures; in-process runtime vulnerabilities remain a risk.
+- Internal unsigned test packages install, run, disable, enable, and uninstall. A signed scaffolded package exercises install, update, rollback, and audit; local Ed25519 signing and verification pass end-to-end tests.
+- Undeclared or ungranted capability calls are denied and written to the local audit log.
+- Fuel exhaustion and guest traps are surfaced as invocation failures, and tests cover fuel exhaustion and rejection of components that reserve more than the 32 MiB memory cap; in-process runtime vulnerabilities remain a risk.
 - Resource limits are enforced and tested.
 - No plugin storage capability is exposed in v1.
-- Lifecycle audit logging is not implemented and remains an M6 gate.
-- The UI displays only real installed state.
+- Audit logging is local and mutable; trusted remote retention and external review remain M6 gates.
+- The UI displays only real installed state, active version, signature status, and audit history.
 
 ---
 
 ### Milestone 7 — Internal plugins
 
-**Status:** Two internal plugins implemented; basic lifecycle execution verified
+**Status:** Two internal plugins implemented; signed lifecycle, update, rollback, and audit exercised locally
 **Relative size:** L
 **Depends on:** M6
 **Why it matters:** A platform is not proven by a hello-world fixture. Internal
@@ -573,7 +573,7 @@ every design flaw before the SDK is frozen.
    review.
 
 4. **Exercise the full lifecycle.**
-   Install both plugins, approve permissions, disable, enable, run, and uninstall. This basic local lifecycle is covered by `tests/plugin-cli-e2e.mjs`; update, rollback, and audit transitions remain unimplemented.
+   Install both plugins, approve permissions, disable, enable, run, and uninstall. `tests/plugin-cli-e2e.mjs` also covers local signing, verified install, update, rollback, audit export, and a newly scaffolded package.
 
 5. **Measure the developer experience.**
    Record where the SDK, manifest, error messages, and documentation were
@@ -588,14 +588,14 @@ every design flaw before the SDK is frozen.
 - Two internal plugins run on the public host boundary.
 - Every v1 capability has a real consumer.
 - No plugin has a private backdoor into the engine, Tauri commands, or storage.
-- Install, enable, disable, run, and uninstall are exercised; update, rollback, and audit transitions remain unimplemented.
+- Install, enable, disable, run, uninstall, update, rollback, and audit transitions are exercised locally.
 - The capability list is reduced to what the host can enforce and support.
 
 ---
 
 ### Milestone 8 — SDK, CLI, and plugin Developer Preview
 
-**Status:** Local SDK, CLI, template, and install flow implemented; public release and external preview remain
+**Status:** Local SDK, CLI, template, signing, install, update/rollback, and audit flow implemented; public release and external preview remain
 **Relative size:** XL
 **Depends on:** M7
 **Why it matters:** This is the milestone that answers "when can developers
@@ -887,9 +887,9 @@ Start with these, in order:
    permissions, UI contributions, signing, and lifecycle. **M5 — design recorded; implementation limits documented**
 4. Publish manifest v1 JSON Schema and capability v1 definitions. **M5 — schemas available in-repository; public publication pending**
 5. Complete the plugin threat model, including adversarial fixtures. **M5 — in progress**
-6. Build the `developaa-plugins` host boundary and WASM capability router. **M6 — core host implemented; signing, audit, rollback, and adversarial security coverage remain**
+6. Build the `developaa-plugins` host boundary and WASM capability router. **M6 — core host, local signatures, audit, fuel/memory limits, and rollback implemented; trusted publisher keys and denied-call/WASI adversarial coverage remain**
 7. Ship one read-only internal plugin and one action internal plugin. **M7 — both implemented; lifecycle execution verification in CI**
-8. Publish the SDK, CLI, templates, docs, signing, and local install flow. **M8 — local tooling exists; public SDK release and signed plugin packages remain**
+8. Publish the SDK, CLI, templates, docs, signing, and local install flow. **M8 — local tooling and signed packages exist; public SDK release and external preview remain**
 9. Complete the external Developer Preview and fix every blocker. **M8 gate — not started**
 10. Only then begin the marketplace registry, review pipeline, publisher
     identity, and security response. **M9**

@@ -54,6 +54,7 @@
         "rootPath",
         "language",
         "ide",
+        "available",
         "registeredAt",
         "lastSeenAt"
       ],
@@ -65,6 +66,7 @@
         "framework": { "type": "string" },
         "packageManager": { "type": "string" },
         "ide": { "$ref": "#/$defs/ideInfo" },
+        "available": { "type": "boolean" },
         "registeredAt": { "type": "string", "format": "date-time" },
         "lastSeenAt": { "type": "string", "format": "date-time" }
       },
@@ -190,6 +192,7 @@
         "rootPath",
         "language",
         "ide",
+        "available",
         "analysis",
         "lastSeenAt",
         "updatedAt"
@@ -201,6 +204,7 @@
         "language": { "type": "string" },
         "framework": { "type": "string" },
         "ide": { "$ref": "#/$defs/ideInfo" },
+        "available": { "type": "boolean" },
         "analysis": { "$ref": "#/$defs/analysisSummary" },
         "git": { "$ref": "#/$defs/gitStatus" },
         "activity": { "$ref": "#/$defs/editorActivity" },

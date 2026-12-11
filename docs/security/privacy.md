@@ -258,7 +258,17 @@ below.
 - Store: Sled, keyed by workspace ID and record kind. SQLite is a planned
   evolution, not a current dependency.
 - Contents: project metadata, normalized diagnostics, last git status, last
-  activity, and the runtime handshake while the core is running.
+  activity, the runtime handshake while the core is running, installed plugin
+  files and grants, a store-level active-version marker, and the local plugin
+  audit log. Availability checks read only whether the registered root
+  directory exists.
+- The plugin audit log records plugin ID, version, publisher string, action,
+  outcome, timestamp, and a bounded error detail. It does not record capability
+  payloads, source contents, or credentials. It is local, mutable, rotates at
+  1 MiB, and can be exported by the developer.
+- Developer signing keys created by `plugin keygen` are unencrypted files at the
+  path the developer chose. Private key bytes are never copied into `.dap`
+  packages or the plugin store.
 - Source-viewer contents, dependency inventory results, and listening-port
   results are not stored in the database or in Developaa logs.
 - Workspace removal deletes all records for that workspace. Desktop removal

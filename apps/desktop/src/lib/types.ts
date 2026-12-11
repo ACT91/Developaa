@@ -67,6 +67,7 @@ export interface ProjectInfo {
   framework?: string;
   packageManager?: string;
   ide: IdeInfo;
+  available: boolean;
   registeredAt: string;
   lastSeenAt: string;
 }
@@ -78,6 +79,7 @@ export interface ProjectSummary {
   language: string;
   framework?: string;
   ide: IdeInfo;
+  available: boolean;
   analysis: AnalysisSummary;
   git?: GitStatus;
   activity?: EditorActivity;
@@ -243,10 +245,37 @@ export interface PluginManifest {
   };
 }
 
+export interface PluginSignature {
+  schemaVersion: string;
+  algorithm: string;
+  keyId: string;
+  publicKey: string;
+  manifestSha256: string;
+  signedAt: string;
+  signature: string;
+}
+
+export interface PluginPackagePreview {
+  manifest: PluginManifest;
+  signature?: PluginSignature;
+}
+
 export interface InstalledPlugin {
   manifest: PluginManifest;
   grantedCapabilities: string[];
   enabled: boolean;
+  active: boolean;
+  signature?: PluginSignature;
+}
+
+export interface PluginAuditEvent {
+  timestamp: string;
+  action: string;
+  pluginId: string;
+  version: string;
+  publisher: string;
+  outcome: string;
+  detail?: string;
 }
 
 export type CoreEventPayload =

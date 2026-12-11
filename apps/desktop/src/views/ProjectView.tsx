@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   Check,
   Clock3,
   Copy,
@@ -590,9 +591,13 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
               type="button"
               variant="secondary"
               size="xs"
-              disabled={refreshing || removing}
+              disabled={refreshing || removing || !project.available}
               onClick={() => void collectProject()}
-              title="Collect git state and refresh this project"
+              title={
+                project.available
+                  ? "Collect git state and refresh this project"
+                  : "Reconnect the project folder before refreshing"
+              }
             >
               <RefreshCw
                 size={11}
@@ -614,6 +619,23 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
             </Button>
           </div>
         </div>
+        {!project.available ? (
+          <div
+            role="status"
+            className="mt-3 flex items-start gap-2 rounded border border-warning/30 bg-warning/5 px-3 py-2 text-[10.5px] leading-relaxed text-warning"
+          >
+            <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+            <span>
+              <strong className="font-medium">Project folder unavailable.</strong>{" "}
+              Developaa cannot currently reach this path. Reconnect or restore
+              the folder at{" "}
+              <code className="font-mono text-[10px]">{project.rootPath}</code>,
+              then reopen this workspace. Stored metadata remains visible, but
+              refresh, environment, dependency, source, and service actions need
+              the folder. You can still remove the workspace.
+            </span>
+          </div>
+        ) : null}
         {actionError ? (
           <div
             role="alert"

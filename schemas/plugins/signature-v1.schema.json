@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://developaa.dev/schemas/plugins/signature-v1.schema.json",
+  "title": "Developaa local plugin signature v1",
+  "description": "The optional signature.json entry inside a signed .dap package. It proves possession of a local Ed25519 developer key over the package manifest and declared file hashes. It does not establish publisher identity.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "algorithm",
+    "keyId",
+    "publicKey",
+    "manifestSha256",
+    "signedAt",
+    "signature"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": "1" },
+    "algorithm": { "const": "ed25519" },
+    "keyId": {
+      "type": "string",
+      "pattern": "^ed25519:[0-9a-f]{16}$"
+    },
+    "publicKey": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "manifestSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "signedAt": {
+      "type": "string",
+      "format": "date-time",
+      "maxLength": 64
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{128}$"
+    }
+  }
+}

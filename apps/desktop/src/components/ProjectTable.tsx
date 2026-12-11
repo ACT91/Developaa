@@ -103,8 +103,13 @@ export function ProjectTable({
                 }}
               >
                 <TableCell>
-                  <div className="project-name text-[11.5px] font-medium text-foreground">
+                  <div className="project-name flex flex-wrap items-center gap-1.5 text-[11.5px] font-medium text-foreground">
                     {project.name}
+                    {!project.available ? (
+                      <span className="rounded-[3px] border border-warning/40 bg-warning/10 px-1 py-px text-[9px] font-normal text-warning">
+                        Path unavailable
+                      </span>
+                    ) : null}
                   </div>
                   <div
                     className="project-path truncate font-mono text-[10px] text-faint"
@@ -119,46 +124,54 @@ export function ProjectTable({
                   </span>
                 </TableCell>
                 <TableCell className="num text-right">
-                  <span
-                    className={cn(
-                      "health-inline inline-flex items-center justify-end gap-1.5",
-                      TONE[tone]
-                    )}
-                  >
-                    <span className="health-number w-6 text-right text-[11px] font-medium tabular-nums">
-                      {analysis.healthScore}
+                  {project.available ? (
+                    <span
+                      className={cn(
+                        "health-inline inline-flex items-center justify-end gap-1.5",
+                        TONE[tone]
+                      )}
+                    >
+                      <span className="health-number w-6 text-right text-[11px] font-medium tabular-nums">
+                        {analysis.healthScore}
+                      </span>
+                      <span className="health-bar inline-block h-[3px] w-10 overflow-hidden rounded-full bg-line-strong/60">
+                        <span
+                          className="block h-full rounded-full bg-current"
+                          style={{
+                            width: `${Math.max(
+                              0,
+                              Math.min(100, analysis.healthScore)
+                            )}%`,
+                          }}
+                        />
+                      </span>
                     </span>
-                    <span className="health-bar inline-block h-[3px] w-10 overflow-hidden rounded-full bg-line-strong/60">
-                      <span
-                        className="block h-full rounded-full bg-current"
-                        style={{
-                          width: `${Math.max(
-                            0,
-                            Math.min(100, analysis.healthScore)
-                          )}%`,
-                        }}
-                      />
-                    </span>
-                  </span>
+                  ) : (
+                    <span className="text-faint">—</span>
+                  )}
                 </TableCell>
                 <TableCell
                   className={cn(
                     "num text-right tabular-nums",
-                    analysis.errors > 0 ? "text-destructive" : "muted text-faint"
+                    analysis.errors > 0 && project.available
+                      ? "text-destructive"
+                      : "muted text-faint"
                   )}
                 >
-                  {analysis.errors}
+                  {project.available ? analysis.errors : "—"}
                 </TableCell>
                 <TableCell
                   className={cn(
                     "num text-right tabular-nums",
-                    analysis.warnings > 0 ? "text-warning" : "muted text-faint"
+                    analysis.warnings > 0 && project.available
+                      ? "text-warning"
+                      : "muted text-faint"
                   )}
                 >
-                  {analysis.warnings}
+                  {project.available ? analysis.warnings : "—"}
                 </TableCell>
                 <TableCell className="col-branch max-[1200px]:hidden">
-                  {git?.isRepository ? (
+                  {project.available && git?.isRepository ? (
                     <span
                       className="branch-cell max-w-[180px] truncate font-mono text-[10.5px]"
                       title={git.branch}
@@ -170,7 +183,7 @@ export function ProjectTable({
                   )}
                 </TableCell>
                 <TableCell className="num col-changes text-right tabular-nums max-[1040px]:hidden">
-                  {git?.isRepository ? (
+                  {project.available && git?.isRepository ? (
                     changes
                   ) : (
                     <span className="muted text-faint">—</span>

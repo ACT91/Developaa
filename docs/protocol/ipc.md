@@ -105,6 +105,11 @@ the same folder is already registered. The `workspaceId` supplied in the request
 is not authoritative; connectors must use the `id` returned in `ProjectInfo` for
 all later publishes and unregisters.
 
+`ProjectInfo.available` and `ProjectSummary.available` report whether the
+registered root directory exists and is reachable when the response is
+generated. An unavailable project keeps its stored metadata and diagnostics but
+cannot be refreshed or inspected until the folder is restored.
+
 ### Diagnostic shape
 
 ```json

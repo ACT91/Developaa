@@ -215,10 +215,12 @@ Sled stores one record per workspace and data kind (`project`, `diagnostics`,
 - Windows: `%LOCALAPPDATA%\Developaa`
 - Unix: `$XDG_DATA_HOME/developaa` or `~/.local/share/developaa`
 
-Projects survive desktop restarts. Removing a workspace through
-`workspace/unregister` or the desktop `remove_project` command deletes its
-records. Desktop removal first stops managed processes started from that
-project; it does not delete project files.
+Projects survive desktop restarts. A restored project whose folder no longer
+exists is marked unavailable when it is read; the record and its stored state
+are retained so the developer can reconnect the folder or remove the workspace.
+Removing a workspace through `workspace/unregister` or the desktop
+`remove_project` command deletes its records. Desktop removal first stops
+managed processes started from that project; it does not delete project files.
 
 Sled is the only current persistence engine. SQLite is a planned evolution for
 future capability needs; it is not a dependency, not a second store, and not a
@@ -257,7 +259,8 @@ migration that exists today. Source-viewer contents are never written to Sled.
 ## Process model
 
 - **Desktop mode:** the Tauri process is the core. The window closes, the core
-  stops.
+  stops. The single-instance plugin focuses the existing window when the
+  application is launched again.
 - **Headless mode:** `developaa-daemon` runs the same core and IPC server
   without a UI.
 - Both open the same Sled database, so they are mutually exclusive. A second

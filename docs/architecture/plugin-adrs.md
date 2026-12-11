@@ -22,9 +22,16 @@ cancellation and external security review remain open gates.
 ## ADR-002: Local package format
 
 A `.dap` ZIP contains `manifest.json`, the declared WASM entry point, and
-optional declared static assets. Validation rejects traversal, duplicate paths,
-symlinks, oversized packages, undeclared files, and file hash mismatches. Local
-installation requires no registry. Package signatures are not implemented.
+optional declared static assets. A signed package adds the reserved
+`signature.json` entry. Validation rejects traversal, duplicate paths, symlinks,
+oversized packages, undeclared files, and file hash mismatches. Local
+installation requires no registry.
+
+`plugin sign` creates an Ed25519 signature over the parsed manifest, including
+its declared file hashes, and writes a new archive. The host verifies the
+signature before install and when reading an installed package. The signature
+key is self-asserted; it provides integrity and proves possession of the local
+key, not publisher identity or signer continuity across updates.
 
 ## ADR-003: Manifest and capability versions
 
@@ -45,28 +52,50 @@ request/response limits, and dispatches to a registered host handler. Plugins
 receive no Rust references or direct application-state access. Denied and
 unknown capabilities return errors.
 
-The current router does not validate operation-specific payload schemas, add a
-wall-clock deadline, or record capability calls in an audit log. Those controls
-are required before external distribution. The implemented v1 capability IDs
-are listed in the capability schema.
+The router does not validate operation-specific payload schemas or add a
+wall-clock deadline. It does append denied and failed capability calls to the
+local plugin audit log when an audit context is configured by the CLI or
+desktop host. Those remaining controls are required before external
+distribution. The implemented v1 capability IDs are listed in the capability
+schema.
 
 ## ADR-005: Permissions and local lifecycle
 
 The install UI displays requested capabilities and persists the grants chosen by
 the user. Grants are scoped to an installed plugin version and checked on every
-host call. Local install, list, enable, disable, run, and uninstall are
-implemented. Uninstall removes the package and its grants.
+host call. Local install, list, run, enable, disable, update, rollback, and
+uninstall are implemented. A store-level `active` marker selects the version
+used by the desktop and by `plugin run` when no version is supplied. Installing
+a newer version changes the marker; rollback selects an older installed version
+and re-enables it. Uninstall removes the package and its grants, then selects a
+remaining version if the active one was removed.
 
-Update, rollback, plugin-owned data management, lifecycle audit records, and
-call-rate limits are not implemented. Runtime fuel, memory, instance/table,
-and payload limits are enforced.
+The local audit log records installs, updates, rollbacks, enable/disable,
+uninstalls, run outcomes, and capability denials in
+`<plugin store>/.state/audit.log`. It rotates at 1 MiB and can be inspected or
+exported as JSON Lines. It is local and mutable, not tamper-resistant external
+evidence. Plugin-owned data management and call-rate limits are not
+implemented. Runtime fuel, memory, instance/table, and payload limits are
+enforced.
 
 ## ADR-006: Signing and publisher trust
 
-Plugin packages are currently unsigned. SHA-256 file hashes detect content
-changes but do not authenticate a publisher. Signing format, trusted-key
-distribution, signer display, rotation, and revocation must be implemented
-before signed plugin packages or an external Developer Preview.
+Local developer keys use Ed25519. `plugin keygen` writes an unencrypted key file;
+`plugin sign` creates `signature.json` and a new `.dap` archive. The host
+verifies the algorithm, key ID, manifest digest, and signature before install,
+and rejects a changed manifest or payload. The desktop and CLI display the key
+ID and signed time.
+
+The first version of a plugin can be side-loaded without a signature, with a
+warning. Installing another version of an already-installed plugin requires a
+local signature, and the CLI update command also requires the new version to be
+newer than the active one. A signed package may be installed locally even when
+the key is not published anywhere.
+
+The public key travels inside the signature record, so any key can sign any
+publisher string. This is not publisher authentication. Trusted publisher-key
+distribution, key rotation, revocation, and marketplace signer policy remain
+unimplemented and are required before external distribution.
 
 ## ADR-007: UI contributions
 
@@ -78,10 +107,11 @@ need external usability review.
 
 ## External preview security gate
 
-Current coverage includes package path/hash validation, grant checks, payload
-limits, schema smoke checks, and an end-to-end local install/run/disable/enable/
-uninstall path. Before an external preview, add adversarial component fixtures
-for denied calls, fuel exhaustion, memory exhaustion, unavailable WASI file and
-network access, malformed payloads, and host-handler failures. Add package
-signature verification and rollback tests, then complete an external security
-review.
+Current coverage includes package path/hash validation, local signature
+verification, grant checks, payload limits, schema smoke checks, audit-log
+writes, active-version rollback, fuel exhaustion, rejection of components that
+reserve more than the memory cap, and an end-to-end signed install/run/update/
+rollback/uninstall path. Before an external preview, add adversarial component
+fixtures for denied calls, dynamic memory exhaustion, unavailable WASI file and
+network access, malformed payloads, and host-handler failures. Add trusted
+publisher-key distribution and an external security review.

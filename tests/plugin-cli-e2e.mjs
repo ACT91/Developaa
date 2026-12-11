@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -20,6 +20,8 @@ function run(args) {
 }
 
 try {
+  assert.match(run(["plugin", "list"]), /No plugins installed\./);
+
   for (const [id, file, expectedOutput] of [
     ["dev.developaa.workspace-overview", "workspace-overview-0.1.0.dap", "workspace-overview"],
     ["dev.developaa.git-hygiene", "git-hygiene-0.1.0.dap", "git-hygiene"],
@@ -49,9 +51,80 @@ try {
   const scaffoldPackage = path.join(scaffold, "dist", "dev-example-scaffold-test-0.1.0.dap");
   assert.ok(run(["plugin", "validate", scaffoldPackage]).includes("dev.example.scaffold-test"));
 
+  const key = path.join(temporary, "developer.key");
+  assert.ok(run(["plugin", "keygen", key]).includes("Key ID:"));
+  const signedPackage = path.join(scaffold, "dist", "dev-example-scaffold-test-0.1.0-signed.dap");
+  assert.ok(
+    run(["plugin", "sign", scaffoldPackage, "--key", key, "--output", signedPackage])
+      .includes("Signature verifies"),
+  );
+  assert.ok(run(["plugin", "validate", signedPackage]).includes("Signature: verified"));
+
+  run(["plugin", "install", signedPackage, "--yes"]);
+  const scaffoldRun = run(["plugin", "run", "dev.example.scaffold-test"]);
+  assert.ok(scaffoldRun.includes("dev.example.scaffold-test"), scaffoldRun);
+  const signedListing = run(["plugin", "list"]);
+  assert.ok(signedListing.includes("active"));
+  assert.ok(signedListing.includes("signed: yes"));
+
+  const sourceManifestPath = path.join(scaffold, "package", "manifest.json");
+  const sourceManifest = JSON.parse(await readFile(sourceManifestPath, "utf8"));
+  sourceManifest.version = "0.2.0";
+  await writeFile(sourceManifestPath, `${JSON.stringify(sourceManifest, null, 2)}\n`);
+  const updatePackage = path.join(scaffold, "dist", "dev-example-scaffold-test-0.2.0.dap");
+  run(["plugin", "pack", path.join(scaffold, "package"), updatePackage]);
+  assert.throws(
+    () => run(["plugin", "update", updatePackage, "--yes"]),
+    (error) => String(error.stderr).includes("updates require a signed package"),
+  );
+  assert.throws(
+    () => run(["plugin", "install", updatePackage, "--yes"]),
+    (error) => String(error.stderr).includes("requires a signed package"),
+  );
+  const signedUpdate = path.join(scaffold, "dist", "dev-example-scaffold-test-0.2.0-signed.dap");
+  run(["plugin", "sign", updatePackage, "--key", key, "--output", signedUpdate]);
+  run(["plugin", "update", signedUpdate, "--yes"]);
+  assert.ok(
+    run(["plugin", "list"])
+      .split(/\r?\n/)
+      .some((line) => line.includes("0.2.0") && line.includes("active")),
+  );
+  assert.throws(
+    () => run(["plugin", "update", signedPackage, "--yes"]),
+    (error) => String(error.stderr).includes("must be newer than active version"),
+  );
+  run(["plugin", "rollback", "dev.example.scaffold-test", "--to", "0.1.0"]);
+  assert.ok(
+    run(["plugin", "list"])
+      .split(/\r?\n/)
+      .some((line) => line.includes("0.1.0") && line.includes("active")),
+  );
+  run(["plugin", "rollback", "dev.example.scaffold-test"]);
+  assert.ok(
+    run(["plugin", "list"])
+      .split(/\r?\n/)
+      .some((line) => line.includes("0.2.0") && line.includes("active")),
+  );
+  run(["plugin", "rollback", "dev.example.scaffold-test", "--to", "0.1.0"]);
+  assert.ok(run(["plugin", "run", "dev.example.scaffold-test"]).includes("dev.example.scaffold-test"));
+
+  const audit = run(["plugin", "audit", "--limit", "40"]);
+  assert.ok(audit.includes("install"));
+  assert.ok(audit.includes("dev.example.scaffold-test"));
+  assert.ok(audit.includes("run"));
+  assert.ok(audit.includes("update"));
+  assert.ok(audit.includes("rollback"));
+  const auditExport = path.join(temporary, "plugin-audit.jsonl");
+  assert.ok(run(["plugin", "audit", "--export", auditExport]).includes("Exported"));
+  const exported = await readFile(auditExport, "utf8");
+  assert.ok(exported.trim().split(/\r?\n/).length >= 2);
+
+  run(["plugin", "uninstall", "dev.example.scaffold-test", "0.1.0", "--yes"]);
+  run(["plugin", "uninstall", "dev.example.scaffold-test", "0.2.0", "--yes"]);
   run(["plugin", "uninstall", "dev.developaa.workspace-overview", "0.1.0", "--yes"]);
   run(["plugin", "uninstall", "dev.developaa.git-hygiene", "0.1.0", "--yes"]);
   assert.match(run(["plugin", "list"]), /No plugins installed\./);
+  assert.ok(run(["plugin", "audit", "--limit", "10"]).includes("uninstall"));
   console.log("Plugin CLI end-to-end smoke passed");
 } finally {
   await rm(temporary, { recursive: true, force: true });

@@ -238,7 +238,8 @@ impl Core {
         };
 
         let mut summaries = Vec::with_capacity(projects.len());
-        for project in projects {
+        for mut project in projects {
+            project.available = Path::new(&project.root_path).is_dir();
             let diagnostics = {
                 let manager = self.diagnostics.read().await;
                 manager.get(&project.id).to_vec()
@@ -261,6 +262,7 @@ impl Core {
                 language: project.language.clone(),
                 framework: project.framework.clone(),
                 ide: project.ide.clone(),
+                available: project.available,
                 last_seen_at: project.last_seen_at.clone(),
                 git,
                 activity,
@@ -332,10 +334,12 @@ impl Core {
 
     async fn project(&self, workspace_id: &WorkspaceId) -> Result<ProjectInfo> {
         let projects = self.projects.read().await;
-        projects
+        let mut project = projects
             .get(workspace_id)
             .cloned()
-            .ok_or_else(|| Error::NotFound(workspace_id.to_string()))
+            .ok_or_else(|| Error::NotFound(workspace_id.to_string()))?;
+        project.available = Path::new(&project.root_path).is_dir();
+        Ok(project)
     }
 
     async fn touch(&self, workspace_id: &WorkspaceId) -> Result<ProjectInfo> {
@@ -487,5 +491,38 @@ mod tests {
         let dashboard = core.dashboard().await;
         assert_eq!(dashboard.total_projects, 1);
         assert_eq!(dashboard.projects[0].id, id);
+    }
+
+    #[tokio::test]
+    async fn reports_a_missing_project_folder_without_dropping_it() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let project_dir = directory.path().join("demo-app");
+        std::fs::create_dir_all(&project_dir).expect("project dir");
+
+        let core = Core::open(directory.path().join("data")).expect("core");
+        let project = core
+            .register_workspace(WorkspaceRegisterParams {
+                workspace_id: WorkspaceId::new(),
+                path: project_dir.to_string_lossy().to_string(),
+                ide: None,
+                language: Some("Rust".to_string()),
+                framework: None,
+            })
+            .await
+            .expect("register");
+        assert!(project.available);
+
+        std::fs::remove_dir_all(&project_dir).expect("remove project");
+        let snapshot = core.snapshot(&project.id).await.expect("snapshot");
+        assert!(!snapshot.project.available);
+
+        let projects = core.list_projects().await;
+        assert_eq!(projects.len(), 1);
+        assert!(!projects[0].available);
+
+        core.unregister_workspace(&project.id)
+            .await
+            .expect("remove workspace");
+        assert!(core.list_projects().await.is_empty());
     }
 }

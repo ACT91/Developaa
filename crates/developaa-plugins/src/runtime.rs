@@ -130,7 +130,7 @@ impl WasmPluginHost {
         export_name: &str,
     ) -> Result<String> {
         let component = Component::new(&self.engine, wasm).map_err(|error| {
-            PluginError::InvalidPackage(format!("invalid WASM component: {error}"))
+            PluginError::InvalidPackage(format!("invalid WASM component: {error:#}"))
         })?;
         let mut linker = Linker::<PluginState>::new(&self.engine);
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|error| {
@@ -202,7 +202,7 @@ impl WasmPluginHost {
         function
             .call(&mut store, &[], &mut results)
             .map_err(|error| {
-                PluginError::InvalidPackage(format!("plugin execution failed: {error}"))
+                PluginError::InvalidPackage(format!("plugin execution failed: {error:#}"))
             })?;
         match results.into_iter().next() {
             Some(Val::String(value)) if value.len() <= MAX_CAPABILITY_PAYLOAD_BYTES => {
@@ -226,4 +226,103 @@ fn verify_wasm_hash(manifest: &crate::PluginManifest, wasm: &[u8]) -> Result<()>
         return Err(PluginError::HashMismatch(manifest.entrypoint.clone()));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::path::Path;
+
+    use sha2::{Digest, Sha256};
+
+    use super::*;
+
+    fn package_with_component(directory: &Path, component: &[u8]) -> crate::ValidatedPackage {
+        let package = directory.join("component.dap");
+        let hash = format!("{:x}", Sha256::digest(component));
+        let manifest = serde_json::json!({
+            "manifestVersion": "1",
+            "id": "example.runtime-test",
+            "name": "Runtime test",
+            "version": "1.0.0",
+            "publisher": "Developaa",
+            "apiVersion": "1",
+            "runtime": "wasm32-wasip2",
+            "entrypoint": "plugin.wasm",
+            "capabilities": [],
+            "files": { "plugin.wasm": hash }
+        });
+        let file = std::fs::File::create(&package).unwrap();
+        let mut archive = zip::ZipWriter::new(file);
+        archive
+            .start_file("plugin.wasm", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(component).unwrap();
+        archive
+            .start_file("manifest.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive
+            .write_all(&serde_json::to_vec(&manifest).unwrap())
+            .unwrap();
+        archive.finish().unwrap();
+        crate::validate_package(package).unwrap()
+    }
+
+    fn component(source: &str) -> Vec<u8> {
+        wat::parse_str(source).unwrap()
+    }
+
+    #[test]
+    fn looping_component_exhausts_its_fuel_budget() {
+        let directory = tempfile::tempdir().unwrap();
+        let wasm = component(
+            r#"(component
+                (core module $m
+                    (memory (export "memory") 1)
+                    (func (export "run") (result i32)
+                        (loop $spin
+                            br $spin)
+                        unreachable))
+                (core instance $i (instantiate $m))
+                (func (export "run") (result string)
+                    (canon lift (core func $i "run")
+                        (memory (core memory $i "memory"))
+                        string-encoding=utf8)))"#,
+        );
+        let package = package_with_component(directory.path(), &wasm);
+        let error = WasmPluginHost::with_fuel_limit(10_000)
+            .unwrap()
+            .invoke(&package, CapabilityRouter::new(), "run")
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("fuel"),
+            "unexpected runtime error: {error:?}"
+        );
+    }
+
+    #[test]
+    fn component_cannot_reserve_memory_beyond_the_host_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let wasm = component(
+            r#"(component
+                (core module $m
+                    (memory (export "memory") 513)
+                    (func (export "run") (result i32)
+                        (i32.const 0)))
+                (core instance $i (instantiate $m))
+                (func (export "run") (result string)
+                    (canon lift (core func $i "run")
+                        (memory (core memory $i "memory"))
+                        string-encoding=utf8)))"#,
+        );
+        let package = package_with_component(directory.path(), &wasm);
+        let error = WasmPluginHost::new()
+            .unwrap()
+            .invoke(&package, CapabilityRouter::new(), "run")
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("memory"),
+            "unexpected runtime error: {error:?}"
+        );
+    }
 }
