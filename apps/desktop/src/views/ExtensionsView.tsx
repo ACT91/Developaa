@@ -208,8 +208,24 @@ export function ExtensionsView({
       });
       if (typeof path !== "string") return;
       const inspected = await api.inspectPluginPackage(path);
+      const requested = new Set(
+        inspected.manifest.capabilities.map((capability) => capability.id)
+      );
+      const previous =
+        installedPlugins.find(
+          (plugin) => plugin.manifest.id === inspected.manifest.id && plugin.active
+        ) ??
+        installedPlugins.find(
+          (plugin) => plugin.manifest.id === inspected.manifest.id
+        );
       setPreview({ path, package: inspected });
-      setGrants(new Set());
+      setGrants(
+        new Set(
+          (previous?.grantedCapabilities ?? []).filter((capability) =>
+            requested.has(capability)
+          )
+        )
+      );
     } catch (error) {
       setPluginError(error instanceof Error ? error.message : String(error));
     }
@@ -572,6 +588,12 @@ export function ExtensionsView({
               </div>
             </div>
             <div className="mt-2 text-[9px] font-medium uppercase tracking-wide text-muted-foreground">Requested permissions</div>
+            {previewExistingVersions.length > 0 ? (
+              <p className="mt-1 text-[9px] leading-relaxed text-muted-foreground">
+                Permissions granted to the active version stay selected. Newly requested or
+                previously declined permissions start unchecked and need approval.
+              </p>
+            ) : null}
             {preview.package.manifest.capabilities.length === 0 ? <p className="mt-1 text-[10px] text-muted-foreground">This plugin requests no host capabilities.</p> : null}
             <div className="mt-1 grid gap-1 sm:grid-cols-2">
               {preview.package.manifest.capabilities.map((capability) => (

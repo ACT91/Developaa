@@ -73,6 +73,13 @@ a newer version changes the marker; rollback selects an older installed version
 and re-enables it. Uninstall removes the package and its grants, then selects a
 remaining version if the active one was removed.
 
+Updates inherit grants for capabilities that remain requested. Capabilities
+newly requested by the next manifest are reported separately and require
+approval; capabilities requested previously but declined stay declined. This is
+enforced by the CLI update flow through a shared grant-transition helper and by
+the desktop's per-capability install selection. It is not a signature-level
+permission diff.
+
 The local audit log records installs, updates, rollbacks, enable/disable,
 uninstalls, run outcomes, and capability denials in
 `<plugin store>/.state/audit.log`. It rotates at 1 MiB and can be inspected or

@@ -98,6 +98,49 @@ pub struct PluginPermissions {
     pub granted_capabilities: BTreeSet<String>,
 }
 
+/// Grants an update inherits from the active version, plus the permission
+/// changes that require explicit approval. A capability that was requested but
+/// declined before stays declined; only capabilities absent from the previous
+/// manifest are reported as new.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateGrantPlan {
+    pub grants: BTreeSet<String>,
+    pub new_capabilities: BTreeSet<String>,
+    pub declined_capabilities: BTreeSet<String>,
+}
+
+pub fn plan_update_grants(
+    previous: &PluginManifest,
+    previous_grants: &BTreeSet<String>,
+    next: &PluginManifest,
+) -> UpdateGrantPlan {
+    let previous_requested: BTreeSet<_> = previous
+        .capabilities
+        .iter()
+        .map(|capability| capability.id.clone())
+        .collect();
+    let next_requested: BTreeSet<_> = next
+        .capabilities
+        .iter()
+        .map(|capability| capability.id.clone())
+        .collect();
+    UpdateGrantPlan {
+        grants: previous_grants
+            .intersection(&next_requested)
+            .cloned()
+            .collect(),
+        new_capabilities: next_requested
+            .difference(&previous_requested)
+            .cloned()
+            .collect(),
+        declined_capabilities: next_requested
+            .intersection(&previous_requested)
+            .filter(|capability| !previous_grants.contains(*capability))
+            .cloned()
+            .collect(),
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ValidatedPackage {
     pub manifest: PluginManifest,
@@ -1657,6 +1700,65 @@ mod tests {
         assert_eq!(
             read_permissions(installed).unwrap().granted_capabilities,
             BTreeSet::from(["workspace.projects.read".into()])
+        );
+    }
+
+    fn manifest_with_capabilities(version: &str, capabilities: &[&str]) -> PluginManifest {
+        PluginManifest {
+            manifest_version: "1".into(),
+            id: "example.test".into(),
+            name: "Test".into(),
+            description: None,
+            version: version.into(),
+            publisher: "Developaa".into(),
+            api_version: "1".into(),
+            runtime: "wasm32-wasip2".into(),
+            entrypoint: "plugin.wasm".into(),
+            capabilities: capabilities
+                .iter()
+                .map(|id| CapabilityRequest {
+                    id: (*id).into(),
+                    version: "1".into(),
+                    reason: None,
+                })
+                .collect(),
+            files: BTreeMap::new(),
+            ui: None,
+        }
+    }
+
+    #[test]
+    fn update_grants_preserve_approvals_and_isolate_new_permissions() {
+        let previous =
+            manifest_with_capabilities("1.0.0", &["diagnostics.read", "git.status.read"]);
+        let previous_grants = BTreeSet::from(["diagnostics.read".into()]);
+
+        let next = manifest_with_capabilities(
+            "2.0.0",
+            &[
+                "diagnostics.read",
+                "git.status.read",
+                "notifications.create",
+            ],
+        );
+        let plan = plan_update_grants(&previous, &previous_grants, &next);
+        assert_eq!(plan.grants, BTreeSet::from(["diagnostics.read".into()]));
+        assert_eq!(
+            plan.new_capabilities,
+            BTreeSet::from(["notifications.create".into()])
+        );
+        assert_eq!(
+            plan.declined_capabilities,
+            BTreeSet::from(["git.status.read".into()])
+        );
+
+        let next =
+            manifest_with_capabilities("2.0.0", &["diagnostics.read", "notifications.create"]);
+        let plan = plan_update_grants(&previous, &previous_grants, &next);
+        assert!(plan.declined_capabilities.is_empty());
+        assert_eq!(
+            plan.new_capabilities,
+            BTreeSet::from(["notifications.create".into()])
         );
     }
 

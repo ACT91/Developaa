@@ -73,9 +73,11 @@ not an external security review or a substitute for one.
 
 At install, the desktop shows the manifest's requested capabilities, package
 signature status, and stores the user grants per installed plugin version.
-Unapproved calls are denied. Panels and commands are declarative manifest
-entries rendered by the host; plugins cannot inject code into the desktop
-webview. The host displays plugin output as data.
+Unapproved calls are denied. Updates inherit the active version's grants for
+capabilities that remain requested, report newly requested capabilities for
+approval, and keep previously declined capabilities declined. Panels and
+commands are declarative manifest entries rendered by the host; plugins cannot
+inject code into the desktop webview. The host displays plugin output as data.
 
 The Extensions view also shows the active version, installed versions available
 for rollback, local signature status, and recent audit events. Export writes the
@@ -103,9 +105,9 @@ node tests/plugin-cli-e2e.mjs
 The internal plugins exercise project and diagnostic reads, Git status,
 notifications, and host-rendered panel/command contributions. The local
 end-to-end check covers package validation, key generation, signing, verified
-signed install, execution, enable/disable, update, rollback, audit export,
-uninstall, and building, installing, running, and removing a newly scaffolded
-plugin.
+signed install, execution, enable/disable, update, grant preservation across
+updates, rollback, audit export, uninstall, and building, installing, running,
+and removing a newly scaffolded plugin.
 
 ## External preview gates
 

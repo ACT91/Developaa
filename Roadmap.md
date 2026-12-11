@@ -631,15 +631,19 @@ start adding plugins?"
    signing, versioning, compatibility, and migration. Keep it versioned with the
    SDK.
 
-5. **Implement local signing and install.**
-   Developer keys sign local packages. The host verifies the digest and
-   signature, presents requested permissions, and installs only after explicit
-   approval. Side-loading must show a distinct trust warning.
+5. **Implement local signing and install.** Implemented: developer keys sign
+   local packages; the host verifies the digest and signature, presents
+   requested permissions, and installs only after explicit approval.
+   Side-loading shows a distinct trust warning.
 
-6. **Complete the local lifecycle UI.**
-   Installed plugins show version, publisher, permissions, health, update
-   availability, rollback, disable, and uninstall. Permission widening requires
-   new approval. Audit history is visible.
+6. **Complete the local lifecycle UI.** Installed plugins show version,
+   publisher, permissions, health, update availability, rollback, disable, and
+   uninstall. Permission widening requires new approval. Audit history is
+   visible. Implemented: version, signature status, grants, active state,
+   enable/disable, run, rollback, uninstall, and audit history. Updates preserve
+   grants for still-requested capabilities, report newly requested permissions
+   for approval, and keep declined permissions declined. Health and update
+   availability remain absent because there is no registry.
 
 7. **Define API stability.**
    Freeze capability API v1 at the Developer Preview boundary. Document

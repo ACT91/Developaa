@@ -70,6 +70,11 @@ try {
   const sourceManifestPath = path.join(scaffold, "package", "manifest.json");
   const sourceManifest = JSON.parse(await readFile(sourceManifestPath, "utf8"));
   sourceManifest.version = "0.2.0";
+  sourceManifest.capabilities.push({
+    id: "diagnostics.read",
+    version: "1",
+    reason: "Summarize diagnostics for the scaffold test.",
+  });
   await writeFile(sourceManifestPath, `${JSON.stringify(sourceManifest, null, 2)}\n`);
   const updatePackage = path.join(scaffold, "dist", "dev-example-scaffold-test-0.2.0.dap");
   run(["plugin", "pack", path.join(scaffold, "package"), updatePackage]);
@@ -108,6 +113,61 @@ try {
   run(["plugin", "rollback", "dev.example.scaffold-test", "--to", "0.1.0"]);
   assert.ok(run(["plugin", "run", "dev.example.scaffold-test"]).includes("dev.example.scaffold-test"));
 
+  run(["plugin", "rollback", "dev.example.scaffold-test", "--to", "0.2.0"]);
+  const activePermissions = path.join(
+    store,
+    "dev.example.scaffold-test",
+    "0.2.0",
+    "permissions.json",
+  );
+  await writeFile(
+    activePermissions,
+    `${JSON.stringify({ grantedCapabilities: ["workspace.projects.read"] }, null, 2)}\n`,
+  );
+
+  async function buildSignedUpdate(version, capabilities) {
+    const manifest = JSON.parse(await readFile(sourceManifestPath, "utf8"));
+    manifest.version = version;
+    manifest.capabilities = capabilities.map((id) => ({
+      id,
+      version: "1",
+      reason: `E2E grant check for ${id}.`,
+    }));
+    await writeFile(sourceManifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    const unsigned = path.join(scaffold, "dist", `dev-example-scaffold-test-${version}.dap`);
+    run(["plugin", "pack", path.join(scaffold, "package"), unsigned]);
+    const signed = path.join(scaffold, "dist", `dev-example-scaffold-test-${version}-signed.dap`);
+    run(["plugin", "sign", unsigned, "--key", key, "--output", signed]);
+    return signed;
+  }
+
+  function pluginLine(version) {
+    return (
+      run(["plugin", "list"])
+        .split(/\r?\n/)
+        .find((line) => line.includes(` ${version} `)) ?? ""
+    );
+  }
+
+  const preservedUpdate = await buildSignedUpdate("0.3.0", [
+    "workspace.projects.read",
+    "diagnostics.read",
+  ]);
+  run(["plugin", "update", preservedUpdate, "--yes"]);
+  const preservedLine = pluginLine("0.3.0");
+  assert.ok(preservedLine.includes("workspace.projects.read"), preservedLine);
+  assert.ok(!preservedLine.includes("diagnostics.read"), preservedLine);
+
+  const widenedUpdate = await buildSignedUpdate("0.4.0", [
+    "workspace.projects.read",
+    "diagnostics.read",
+    "notifications.create",
+  ]);
+  run(["plugin", "update", widenedUpdate, "--yes"]);
+  const widenedLine = pluginLine("0.4.0");
+  assert.ok(widenedLine.includes("notifications.create"), widenedLine);
+  assert.ok(!widenedLine.includes("diagnostics.read"), widenedLine);
+
   const audit = run(["plugin", "audit", "--limit", "40"]);
   assert.ok(audit.includes("install"));
   assert.ok(audit.includes("dev.example.scaffold-test"));
@@ -121,6 +181,8 @@ try {
 
   run(["plugin", "uninstall", "dev.example.scaffold-test", "0.1.0", "--yes"]);
   run(["plugin", "uninstall", "dev.example.scaffold-test", "0.2.0", "--yes"]);
+  run(["plugin", "uninstall", "dev.example.scaffold-test", "0.3.0", "--yes"]);
+  run(["plugin", "uninstall", "dev.example.scaffold-test", "0.4.0", "--yes"]);
   run(["plugin", "uninstall", "dev.developaa.workspace-overview", "0.1.0", "--yes"]);
   run(["plugin", "uninstall", "dev.developaa.git-hygiene", "0.1.0", "--yes"]);
   assert.match(run(["plugin", "list"]), /No plugins installed\./);

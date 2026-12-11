@@ -49,9 +49,11 @@ host capabilities. WASI runs without filesystem preopens, inherited streams,
 environment variables, arguments, or TCP/UDP access.
 
 The desktop Extensions view and CLI can install, list, run, enable, disable,
-update, roll back, and uninstall local plugins. Two first-party plugins exercise
-workspace/diagnostic reads and Git status/notification/UI contributions. A Rust
-guest SDK crate and a plugin template are included in the repository.
+update, roll back, and uninstall local plugins. Updates preserve grants for
+capabilities that remain requested, report new permission requests for approval,
+and keep previously declined capabilities declined. Two first-party plugins
+exercise workspace/diagnostic reads and Git status/notification/UI contributions.
+A Rust guest SDK crate and a plugin template are included in the repository.
 
 ```sh
 cargo run -p developaa-daemon --bin developaa -- plugin --help

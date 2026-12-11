@@ -10,10 +10,10 @@ use developaa_core::Core;
 use developaa_plugins::{
     append_audit_event, audit_log_path, create_developer_key, install_package_with_grants,
     installed_plugin_versions, is_plugin_active, is_plugin_enabled, list_installed, pack_directory,
-    read_active_version, read_audit_log, read_permissions, set_active_version, set_plugin_enabled,
-    sign_package, uninstall_package, valid_plugin_id, validate_installed_package, validate_package,
-    AuditEvent, CapabilityRouter, PluginManifest, PluginPermissions, ValidatedPackage,
-    WasmPluginHost,
+    plan_update_grants, read_active_version, read_audit_log, read_permissions, set_active_version,
+    set_plugin_enabled, sign_package, uninstall_package, valid_plugin_id,
+    validate_installed_package, validate_package, AuditEvent, CapabilityRouter, PluginManifest,
+    PluginPermissions, ValidatedPackage, WasmPluginHost,
 };
 
 #[derive(Debug, Parser)]
@@ -266,10 +266,47 @@ async fn run_plugin_command(
                 );
             }
             print_install_review(&validated);
-            if !yes && !confirm("Install this signed update as the active version?")? {
+            let active_path = find_installed(store, plugin_id, &active)?;
+            let previous_package = validate_installed_package(&active_path)
+                .with_context(|| format!("active plugin {plugin_id} {active} is invalid"))?;
+            let previous_permissions = read_permissions(&active_path)
+                .context("could not read saved plugin permission grants")?;
+            let plan = plan_update_grants(
+                &previous_package.manifest,
+                &previous_permissions.granted_capabilities,
+                &validated.manifest,
+            );
+            if !plan.declined_capabilities.is_empty() {
+                println!(
+                    "Previously declined permissions remain declined: {}",
+                    plan.declined_capabilities
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
+            let approved = if plan.new_capabilities.is_empty() {
+                yes || confirm("Install this signed update as the active version?")?
+            } else {
+                println!("New permissions requested by this version:");
+                for capability in &plan.new_capabilities {
+                    let reason = validated
+                        .manifest
+                        .capabilities
+                        .iter()
+                        .find(|request| &request.id == capability)
+                        .and_then(|request| request.reason.as_deref())
+                        .unwrap_or("no reason supplied");
+                    println!("  {capability} — {reason}");
+                }
+                yes || confirm("Approve these additional permissions and install the update?")?
+            };
+            if !approved {
                 bail!("update cancelled");
             }
-            let grants = all_requested_grants(&validated.manifest);
+            let mut grants = plan.grants;
+            grants.extend(plan.new_capabilities);
             match install_package_with_grants(&package, store, grants) {
                 Ok(installed) => {
                     record_audit(store, "update", &validated.manifest, "success", None)?;
