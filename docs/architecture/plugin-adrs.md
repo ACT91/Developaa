@@ -9,15 +9,18 @@ security certification.
 
 Plugins execute as WebAssembly components using WASI Preview 2 and Wasmtime.
 Native plugin binaries and arbitrary host-process execution are out of scope.
-The host applies a default 10-million fuel budget, a 32 MiB memory cap, bounded
+The host applies a default 10-million fuel budget, a five-second guest
+wall-clock timeout via epoch interruption, a 32 MiB memory cap, bounded
 instance/table counts, and bounded input/output.
 
 The WASI context has no filesystem preopens, inherited standard streams,
 environment variables, arguments, TCP, or UDP access. Developaa data is exposed
 only through registered host capabilities. Components run in the application
 process, so this is not process-level isolation. Fuel and memory limits do not
-protect against Wasmtime vulnerabilities or bugs in host handlers. Wall-clock
-cancellation and external security review remain open gates.
+protect against Wasmtime vulnerabilities or bugs in host handlers. The
+wall-clock timeout stops runaway guest code but does not interrupt a blocked
+host handler or cover package validation and compilation. External security
+review remains an open gate.
 
 ## ADR-002: Local package format
 
@@ -52,12 +55,12 @@ request/response limits, and dispatches to a registered host handler. Plugins
 receive no Rust references or direct application-state access. Denied and
 unknown capabilities return errors.
 
-The router does not validate operation-specific payload schemas or add a
-wall-clock deadline. It does append denied and failed capability calls to the
-local plugin audit log when an audit context is configured by the CLI or
-desktop host. Those remaining controls are required before external
-distribution. The implemented v1 capability IDs are listed in the capability
-schema.
+The router does not validate operation-specific payload schemas or impose a
+deadline on host handlers; the guest wall-clock timeout does not interrupt a
+running handler. It does append denied and failed capability calls to the local
+plugin audit log when an audit context is configured by the CLI or desktop host.
+Those remaining controls are required before external distribution. The
+implemented v1 capability IDs are listed in the capability schema.
 
 ## ADR-005: Permissions and local lifecycle
 
@@ -110,12 +113,12 @@ need external usability review.
 Current coverage includes package path/hash validation, local signature
 verification, grant checks, payload limits, schema smoke checks, audit-log
 writes, active-version rollback, fuel exhaustion, rejection of components that
-reserve or grow past the memory cap, oversized output, guest traps, missing and
-malformed exports, empty filesystem preopens, blocked TCP socket creation,
-denied and failed capability calls, malformed capability payloads, and an
-end-to-end signed install/run/update/rollback/uninstall path. The runtime
-fixtures are in-process WAT components, not compiled third-party guests or an
-external review. Before an external preview, add per-capability payload-schema
-validation, process-level isolation or equivalent containment, wall-clock
-cancellation, trusted publisher-key distribution, and an external security
-review.
+reserve or grow past the memory cap, the guest wall-clock timeout, oversized
+output, guest traps, missing and malformed exports, empty filesystem preopens,
+blocked TCP socket creation, denied and failed capability calls, malformed
+capability payloads, and an end-to-end signed install/run/update/rollback/
+uninstall path. The runtime fixtures are in-process WAT components, not compiled
+third-party guests or an external review. Before an external preview, add
+per-capability payload-schema validation, process-level isolation or equivalent
+containment, host-handler deadlines, trusted publisher-key distribution, and an
+external security review.

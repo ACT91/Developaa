@@ -374,9 +374,10 @@ The desktop application, Rust engine, VS Code connector, project intelligence,
 developer tool views, plugin host, local Rust SDK, plugin CLI, template,
 in-process adversarial runtime fixtures, and two internal plugins are
 implemented. The host supports local package installation, execution, local
-signing, update/rollback, and a lifecycle audit log. The external Developer
-Preview is not ready: trusted publisher verification, process-level isolation,
-external security review, and a preview with non-contributor developers remain.
-Marketplace work is gated on that preview.
+signing, update/rollback, a lifecycle audit log, a guest wall-clock timeout, and
+in-process adversarial runtime tests. The external Developer Preview is not
+ready: trusted publisher verification, process-level isolation, host-handler
+deadlines, external security review, and a preview with non-contributor
+developers remain. Marketplace work is gated on that preview.
 
 There is no demo mode, sample workspace, or fabricated project data.

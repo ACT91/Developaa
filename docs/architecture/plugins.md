@@ -35,6 +35,7 @@ requires a local signature. Marketplace publisher verification does not exist.
 Components run with Wasmtime and WASI Preview 2. The host configures:
 
 - default fuel budget of 10 million instructions;
+- five-second guest wall-clock timeout via Wasmtime epoch interruption;
 - 32 MiB guest memory limit, with bounded component instances and tables;
 - 1 MiB maximum capability request and response;
 - no filesystem preopens, inherited standard streams, environment variables,
@@ -54,17 +55,19 @@ local audit log. Current capability IDs are:
 - `ui.command`
 
 Components execute inside the app process. Fuel and memory limits constrain the
-guest, but do not provide process-level isolation or protect against Wasmtime or
-host-handler vulnerabilities. There is no wall-clock cancellation contract.
-The platform has not received an external security review.
+guest, and the epoch-based timeout stops runaway guest code. The timeout does
+not interrupt a blocked host handler or cover package validation and
+compilation. None of these controls provides process-level isolation or protects
+against Wasmtime or host-handler vulnerabilities. The platform has not received
+an external security review.
 
 Runtime tests use in-process WAT components that cross the real host import and
 WASI linking boundary. They cover denied and failed capability calls with audit
 events, malformed capability payloads, fuel exhaustion, memory reservation and
 growth beyond 32 MiB, oversized output, guest traps, missing and malformed
-exports, empty filesystem preopens, and blocked TCP socket creation. These
-fixtures demonstrate the configured controls; they are not an external security
-review or a substitute for one.
+exports, empty filesystem preopens, blocked TCP socket creation, and the guest
+wall-clock timeout. These fixtures demonstrate the configured controls; they are
+not an external security review or a substitute for one.
 
 ## Permissions and UI
 
@@ -112,8 +115,8 @@ Before third-party preview, Developaa still needs:
   keys, including rotation, revocation, and signer display policy;
 - tamper-resistant or externally retained audit history beyond the local
   rotating JSONL file;
-- process-level isolation or equivalent containment, wall-clock cancellation,
-  and broader coverage of WASI interfaces and host handlers;
+- process-level isolation or equivalent containment, deadlines for blocking
+  host handlers, and broader coverage of WASI interfaces and host handlers;
 - per-capability payload-schema validation and broader host-handler failure
   coverage; one failing-handler path is tested and audited;
 - cross-platform hosted CI, a published SDK/schema reference, and an external

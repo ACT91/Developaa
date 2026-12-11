@@ -1,4 +1,8 @@
 use std::io::Read;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use wasmtime::component::{Component, Linker, ResourceTable, Val};
@@ -13,6 +17,8 @@ use crate::{
 const MAX_WASM_BYTES: usize = 16 * 1024 * 1024;
 const MAX_WASM_MEMORY: usize = 32 * 1024 * 1024;
 const DEFAULT_FUEL: u64 = 10_000_000;
+const DEFAULT_WALL_CLOCK_TIMEOUT: Duration = Duration::from_secs(5);
+const EPOCH_TICK_INTERVAL: Duration = Duration::from_millis(50);
 const HOST_INTERFACE: &str = "developaa:plugin/host@1.0.0";
 
 struct PluginState {
@@ -32,10 +38,96 @@ impl WasiView for PluginState {
     }
 }
 
+struct EpochTicker {
+    active: Arc<(Mutex<usize>, Condvar)>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+struct EpochActivity {
+    active: Arc<(Mutex<usize>, Condvar)>,
+}
+
+impl EpochTicker {
+    fn start(engine: Engine) -> Result<Self> {
+        let active = Arc::new((Mutex::new(0usize), Condvar::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_active = Arc::clone(&active);
+        let thread_stop = Arc::clone(&stop);
+        let thread = std::thread::Builder::new()
+            .name("developaa-plugin-epoch".into())
+            .spawn(move || {
+                let (lock, cvar) = &*thread_active;
+                let mut active_calls = lock.lock().unwrap();
+                loop {
+                    while *active_calls == 0 && !thread_stop.load(Ordering::SeqCst) {
+                        active_calls = cvar.wait(active_calls).unwrap();
+                    }
+                    if thread_stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let (next, _) = cvar
+                        .wait_timeout(active_calls, EPOCH_TICK_INTERVAL)
+                        .unwrap();
+                    active_calls = next;
+                    if thread_stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    if *active_calls > 0 {
+                        engine.increment_epoch();
+                    }
+                }
+            })
+            .map_err(|error| {
+                PluginError::InvalidPackage(format!(
+                    "could not start plugin wall-clock timer: {error}"
+                ))
+            })?;
+        Ok(Self {
+            active,
+            stop,
+            thread: Some(thread),
+        })
+    }
+
+    fn begin(&self) -> EpochActivity {
+        let (lock, cvar) = &*self.active;
+        *lock.lock().unwrap() += 1;
+        cvar.notify_one();
+        EpochActivity {
+            active: Arc::clone(&self.active),
+        }
+    }
+}
+
+impl Drop for EpochTicker {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let (_, cvar) = &*self.active;
+        cvar.notify_all();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for EpochActivity {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.active;
+        let mut active_calls = lock.lock().unwrap();
+        *active_calls = active_calls.saturating_sub(1);
+        if *active_calls == 0 {
+            cvar.notify_all();
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct WasmPluginHost {
     engine: Engine,
     fuel_limit: u64,
+    wall_clock_timeout: Duration,
+    ticker: Arc<EpochTicker>,
 }
 
 impl WasmPluginHost {
@@ -44,17 +136,33 @@ impl WasmPluginHost {
     }
 
     pub fn with_fuel_limit(fuel_limit: u64) -> Result<Self> {
+        Self::with_limits(fuel_limit, DEFAULT_WALL_CLOCK_TIMEOUT)
+    }
+
+    pub fn with_limits(fuel_limit: u64, wall_clock_timeout: Duration) -> Result<Self> {
         if fuel_limit == 0 {
             return Err(PluginError::InvalidPackage(
                 "fuel limit must be non-zero".into(),
             ));
         }
+        if wall_clock_timeout.is_zero() {
+            return Err(PluginError::InvalidPackage(
+                "wall-clock timeout must be non-zero".into(),
+            ));
+        }
         let mut config = Config::new();
         config.consume_fuel(true);
+        config.epoch_interruption(true);
         let engine = Engine::new(&config).map_err(|error| {
             PluginError::InvalidPackage(format!("could not initialize WASM runtime: {error}"))
         })?;
-        Ok(Self { engine, fuel_limit })
+        let ticker = Arc::new(EpochTicker::start(engine.clone())?);
+        Ok(Self {
+            engine,
+            fuel_limit,
+            wall_clock_timeout,
+            ticker,
+        })
     }
 
     /// Run a component export with a capability-free WASI context. The only
@@ -190,6 +298,12 @@ impl WasmPluginHost {
         store.set_fuel(self.fuel_limit).map_err(|error| {
             PluginError::InvalidPackage(format!("could not set plugin fuel: {error}"))
         })?;
+        let ticks = self
+            .wall_clock_timeout
+            .as_nanos()
+            .div_ceil(EPOCH_TICK_INTERVAL.as_nanos());
+        store.set_epoch_deadline(u64::try_from(ticks).unwrap_or(u64::MAX).max(1));
+        let _epoch_activity = self.ticker.begin();
         let instance = linker
             .instantiate(&mut store, &component)
             .map_err(|error| {
@@ -298,6 +412,46 @@ mod tests {
             error.to_string().contains("fuel"),
             "unexpected runtime error: {error:?}"
         );
+    }
+
+    #[test]
+    fn a_runaway_plugin_is_stopped_by_the_wall_clock_timeout() {
+        let directory = tempfile::tempdir().unwrap();
+        let wasm = component(
+            r#"(component
+                (core module $m
+                    (memory (export "memory") 1)
+                    (func (export "run") (result i32)
+                        (loop $spin
+                            br $spin)
+                        unreachable))
+                (core instance $i (instantiate $m))
+                (func (export "run") (result string)
+                    (canon lift (core func $i "run")
+                        (memory (core memory $i "memory"))
+                        string-encoding=utf8)))"#,
+        );
+        let package = package_with_component(directory.path(), &wasm);
+        let started = std::time::Instant::now();
+        let error = WasmPluginHost::with_limits(1_000_000_000, Duration::from_millis(100))
+            .unwrap()
+            .invoke(&package, CapabilityRouter::new(), "run")
+            .unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains("epoch") || message.contains("interrupt"),
+            "unexpected runtime error: {error:?}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "wall-clock timeout did not stop the plugin promptly"
+        );
+    }
+
+    #[test]
+    fn zero_resource_limits_are_rejected() {
+        assert!(WasmPluginHost::with_fuel_limit(0).is_err());
+        assert!(WasmPluginHost::with_limits(1, Duration::ZERO).is_err());
     }
 
     #[test]
