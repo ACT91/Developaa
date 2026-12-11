@@ -110,8 +110,12 @@ need external usability review.
 Current coverage includes package path/hash validation, local signature
 verification, grant checks, payload limits, schema smoke checks, audit-log
 writes, active-version rollback, fuel exhaustion, rejection of components that
-reserve more than the memory cap, and an end-to-end signed install/run/update/
-rollback/uninstall path. Before an external preview, add adversarial component
-fixtures for denied calls, dynamic memory exhaustion, unavailable WASI file and
-network access, malformed payloads, and host-handler failures. Add trusted
-publisher-key distribution and an external security review.
+reserve or grow past the memory cap, oversized output, guest traps, missing and
+malformed exports, empty filesystem preopens, blocked TCP socket creation,
+denied and failed capability calls, malformed capability payloads, and an
+end-to-end signed install/run/update/rollback/uninstall path. The runtime
+fixtures are in-process WAT components, not compiled third-party guests or an
+external review. Before an external preview, add per-capability payload-schema
+validation, process-level isolation or equivalent containment, wall-clock
+cancellation, trusted publisher-key distribution, and an external security
+review.

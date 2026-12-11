@@ -3,9 +3,9 @@
 Developaa includes a local plugin host for Rust WebAssembly components. The
 host, local package installer, capability permission checks, CLI, desktop
 lifecycle UI, local Ed25519 package signatures, active-version rollback, local
-audit log, and two internal plugins are implemented. External distribution is
-not ready: trusted publisher identity, adversarial runtime fixtures, an external
-security review, and an external Developer Preview remain open.
+audit log, in-process adversarial runtime fixtures, and two internal plugins are
+implemented. External distribution is not ready: trusted publisher identity, an
+external security review, and an external Developer Preview remain open.
 
 The binding decisions are in [plugin ADRs](plugin-adrs.md). The public contracts
 for this implementation are the [manifest schema](../../schemas/plugins/manifest-v1.schema.json),
@@ -58,6 +58,14 @@ guest, but do not provide process-level isolation or protect against Wasmtime or
 host-handler vulnerabilities. There is no wall-clock cancellation contract.
 The platform has not received an external security review.
 
+Runtime tests use in-process WAT components that cross the real host import and
+WASI linking boundary. They cover denied and failed capability calls with audit
+events, malformed capability payloads, fuel exhaustion, memory reservation and
+growth beyond 32 MiB, oversized output, guest traps, missing and malformed
+exports, empty filesystem preopens, and blocked TCP socket creation. These
+fixtures demonstrate the configured controls; they are not an external security
+review or a substitute for one.
+
 ## Permissions and UI
 
 At install, the desktop shows the manifest's requested capabilities, package
@@ -104,9 +112,10 @@ Before third-party preview, Developaa still needs:
   keys, including rotation, revocation, and signer display policy;
 - tamper-resistant or externally retained audit history beyond the local
   rotating JSONL file;
-- tests for denied calls from real components, dynamic memory exhaustion, and
-  blocked filesystem/network access;
-- per-capability payload validation and host-handler failure coverage;
+- process-level isolation or equivalent containment, wall-clock cancellation,
+  and broader coverage of WASI interfaces and host handlers;
+- per-capability payload-schema validation and broader host-handler failure
+  coverage; one failing-handler path is tested and audited;
 - cross-platform hosted CI, a published SDK/schema reference, and an external
   security review;
 - a preview with developers who are not contributors to this repository.

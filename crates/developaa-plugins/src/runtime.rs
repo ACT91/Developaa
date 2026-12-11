@@ -325,4 +325,530 @@ mod tests {
             "unexpected runtime error: {error:?}"
         );
     }
+
+    fn host_call_component(capability: &str, payload: &str) -> Vec<u8> {
+        let source = format!(
+            r#"(component
+                (type $host-type (instance
+                    (export "call" (func (param "capability" string) (param "payload-json" string)
+                        (result (result string (error string)))))))
+                (import "developaa:plugin/host@1.0.0" (instance $host (type $host-type)))
+                (alias export $host "call" (func $host-call))
+                (core module $main
+                    (import "developaa:plugin/host@1.0.0" "call"
+                        (func $call (param i32 i32 i32 i32 i32)))
+                    (memory (export "memory") 1)
+                    (global $bump (mut i32) (i32.const 4096))
+                    (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+                        (local $result i32)
+                        global.get $bump
+                        local.tee $result
+                        local.get 3
+                        i32.add
+                        global.set $bump
+                        local.get $result)
+                    (data (i32.const 32) "{capability}")
+                    (data (i32.const 96) "{payload}")
+                    (data (i32.const 128) "called")
+                    (data (i32.const 144) "failed")
+                    (func (export "run") (result i32)
+                        i32.const 32
+                        i32.const {capability_len}
+                        i32.const 96
+                        i32.const {payload_len}
+                        i32.const 512
+                        call $call
+                        i32.const 0
+                        (if (result i32) (i32.load8_u (i32.const 512))
+                            (then i32.const 144)
+                            (else i32.const 128))
+                        i32.store
+                        i32.const 4
+                        i32.const 6
+                        i32.store
+                        i32.const 0))
+                (core module $shim
+                    (type $call-type (func (param i32 i32 i32 i32 i32)))
+                    (table (export "$imports") 1 1 funcref)
+                    (func (export "call") (type $call-type)
+                        local.get 0
+                        local.get 1
+                        local.get 2
+                        local.get 3
+                        local.get 4
+                        i32.const 0
+                        call_indirect (type $call-type)))
+                (core instance $shim-instance (instantiate $shim))
+                (alias core export $shim-instance "call" (core func $shim-call))
+                (core instance $host-instance (export "call" (func $shim-call)))
+                (core instance $main-instance (instantiate $main
+                    (with "developaa:plugin/host@1.0.0" (instance $host-instance))))
+                (alias core export $main-instance "memory" (core memory $memory))
+                (alias core export $main-instance "cabi_realloc" (core func $realloc))
+                (alias core export $main-instance "run" (core func $run))
+                (core func $lowered-call (canon lower (func $host-call)
+                    (memory $memory) (realloc $realloc) string-encoding=utf8))
+                (core instance $actual (export "0" (func $lowered-call)))
+                (core module $fixup
+                    (type $call-type (func (param i32 i32 i32 i32 i32)))
+                    (import "actual" "0" (func $actual (type $call-type)))
+                    (import "shim" "$imports" (table 1 1 funcref))
+                    (elem (i32.const 0) $actual))
+                (core instance $fixup-instance (instantiate $fixup
+                    (with "actual" (instance $actual))
+                    (with "shim" (instance $shim-instance))))
+                (func (export "run") (result string)
+                    (canon lift (core func $run) (memory $memory) string-encoding=utf8)))"#,
+            capability_len = capability.len(),
+            payload_len = payload.len(),
+        );
+        component(&source)
+    }
+
+    #[test]
+    fn a_guest_call_without_a_grant_is_denied_and_audited() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path().join("store");
+        let wasm = host_call_component("diagnostics.read", "{}");
+        let package = package_with_component(directory.path(), &wasm);
+        let mut router = CapabilityRouter::new();
+        router.enable_audit(&store, "example.runtime-test", "1.0.0", "Developaa");
+
+        let output = WasmPluginHost::new()
+            .unwrap()
+            .invoke(&package, router, "run")
+            .unwrap();
+        assert_eq!(output, "failed");
+
+        let events = crate::read_audit_log(&store, 10).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action, "capability");
+        assert_eq!(events[0].outcome, "denied");
+        assert!(events[0]
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("diagnostics.read"));
+    }
+
+    #[test]
+    fn a_guest_call_to_a_failing_handler_is_reported_and_audited() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path().join("store");
+        let wasm = host_call_component("diagnostics.read", "{}");
+        let package = package_with_component(directory.path(), &wasm);
+        let mut router = CapabilityRouter::new();
+        router
+            .grant("example.runtime-test", "diagnostics.read")
+            .unwrap();
+        router
+            .register_handler("diagnostics.read", |_| {
+                Err(PluginError::InvalidPackage(
+                    "diagnostics unavailable".into(),
+                ))
+            })
+            .unwrap();
+        router.enable_audit(&store, "example.runtime-test", "1.0.0", "Developaa");
+
+        let output = WasmPluginHost::new()
+            .unwrap()
+            .invoke(&package, router, "run")
+            .unwrap();
+        assert_eq!(output, "failed");
+
+        let events = crate::read_audit_log(&store, 10).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].outcome, "failed");
+        assert!(events[0]
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("diagnostics unavailable"));
+    }
+
+    #[test]
+    fn a_granted_guest_call_reaches_its_handler() {
+        let directory = tempfile::tempdir().unwrap();
+        let wasm = host_call_component("diagnostics.read", "{}");
+        let package = package_with_component(directory.path(), &wasm);
+        let mut router = CapabilityRouter::new();
+        router
+            .grant("example.runtime-test", "diagnostics.read")
+            .unwrap();
+        router
+            .register_handler("diagnostics.read", |_| Ok(serde_json::json!([])))
+            .unwrap();
+
+        let output = WasmPluginHost::new()
+            .unwrap()
+            .invoke(&package, router, "run")
+            .unwrap();
+        assert_eq!(output, "called");
+    }
+
+    #[test]
+    fn malformed_capability_payloads_are_rejected_without_audit_noise() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path().join("store");
+        let wasm = host_call_component("diagnostics.read", "{");
+        let package = package_with_component(directory.path(), &wasm);
+        let mut router = CapabilityRouter::new();
+        router
+            .grant("example.runtime-test", "diagnostics.read")
+            .unwrap();
+        router
+            .register_handler("diagnostics.read", |_| Ok(serde_json::json!([])))
+            .unwrap();
+        router.enable_audit(&store, "example.runtime-test", "1.0.0", "Developaa");
+
+        let output = WasmPluginHost::new()
+            .unwrap()
+            .invoke(&package, router, "run")
+            .unwrap();
+        assert_eq!(output, "failed");
+        assert!(crate::read_audit_log(&store, 10).unwrap().is_empty());
+    }
+
+    fn wasi_filesystem_component() -> Vec<u8> {
+        component(
+            r#"(component
+                (import "wasi:filesystem/types@0.2.12" (instance $types
+                    (export "descriptor" (type (sub resource)))))
+                (alias export $types "descriptor" (type $descriptor))
+                (type $preopens-type (instance
+                    (export "get-directories"
+                        (func (result (list (tuple (own $descriptor) string)))))))
+                (import "wasi:filesystem/preopens@0.2.12" (instance $preopens (type $preopens-type)))
+                (alias export $preopens "get-directories" (func $host-get-directories))
+                (core module $main
+                    (import "wasi:filesystem/preopens@0.2.12" "get-directories"
+                        (func $get-directories (param i32)))
+                    (memory (export "memory") 1)
+                    (global $bump (mut i32) (i32.const 4096))
+                    (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+                        (local $result i32)
+                        global.get $bump
+                        local.tee $result
+                        local.get 3
+                        i32.add
+                        global.set $bump
+                        local.get $result)
+                    (data (i32.const 16) "empty")
+                    (data (i32.const 32) "found")
+                    (func (export "run") (result i32)
+                        (local $text i32)
+                        i32.const 512
+                        call $get-directories
+                        (i32.load offset=4 (i32.const 512))
+                        i32.eqz
+                        if
+                            i32.const 16
+                            local.set $text
+                        else
+                            i32.const 32
+                            local.set $text
+                        end
+                        i32.const 0
+                        local.get $text
+                        i32.store
+                        i32.const 4
+                        i32.const 5
+                        i32.store
+                        i32.const 0))
+                (core module $shim
+                    (type $call-type (func (param i32)))
+                    (table (export "$imports") 1 1 funcref)
+                    (func (export "call") (type $call-type)
+                        local.get 0
+                        i32.const 0
+                        call_indirect (type $call-type)))
+                (core instance $shim-instance (instantiate $shim))
+                (alias core export $shim-instance "call" (core func $shim-call))
+                (core instance $preopens-instance (export "get-directories" (func $shim-call)))
+                (core instance $main-instance (instantiate $main
+                    (with "wasi:filesystem/preopens@0.2.12" (instance $preopens-instance))))
+                (alias core export $main-instance "memory" (core memory $memory))
+                (alias core export $main-instance "cabi_realloc" (core func $realloc))
+                (alias core export $main-instance "run" (core func $run))
+                (core func $lowered-get-directories (canon lower (func $host-get-directories)
+                    (memory $memory) (realloc $realloc) string-encoding=utf8))
+                (core instance $actual (export "0" (func $lowered-get-directories)))
+                (core module $fixup
+                    (type $call-type (func (param i32)))
+                    (import "actual" "0" (func $actual (type $call-type)))
+                    (import "shim" "$imports" (table 1 1 funcref))
+                    (elem (i32.const 0) $actual))
+                (core instance $fixup-instance (instantiate $fixup
+                    (with "actual" (instance $actual))
+                    (with "shim" (instance $shim-instance))))
+                (func (export "run") (result string)
+                    (canon lift (core func $run) (memory $memory) string-encoding=utf8)))"#,
+        )
+    }
+
+    #[test]
+    fn a_guest_sees_no_preopened_filesystem_directories() {
+        let directory = tempfile::tempdir().unwrap();
+        let wasm = wasi_filesystem_component();
+        let package = package_with_component(directory.path(), &wasm);
+        let output = WasmPluginHost::new()
+            .unwrap()
+            .invoke(&package, CapabilityRouter::new(), "run")
+            .unwrap();
+        assert_eq!(output, "empty");
+    }
+
+    fn wasi_network_component() -> Vec<u8> {
+        component(
+            r#"(component
+                (import "wasi:sockets/network@0.2.12" (instance $network
+                    (type (;0;) (enum
+                        "unknown" "access-denied" "not-supported" "invalid-argument" "out-of-memory" "timeout"
+                        "concurrency-conflict" "not-in-progress" "would-block" "invalid-state" "new-socket-limit"
+                        "address-not-bindable" "address-in-use" "remote-unreachable" "connection-refused"
+                        "connection-reset" "connection-aborted" "datagram-too-large" "name-unresolvable"
+                        "temporary-resolver-failure" "permanent-resolver-failure"))
+                    (export (;1;) "error-code" (type (eq 0)))
+                    (type (;2;) (enum "ipv4" "ipv6"))
+                    (export (;3;) "ip-address-family" (type (eq 2)))))
+                (alias export $network "error-code" (type $error-code))
+                (alias export $network "ip-address-family" (type $ip-address-family))
+                (import "wasi:sockets/tcp@0.2.12" (instance $tcp
+                    (export "tcp-socket" (type (sub resource)))))
+                (alias export $tcp "tcp-socket" (type $tcp-socket))
+                (type $create-type (instance
+                    (alias outer 1 $ip-address-family (type (;0;)))
+                    (export (;1;) "ip-address-family" (type (eq 0)))
+                    (alias outer 1 $tcp-socket (type (;2;)))
+                    (export (;3;) "tcp-socket" (type (eq 2)))
+                    (alias outer 1 $error-code (type (;4;)))
+                    (export (;5;) "error-code" (type (eq 4)))
+                    (type (;6;) (own 3))
+                    (type (;7;) (result 6 (error 5)))
+                    (type (;8;) (func (param "address-family" 1) (result 7)))
+                    (export (;0;) "create-tcp-socket" (func (type 8)))))
+                (import "wasi:sockets/tcp-create-socket@0.2.12" (instance $create (type $create-type)))
+                (alias export $create "create-tcp-socket" (func $host-create-tcp-socket))
+                (core module $main
+                    (import "wasi:sockets/tcp-create-socket@0.2.12" "create-tcp-socket"
+                        (func $create-tcp-socket (param i32 i32)))
+                    (memory (export "memory") 1)
+                    (global $bump (mut i32) (i32.const 4096))
+                    (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+                        (local $result i32)
+                        global.get $bump
+                        local.tee $result
+                        local.get 3
+                        i32.add
+                        global.set $bump
+                        local.get $result)
+                    (data (i32.const 16) "blocked")
+                    (data (i32.const 32) "allowed")
+                    (func (export "run") (result i32)
+                        (local $text i32)
+                        i32.const 0
+                        i32.const 512
+                        call $create-tcp-socket
+                        (i32.load8_u (i32.const 512))
+                        if
+                            i32.const 16
+                            local.set $text
+                        else
+                            i32.const 32
+                            local.set $text
+                        end
+                        i32.const 0
+                        local.get $text
+                        i32.store
+                        i32.const 4
+                        i32.const 7
+                        i32.store
+                        i32.const 0))
+                (core module $shim
+                    (type $call-type (func (param i32 i32)))
+                    (table (export "$imports") 1 1 funcref)
+                    (func (export "call") (type $call-type)
+                        local.get 0
+                        local.get 1
+                        i32.const 0
+                        call_indirect (type $call-type)))
+                (core instance $shim-instance (instantiate $shim))
+                (alias core export $shim-instance "call" (core func $shim-call))
+                (core instance $create-instance (export "create-tcp-socket" (func $shim-call)))
+                (core instance $main-instance (instantiate $main
+                    (with "wasi:sockets/tcp-create-socket@0.2.12" (instance $create-instance))))
+                (alias core export $main-instance "memory" (core memory $memory))
+                (alias core export $main-instance "cabi_realloc" (core func $realloc))
+                (alias core export $main-instance "run" (core func $run))
+                (core func $lowered-create-tcp-socket (canon lower (func $host-create-tcp-socket)
+                    (memory $memory) (realloc $realloc) string-encoding=utf8))
+                (core instance $actual (export "0" (func $lowered-create-tcp-socket)))
+                (core module $fixup
+                    (type $call-type (func (param i32 i32)))
+                    (import "actual" "0" (func $actual (type $call-type)))
+                    (import "shim" "$imports" (table 1 1 funcref))
+                    (elem (i32.const 0) $actual))
+                (core instance $fixup-instance (instantiate $fixup
+                    (with "actual" (instance $actual))
+                    (with "shim" (instance $shim-instance))))
+                (func (export "run") (result string)
+                    (canon lift (core func $run) (memory $memory) string-encoding=utf8)))"#,
+        )
+    }
+
+    #[test]
+    fn a_guest_cannot_create_tcp_sockets() {
+        let directory = tempfile::tempdir().unwrap();
+        let wasm = wasi_network_component();
+        let package = package_with_component(directory.path(), &wasm);
+        let output = WasmPluginHost::new()
+            .unwrap()
+            .invoke(&package, CapabilityRouter::new(), "run")
+            .unwrap();
+        assert_eq!(output, "blocked");
+    }
+
+    #[test]
+    fn a_guest_cannot_grow_memory_past_the_host_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let wasm = component(
+            r#"(component
+                (core module $m
+                    (memory (export "memory") 1)
+                    (data (i32.const 16) "blocked")
+                    (data (i32.const 32) "allowed")
+                    (func (export "run") (result i32)
+                        (local $text i32)
+                        (if (i32.eq (memory.grow (i32.const 512)) (i32.const -1))
+                            (then (local.set $text (i32.const 16)))
+                            (else (local.set $text (i32.const 32))))
+                        i32.const 0
+                        local.get $text
+                        i32.store
+                        i32.const 4
+                        i32.const 7
+                        i32.store
+                        i32.const 0))
+                (core instance $i (instantiate $m))
+                (func (export "run") (result string)
+                    (canon lift (core func $i "run")
+                        (memory (core memory $i "memory"))
+                        string-encoding=utf8)))"#,
+        );
+        let package = package_with_component(directory.path(), &wasm);
+        let output = WasmPluginHost::new()
+            .unwrap()
+            .invoke(&package, CapabilityRouter::new(), "run")
+            .unwrap();
+        assert_eq!(output, "blocked");
+    }
+
+    #[test]
+    fn a_trapping_plugin_is_reported_as_an_invocation_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let wasm = component(
+            r#"(component
+                (core module $m
+                    (memory (export "memory") 1)
+                    (func (export "run") (result i32)
+                        unreachable))
+                (core instance $i (instantiate $m))
+                (func (export "run") (result string)
+                    (canon lift (core func $i "run")
+                        (memory (core memory $i "memory"))
+                        string-encoding=utf8)))"#,
+        );
+        let package = package_with_component(directory.path(), &wasm);
+        let error = WasmPluginHost::new()
+            .unwrap()
+            .invoke(&package, CapabilityRouter::new(), "run")
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("unreachable"),
+            "unexpected runtime error: {error:?}"
+        );
+    }
+
+    #[test]
+    fn an_oversized_plugin_result_is_rejected() {
+        let directory = tempfile::tempdir().unwrap();
+        let wasm = component(
+            r#"(component
+                (core module $m
+                    (memory (export "memory") 17)
+                    (func (export "run") (result i32)
+                        i32.const 0
+                        i32.const 16
+                        i32.store
+                        i32.const 4
+                        i32.const 1048577
+                        i32.store
+                        i32.const 0))
+                (core instance $i (instantiate $m))
+                (func (export "run") (result string)
+                    (canon lift (core func $i "run")
+                        (memory (core memory $i "memory"))
+                        string-encoding=utf8)))"#,
+        );
+        let package = package_with_component(directory.path(), &wasm);
+        let error = WasmPluginHost::new()
+            .unwrap()
+            .invoke(&package, CapabilityRouter::new(), "run")
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("payload exceeds"),
+            "unexpected runtime error: {error:?}"
+        );
+    }
+
+    #[test]
+    fn a_missing_export_is_rejected_before_execution() {
+        let directory = tempfile::tempdir().unwrap();
+        let wasm = component(
+            r#"(component
+                (core module $m
+                    (memory (export "memory") 1)
+                    (func (export "run") (result i32)
+                        i32.const 0))
+                (core instance $i (instantiate $m))
+                (func (export "run") (result string)
+                    (canon lift (core func $i "run")
+                        (memory (core memory $i "memory"))
+                        string-encoding=utf8)))"#,
+        );
+        let package = package_with_component(directory.path(), &wasm);
+        let error = WasmPluginHost::new()
+            .unwrap()
+            .invoke(&package, CapabilityRouter::new(), "missing")
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("export not found"),
+            "unexpected runtime error: {error:?}"
+        );
+    }
+
+    #[test]
+    fn a_plugin_that_does_not_match_the_export_abi_is_rejected() {
+        let directory = tempfile::tempdir().unwrap();
+        let wasm = component(
+            r#"(component
+                (core module $m
+                    (memory (export "memory") 1)
+                    (func (export "run")))
+                (core instance $i (instantiate $m))
+                (func (export "run") (result string)
+                    (canon lift (core func $i "run")
+                        (memory (core memory $i "memory"))
+                        string-encoding=utf8)))"#,
+        );
+        let package = package_with_component(directory.path(), &wasm);
+        let error = WasmPluginHost::new()
+            .unwrap()
+            .invoke(&package, CapabilityRouter::new(), "run")
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("invalid WASM component"),
+            "unexpected runtime error: {error:?}"
+        );
+    }
 }

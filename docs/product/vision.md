@@ -371,11 +371,12 @@ No dates or delivery commitments are implied.
 ## 13. Current status
 
 The desktop application, Rust engine, VS Code connector, project intelligence,
-developer tool views, plugin host, local Rust SDK, plugin CLI, template, and two
-internal plugins are implemented. The host supports local package installation
-and execution. The external Developer Preview is not ready: package signing,
-publisher verification, lifecycle audit logs, update/rollback, adversarial
-security testing, and external review remain. Marketplace work is gated on that
-preview.
+developer tool views, plugin host, local Rust SDK, plugin CLI, template,
+in-process adversarial runtime fixtures, and two internal plugins are
+implemented. The host supports local package installation, execution, local
+signing, update/rollback, and a lifecycle audit log. The external Developer
+Preview is not ready: trusted publisher verification, process-level isolation,
+external security review, and a preview with non-contributor developers remain.
+Marketplace work is gated on that preview.
 
 There is no demo mode, sample workspace, or fabricated project data.

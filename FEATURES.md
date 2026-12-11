@@ -106,9 +106,9 @@ cargo run -p developaa-daemon
 
 Cross-platform CI and a Windows signed desktop-release workflow are configured;
 hosted CI has not yet been run from this checkout and no signed desktop release
-has been published. Trusted plugin publisher identity, adversarial runtime
-fixtures for denied host calls and filesystem/network access, external security
-review, and the external Developer Preview remain before a public plugin
-ecosystem. Local package signatures, update/rollback, and
-the lifecycle audit log are implemented. Marketplace work is gated on that
-preview.
+has been published. Local package signatures, update/rollback, lifecycle audit
+logs, and in-process adversarial runtime fixtures for denied host calls,
+malformed payloads, resource limits, traps, and blocked filesystem/network
+access are implemented. Trusted plugin publisher identity, process-level
+isolation, external security review, and the external Developer Preview remain
+before a public plugin ecosystem. Marketplace work is gated on that preview.
