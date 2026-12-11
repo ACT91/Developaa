@@ -162,6 +162,18 @@ const PLATFORM_STAGES = [
   "Verify local Ed25519 signatures when present; publisher identity and marketplace discovery are not available yet.",
 ];
 
+function grantedUiContributions(plugin: InstalledPlugin) {
+  const granted = new Set(plugin.grantedCapabilities);
+  return {
+    commands: (plugin.manifest.ui?.commands ?? []).filter((command) =>
+      granted.has(command.capability ?? "ui.command")
+    ),
+    panels: (plugin.manifest.ui?.panels ?? []).filter((panel) =>
+      granted.has(panel.capability ?? "ui.panel")
+    ),
+  };
+}
+
 export function ExtensionsView({
   query,
   onNavigate,
@@ -619,6 +631,7 @@ export function ExtensionsView({
           <ul className="divide-y divide-line">
             {installedPlugins.map((plugin) => {
               const key = `${plugin.manifest.id}@${plugin.manifest.version}`;
+              const { commands: uiCommands, panels: uiPanels } = grantedUiContributions(plugin);
               return (
                 <li key={key} className="px-3 py-2.5">
                   <div className="flex flex-wrap items-center gap-2">
@@ -631,20 +644,20 @@ export function ExtensionsView({
                         <span className={plugin.signature ? "text-success" : "text-warning"}>{plugin.signature ? `signed ${plugin.signature.keyId}` : "unsigned side-load"}</span>
                       </div>
                     </div>
-                    {plugin.manifest.ui?.commands.length ? plugin.manifest.ui.commands.map((command) => (
+                    {uiCommands.length ? uiCommands.map((command) => (
                       <button key={command.id} type="button" className="rounded border border-info/30 bg-info/5 px-2 py-1 text-[9.5px] text-info hover:bg-info/10 disabled:opacity-50" onClick={() => void runInstalledPlugin(plugin)} disabled={pluginBusy || !plugin.enabled || !plugin.active}>{command.title}</button>
                     )) : <button type="button" className="rounded border border-line px-2 py-1 text-[9.5px] hover:bg-raised disabled:opacity-50" onClick={() => void runInstalledPlugin(plugin)} disabled={pluginBusy || !plugin.enabled || !plugin.active}>Run</button>}
                     {!plugin.active ? <button type="button" className="rounded border border-line px-2 py-1 text-[9.5px] hover:bg-raised disabled:opacity-50" onClick={() => void rollbackPlugin(plugin)} disabled={pluginBusy}>Make active</button> : null}
                     <button type="button" className="rounded border border-line px-2 py-1 text-[9.5px] hover:bg-raised disabled:opacity-50" onClick={() => void togglePlugin(plugin)} disabled={pluginBusy}>{plugin.enabled ? "Disable" : "Enable"}</button>
                     <button type="button" className="rounded border border-line px-2 py-1 text-[9.5px] text-danger hover:bg-raised disabled:opacity-50" onClick={() => void removeInstalledPlugin(plugin)} disabled={pluginBusy}>Remove</button>
                   </div>
-                  {plugin.manifest.ui?.panels.map((panel) => (
+                  {uiPanels.map((panel) => (
                     <div key={panel.id} className="mt-2 rounded border border-line bg-raised/50 p-2">
                       <div className="text-[9px] font-medium text-muted-foreground">{panel.title}</div>
                       {pluginOutput[key] ? <pre className="mt-1 max-h-40 overflow-auto font-mono text-[9px] whitespace-pre-wrap">{pluginOutput[key]}</pre> : <p className="mt-1 text-[9px] text-faint">Run the plugin command to populate this panel.</p>}
                     </div>
                   ))}
-                  {!plugin.manifest.ui?.panels.length && pluginOutput[key] ? <pre className="mt-2 max-h-40 overflow-auto rounded border border-line bg-raised p-2 font-mono text-[9px] whitespace-pre-wrap">{pluginOutput[key]}</pre> : null}
+                  {!uiPanels.length && pluginOutput[key] ? <pre className="mt-2 max-h-40 overflow-auto rounded border border-line bg-raised p-2 font-mono text-[9px] whitespace-pre-wrap">{pluginOutput[key]}</pre> : null}
                 </li>
               );
             })}

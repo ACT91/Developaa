@@ -1,0 +1,139 @@
+# Testing and debugging plugins
+
+Developaa does not have a plugin dev server or a watch mode. The local loop is
+build, pack, validate, install, run, and inspect the audit log. Use an isolated
+plugin store and data directory so experiments do not disturb real installed
+plugins.
+
+## Build and inspect
+
+```sh
+developaa plugin build ../hello-plugin
+developaa plugin validate ../hello-plugin/dist/dev-example-hello-0.1.0.dap
+```
+
+`validate` prints the parsed manifest and signature status. It is the fastest
+way to catch malformed JSON, unknown fields, unsafe paths, unsupported
+capabilities, missing files, and stale hashes. Validate the exact package you
+will install, not the source directory.
+
+To inspect a package without installing it, use the desktop Extensions file
+picker or `plugin validate`. There is no `plugin inspect` command and no
+simulated install preview.
+
+## Use an isolated store
+
+All plugin commands accept global `--plugin-store` and `--data-dir` options.
+Put them before the `plugin` subcommand:
+
+```sh
+developaa --plugin-store .tmp/plugins --data-dir .tmp/data plugin list
+developaa --plugin-store .tmp/plugins --data-dir .tmp/data plugin install \
+  ../hello-plugin/dist/dev-example-hello-0.1.0-signed.dap --yes
+developaa --plugin-store .tmp/plugins --data-dir .tmp/data plugin run \
+  dev.example.hello
+```
+
+The default store is `<data-dir>/plugins`. `plugin run` opens the local core and
+uses registered projects in that data directory. An empty data directory is
+valid and returns empty arrays; it does not create demo projects. To test against
+real project data, register projects through the desktop app or VS Code
+connector, or point `--data-dir` at a copy of a local data directory.
+
+Delete the temporary directories to reset grants, versions, and audit history.
+Do not point `--plugin-store` at a directory that contains unrelated files.
+
+## Inspect audit events
+
+```sh
+developaa --plugin-store .tmp/plugins plugin audit --limit 20
+developaa --plugin-store .tmp/plugins plugin audit --limit 1000 \
+  --export .tmp/plugin-audit.jsonl
+```
+
+Events are JSON Lines with `timestamp`, `action`, `pluginId`, `version`,
+`publisher`, `outcome`, and an optional `detail`. Actions include `install`,
+`update`, `rollback`, `enable`, `disable`, `uninstall`, `run`, and `capability`.
+Outcomes are `success`, `denied`, or `failed`. Capability denials and failures
+include the capability ID and error text in `detail`; payloads and project data
+are never written to the audit log.
+
+The log rotates at 1 MiB to `audit.log.1`; older rotated content is discarded.
+It is local and mutable, not tamper-resistant evidence. Export it if another tool
+needs the records.
+
+## Common failures
+
+| Message or symptom | Likely cause | Fix |
+| --- | --- | --- |
+| `plugin manifest is invalid` | Unknown field, bad ID/version, invalid path, or missing entrypoint | Compare with the [manifest reference](manifest-reference.md) and run `plugin validate` |
+| `plugin requests an unsupported capability` | Capability ID is not in v1 or version is not `"1"` | Use an ID from the [capability reference](capability-reference.md) |
+| `plugin file hash does not match manifest` | File changed after packing or package was edited | Rebuild, pack, and validate again |
+| `plugin signature verification failed` | Manifest or payload changed after signing, wrong key file, or corrupted signature | Sign a freshly validated package |
+| `installing another version ... requires a signed package` | First version was unsigned and a second version is unsigned | Sign the new package |
+| `updates require a signed package` | `plugin update` received an unsigned package | Sign it, then update |
+| `must be newer than active version` | Same or older SemVer, or only build metadata changed | Bump the patch/minor version or use `plugin rollback` for an installed version |
+| `plugin is disabled` | Version was disabled | `plugin enable <id> <version>` |
+| capability error containing `permission` | Capability was not granted for this installed version | Reinstall with the grant, or update with approval |
+| `no host handler is registered` | Capability is declared but this host build does not implement it | Use a shipped v1 capability |
+| missing or malformed export `run` | Component does not match `wit/plugin.wit` | Regenerate bindings and export the `run` function |
+| guest ran out of fuel or timed out | Infinite loop, excessive computation, or blocking guest code | Bound loops and work per invocation |
+| memory limit failure | Guest allocates or grows beyond 32 MiB | Reduce allocation; stream summaries instead of copying data |
+| payload or output exceeds 1 MiB | Capability JSON or `run` return is too large | Return counts or summaries, not full datasets |
+| notification rejected | Title empty or over 80 bytes, message over 500 bytes, or payload not an object | Fix the JSON and sizes |
+| UI button or panel does not appear | Matching `ui.command` or `ui.panel` grant was not approved | Reinstall/update with the UI capability granted |
+
+A plugin cannot read project source files, environment variables, arbitrary
+paths, or the network. If a test seems to require one of those, the test is
+outside the v1 boundary.
+
+## Desktop checks
+
+The Extensions view reads the same local store as the CLI. To test manually:
+
+1. Install the package through the Extensions file picker and approve grants.
+2. Run the active version and confirm the returned string appears in the panel or
+   generic output block.
+3. Disable the version and confirm run is blocked; enable it again.
+4. Install a signed newer version and confirm grants are preserved or new
+   permissions are requested.
+5. Make the previous version active and confirm rollback.
+6. Check the audit list and export.
+7. Remove the version and confirm it disappears from the list.
+
+The desktop only renders a declared panel or command when its matching UI
+capability was granted. Notification announcements are prefixed with the plugin
+ID.
+
+## Repository checks
+
+From the repository root:
+
+```sh
+node scripts/build-internal-plugins.mjs
+node tests/plugin-schema-smoke.mjs
+cargo build -p developaa-daemon --bin developaa
+node tests/plugin-cli-e2e.mjs
+cargo test -p developaa-plugins
+cargo clippy -j 1 -p developaa-plugins -p developaa-daemon --all-targets -- -D warnings
+```
+
+`build-internal-plugins.mjs` builds the two real internal plugins used to
+exercise the public boundary. The CLI E2E covers validation, key generation,
+signing, signed install, execution, enable/disable, update with grant
+preservation, rollback, audit export, uninstall, and a freshly scaffolded
+package. These are local checks, not an external security review.
+
+For the full workspace, use the commands in
+[Getting started](../development/getting-started.md) and the CI workflow. One
+parallel rustc build has previously exhausted memory in constrained
+environments; use `-j 1` when needed.
+
+## Limits of this test loop
+
+There is no way to attach a debugger to a guest, set a guest breakpoint, or
+inspect guest memory from the CLI. There is no hot reload. The host runs one
+`run` invocation at a time from the CLI, and the desktop uses a bounded
+background task. The wall-clock timeout covers guest execution but not a blocked
+host handler. These limitations are part of the remaining Developer Preview
+gates, not features hidden behind a flag.

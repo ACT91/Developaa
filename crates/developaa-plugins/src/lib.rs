@@ -637,6 +637,38 @@ pub fn supported_capability(id: &str) -> bool {
     )
 }
 
+/// Reduce serialized project summaries to the fields exposed by
+/// `workspace.projects.read`. Git, editor activity, and analysis details require
+/// their own capabilities and must not leak through the project list.
+pub fn project_metadata_payload(projects: &serde_json::Value) -> serde_json::Value {
+    const EXPOSED_FIELDS: [&str; 9] = [
+        "id",
+        "name",
+        "rootPath",
+        "language",
+        "framework",
+        "ide",
+        "available",
+        "lastSeenAt",
+        "updatedAt",
+    ];
+    let items = projects
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|project| {
+            let mut metadata = serde_json::Map::new();
+            for field in EXPOSED_FIELDS {
+                if let Some(value) = project.get(field) {
+                    metadata.insert(field.to_string(), value.clone());
+                }
+            }
+            serde_json::Value::Object(metadata)
+        })
+        .collect();
+    serde_json::Value::Array(items)
+}
+
 /// Validate and atomically install a `.dap` package into the local plugin store.
 /// The caller is responsible for obtaining user consent before invoking this.
 pub fn install_package(
@@ -1530,6 +1562,31 @@ impl Default for CapabilityRouter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_metadata_excludes_git_activity_and_analysis() {
+        let projects = serde_json::json!([{
+            "id": "ws-1",
+            "name": "Example",
+            "rootPath": "/projects/example",
+            "language": "Rust",
+            "framework": "Tauri",
+            "ide": {"name": "VS Code", "version": "1.0"},
+            "available": true,
+            "analysis": {"errors": 2},
+            "git": {"branch": "main"},
+            "activity": {"activeFile": "src/secret.rs"},
+            "lastSeenAt": "2026-01-01T00:00:00Z",
+            "updatedAt": "2026-01-01T00:00:00Z"
+        }]);
+        let payload = project_metadata_payload(&projects);
+        let project = &payload[0];
+        assert_eq!(project["name"], "Example");
+        assert_eq!(project["framework"], "Tauri");
+        assert!(project.get("analysis").is_none());
+        assert!(project.get("git").is_none());
+        assert!(project.get("activity").is_none());
+    }
 
     #[test]
     fn router_requires_a_grant_and_registered_handler() {

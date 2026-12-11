@@ -59,8 +59,10 @@ The router does not validate operation-specific payload schemas or impose a
 deadline on host handlers; the guest wall-clock timeout does not interrupt a
 running handler. It does append denied and failed capability calls to the local
 plugin audit log when an audit context is configured by the CLI or desktop host.
-Those remaining controls are required before external distribution. The
-implemented v1 capability IDs are listed in the capability schema.
+Project reads expose metadata only; Git details, diagnostics, and other scoped
+data stay behind their own capabilities. Those remaining controls are required
+before external distribution. The implemented v1 capability IDs are listed in
+the capability schema.
 
 ## ADR-005: Permissions and local lifecycle
 
@@ -110,10 +112,11 @@ unimplemented and are required before external distribution.
 ## ADR-007: UI contributions
 
 Plugins can declare bounded panel and command metadata in the manifest. The
-desktop renders contributions through host-owned UI; plugins cannot inject
-JavaScript, HTML, CSS, or React components into the webview. Returned plugin
-output is displayed as data. Accessibility and UI lifecycle behavior still
-need external usability review.
+desktop renders a contribution only when its matching `ui.panel` or `ui.command`
+capability is granted, through host-owned UI; plugins cannot inject JavaScript,
+HTML, CSS, or React components into the webview. Returned plugin output is
+displayed as data. Accessibility and UI lifecycle behavior still need external
+usability review.
 
 ## External preview security gate
 

@@ -1,0 +1,115 @@
+# Developaa plugin developer guide
+
+Developaa plugins are WebAssembly components that run inside the local Developaa
+host. They receive project data only through explicitly granted capabilities.
+They have no ambient filesystem, environment, process, network, or Tauri access.
+
+This guide covers the local Developer Preview tooling that ships in this
+repository. The plugin SDK and CLI are not published to a public registry, and
+the external Developer Preview has not run yet. A developer can build and test a
+plugin from this checkout, but there is no marketplace or publisher-verified
+distribution channel.
+
+## Status and trust boundary
+
+Implemented locally:
+
+- Rust guest SDK source, project template, and `developaa plugin` CLI;
+- `.dap` package validation, SHA-256 file integrity, and local Ed25519 signing;
+- per-capability grants, update/rollback, enable/disable, uninstall, and a local
+  audit log;
+- a Wasmtime/WASI Preview 2 host with fuel, memory, payload, and guest
+  wall-clock limits;
+- CLI and desktop Extensions views over the same local plugin store.
+
+Not implemented:
+
+- a public crate or npm package for the SDK;
+- trusted publisher keys, publisher identity verification, key rotation, or
+  revocation;
+- a registry, marketplace, install links, update checks, or ratings;
+- process-level isolation, host-handler deadlines, or an external security
+  review;
+- scoped plugin storage, host-mediated HTTP, process execution, or a plugin
+  logging API.
+
+A local signature proves that the package manifest and declared file hashes were
+signed by a key in the package. It does not prove who the publisher is, and any
+key can sign any publisher string. Treat packages as untrusted local code and
+grant only capabilities you understand.
+
+## Quick start
+
+From the repository root, build the CLI:
+
+```sh
+cargo build -p developaa-daemon --bin developaa
+rustup target add wasm32-wasip2
+```
+
+Create, build, validate, sign, and run a plugin:
+
+```sh
+developaa plugin new dev.example.hello "Hello Plugin" ../hello-plugin --publisher "Your Name"
+developaa plugin build ../hello-plugin
+developaa plugin validate ../hello-plugin/dist/dev-example-hello-0.1.0.dap
+developaa plugin keygen ../hello-plugin/developer.key
+developaa plugin sign \
+  ../hello-plugin/dist/dev-example-hello-0.1.0.dap \
+  --key ../hello-plugin/developer.key \
+  --output ../hello-plugin/dist/dev-example-hello-0.1.0-signed.dap
+developaa plugin install ../hello-plugin/dist/dev-example-hello-0.1.0-signed.dap
+developaa plugin run dev.example.hello
+```
+
+On Windows, use `.\target\debug\developaa.exe` for `developaa`, or add the
+binary to `PATH`. The exact output name follows the plugin ID and version.
+
+## Documentation map
+
+| Guide | Contents |
+| --- | --- |
+| [Getting started](getting-started.md) | Scaffold, build, validate, sign, install, run, update, roll back, uninstall, and use the desktop view |
+| [Manifest reference](manifest-reference.md) | Package layout, every manifest field, UI contributions, signatures, and size limits |
+| [Capability reference](capability-reference.md) | Permission risk guidance, request and response shapes, UI behavior, and error semantics |
+| [Versioning and compatibility](versioning-and-compatibility.md) | SemVer, API versions, deprecation policy, and migration rules |
+| [Testing and debugging](testing-and-debugging.md) | Local test loops, audit inspection, common failures, and repository checks |
+
+The implementation boundary is described in
+[Plugin architecture](../architecture/plugins.md) and
+[plugin decisions](../architecture/plugin-adrs.md). The machine-readable
+contracts are the [manifest schema](../../schemas/plugins/manifest-v1.schema.json),
+[capability schema](../../schemas/plugins/capability-v1.schema.json), and
+[signature schema](../../schemas/plugins/signature-v1.schema.json).
+
+## What a plugin can do today
+
+A plugin exports one `run` function. It may request these capabilities:
+
+| Capability | Access |
+| --- | --- |
+| `workspace.projects.read` | Registered project summaries |
+| `diagnostics.read` | Current diagnostics for registered projects |
+| `git.status.read` | Git status for registered projects |
+| `notifications.create` | Local desktop notification events and CLI output |
+| `ui.panel` | Declare host-rendered panels that display `run` output |
+| `ui.command` | Declare host-rendered buttons that invoke `run` |
+
+A plugin cannot receive arguments, keep background timers, open a network
+connection, read an arbitrary file, execute a process, or write to the Developaa
+database. Every capability call is checked against the manifest and the saved
+grant at call time.
+
+## Release gates
+
+The plugin platform is not ready for third-party distribution until it has:
+
+- trusted publisher-key distribution and signer policy;
+- an external security review;
+- process-level isolation or equivalent containment, plus host-handler
+  deadlines;
+- per-capability payload-schema validation;
+- hosted cross-platform CI and signed installers;
+- an external Developer Preview with developers who are not contributors.
+
+Marketplace work is deliberately gated on those items and has not started.

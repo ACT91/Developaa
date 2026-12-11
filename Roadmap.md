@@ -600,7 +600,7 @@ every design flaw before the SDK is frozen.
 
 ### Milestone 8 — SDK, CLI, and plugin Developer Preview
 
-**Status:** Local SDK, CLI, template, signing, install, update/rollback, and audit flow implemented; public release and external preview remain
+**Status:** Local SDK, CLI, template, signing, install, update/rollback, audit, and developer documentation implemented; public release and external preview remain
 **Relative size:** XL
 **Depends on:** M7
 **Why it matters:** This is the milestone that answers "when can developers
@@ -625,11 +625,13 @@ start adding plugins?"
    manifest, a test setup, and a packaging configuration. Templates must build on
    a clean machine using documented toolchains.
 
-4. **Publish the developer documentation.**
-   Include getting started, manifest reference, capability reference, permission
-   and risk guidance, UI contribution guide, testing and debugging, packaging,
-   signing, versioning, compatibility, and migration. Keep it versioned with the
-   SDK.
+4. **Publish the developer documentation.** Implemented locally in the
+   [plugin developer guide](docs/plugins/README.md) and its getting-started,
+   manifest, capability, versioning, and testing references. Coverage includes
+   scaffolding, the manifest and capability contracts, permission risk and
+   approval rules, UI contributions, packaging, signing, versioning,
+   compatibility, migration, and local debugging. Public hosting and an external
+   preview remain.
 
 5. **Implement local signing and install.** Implemented: developer keys sign
    local packages; the host verifies the digest and signature, presents
@@ -640,15 +642,17 @@ start adding plugins?"
    publisher, permissions, health, update availability, rollback, disable, and
    uninstall. Permission widening requires new approval. Audit history is
    visible. Implemented: version, signature status, grants, active state,
-   enable/disable, run, rollback, uninstall, and audit history. Updates preserve
+   enable/disable, run, rollback, uninstall, audit history, and host rendering of
+   panels and commands only when their UI capability is granted. Updates preserve
    grants for still-requested capabilities, report newly requested permissions
    for approval, and keep declined permissions declined. Health and update
    availability remain absent because there is no registry.
 
-7. **Define API stability.**
-   Freeze capability API v1 at the Developer Preview boundary. Document
-   deprecation windows and the compatibility policy. Breaking changes require a
-   new major API version.
+7. **Define API stability.** The versioning policy and a 90-day/minor-release
+   deprecation window are documented in the
+   [versioning reference](docs/plugins/versioning-and-compatibility.md). v1 is the
+   intended Developer Preview surface; the freeze takes effect after the external
+   preview closes.
 
 8. **Run an external developer preview.**
    Recruit a small number of developers who have not worked on the codebase.
@@ -810,17 +814,17 @@ regardless of which path is chosen.
 
 Record each decision as an ADR and link it from the plugin architecture document.
 
-- [ ] WASM component model, host ABI, and supported authoring languages.
+- [x] WASM component model, host ABI, and supported authoring languages.
 - [ ] Package archive format and deterministic build rules.
-- [ ] Manifest v1 fields and compatibility semantics.
-- [ ] Capability API v1 and its error model.
-- [ ] Permission names, risk levels, and approval rules.
-- [ ] Declarative UI contribution model.
+- [x] Manifest v1 fields and compatibility semantics.
+- [x] Capability API v1 and its error model.
+- [x] Permission names, risk levels, and approval rules.
+- [x] Declarative UI contribution model.
 - [ ] Plugin storage namespaces, quotas, and uninstall behavior.
 - [ ] Signing format, developer keys, publisher keys, rotation, and revocation.
 - [ ] Side-loading policy and update channels.
-- [ ] Native plugin policy. The recommended first answer is "deferred".
-- [ ] Audit log retention and export format.
+- [x] Native plugin policy. The recommended first answer is "deferred".
+- [x] Audit log retention and export format.
 - [ ] Marketplace identity and whether accounts are required for publishing.
 - [ ] Policy for reviews, suspension, and security reports.
 

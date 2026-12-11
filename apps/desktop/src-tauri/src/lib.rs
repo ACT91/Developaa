@@ -11,9 +11,10 @@ use developaa_core::{open_core, Core, DependencyInventory};
 use developaa_ipc::{IpcListener, IpcServer, IpcServerConfig};
 use developaa_plugins::{
     append_audit_event, install_package_with_grants, is_plugin_active, is_plugin_enabled,
-    list_installed, read_audit_log, read_permissions, set_active_version, set_plugin_enabled,
-    uninstall_package, validate_installed_package, validate_package, AuditEvent, CapabilityRouter,
-    PluginManifest, PluginPermissions, PluginSignature, WasmPluginHost,
+    list_installed, project_metadata_payload, read_audit_log, read_permissions,
+    set_active_version, set_plugin_enabled, uninstall_package, validate_installed_package,
+    validate_package, AuditEvent, CapabilityRouter, PluginManifest, PluginPermissions,
+    PluginSignature, WasmPluginHost,
 };
 use developaa_protocol::runtime::RuntimeInfo;
 use developaa_protocol::types::{now, DashboardSnapshot, ProjectSnapshot, WorkspaceId};
@@ -1147,7 +1148,8 @@ async fn run_plugin(
     }
 
     let dashboard = state.core.dashboard().await;
-    let projects = serde_json::to_value(&dashboard.projects).map_err(|error| error.to_string())?;
+    let projects =
+        project_metadata_payload(&serde_json::to_value(&dashboard.projects).map_err(|error| error.to_string())?);
     let mut diagnostics = Vec::new();
     for project in &dashboard.projects {
         let snapshot = state

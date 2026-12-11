@@ -1,0 +1,203 @@
+# Plugin manifest and package reference
+
+This page describes the shipped v1 manifest, `.dap` package layout, UI
+contributions, signature record, and validation limits. JSON Schemas are the
+machine-readable source of truth:
+
+- [manifest-v1.schema.json](../../schemas/plugins/manifest-v1.schema.json)
+- [capability-v1.schema.json](../../schemas/plugins/capability-v1.schema.json)
+- [signature-v1.schema.json](../../schemas/plugins/signature-v1.schema.json)
+
+The host rejects unknown fields. A manifest that validates against the JSON
+Schema can still fail host validation if it names an unsupported capability, an
+unsafe path, a duplicate UI ID, or a file that is not present in the package.
+
+## Package layout
+
+A `.dap` file is a ZIP archive. It contains:
+
+| Entry | Required | Notes |
+| --- | --- | --- |
+| `manifest.json` | yes | UTF-8 JSON, at most 256 KiB |
+| Entrypoint, normally `plugin.wasm` | yes | Must be listed in `files`; at most 16 MiB |
+| Other files declared in `files` | no | Static assets; at most 64 MiB unpacked in total |
+| `signature.json` | no | Present in locally signed packages |
+| `permissions.json` | no | Reserved for the installed store; must not be packaged |
+
+Every non-directory entry other than `manifest.json` and `signature.json` must be
+declared in `files`. `permissions.json`, `signature.json`, and `manifest.json`
+are reserved names and cannot be declared as payload files. Directory entries are
+ignored. Symlinks, duplicate paths, path traversal, backslashes, empty path
+segments, and undeclared files are rejected.
+
+The default package size limit is 20 MiB for the archive and 64 MiB for unpacked
+content. A package can contain at most 256 ZIP entries and 255 declared files.
+
+## Manifest example
+
+```json
+{
+  "manifestVersion": "1",
+  "id": "dev.example.git-report",
+  "name": "Git Report",
+  "description": "Summarizes dirty repositories and shows a local notification.",
+  "version": "0.1.0",
+  "publisher": "Example Developer",
+  "apiVersion": "1",
+  "runtime": "wasm32-wasip2",
+  "entrypoint": "plugin.wasm",
+  "capabilities": [
+    {
+      "id": "git.status.read",
+      "version": "1",
+      "reason": "Read working-tree counts for registered projects."
+    },
+    {
+      "id": "notifications.create",
+      "version": "1",
+      "reason": "Notify the developer when a repository has uncommitted changes."
+    },
+    {
+      "id": "ui.panel",
+      "version": "1",
+      "reason": "Display the report in a host-owned panel."
+    }
+  ],
+  "ui": {
+    "panels": [
+      {
+        "id": "repository-status",
+        "title": "Repository status",
+        "capability": "ui.panel"
+      }
+    ]
+  },
+  "files": {
+    "plugin.wasm": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}
+```
+
+Source manifests may use all-zero hashes. `plugin build` and `plugin pack`
+recalculate them in the generated package; do not install a source directory
+directly. Always validate the resulting `.dap`.
+
+## Field reference
+
+| Field | Required | Rules |
+| --- | --- | --- |
+| `manifestVersion` | yes | Exactly `"1"` |
+| `id` | yes | Reverse-DNS style, at most 160 characters; lower-case ASCII letters, digits, `.` and `-`; must contain a `.`; no empty segments |
+| `name` | yes | 1 to 80 characters |
+| `description` | no | At most 500 characters |
+| `version` | yes | SemVer, at most 100 characters; see [versioning](versioning-and-compatibility.md) |
+| `publisher` | yes | 1 to 120 characters; a self-asserted display label, not a verified identity |
+| `apiVersion` | yes | Exactly `"1"` |
+| `runtime` | yes | Exactly `"wasm32-wasip2"` |
+| `entrypoint` | yes | Safe relative path ending in `.wasm`; must be listed in `files` |
+| `capabilities` | yes | Array of at most 32 unique capability requests; may be empty |
+| `files` | yes | Object of at least one and at most 255 safe relative paths mapped to lower-case SHA-256 hex hashes |
+| `ui` | no | Declarative panels and commands; see below |
+
+The plugin ID is the stable identity used by grants, the active-version marker,
+rollback, uninstall, and audit events. Changing it creates a different plugin
+and does not inherit the previous plugin's grants. Changing `publisher` does not
+change the plugin ID.
+
+### Capability requests
+
+Each entry is:
+
+```json
+{ "id": "diagnostics.read", "version": "1", "reason": "Count current errors." }
+```
+
+`id` must be one of the supported capability IDs. `version` is exactly `"1"`.
+`reason` is optional and at most 240 characters. Duplicate IDs are rejected.
+Requesting a capability does not grant it; installation records grants
+separately. See the [capability reference](capability-reference.md).
+
+### UI contributions
+
+`ui.panels` supports at most 8 entries and `ui.commands` at most 16. Each entry
+has:
+
+| Field | Rules |
+| --- | --- |
+| `id` | 1 to 64 characters; starts with a lower-case letter or digit; lower-case letters, digits, `.`, `_`, `-`; unique within its list |
+| `title` | 1 to 80 characters |
+| `capability` | Optional, but if present must be `ui.panel` for panels or `ui.command` for commands |
+
+A non-empty panel list requires the `ui.panel` capability, and a non-empty
+command list requires `ui.command`. Those capabilities must also be declared in
+`capabilities`. UI entries are metadata for host-rendered controls; they are not
+HTML, CSS, JavaScript, or React code.
+
+The shipped desktop behavior is intentionally small:
+
+- each panel displays the latest string returned by the plugin's `run` function;
+- each command button invokes the same `run` function and has no command
+  argument or separate handler;
+- the host displays output as text and does not evaluate it.
+
+## Local signature record
+
+A signed package adds `signature.json`:
+
+```json
+{
+  "schemaVersion": "1",
+  "algorithm": "ed25519",
+  "keyId": "ed25519:0123456789abcdef",
+  "publicKey": "64 lower-case hex characters",
+  "manifestSha256": "64 lower-case hex characters",
+  "signedAt": "2026-01-01T00:00:00.000Z",
+  "signature": "128 lower-case hex characters"
+}
+```
+
+The signature covers the parsed manifest, including the ID, version, publisher,
+capability requests, UI entries, and declared file hashes. It does not cover
+arbitrary ZIP metadata. Verification checks the algorithm, key ID derivation,
+manifest digest, and Ed25519 signature. `signedAt` is recorded but is not a
+trusted timestamp.
+
+The developer key file produced by `plugin keygen` is a separate JSON file with
+`schemaVersion`, `algorithm`, `publicKey`, and an unencrypted `privateKey`. Keep
+it local and out of source control. A key ID is derived from the public key; the
+same key can sign packages for any plugin ID and any publisher label.
+
+## Validation order and failure behavior
+
+`plugin validate`, install, update, and run all revalidate the package or
+installed directory. Validation checks:
+
+1. archive size and entry count;
+2. safe, unique paths and no symlink entries;
+3. manifest size, JSON shape, and unknown fields;
+4. identity, version, API, runtime, entrypoint, capability, UI, and file rules;
+5. presence and SHA-256 digest of every declared file;
+6. absence of undeclared files;
+7. signature format and signature verification when present.
+
+A failed validation is reported before installation. A package that becomes
+corrupt after installation is rejected when listed, run, updated, or used for
+rollback. Uninstall still works for a corrupt installed package so the user can
+remove it.
+
+## Resource limits at runtime
+
+The manifest cannot raise these host limits:
+
+| Limit | Value |
+| --- | --- |
+| Guest fuel | 10,000,000 instructions |
+| Guest wall-clock time | 5 seconds per invocation, including instantiation |
+| Guest memory | 32 MiB |
+| Component size | 16 MiB |
+| Capability request, response, or `run` output | 1 MiB |
+| Capability request or response count | one call at a time through the host import |
+
+The wall-clock timeout stops runaway guest code. It does not cover package
+compilation and does not interrupt a blocked host handler. Plugins run inside the
+desktop or CLI process, so this is not process-level isolation.

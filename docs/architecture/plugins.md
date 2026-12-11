@@ -61,6 +61,11 @@ compilation. None of these controls provides process-level isolation or protects
 against Wasmtime or host-handler vulnerabilities. The platform has not received
 an external security review.
 
+Capability payloads are scoped to the requested permission. In particular,
+`workspace.projects.read` returns project metadata only; Git details require
+`git.status.read`, diagnostics require `diagnostics.read`, and editor activity is
+not exposed through a v1 capability.
+
 Runtime tests use in-process WAT components that cross the real host import and
 WASI linking boundary. They cover denied and failed capability calls with audit
 events, malformed capability payloads, fuel exhaustion, memory reservation and
@@ -76,8 +81,9 @@ signature status, and stores the user grants per installed plugin version.
 Unapproved calls are denied. Updates inherit the active version's grants for
 capabilities that remain requested, report newly requested capabilities for
 approval, and keep previously declined capabilities declined. Panels and
-commands are declarative manifest entries rendered by the host; plugins cannot
-inject code into the desktop webview. The host displays plugin output as data.
+commands are declarative manifest entries rendered by the host only when their
+matching UI capability is granted; plugins cannot inject code into the desktop
+webview. The host displays plugin output as data.
 
 The Extensions view also shows the active version, installed versions available
 for rollback, local signature status, and recent audit events. Export writes the
@@ -89,7 +95,8 @@ The desktop Extensions view and the `developaa plugin` CLI support local
 install, list, run, enable, disable, update, rollback, audit inspection/export,
 and uninstall. The CLI also creates developer keys, signs packages, scaffolds,
 builds, packs, and validates a Rust plugin. The scaffold bundles the small Rust
-guest SDK source so it builds without a public registry release.
+guest SDK source so it builds without a public registry release. Developer
+documentation is in the [plugin developer guide](../plugins/README.md).
 
 ```sh
 cargo run -p developaa-daemon --bin developaa -- plugin --help

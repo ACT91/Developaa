@@ -50,7 +50,8 @@ plugin may be side-loaded unsigned; installing another version requires a
 signature. Update, rollback, and a local lifecycle audit log are implemented.
 Local signatures prove integrity, not publisher identity; public publisher
 verification, registry distribution, and marketplace features are not
-available.
+available. See the [plugin developer guide](docs/plugins/README.md) for the
+scaffold, packaging, signing, install, and testing workflow.
 
 ## Feature guide and project status
 

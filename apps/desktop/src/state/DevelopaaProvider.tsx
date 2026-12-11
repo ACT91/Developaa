@@ -117,7 +117,9 @@ export function DevelopaaProvider({ children }: { children: ReactNode }) {
     }
     return api.subscribe((event: CoreEventPayload) => {
       if (event.type === "pluginNotification") {
-        announce(`${event.payload.title}: ${event.payload.message}`);
+        announce(
+          `Plugin ${event.payload.pluginId}: ${event.payload.title}: ${event.payload.message}`
+        );
       } else if (event.type === "projectUpdated") {
         announce(`${event.payload.project.name} was re-analyzed`);
       } else if (event.type === "projectsChanged") {

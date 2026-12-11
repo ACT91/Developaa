@@ -10,10 +10,10 @@ use developaa_core::Core;
 use developaa_plugins::{
     append_audit_event, audit_log_path, create_developer_key, install_package_with_grants,
     installed_plugin_versions, is_plugin_active, is_plugin_enabled, list_installed, pack_directory,
-    plan_update_grants, read_active_version, read_audit_log, read_permissions, set_active_version,
-    set_plugin_enabled, sign_package, uninstall_package, valid_plugin_id,
-    validate_installed_package, validate_package, AuditEvent, CapabilityRouter, PluginManifest,
-    PluginPermissions, ValidatedPackage, WasmPluginHost,
+    plan_update_grants, project_metadata_payload, read_active_version, read_audit_log,
+    read_permissions, set_active_version, set_plugin_enabled, sign_package, uninstall_package,
+    valid_plugin_id, validate_installed_package, validate_package, AuditEvent, CapabilityRouter,
+    PluginManifest, PluginPermissions, ValidatedPackage, WasmPluginHost,
 };
 
 #[derive(Debug, Parser)]
@@ -784,7 +784,7 @@ async fn create_router(
     permissions: &PluginPermissions,
 ) -> Result<CapabilityRouter> {
     let dashboard = core.dashboard().await;
-    let projects = serde_json::to_value(&dashboard.projects)?;
+    let projects = project_metadata_payload(&serde_json::to_value(&dashboard.projects)?);
     let git_status = serde_json::Value::Array(
         dashboard
             .projects

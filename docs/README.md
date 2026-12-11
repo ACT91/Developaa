@@ -10,6 +10,7 @@ release gates.
 | [Architecture overview](architecture/overview.md) | Runtime, data flow, persistence, and process model |
 | [Plugin architecture](architecture/plugins.md) | Local plugin host and marketplace design status |
 | [Plugin decisions](architecture/plugin-adrs.md) | V1 implementation decisions and remaining security gates |
+| [Plugin developer guide](plugins/README.md) | Scaffold, build, sign, install, test, and reference documentation for plugin authors |
 | [Plugin manifest schema](../schemas/plugins/manifest-v1.schema.json) | Manifest validation contract |
 | [Plugin capability schema](../schemas/plugins/capability-v1.schema.json) | Capability and UI contribution definitions |
 | [Local IPC protocol](protocol/ipc.md) | Authenticated transport, methods, events, and limits |

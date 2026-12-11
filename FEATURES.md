@@ -53,7 +53,9 @@ update, roll back, and uninstall local plugins. Updates preserve grants for
 capabilities that remain requested, report new permission requests for approval,
 and keep previously declined capabilities declined. Two first-party plugins
 exercise workspace/diagnostic reads and Git status/notification/UI contributions.
-A Rust guest SDK crate and a plugin template are included in the repository.
+A Rust guest SDK crate and a plugin template are included in the repository. The
+[plugin developer guide](docs/plugins/README.md) covers scaffolding, packaging,
+signing, installation, testing, and the v1 manifest and capability reference.
 
 ```sh
 cargo run -p developaa-daemon --bin developaa -- plugin --help
