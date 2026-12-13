@@ -97,10 +97,11 @@ offline without an account.
 These are not hidden defects; they are the remaining scope.
 
 - Future schema changes still need additional ordered migrations.
-- Cross-platform CI and a Windows signed-tag release workflow are configured; CI has not yet run on hosted runners and no signed release has been published.
+- The hosted Windows, macOS, and Linux CI matrix passed on 2026-12-13 ([run](https://github.com/ACT91/Developaa/actions/runs/49095708306)); no signed release has been published.
 - CI covers Rust tests, desktop builds, connector compilation, IPC smoke, plugin schemas, and plugin package lifecycle. Broader UI and adapter end-to-end coverage remains.
-- The desktop has been exercised primarily on Windows; macOS and Linux need a
-  full matrix.
+- The hosted matrix verifies builds and automated checks on macOS and Linux;
+  interactive desktop validation and additional platform-specific behavior
+  coverage remain.
 - API requests are not saveable as collections or environments.
 - PostgreSQL has no saved profiles, schema tree, query history, or additional
   drivers.
@@ -127,7 +128,7 @@ These are not hidden defects; they are the remaining scope.
 | Remaining area | Work still required | Milestone |
 | --- | --- | --- |
 | Data safety | Additional ordered migrations; broader corruption recovery | M1 |
-| Runtime reliability | Process reaping fixture tests, shutdown cleanup verification, performance budgets, cross-platform verification | M1 |
+| Runtime reliability | Cross-platform process-tree verification, performance budgets | M1 |
 | Release engineering | Execute cross-platform CI; improve end-to-end coverage; publish signed packages; updater; security review | M2 |
 | Daily workflows | API collections and environments, database profiles and schema browsing, service history, runtime profiles, dependency intelligence, onboarding, search | M3 |
 | Reach | Task-oriented CLI, JetBrains and Neovim connectors, connector protocol hardening | M4 |
@@ -174,7 +175,7 @@ implied.
 
 ### Milestone 1 — Reliability and data safety
 
-**Status:** Data safety, unavailable-project handling, desktop single-instance protection, and controlled service process fixtures implemented; shutdown cleanup verification, performance budgets, and cross-platform verification remain
+**Status:** Data safety, unavailable-project handling, desktop single-instance protection, service shutdown handling, and orphan reporting/retry implemented; hosted Windows/macOS/Linux CI passed ([run](https://github.com/ACT91/Developaa/actions/runs/49095708306)); targeted platform behavior checks and performance budgets remain
 **Relative size:** L
 **Depends on:** nothing
 **Why it matters:** Every later feature, including plugins, adds stored state and
@@ -239,7 +240,7 @@ tested now, every future release risks data loss or silent corruption.
 
 ### Milestone 2 — Release engineering and security baseline
 
-**Status:** CI and local log export implemented; hosted runs, release signing, and security review remain
+**Status:** CI and local log export implemented; hosted Windows/macOS/Linux matrix passed ([run](https://github.com/ACT91/Developaa/actions/runs/49095708306)); broader end-to-end coverage, release signing, and security review remain
 **Relative size:** L
 **Depends on:** M1 for stable storage; CI can be started immediately
 **Why it matters:** A tool developers install must be reproducible, signed,
@@ -250,8 +251,8 @@ security mistake.
 
 1. **Add continuous integration.**
    Run formatting, clippy, Rust tests, desktop type-check/build, extension
-   compile, and the IPC smoke test on Windows, macOS, and Linux. Block merges on
-   failures.
+   compile, and the IPC smoke test on Windows, macOS, and Linux. The hosted
+   matrix passed on 2026-12-13 ([run](https://github.com/ACT91/Developaa/actions/runs/49095708306)); keep merges blocked on failures.
 
 2. **Add end-to-end tests.**
    Cover handshake authentication, rejected tokens, frame limits, registration,
@@ -894,7 +895,7 @@ Start with these, in order:
 1. Add a storage schema version and migration tests, including duplicate path
    reconciliation and backup/restore. **M1 — implemented and tested**
 2. Add the CI matrix, end-to-end test suite, signed packaging, and local log
-   export. **M2 — implementation underway; release signing requires configured secrets**
+   export. **M2 — hosted Windows/macOS/Linux CI passed; broader end-to-end coverage and signed packaging remain; local log export implemented**
 3. Write the plugin ADR set: runtime, package, manifest, capabilities,
    permissions, UI contributions, signing, and lifecycle. **M5 — design recorded; implementation limits documented**
 4. Publish manifest v1 JSON Schema and capability v1 definitions. **M5 — schemas available in-repository; public publication pending**

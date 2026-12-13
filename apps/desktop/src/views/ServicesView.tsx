@@ -37,6 +37,7 @@ export function ServicesView({
     servicesError,
     startService,
     stopService,
+    dismissOrphanedService,
     clearLogs,
     refreshServices,
     ports,
@@ -95,6 +96,10 @@ export function ServicesView({
           .includes(normalized);
       })
     : services;
+  const orphanedCount = processes.filter(
+    (service) => service.state === "orphaned"
+  ).length;
+  const runningCount = processes.length - orphanedCount;
 
   const start = async (workspaceId: string, script: string) => {
     const key = `${workspaceId}:${script}`;
@@ -114,6 +119,25 @@ export function ServicesView({
     setError(null);
     try {
       await stopService(pid);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const dismissOrphan = async (pid: number) => {
+    if (
+      !window.confirm(
+        `Dismiss tracking for PID ${pid}? This will not terminate any process. Continue only after verifying that no related process is still running.`
+      )
+    ) {
+      return;
+    }
+    setBusy(`pid:${pid}`);
+    setError(null);
+    try {
+      await dismissOrphanedService(pid);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
@@ -206,7 +230,7 @@ export function ServicesView({
       <div className="grid grid-cols-[minmax(320px,0.85fr)_minmax(0,1.4fr)] gap-3 max-[1040px]:grid-cols-1">
         <Panel
           title="Managed processes"
-          meta={`${processes.length} active`}
+          meta={`${runningCount} running${orphanedCount ? ` · ${orphanedCount} orphaned` : ""}`}
           flush
         >
           {processes.length === 0 ? (
@@ -226,6 +250,7 @@ export function ServicesView({
           ) : (
             <ul className="divide-y divide-line">
               {processes.map((service) => {
+                const orphaned = service.state === "orphaned";
                 const outputCount = logs.filter(
                   (line) => line.pid === service.pid
                 ).length;
@@ -237,7 +262,12 @@ export function ServicesView({
                     key={service.pid}
                     className="flex items-start gap-3 px-3 py-2.5"
                   >
-                    <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-success" />
+                    <span
+                      className={cn(
+                        "mt-1.5 size-1.5 shrink-0 rounded-full",
+                        orphaned ? "bg-warning" : "bg-success"
+                      )}
+                    />
                     <div className="min-w-0 flex-1">
                       <div className="flex min-w-0 items-center gap-2">
                         <span className="truncate text-[11px] font-medium">
@@ -246,6 +276,11 @@ export function ServicesView({
                         <span className="shrink-0 rounded-[3px] border border-line bg-raised px-1.5 py-px font-mono text-[9px] text-muted-foreground">
                           PID {service.pid}
                         </span>
+                        {orphaned ? (
+                          <span className="shrink-0 rounded-[3px] border border-warning/30 bg-warning/10 px-1.5 py-px font-mono text-[9px] text-warning">
+                            ORPHANED
+                          </span>
+                        ) : null}
                         {listening.length > 0 ? (
                           <span className="shrink-0 rounded-[3px] border border-success/30 bg-success/10 px-1.5 py-px font-mono text-[9px] text-success">
                             :{listening.join(", :")}
@@ -266,16 +301,34 @@ export function ServicesView({
                         <span>·</span>
                         <span>{outputCount} lines</span>
                       </div>
+                      {orphaned ? (
+                        <p className="mt-1 text-[10px] text-warning">
+                          Developaa could not confirm process termination. Retry
+                          or verify PID {service.pid} in your operating system.
+                        </p>
+                      ) : null}
                     </div>
-                    <button
-                      type="button"
-                      className="inline-flex h-6 shrink-0 items-center gap-1 rounded-[4px] border border-line px-2 text-[10px] text-muted-foreground hover:border-destructive/40 hover:text-destructive disabled:opacity-50"
-                      disabled={busy === `pid:${service.pid}`}
-                      onClick={() => void stop(service.pid)}
-                    >
-                      <CircleStop size={11} />
-                      Stop
-                    </button>
+                    <div className="flex shrink-0 flex-col gap-1">
+                      <button
+                        type="button"
+                        className="inline-flex h-6 items-center justify-center gap-1 rounded-[4px] border border-line px-2 text-[10px] text-muted-foreground hover:border-destructive/40 hover:text-destructive disabled:opacity-50"
+                        disabled={busy === `pid:${service.pid}`}
+                        onClick={() => void stop(service.pid)}
+                      >
+                        <CircleStop size={11} />
+                        {orphaned ? "Retry stop" : "Stop"}
+                      </button>
+                      {orphaned ? (
+                        <button
+                          type="button"
+                          className="h-6 rounded-[4px] border border-warning/30 px-2 text-[10px] text-warning hover:bg-warning/10 disabled:opacity-50"
+                          disabled={busy === `pid:${service.pid}`}
+                          onClick={() => void dismissOrphan(service.pid)}
+                        >
+                          Dismiss tracking
+                        </button>
+                      ) : null}
+                    </div>
                   </li>
                 );
               })}

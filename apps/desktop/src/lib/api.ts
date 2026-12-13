@@ -31,6 +31,7 @@ export interface ApiClient {
   sendHttpRequest(request: { method: string; url: string; headers: [string, string][]; body?: string }): Promise<HttpResponseSnapshot>;
   startScript(workspaceId: string, script: string): Promise<number>;
   stopScript(pid: number): Promise<void>;
+  dismissOrphanedService(pid: number): Promise<void>;
   listManagedServices(): Promise<ManagedService[]>;
   scanProjectSecurity(workspaceId: string): Promise<SecurityFinding[]>;
   inspectPostgres(connectionUrl: string, query?: string): Promise<DatabaseResultSnapshot>;
@@ -76,6 +77,7 @@ class BrowserApi implements ApiClient {
   async sendHttpRequest(): Promise<HttpResponseSnapshot> { throw new Error("API Inspector requires the desktop application."); }
   async startScript(): Promise<number> { throw new Error("Service management requires the desktop application."); }
   async stopScript(): Promise<void> { throw new Error("Service management requires the desktop application."); }
+  async dismissOrphanedService(): Promise<void> { throw new Error("Service management requires the desktop application."); }
   async listManagedServices(): Promise<ManagedService[]> { return []; }
   async scanProjectSecurity(): Promise<SecurityFinding[]> { throw new Error("Security scanning requires the desktop application."); }
   async inspectPostgres(): Promise<DatabaseResultSnapshot> { throw new Error("Database inspection requires the desktop application."); }
@@ -196,6 +198,11 @@ class TauriApi implements ApiClient {
   async stopScript(pid: number): Promise<void> {
     const { invoke } = await import("@tauri-apps/api/core");
     await invoke("stop_project_script", { pid });
+  }
+
+  async dismissOrphanedService(pid: number): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("dismiss_orphaned_service", { pid });
   }
 
   async listManagedServices(): Promise<ManagedService[]> {

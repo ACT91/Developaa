@@ -147,6 +147,7 @@ export interface ManagedService {
   workspaceId: string;
   script: string;
   startedAt: string;
+  state: "running" | "orphaned";
 }
 
 export interface ServiceLogLine {
