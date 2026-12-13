@@ -115,10 +115,16 @@ jobs:
         include:
           - os: ubuntu-latest
             bundles: deb
+            bundle_dir: deb
+            artifact: linux
           - os: macos-latest
             bundles: dmg
+            bundle_dir: dmg
+            artifact: macos
           - os: windows-latest
             bundles: msi,nsis
+            bundle_dir: msi
+            artifact: windows
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -156,6 +162,93 @@ jobs:
           esac
           find "$package_dir" -maxdepth 1 -name "$pattern" -type f -print -quit | grep -q .
         working-directory: apps/desktop
+      - name: Upload installable package
+        uses: actions/upload-artifact@v4
+        with:
+          name: developaa-package-${{ matrix.artifact }}
+          path: apps/desktop/src-tauri/target/release/bundle/${{ matrix.bundle_dir }}/*
+          if-no-files-found: error
+
+  desktop-install-smoke:
+    name: Desktop install smoke (${{ matrix.os }})
+    needs: desktop-packaging
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: linux
+          - os: macos-latest
+            artifact: macos
+          - os: windows-latest
+            artifact: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: developaa-package-${{ matrix.artifact }}
+          path: package
+      - name: Install Linux display support
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+      - name: Install, launch, and remove the Windows MSI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem -Path 'package' -Filter '*.msi' -File | Select-Object -First 1
+          if (-not $msi) { throw 'The Windows MSI artifact is missing.' }
+          $quotedMsi = '"' + $msi.FullName + '"'
+          $install = Start-Process msiexec.exe -ArgumentList "/i $quotedMsi /qn /norestart" -Wait -PassThru
+          if ($install.ExitCode -notin @(0, 3010)) { throw "MSI installation failed with exit code $($install.ExitCode)." }
+          try {
+            $installKey = Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'Developaa*' -and $_.InstallLocation } | Select-Object -First 1
+            $installRoot = if ($installKey) { $installKey.InstallLocation } else { Join-Path $env:ProgramFiles 'Developaa' }
+            $binary = Get-ChildItem -Path $installRoot -Filter '*.exe' -File -Recurse | Where-Object { $_.Name -notmatch '(?i)uninstall|setup' } | Select-Object -First 1
+            if (-not $binary) { throw "Could not find the installed app executable under $installRoot." }
+            node tests/installed-app-smoke.mjs "$($binary.FullName)"
+            if ($LASTEXITCODE -ne 0) { throw 'The installed Windows app smoke test failed.' }
+          } finally {
+            $remove = Start-Process msiexec.exe -ArgumentList "/x $quotedMsi /qn /norestart" -Wait -PassThru
+            if ($remove.ExitCode -notin @(0, 3010)) { throw "MSI removal failed with exit code $($remove.ExitCode)." }
+          }
+      - name: Install, launch, and remove the Linux DEB
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          deb="$(find package -maxdepth 1 -name '*.deb' -type f -print -quit)"
+          test -n "$deb"
+          sudo apt-get update
+          sudo apt-get install -y "$deb"
+          package_name="$(dpkg-deb -f "$deb" Package)"
+          cleanup() { sudo apt-get remove -y "$package_name" >/dev/null || true; }
+          trap cleanup EXIT
+          binary="$(dpkg -L "$package_name" | awk '/^\/usr\/bin\/[^/]+$/ { print; exit }')"
+          test -n "$binary"
+          xvfb-run --auto-servernum node tests/installed-app-smoke.mjs "$binary"
+      - name: Install, launch, and remove the macOS DMG app
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dmg="$(find package -maxdepth 1 -name '*.dmg' -type f -print -quit)"
+          test -n "$dmg"
+          mount_point="$RUNNER_TEMP/developaa-dmg"
+          installed_app="$RUNNER_TEMP/Developaa.app"
+          mkdir -p "$mount_point"
+          cleanup() {
+            hdiutil detach "$mount_point" -quiet >/dev/null 2>&1 || true
+            rm -rf "$installed_app" "$mount_point"
+          }
+          trap cleanup EXIT
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount_point" "$dmg"
+          ditto "$mount_point/Developaa.app" "$installed_app"
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$installed_app/Contents/Info.plist")"
+          node tests/installed-app-smoke.mjs "$installed_app/Contents/MacOS/$executable"
 
   dependency-security-audit:
     name: Dependency security audit
