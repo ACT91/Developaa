@@ -42,11 +42,11 @@ impl RuntimeInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     #[test]
-    fn runtime_file_round_trips_and_is_private_on_unix() {
-        let directory =
-            std::env::temp_dir().join(format!("developaa-runtime-info-{}", uuid::Uuid::new_v4()));
+    fn runtime_file_round_trips_and_uses_private_permissions() {
+        let directory = runtime_fixture_directory();
         let path = directory.join("runtime.json");
         let expected = RuntimeInfo {
             endpoint: "local-endpoint".into(),
@@ -77,6 +77,55 @@ mod tests {
             assert_eq!(mode, 0o600, "runtime token file must be owner-only");
         }
 
+        #[cfg(windows)]
+        assert_runtime_acl_has_no_broad_write_access(&path);
+
         std::fs::remove_dir_all(directory).expect("remove runtime fixture");
+    }
+
+    fn runtime_fixture_directory() -> PathBuf {
+        let id = uuid::Uuid::new_v4();
+        #[cfg(windows)]
+        {
+            PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA"))
+                .join("Developaa")
+                .join(format!("runtime-test-{id}"))
+        }
+        #[cfg(not(windows))]
+        {
+            std::env::temp_dir().join(format!("developaa-runtime-info-{id}"))
+        }
+    }
+
+    #[cfg(windows)]
+    fn assert_runtime_acl_has_no_broad_write_access(path: &Path) {
+        let script = r#"
+$acl = Get-Acl -LiteralPath $env:DEVELOPAA_RUNTIME_ACL_PATH
+$broadSids = @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545')
+foreach ($rule in $acl.Access) {
+    if ($rule.AccessControlType -ne 'Allow') { continue }
+    try {
+        $sid = $rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
+    } catch {
+        continue
+    }
+    $canWrite = $rule.FileSystemRights.ToString() -match 'Write|Modify|FullControl|Delete|ChangePermissions|TakeOwnership'
+    if ($broadSids -contains $sid -and $canWrite) {
+        [Console]::Error.WriteLine("Broad principal $sid has write access: $($rule.FileSystemRights)")
+        exit 1
+    }
+}
+exit 0
+"#;
+        let output = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .env("DEVELOPAA_RUNTIME_ACL_PATH", path)
+            .output()
+            .expect("inspect Windows runtime-file ACL");
+        assert!(
+            output.status.success(),
+            "runtime token file must not grant broad write access: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }
