@@ -29,7 +29,7 @@ futures-util = "0.3"
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-tokio = { version = "1.35", features = ["sync"] }
+tokio = { version = "1.35", features = ["sync", "macros", "rt", "time", "net", "io-util"] }
 uuid = { version = "1.6", features = ["v4"] }
 developaa-common = { path = "../../../crates/developaa-common" }
 developaa-core = { path = "../../../crates/developaa-core" }

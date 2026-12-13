@@ -2129,3 +2129,151 @@ mod port_tests {
         assert!(ss.iter().any(|item| item.address == "::1" && item.port == 5173));
     }
 }
+
+#[cfg(test)]
+mod adapter_e2e_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread::JoinHandle;
+
+    fn http_fixture(response_body: Vec<u8>) -> (String, JoinHandle<Vec<u8>>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind HTTP fixture");
+        let address = listener.local_addr().expect("read HTTP fixture address");
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept HTTP request");
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .expect("set HTTP fixture timeout");
+            let mut request = Vec::new();
+            let mut byte = [0_u8; 1];
+            while !request.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).expect("read HTTP headers");
+                request.push(byte[0]);
+            }
+
+            let response_header = format!(
+                "HTTP/1.1 201 Created\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                response_body.len()
+            );
+            let _ = stream.write_all(response_header.as_bytes());
+            let _ = stream.write_all(&response_body);
+            request
+        });
+        (format!("http://{address}/fixture"), server)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn http_adapter_sends_a_request_and_returns_the_controlled_response() {
+        let (url, server) = http_fixture(br#"{"fixture":true}"#.to_vec());
+        let response = send_http_request(
+            "GET".into(),
+            url,
+            vec![("x-fixture".into(), "  m2  ".into())],
+            None,
+        )
+        .await
+        .expect("send HTTP request to local fixture");
+
+        assert_eq!(response.status, 201);
+        assert_eq!(response.status_text, "Created");
+        assert_eq!(response.body, r#"{"fixture":true}"#);
+        let request = String::from_utf8(server.join().expect("HTTP fixture thread"))
+            .expect("HTTP request is UTF-8");
+        assert!(request.starts_with("GET /fixture HTTP/1.1\r\n"));
+        assert!(request.to_ascii_lowercase().contains("x-fixture: m2\r\n"));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn http_adapter_rejects_unsupported_targets_and_oversized_bodies() {
+        let scheme_error =
+            send_http_request("GET".into(), "file:///etc/passwd".into(), vec![], None)
+                .await
+                .expect_err("non-HTTP scheme must be rejected");
+        assert!(scheme_error.contains("Only HTTP and HTTPS"));
+
+        let method_error =
+            send_http_request("TRACE".into(), "http://127.0.0.1:1/".into(), vec![], None)
+                .await
+                .expect_err("unsupported method must be rejected before connecting");
+        assert!(method_error.contains("Supported methods"));
+
+        let body_error = send_http_request(
+            "POST".into(),
+            "http://127.0.0.1:1/".into(),
+            vec![],
+            Some("x".repeat(1_048_577)),
+        )
+        .await
+        .expect_err("request body over 1 MB must be rejected");
+        assert!(body_error.contains("1 MB limit"));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn http_adapter_rejects_responses_over_the_display_limit() {
+        let (url, server) = http_fixture(vec![b'x'; 5 * 1_048_576 + 1]);
+        let error = send_http_request("GET".into(), url, vec![], None)
+            .await
+            .expect_err("response over 5 MB must not be returned");
+        assert!(error.contains("5 MB display limit"));
+        let _ = server.join().expect("HTTP fixture thread");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "runs against the ephemeral PostgreSQL service in M2 CI"]
+    async fn postgres_adapter_reads_metadata_and_rows_without_writes() {
+        use sqlx::{Connection, Executor};
+
+        let connection_url = std::env::var("DATABASE_URL").expect("CI PostgreSQL URL");
+        let mut setup = sqlx::PgConnection::connect(&connection_url)
+            .await
+            .expect("connect to fixture PostgreSQL");
+        setup
+            .execute("DROP TABLE IF EXISTS developaa_m2_fixture")
+            .await
+            .expect("remove stale fixture table");
+        setup
+            .execute("CREATE TABLE developaa_m2_fixture (value integer NOT NULL)")
+            .await
+            .expect("create fixture table");
+        setup
+            .execute("INSERT INTO developaa_m2_fixture(value) VALUES (7), (11)")
+            .await
+            .expect("seed fixture table");
+
+        let schema = inspect_postgres(connection_url.clone(), None)
+            .await
+            .expect("inspect fixture schema");
+        assert!(schema.columns.contains(&"schema".to_string()));
+        assert!(schema.rows.iter().any(|row| {
+            row.get(1)
+                .is_some_and(|table| table == "developaa_m2_fixture")
+        }));
+
+        let result = inspect_postgres(
+            connection_url.clone(),
+            Some("SELECT value FROM developaa_m2_fixture ORDER BY value".into()),
+        )
+        .await
+        .expect("read fixture rows through adapter");
+        assert_eq!(result.columns, vec!["value".to_string()]);
+        assert_eq!(result.rows, [vec!["7".to_string()], vec!["11".to_string()]]);
+
+        let write_error = inspect_postgres(
+            connection_url.clone(),
+            Some("DELETE FROM developaa_m2_fixture".into()),
+        )
+        .await
+        .expect_err("write statement must be rejected");
+        assert!(write_error.contains("Only SELECT, WITH, and EXPLAIN"));
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM developaa_m2_fixture")
+            .fetch_one(&mut setup)
+            .await
+            .expect("verify fixture remains unchanged");
+        assert_eq!(count, 2);
+        setup
+            .execute("DROP TABLE developaa_m2_fixture")
+            .await
+            .expect("remove fixture table");
+    }
+}

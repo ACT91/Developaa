@@ -68,6 +68,36 @@ jobs:
       - run: node tests/ipc-smoke.mjs
       - run: node tests/plugin-schema-smoke.mjs
 
+  desktop-adapter-e2e:
+    name: Desktop adapters · PostgreSQL
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: developaa
+          POSTGRES_PASSWORD: developaa
+          POSTGRES_DB: developaa
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U developaa -d developaa"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev
+      - name: Exercise the PostgreSQL adapter against a disposable database
+        env:
+          DATABASE_URL: postgres://developaa:developaa@localhost:5432/developaa
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked postgres_adapter_reads_metadata_and_rows_without_writes -- --ignored --nocapture
+
   plugin-platform:
     name: Plugin build, install, and execution
     runs-on: ubuntu-latest

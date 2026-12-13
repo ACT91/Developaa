@@ -143,22 +143,41 @@ pub async fn read_frame<R>(reader: &mut R) -> Result<Option<String>>
 where
     R: AsyncBufRead + Unpin,
 {
-    let mut buffer = String::new();
-    let read = reader.read_line(&mut buffer).await?;
-    if read == 0 {
-        return Ok(None);
-    }
-    if buffer.len() > MAX_FRAME_BYTES {
-        return Err(Error::FrameTooLarge {
-            limit: MAX_FRAME_BYTES,
-        });
+    let mut buffer = Vec::with_capacity(256);
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            break;
+        }
+
+        let newline = available.iter().position(|byte| *byte == b'\n');
+        let consumed = newline.map_or(available.len(), |index| index + 1);
+        if buffer.len() + consumed > MAX_FRAME_BYTES {
+            return Err(Error::FrameTooLarge {
+                limit: MAX_FRAME_BYTES,
+            });
+        }
+        buffer.extend_from_slice(&available[..consumed]);
+        reader.consume(consumed);
+        if newline.is_some() {
+            break;
+        }
     }
 
-    while buffer.ends_with('\n') || buffer.ends_with('\r') {
+    if buffer.is_empty() {
+        return Ok(None);
+    }
+
+    while buffer
+        .last()
+        .is_some_and(|byte| matches!(byte, b'\n' | b'\r'))
+    {
         buffer.pop();
     }
 
-    Ok(Some(buffer))
+    String::from_utf8(buffer)
+        .map(Some)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error).into())
 }
 
 pub fn encode_frame<T: Serialize>(value: &T) -> Result<String> {
@@ -192,6 +211,22 @@ mod tests {
 
         let frame = read_frame(&mut reader).await.expect("read").expect("frame");
         assert_eq!(frame, r#"{"method":"ping"}"#);
+    }
+
+    #[tokio::test]
+    async fn rejects_oversized_frame_before_receiving_a_newline() {
+        let (mut writer, reader) = tokio::io::duplex(1024);
+        let mut reader = tokio::io::BufReader::new(reader);
+        let writer_task = tokio::spawn(async move {
+            let bytes = vec![b'x'; MAX_FRAME_BYTES + 1];
+            writer.write_all(&bytes).await
+        });
+
+        let error = read_frame(&mut reader)
+            .await
+            .expect_err("oversized frame must be rejected while streaming");
+        assert!(matches!(error, Error::FrameTooLarge { limit } if limit == MAX_FRAME_BYTES));
+        writer_task.abort();
     }
 
     #[tokio::test]
