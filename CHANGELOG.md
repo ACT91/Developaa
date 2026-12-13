@@ -1,0 +1,76 @@
+# Changelog
+
+All notable changes to Developaa are recorded here. The project has not
+published a public release yet; the first version is `0.1.0` and remains
+unreleased until signed installers are published from a release tag.
+
+## 0.1.0 — Unreleased
+
+### Desktop workspace
+
+- Register, refresh, and remove real local projects without sample data or
+  fabricated results.
+- Dashboard with project health, diagnostics, Git state, and editor activity.
+- IDE diagnostics through the authenticated VS Code connector, normalized and
+  grouped by project, severity, file, and rule.
+- Environment, dependency, npm script, service, listening-port, HTTP, and
+  read-only PostgreSQL inspection.
+- Read-only source preview scoped to registered project roots, with a sensitive
+  and build-output deny list.
+- Bounded local security scan for private keys, likely credentials, cloud
+  credential markers, and disabled TLS verification.
+- Local application logs with a sanitized, review-before-save export. Redaction
+  covers credential assignments, JSON fields, authorization values, cookies,
+  session identifiers, cloud key names, and credentials in connection URLs.
+  Existing files are never overwritten and nothing is uploaded.
+
+### Reliability
+
+- Sled persistence with schema versioning, ordered migrations, pre-migration
+  backups, and restore-on-failure.
+- Stable path-derived workspace identity with duplicate-path reconciliation.
+- Unavailable project folders remain registered and removable.
+- Single-instance desktop launch focuses the existing window.
+- Managed service process-tree shutdown, orphan reporting, and session-only
+  output.
+- Enforced startup, dashboard, diagnostics, and memory budgets in hosted CI.
+
+### Plugin platform (local preview)
+
+- Wasmtime host with manifest validation, explicit capabilities, fuel, memory,
+  output, instance, and guest wall-clock limits.
+- Local Ed25519 package signing, install, update, rollback, enable/disable, and
+  uninstall.
+- Local lifecycle audit log and host-rendered panels and commands.
+- Rust guest SDK, plugin CLI, template, schemas, and developer documentation.
+- Trusted publisher identity, process-level isolation, host-handler deadlines,
+  marketplace distribution, and an external security review remain outstanding.
+
+### Release engineering
+
+- Hosted CI matrix on Windows, macOS, and Linux covering formatting, Clippy,
+  Rust tests, desktop tests and build, connector compile, IPC smoke tests,
+  plugin platform tests, and the M1 performance gate.
+- Unsigned MSI/NSIS, DMG, and DEB package builds with install-smoke jobs that
+  install, launch, authenticate, register and remove a temporary project, then
+  uninstall.
+- Tag-driven signed release workflow with Windows Authenticode, Apple Developer
+  ID signing and notarization, SHA-256 checksums, GitHub build provenance, and
+  generated release notes.
+- Version-alignment gate across the Cargo workspace, desktop crate, Tauri
+  bundle, frontend and lockfile, and VS Code extension and lockfile.
+- Generated third-party notices from the Rust and npm lockfiles, bundled with
+  the application alongside the MIT license.
+- RustSec and npm dependency audits.
+
+### Security baseline
+
+- Authenticated IPC handshake with constant-time token comparison, frame and
+  connection limits, and owner-only runtime credentials.
+- Tauri command surface restricted to the local webview, with a production CSP
+  that does not allow development-server connections.
+- Read-only PostgreSQL transactions and bounded HTTP request/response handling.
+- No telemetry, accounts, background uploads, or silent network activity.
+- Internal security review recorded in
+  [docs/security/review.md](docs/security/review.md); signed-release validation
+  and external review remain outstanding.

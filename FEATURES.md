@@ -110,11 +110,32 @@ cargo run -p developaa-daemon
 
 ## Current release gates
 
-Cross-platform CI and a Windows signed desktop-release workflow are configured;
-hosted CI has not yet been run from this checkout and no signed desktop release
-has been published. Local package signatures, update/rollback, lifecycle audit
-logs, a guest wall-clock timeout, and in-process adversarial runtime fixtures
-for denied host calls, malformed payloads, resource limits, traps, and blocked
+Hosted CI runs formatting, Clippy, Rust and desktop tests, the connector build,
+IPC smoke tests, plugin platform tests, and the M1 performance gate on Windows,
+macOS, and Linux. It also builds unsigned MSI/NSIS, DMG, and DEB packages and
+runs clean-install smoke jobs that install, launch, authenticate, register and
+remove a temporary project, then uninstall.
+
+The tag-driven release workflow is configured to add Windows Authenticode
+signing, macOS Developer ID signing and notarization, SHA-256 checksums, and
+GitHub build provenance. No public release has been published and the signing
+secrets have not been validated. Windows x86_64, Apple Silicon macOS, and
+Ubuntu 24.04+ x86_64 are the currently built targets; Intel macOS, Linux ARM64,
+RPM, and AppImage are not produced.
+
+Upgrades preserve the local data directory, and storage migrations create a
+pre-migration backup. There is no auto-updater yet; updates require installing a
+newer signed package manually. See
+[release engineering](docs/release/README.md) for the platform matrix, release
+checklist, rollback limits, and outstanding release gates.
+
+The log export shows a bounded, sanitized preview and saves exactly that
+reviewed content to a new path the developer chooses. Nothing is uploaded; the
+[security review](docs/security/review.md) records controls and accepted risks.
+
+Local package signatures, plugin update/rollback, lifecycle audit logs, a guest
+wall-clock timeout, and in-process adversarial runtime fixtures for denied host
+calls, malformed payloads, resource limits, traps, and blocked
 filesystem/network access are implemented. Trusted plugin publisher identity,
 process-level isolation, host-handler deadlines, external security review, and
 the external Developer Preview remain before a public plugin ecosystem.

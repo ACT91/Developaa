@@ -179,7 +179,9 @@ fn copy_directory(source: &Path, target: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use developaa_protocol::types::{IdeInfo, WorkspaceId};
+    use developaa_protocol::types::{
+        Diagnostic, EditorActivity, GitStatus, IdeInfo, Severity, WorkspaceId,
+    };
 
     fn project(id: &str, root: &str, seen: &str) -> ProjectInfo {
         ProjectInfo {
@@ -247,6 +249,102 @@ mod tests {
             .expect("backups")
             .collect();
         assert_eq!(backups.len(), 1);
+    }
+
+    #[test]
+    fn upgrading_from_v1_preserves_project_data() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let id = WorkspaceId::from_string("existing-workspace");
+        let expected_project = project(
+            "existing-workspace",
+            "/projects/existing",
+            "2024-01-01T00:00:00Z",
+        );
+        let expected_diagnostics = vec![Diagnostic {
+            file: "src/app.ts".into(),
+            severity: Severity::Warning,
+            code: Some("TS6133".into()),
+            source: Some("typescript".into()),
+            message: "unused value".into(),
+            line: 12,
+            column: 7,
+        }];
+        let expected_git = GitStatus {
+            is_repository: true,
+            branch: Some("main".into()),
+            upstream: Some("origin/main".into()),
+            ahead: 2,
+            behind: 1,
+            modified: 3,
+            changed_files: vec!["src/app.ts".into()],
+            collected_at: "2024-01-01T00:00:00Z".into(),
+            ..GitStatus::default()
+        };
+        let expected_activity = EditorActivity {
+            active_file: Some("src/app.ts".into()),
+            language_id: Some("typescript".into()),
+            updated_at: "2024-01-01T00:00:00Z".into(),
+        };
+
+        {
+            let storage = Storage::open(directory.path()).expect("open v1 fixture");
+            storage.write_stored_schema_version(1).expect("version");
+            storage
+                .set_workspace_data(&id, "project", &expected_project)
+                .expect("project");
+            storage
+                .set_workspace_data(&id, "diagnostics", &expected_diagnostics)
+                .expect("diagnostics");
+            storage
+                .set_workspace_data(&id, "git", &expected_git)
+                .expect("git");
+            storage
+                .set_workspace_data(&id, "activity", &expected_activity)
+                .expect("activity");
+            storage.flush().expect("flush v1 fixture");
+        }
+        write_marker(directory.path(), 1).expect("v1 marker");
+
+        let storage = Storage::open(directory.path()).expect("upgrade fixture");
+        assert_eq!(storage.schema_version(), CURRENT_SCHEMA_VERSION);
+        assert_eq!(
+            storage
+                .get_workspace_data::<ProjectInfo>(&id, "project")
+                .expect("read project"),
+            Some(expected_project)
+        );
+        assert_eq!(
+            storage
+                .get_workspace_data::<Vec<Diagnostic>>(&id, "diagnostics")
+                .expect("read diagnostics"),
+            Some(expected_diagnostics)
+        );
+        assert_eq!(
+            storage
+                .get_workspace_data::<GitStatus>(&id, "git")
+                .expect("read git"),
+            Some(expected_git)
+        );
+        assert_eq!(
+            storage
+                .get_workspace_data::<EditorActivity>(&id, "activity")
+                .expect("read activity"),
+            Some(expected_activity)
+        );
+
+        let backups: Vec<_> = fs::read_dir(directory.path().join("backups"))
+            .expect("backups")
+            .collect();
+        assert_eq!(
+            backups.len(),
+            1,
+            "an upgrade must keep a pre-migration copy"
+        );
+
+        storage
+            .delete_workspace(&id)
+            .expect("remove upgraded project");
+        assert!(storage.workspace_ids().expect("ids").is_empty());
     }
 
     #[test]

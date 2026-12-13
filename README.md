@@ -53,11 +53,29 @@ verification, registry distribution, and marketplace features are not
 available. See the [plugin developer guide](docs/plugins/README.md) for the
 scaffold, packaging, signing, install, and testing workflow.
 
+## Releases and local data
+
+Developaa is pre-release: version `0.1.0` has no published signed installer yet.
+The release workflow builds Windows MSI/NSIS, macOS DMG, and Linux DEB packages,
+with signing, notarization, checksums, and provenance configured for tags.
+Supported targets, version alignment, the release checklist, and upgrade and
+rollback behavior are in
+[docs/release/README.md](docs/release/README.md). The update design is documented
+in [docs/release/auto-update.md](docs/release/auto-update.md); no updater exists
+yet.
+
+Project data is stored locally under the platform data directory and is kept
+across application upgrades. Logs stay local and are exported only through a
+sanitized preview that the developer reviews first. The security baseline and
+accepted risks are recorded in
+[docs/security/review.md](docs/security/review.md).
+
 ## Feature guide and project status
 
 See [FEATURES.md](FEATURES.md) for the current feature set, usage boundaries,
 build commands, and remaining release gates. The ordered engineering plan is in
-[Roadmap.md](Roadmap.md).
+[Roadmap.md](Roadmap.md). User-visible changes are recorded in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

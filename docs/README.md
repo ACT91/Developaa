@@ -15,4 +15,8 @@ release gates.
 | [Plugin capability schema](../schemas/plugins/capability-v1.schema.json) | Capability and UI contribution definitions |
 | [Local IPC protocol](protocol/ipc.md) | Authenticated transport, methods, events, and limits |
 | [Security and privacy](security/privacy.md) | Local data flow and actual security boundaries |
+| [Security review](security/review.md) | M2 security review record, findings, and accepted risks |
+| [Release engineering](release/README.md) | Supported platforms, versioning, signing, release checklist, and upgrades |
+| [Auto-update design](release/auto-update.md) | Opt-in, signed, recoverable update design (not implemented) |
+| [Changelog](../CHANGELOG.md) | User-visible changes and unreleased status |
 | [Getting started](development/getting-started.md) | Build, run, and troubleshooting |
