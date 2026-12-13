@@ -1773,7 +1773,11 @@ pub fn run() {
             let token = format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
             let started_at = now();
 
-            let listener = IpcListener::bind(&endpoint)?;
+            // On Unix, binding the socket registers it with the Tokio reactor,
+            // which requires running inside the Tauri async runtime. The
+            // surrounding setup callback is synchronous, so bind explicitly
+            // within the runtime instead of relying on the caller's context.
+            let listener = tauri::async_runtime::block_on(async { IpcListener::bind(&endpoint) })?;
             RuntimeInfo {
                 endpoint: endpoint.to_string_lossy().to_string(),
                 token: token.clone(),

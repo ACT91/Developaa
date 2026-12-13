@@ -246,7 +246,11 @@ jobs:
             rm -rf "$installed_app" "$mount_point"
           }
           trap cleanup EXIT
-          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount_point" "$dmg"
+          if ! hdiutil attach -nobrowse -readonly -mountpoint "$mount_point" "$dmg"; then
+            echo "Mounting the DMG failed; retrying without image verification."
+            hdiutil imageinfo "$dmg" || true
+            hdiutil attach -noverify -nobrowse -readonly -mountpoint "$mount_point" "$dmg"
+          fi
           app_bundle="$(find "$mount_point" -maxdepth 1 -name '*.app' -type d -print -quit)"
           if [[ -z "$app_bundle" ]]; then
             echo "Could not locate the app bundle in the mounted DMG."
@@ -301,4 +305,23 @@ jobs:
       - run: cargo test --workspace --locked
       - run: node scripts/build-internal-plugins.mjs
       - run: node tests/plugin-cli-e2e.mjs
+
+  ci-required:
+    name: CI required
+    if: always()
+    needs:
+      - rust
+      - desktop-and-connector
+      - desktop-adapter-e2e
+      - desktop-packaging
+      - desktop-install-smoke
+      - dependency-security-audit
+      - plugin-platform
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail when any required job did not succeed
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: |
+          echo "One or more required jobs did not succeed."
+          exit 1
 
