@@ -38,6 +38,8 @@ pub enum PluginError {
     PermissionDenied(String),
     #[error("capability payload exceeds the 1 MB limit")]
     PayloadTooLarge,
+    #[error("capability payload is invalid: {0}")]
+    InvalidCapabilityPayload(String),
     #[error("no host handler is registered for capability: {0}")]
     NoHandler(String),
 }
@@ -635,6 +637,58 @@ pub fn supported_capability(id: &str) -> bool {
             | "ui.command"
             | "notifications.create"
     )
+}
+
+/// Maximum UTF-8 byte length of a notification title.
+pub const MAX_NOTIFICATION_TITLE_BYTES: usize = 80;
+/// Maximum UTF-8 byte length of a notification message.
+pub const MAX_NOTIFICATION_MESSAGE_BYTES: usize = 500;
+
+/// Extract and validate the title and message of a `notifications.create`
+/// request. Both hosts use this so the accepted request shape cannot drift from
+/// the router's validation.
+pub fn notification_content(payload: &serde_json::Value) -> Result<(&str, &str)> {
+    let title = payload
+        .get("title")
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.trim().is_empty() && value.len() <= MAX_NOTIFICATION_TITLE_BYTES)
+        .ok_or_else(|| {
+            PluginError::InvalidCapabilityPayload(
+                "notification title must be 1 to 80 UTF-8 bytes".into(),
+            )
+        })?;
+    let message = payload
+        .get("message")
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| value.len() <= MAX_NOTIFICATION_MESSAGE_BYTES)
+        .ok_or_else(|| {
+            PluginError::InvalidCapabilityPayload(
+                "notification message must be at most 500 UTF-8 bytes".into(),
+            )
+        })?;
+    Ok((title, message))
+}
+
+/// Validate the request shape for a callable v1 capability.
+///
+/// Read capabilities accept any JSON object because their handlers ignore the
+/// request contents. Notifications require a non-empty bounded title and a
+/// bounded message. The `ui.*` capabilities are manifest contributions and have
+/// no host-call request schema.
+pub fn validate_capability_request(capability: &str, payload: &serde_json::Value) -> Result<()> {
+    match capability {
+        "workspace.projects.read" | "diagnostics.read" | "git.status.read" => {
+            if payload.is_object() {
+                Ok(())
+            } else {
+                Err(PluginError::InvalidCapabilityPayload(format!(
+                    "{capability} expects a JSON object request"
+                )))
+            }
+        }
+        "notifications.create" => notification_content(payload).map(|_| ()),
+        _ => Ok(()),
+    }
 }
 
 /// Reduce serialized project summaries to the fields exposed by
@@ -1536,12 +1590,12 @@ impl CapabilityRouter {
         {
             return Err(PluginError::PermissionDenied(capability.to_string()));
         }
-        let result = self
+        let handler = self
             .handlers
             .get(capability)
-            .ok_or_else(|| PluginError::NoHandler(capability.to_string()))?(
-            payload
-        )?;
+            .ok_or_else(|| PluginError::NoHandler(capability.to_string()))?;
+        validate_capability_request(capability, payload)?;
+        let result = handler(payload)?;
         if serde_json::to_vec(&result)
             .map_err(|error| PluginError::InvalidPackage(error.to_string()))?
             .len()
@@ -1596,7 +1650,7 @@ mod tests {
                 Ok(serde_json::json!(["project"]))
             })
             .unwrap();
-        let payload = serde_json::Value::Null;
+        let payload = serde_json::json!({});
         assert!(matches!(
             router.dispatch("sample.plugin", "workspace.projects.read", &payload),
             Err(PluginError::PermissionDenied(_))
@@ -1610,6 +1664,50 @@ mod tests {
                 .unwrap(),
             serde_json::json!(["project"])
         );
+    }
+
+    #[test]
+    fn capability_requests_enforce_the_documented_shapes_and_byte_limits() {
+        assert!(
+            validate_capability_request("workspace.projects.read", &serde_json::json!({})).is_ok()
+        );
+        assert!(matches!(
+            validate_capability_request("workspace.projects.read", &serde_json::json!([])),
+            Err(PluginError::InvalidCapabilityPayload(_))
+        ));
+
+        let at_limit = serde_json::json!({
+            "title": "t".repeat(MAX_NOTIFICATION_TITLE_BYTES),
+            "message": "m".repeat(MAX_NOTIFICATION_MESSAGE_BYTES)
+        });
+        assert!(validate_capability_request("notifications.create", &at_limit).is_ok());
+
+        let oversized_title = serde_json::json!({
+            "title": "t".repeat(MAX_NOTIFICATION_TITLE_BYTES + 1),
+            "message": "ok"
+        });
+        assert!(matches!(
+            validate_capability_request("notifications.create", &oversized_title),
+            Err(PluginError::InvalidCapabilityPayload(_))
+        ));
+
+        let oversized_utf8_title = serde_json::json!({
+            "title": "é".repeat(MAX_NOTIFICATION_TITLE_BYTES / 2 + 1),
+            "message": "ok"
+        });
+        assert!(matches!(
+            validate_capability_request("notifications.create", &oversized_utf8_title),
+            Err(PluginError::InvalidCapabilityPayload(_))
+        ));
+
+        let oversized_message = serde_json::json!({
+            "title": "valid",
+            "message": "m".repeat(MAX_NOTIFICATION_MESSAGE_BYTES + 1)
+        });
+        assert!(matches!(
+            validate_capability_request("notifications.create", &oversized_message),
+            Err(PluginError::InvalidCapabilityPayload(_))
+        ));
     }
 
     #[test]
@@ -1639,11 +1737,7 @@ mod tests {
             .unwrap();
         router.grant("sample.plugin", "diagnostics.read").unwrap();
         assert!(matches!(
-            router.dispatch(
-                "sample.plugin",
-                "diagnostics.read",
-                &serde_json::Value::Null
-            ),
+            router.dispatch("sample.plugin", "diagnostics.read", &serde_json::json!({})),
             Err(PluginError::PayloadTooLarge)
         ));
     }

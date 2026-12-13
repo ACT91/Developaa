@@ -9,11 +9,12 @@ use developaa_common::paths;
 use developaa_core::Core;
 use developaa_plugins::{
     append_audit_event, audit_log_path, create_developer_key, install_package_with_grants,
-    installed_plugin_versions, is_plugin_active, is_plugin_enabled, list_installed, pack_directory,
-    plan_update_grants, project_metadata_payload, read_active_version, read_audit_log,
-    read_permissions, set_active_version, set_plugin_enabled, sign_package, uninstall_package,
-    valid_plugin_id, validate_installed_package, validate_package, AuditEvent, CapabilityRouter,
-    PluginManifest, PluginPermissions, ValidatedPackage, WasmPluginHost,
+    installed_plugin_versions, is_plugin_active, is_plugin_enabled, list_installed,
+    notification_content, pack_directory, plan_update_grants, project_metadata_payload,
+    read_active_version, read_audit_log, read_permissions, set_active_version, set_plugin_enabled,
+    sign_package, uninstall_package, valid_plugin_id, validate_installed_package, validate_package,
+    AuditEvent, CapabilityRouter, PluginManifest, PluginPermissions, ValidatedPackage,
+    WasmPluginHost,
 };
 
 #[derive(Debug, Parser)]
@@ -821,24 +822,7 @@ async fn create_router(
     router.register_handler("git.status.read", move |_| Ok(git_status.clone()))?;
     let notification_plugin = plugin_id.to_string();
     router.register_handler("notifications.create", move |payload| {
-        let title = payload
-            .get("title")
-            .and_then(serde_json::Value::as_str)
-            .filter(|value| !value.trim().is_empty() && value.len() <= 80)
-            .ok_or_else(|| {
-                developaa_plugins::PluginError::InvalidPackage(
-                    "notification title must be 1 to 80 characters".into(),
-                )
-            })?;
-        let message = payload
-            .get("message")
-            .and_then(serde_json::Value::as_str)
-            .filter(|value| value.len() <= 500)
-            .ok_or_else(|| {
-                developaa_plugins::PluginError::InvalidPackage(
-                    "notification message must be at most 500 characters".into(),
-                )
-            })?;
+        let (title, message) = notification_content(payload)?;
         eprintln!("[{notification_plugin}] {title}: {message}");
         Ok(serde_json::json!({ "delivered": true }))
     })?;

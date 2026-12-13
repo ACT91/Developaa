@@ -11,10 +11,10 @@ use developaa_core::{open_core, Core, DependencyInventory};
 use developaa_ipc::{IpcListener, IpcServer, IpcServerConfig};
 use developaa_plugins::{
     append_audit_event, install_package_with_grants, is_plugin_active, is_plugin_enabled,
-    list_installed, project_metadata_payload, read_audit_log, read_permissions,
-    set_active_version, set_plugin_enabled, uninstall_package, validate_installed_package,
-    validate_package, AuditEvent, CapabilityRouter, PluginManifest, PluginPermissions,
-    PluginSignature, WasmPluginHost,
+    list_installed, notification_content, project_metadata_payload, read_audit_log,
+    read_permissions, set_active_version, set_plugin_enabled, uninstall_package,
+    validate_installed_package, validate_package, AuditEvent, CapabilityRouter, PluginManifest,
+    PluginPermissions, PluginSignature, WasmPluginHost,
 };
 use developaa_protocol::runtime::RuntimeInfo;
 use developaa_protocol::types::{now, DashboardSnapshot, ProjectSnapshot, WorkspaceId};
@@ -810,12 +810,9 @@ fn terminate_service(service: &mut ManagedService) {
     let _ = service.child.wait();
 }
 
-#[tauri::command]
-async fn list_managed_services(
-    app: tauri::AppHandle,
-    state: State<'_, DesktopState>,
-) -> Result<Vec<ManagedServiceInfo>, String> {
-    let mut services = state.services.lock().map_err(|_| "Service manager is unavailable.".to_string())?;
+fn reap_finished_services(
+    services: &mut HashMap<u32, ManagedService>,
+) -> (Vec<ManagedServiceInfo>, Vec<u32>) {
     let mut active = Vec::new();
     let mut finished = Vec::new();
     for (pid, service) in services.iter_mut() {
@@ -829,8 +826,25 @@ async fn list_managed_services(
             }),
         }
     }
+    for pid in &finished {
+        services.remove(pid);
+    }
+    (active, finished)
+}
+
+#[tauri::command]
+async fn list_managed_services(
+    app: tauri::AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<Vec<ManagedServiceInfo>, String> {
+    let (active, finished) = {
+        let mut services = state
+            .services
+            .lock()
+            .map_err(|_| "Service manager is unavailable.".to_string())?;
+        reap_finished_services(&mut services)
+    };
     for pid in finished {
-        services.remove(&pid);
         let _ = app.emit("developaa://service", serde_json::json!({"type":"exited","pid":pid}));
     }
     Ok(active)
@@ -1203,20 +1217,7 @@ async fn run_plugin(
     let plugin_id = package.manifest.id.clone();
     router
         .register_handler("notifications.create", move |payload| {
-            let title = payload
-                .get("title")
-                .and_then(serde_json::Value::as_str)
-                .filter(|value| !value.trim().is_empty() && value.len() <= 80)
-                .ok_or_else(|| developaa_plugins::PluginError::InvalidPackage(
-                    "notification title must be 1 to 80 characters".into(),
-                ))?;
-            let message = payload
-                .get("message")
-                .and_then(serde_json::Value::as_str)
-                .filter(|value| value.len() <= 500)
-                .ok_or_else(|| developaa_plugins::PluginError::InvalidPackage(
-                    "notification message must be at most 500 characters".into(),
-                ))?;
+            let (title, message) = notification_content(payload)?;
             app.emit(
                 "developaa://event",
                 serde_json::json!({
@@ -1517,9 +1518,74 @@ pub fn run() {
 #[cfg(test)]
 mod source_tests {
     use super::*;
+    use std::time::Duration;
 
     fn temp_root() -> PathBuf {
         std::env::temp_dir().join(format!("developaa-source-{}", uuid::Uuid::new_v4()))
+    }
+
+    fn spawn_managed_service_fixture(mode: &str) -> Child {
+        Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "source_tests::managed_service_child_fixture",
+                "--nocapture",
+            ])
+            .env("DEVELOPAA_MANAGED_SERVICE_FIXTURE", mode)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start controlled service fixture")
+    }
+
+    #[test]
+    fn managed_service_child_fixture() {
+        match std::env::var("DEVELOPAA_MANAGED_SERVICE_FIXTURE").as_deref() {
+            Ok("hold") => std::thread::sleep(Duration::from_secs(60)),
+            Ok("exit") | Err(_) => {}
+            Ok(mode) => panic!("unknown managed service fixture mode: {mode}"),
+        }
+    }
+
+    #[test]
+    fn reaps_a_service_after_its_fixture_exits() {
+        let child = spawn_managed_service_fixture("exit");
+        let pid = child.id();
+        let service = ManagedService {
+            child,
+            workspace_id: "fixture-workspace".to_string(),
+            script: "fixture-exit".to_string(),
+            started_at: now(),
+        };
+        let mut services = HashMap::from([(pid, service)]);
+        let deadline = Instant::now() + Duration::from_secs(10);
+
+        loop {
+            let (active, finished) = reap_finished_services(&mut services);
+            if finished.contains(&pid) {
+                assert!(active.is_empty());
+                assert!(services.is_empty());
+                break;
+            }
+            assert!(Instant::now() < deadline, "fixture did not exit in time");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn terminates_a_running_service_fixture() {
+        let child = spawn_managed_service_fixture("hold");
+        let mut service = ManagedService {
+            child,
+            workspace_id: "fixture-workspace".to_string(),
+            script: "fixture-hold".to_string(),
+            started_at: now(),
+        };
+
+        terminate_service(&mut service);
+
+        assert!(service.child.try_wait().expect("check fixture exit").is_some());
     }
 
     #[test]

@@ -174,7 +174,7 @@ implied.
 
 ### Milestone 1 — Reliability and data safety
 
-**Status:** Data safety, unavailable-project handling, and desktop single-instance protection implemented; process fixture tests, performance budgets, and cross-platform verification remain
+**Status:** Data safety, unavailable-project handling, desktop single-instance protection, and controlled service process fixtures implemented; shutdown cleanup verification, performance budgets, and cross-platform verification remain
 **Relative size:** L
 **Depends on:** nothing
 **Why it matters:** Every later feature, including plugins, adds stored state and
@@ -205,8 +205,8 @@ tested now, every future release risks data loss or silent corruption.
 4. **Harden the process lifecycle.**
    Reap exited services, handle already-dead PIDs, terminate process trees
    correctly on each platform, stop managed processes during application
-   shutdown, and show orphan state when termination fails. Add tests using a
-   controlled fixture script rather than a real project.
+   shutdown, and show orphan state when termination fails. Add tests using
+   controlled child-process fixtures rather than launching a real project.
 
 5. **Add single-instance behavior.**
    Two desktop instances currently compete for the same Sled lock. Detect a
@@ -221,8 +221,7 @@ tested now, every future release risks data loss or silent corruption.
 
 7. **Verify Windows, macOS, and Linux behavior.**
    Test path normalization, named pipes versus Unix sockets, process trees,
-   port collectors (
-etstat`/`tasklist`, `lsof`, `ss`), file permissions, and
+   port collectors (`netstat`/`tasklist`, `lsof`, `ss`), file permissions, and
    the source-viewer containment rules on each platform.
 
 #### Definition of done
@@ -462,7 +461,7 @@ The decisions constrain the implemented local host and identify controls still r
 #### Definition of done
 
 - Manifest schema validates example packages and rejects malformed ones.
-- Capability IDs, versions, requested grants, and UI contributions are schema-defined; operation-specific payload validation is incomplete.
+- Capability IDs, versions, requested grants, and UI contributions are schema-defined. Basic host-side request shape and notification byte-limit checks are implemented; full operation-specific payload schemas remain incomplete.
 - Permission names, risk levels, and approval rules are written down.
 - The threat model and abuse cases are reviewed.
 - The UI contribution model has an implementation plan that does not expose the
@@ -600,7 +599,7 @@ every design flaw before the SDK is frozen.
 
 ### Milestone 8 — SDK, CLI, and plugin Developer Preview
 
-**Status:** Local SDK, CLI, template, signing, install, update/rollback, audit, and developer documentation implemented; public release and external preview remain
+**Status:** Local SDK, CLI, template, signing, install, update/rollback, audit, developer documentation, and clean SDK package dry run implemented; public release and external preview remain
 **Relative size:** XL
 **Depends on:** M7
 **Why it matters:** This is the milestone that answers "when can developers
