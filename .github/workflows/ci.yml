@@ -249,10 +249,17 @@ jobs:
             rm -rf "$installed_app" "$mount_point"
           }
           trap cleanup EXIT
-          if ! hdiutil attach -acceptlicense -nobrowse -readonly -mountpoint "$mount_point" "$dmg"; then
+          # The DMG embeds the MIT license agreement, so hdiutil prompts for
+          # acceptance. Feed the answer on stdin; an unbounded `yes` would take
+          # SIGPIPE under `pipefail`, but a short printf exits before that.
+          attach_dmg() {
+            printf 'y\n' | hdiutil attach -nobrowse -readonly -mountpoint "$mount_point" "$@"
+          }
+          if ! attach_dmg "$dmg"; then
             echo "Mounting the DMG failed; retrying without image verification."
+            hdiutil detach "$mount_point" -quiet >/dev/null 2>&1 || true
             hdiutil imageinfo "$dmg" || true
-            hdiutil attach -acceptlicense -noverify -nobrowse -readonly -mountpoint "$mount_point" "$dmg"
+            attach_dmg -noverify "$dmg"
           fi
           app_bundle="$(find "$mount_point" -maxdepth 1 -name '*.app' -type d -print -quit)"
           if [[ -z "$app_bundle" ]]; then
