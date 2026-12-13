@@ -139,6 +139,7 @@ jobs:
       - name: Verify package outputs
         shell: pwsh
         if: runner.os == 'Windows'
+        working-directory: apps/desktop
         run: |
           $msiPackages = @(Get-ChildItem -Path 'src-tauri/target/release/bundle/msi' -Filter '*.msi' -File -ErrorAction SilentlyContinue)
           $nsisPackages = @(Get-ChildItem -Path 'src-tauri/target/release/bundle/nsis' -Filter '*.exe' -File -ErrorAction SilentlyContinue)
