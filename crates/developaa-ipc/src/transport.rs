@@ -42,6 +42,14 @@ impl IpcListener {
 
         #[cfg(unix)]
         {
+            // Tokio's Unix listener registers with the runtime reactor and
+            // panics when no runtime is active. Fail with a normal startup
+            // error instead so a misconfigured caller does not abort the app.
+            if tokio::runtime::Handle::try_current().is_err() {
+                return Err(Error::Transport(
+                    "IPC listener must be bound inside a Tokio runtime".to_string(),
+                ));
+            }
             if let Some(parent) = endpoint.parent() {
                 std::fs::create_dir_all(parent)?;
             }
@@ -282,6 +290,21 @@ mod tests {
         assert!(
             !endpoint.exists(),
             "dropping the listener removes its socket"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn binding_outside_a_runtime_reports_an_error_instead_of_panicking() {
+        let endpoint = test_endpoint();
+        let error = match IpcListener::bind(&endpoint) {
+            Ok(_) => panic!("binding outside a Tokio runtime must fail"),
+            Err(error) => error,
+        };
+        assert!(matches!(error, Error::Transport(message) if message.contains("Tokio runtime")));
+        assert!(
+            !endpoint.exists(),
+            "a rejected bind must not leave a socket behind"
         );
     }
 
