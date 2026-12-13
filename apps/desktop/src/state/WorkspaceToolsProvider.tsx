@@ -34,6 +34,7 @@ interface WorkspaceToolsValue {
   servicesError: string | null;
   startService: (workspaceId: string, script: string) => Promise<number>;
   stopService: (pid: number) => Promise<void>;
+  dismissOrphanedService: (pid: number) => Promise<void>;
   clearLogs: () => void;
   refreshServices: () => Promise<void>;
   ports: ListeningPort[];
@@ -192,6 +193,7 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
                 workspaceId: payload.workspaceId,
                 script: payload.script,
                 startedAt: payload.startedAt,
+                state: "running",
               })
             );
             return;
@@ -244,6 +246,7 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
           workspaceId,
           script,
           startedAt: new Date().toISOString(),
+          state: "running",
         })
       );
       return pid;
@@ -262,6 +265,17 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
     [api]
   );
 
+  const dismissOrphanedService = useCallback(
+    async (pid: number) => {
+      if (!api) {
+        throw new Error("The desktop runtime is required to manage services.");
+      }
+      await api.dismissOrphanedService(pid);
+      setServices((current) => current.filter((item) => item.pid !== pid));
+    },
+    [api]
+  );
+
   const clearLogs = useCallback(() => setLogs([]), []);
 
   const value = useMemo<WorkspaceToolsValue>(
@@ -274,6 +288,7 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
       servicesError,
       startService,
       stopService,
+      dismissOrphanedService,
       clearLogs,
       refreshServices,
       ports,
@@ -290,6 +305,7 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
       servicesError,
       startService,
       stopService,
+      dismissOrphanedService,
       clearLogs,
       refreshServices,
       ports,

@@ -58,6 +58,14 @@ struct ManagedService {
     workspace_id: String,
     script: String,
     started_at: String,
+    state: ManagedServiceState,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum ManagedServiceState {
+    Running,
+    Orphaned,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -67,6 +75,7 @@ struct ManagedServiceInfo {
     workspace_id: String,
     script: String,
     started_at: String,
+    state: ManagedServiceState,
 }
 
 struct RuntimeDetail {
@@ -324,9 +333,9 @@ async fn remove_project(
 ) -> Result<(), String> {
     let id = WorkspaceId::from_string(workspace_id.clone());
 
-    // Stop processes that were started for this project before removing its
-    // metadata. Killing is best-effort; the project record is still removed if
-    // a process has already exited.
+    // Stop managed process trees before removing their workspace metadata. Keep
+    // the project registered if a process cannot be stopped so the developer
+    // can retry from the service manager.
     let pids: Vec<u32> = {
         let services = state
             .services
@@ -339,14 +348,11 @@ async fn remove_project(
             .collect()
     };
     for pid in pids {
-        let service = state
+        let mut services = state
             .services
             .lock()
-            .map_err(|_| "Service manager is unavailable.".to_string())?
-            .remove(&pid);
-        if let Some(mut service) = service {
-            terminate_service(&mut service);
-        }
+            .map_err(|_| "Service manager is unavailable.".to_string())?;
+        stop_managed_service_with(&mut services, pid, terminate_service)?;
     }
 
     state
@@ -761,6 +767,11 @@ async fn start_project_script(
         command
     };
     command.current_dir(&root).stdout(Stdio::piped()).stderr(Stdio::piped());
+    configure_managed_process_tree(&mut command);
+    let mut services = state
+        .services
+        .lock()
+        .map_err(|_| "Service manager is unavailable.".to_string())?;
     let mut child = command.spawn().map_err(|error| format!("Could not start script: {error}"))?;
     let pid = child.id();
     let stdout = child.stdout.take();
@@ -775,11 +786,12 @@ async fn start_project_script(
     }));
     if let Some(stream) = stdout { spawn_service_reader(stream, app.clone(), pid, "stdout"); }
     if let Some(stream) = stderr { spawn_service_reader(stream, app.clone(), pid, "stderr"); }
-    state.services.lock().map_err(|_| "Service manager is unavailable.".to_string())?.insert(pid, ManagedService {
+    services.insert(pid, ManagedService {
         child,
         workspace_id,
         script,
         started_at,
+        state: ManagedServiceState::Running,
     });
     Ok(pid)
 }
@@ -792,22 +804,128 @@ fn spawn_service_reader<R: Read + Send + 'static>(stream: R, app: tauri::AppHand
     });
 }
 
+fn configure_managed_process_tree(_command: &mut Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        _command.process_group(0);
+    }
+}
+
 #[tauri::command]
 async fn stop_project_script(state: State<'_, DesktopState>, pid: u32) -> Result<(), String> {
     let mut services = state.services.lock().map_err(|_| "Service manager is unavailable.".to_string())?;
-    let mut service = services.remove(&pid).ok_or_else(|| "This process is no longer managed by Developaa.".to_string())?;
-    terminate_service(&mut service);
-    Ok(())
+    stop_managed_service_with(&mut services, pid, terminate_service)
 }
 
-fn terminate_service(service: &mut ManagedService) {
+#[tauri::command]
+async fn dismiss_orphaned_service(state: State<'_, DesktopState>, pid: u32) -> Result<(), String> {
+    let mut services = state.services.lock().map_err(|_| "Service manager is unavailable.".to_string())?;
+    forget_orphaned_service(&mut services, pid)
+}
+
+fn stop_managed_service_with<F>(
+    services: &mut HashMap<u32, ManagedService>,
+    pid: u32,
+    terminate: F,
+) -> Result<(), String>
+where
+    F: FnOnce(&mut ManagedService) -> Result<(), String>,
+{
+    let result = {
+        let service = services
+            .get_mut(&pid)
+            .ok_or_else(|| "This process is no longer managed by Developaa.".to_string())?;
+        terminate(service)
+    };
+    match result {
+        Ok(()) => {
+            services.remove(&pid);
+            Ok(())
+        }
+        Err(error) => {
+            if let Some(service) = services.get_mut(&pid) {
+                service.state = ManagedServiceState::Orphaned;
+            }
+            Err(format!(
+                "Could not stop managed service PID {pid}; it remains listed as orphaned. {error}"
+            ))
+        }
+    }
+}
+
+fn forget_orphaned_service(
+    services: &mut HashMap<u32, ManagedService>,
+    pid: u32,
+) -> Result<(), String> {
+    let service = services
+        .get_mut(&pid)
+        .ok_or_else(|| "This process is no longer managed by Developaa.".to_string())?;
+    if service.state != ManagedServiceState::Orphaned {
+        return Err("Only orphaned service records can be dismissed.".into());
+    }
+    match service.child.try_wait() {
+        Ok(Some(_)) => {
+            services.remove(&pid);
+            Ok(())
+        }
+        Ok(None) => Err(format!(
+            "PID {pid} is still running. Retry stopping it before dismissing its record."
+        )),
+        Err(error) => Err(format!("Could not verify PID {pid} before dismissal: {error}")),
+    }
+}
+
+fn terminate_service(service: &mut ManagedService) -> Result<(), String> {
     let pid = service.child.id();
+    match service.child.try_wait() {
+        Ok(Some(_)) if service.state == ManagedServiceState::Running => return Ok(()),
+        Ok(Some(_)) => {}
+        Ok(None) => {}
+        Err(error) => return Err(format!("Could not inspect the process: {error}")),
+    }
+
     #[cfg(windows)]
     {
-        let _ = Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).status();
+        let output = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .output()
+            .map_err(|error| format!("Could not run taskkill: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "Windows could not confirm process-tree termination (taskkill exit code {}).",
+                output
+                    .status
+                    .code()
+                    .map_or_else(|| "unknown".to_string(), |code| code.to_string())
+            ));
+        }
     }
-    let _ = service.child.kill();
-    let _ = service.child.wait();
+
+    #[cfg(unix)]
+    {
+        let process_group = i32::try_from(pid)
+            .map_err(|_| format!("Process ID {pid} cannot be represented as a process group."))?;
+        let result = unsafe { libc::kill(-process_group, libc::SIGKILL) };
+        if result != 0 {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() != Some(libc::ESRCH) {
+                return Err(format!("Could not terminate the process group: {error}"));
+            }
+        }
+    }
+
+    #[cfg(not(any(windows, unix)))]
+    service
+        .child
+        .kill()
+        .map_err(|error| format!("Could not terminate the process: {error}"))?;
+
+    service
+        .child
+        .wait()
+        .map_err(|error| format!("Could not reap the terminated process: {error}"))?;
+    Ok(())
 }
 
 fn reap_finished_services(
@@ -816,20 +934,76 @@ fn reap_finished_services(
     let mut active = Vec::new();
     let mut finished = Vec::new();
     for (pid, service) in services.iter_mut() {
-        match service.child.try_wait() {
-            Ok(Some(_)) => finished.push(*pid),
-            Ok(None) | Err(_) => active.push(ManagedServiceInfo {
+        if service.state == ManagedServiceState::Orphaned {
+            active.push(ManagedServiceInfo {
                 pid: *pid,
                 workspace_id: service.workspace_id.clone(),
                 script: service.script.clone(),
                 started_at: service.started_at.clone(),
+                state: service.state,
+            });
+            continue;
+        }
+        match service.child.try_wait() {
+            Ok(Some(_)) => finished.push(*pid),
+            Ok(None) => active.push(ManagedServiceInfo {
+                pid: *pid,
+                workspace_id: service.workspace_id.clone(),
+                script: service.script.clone(),
+                started_at: service.started_at.clone(),
+                state: service.state,
             }),
+            Err(error) => {
+                tracing::warn!(pid, %error, "unable to inspect managed process; marking it orphaned");
+                service.state = ManagedServiceState::Orphaned;
+                active.push(ManagedServiceInfo {
+                    pid: *pid,
+                    workspace_id: service.workspace_id.clone(),
+                    script: service.script.clone(),
+                    started_at: service.started_at.clone(),
+                    state: service.state,
+                });
+            }
         }
     }
     for pid in &finished {
         services.remove(pid);
     }
     (active, finished)
+}
+
+fn stop_services_for_shutdown_with<F>(
+    services: &mut HashMap<u32, ManagedService>,
+    mut terminate: F,
+) -> Vec<(u32, String)>
+where
+    F: FnMut(&mut ManagedService) -> Result<(), String>,
+{
+    let mut stopped = Vec::new();
+    let mut orphaned = Vec::new();
+    for (pid, service) in services.iter_mut() {
+        match terminate(service) {
+            Ok(()) => stopped.push(*pid),
+            Err(error) => {
+                service.state = ManagedServiceState::Orphaned;
+                orphaned.push((*pid, error));
+            }
+        }
+    }
+    for pid in stopped {
+        services.remove(&pid);
+    }
+    orphaned
+}
+
+fn stop_services_for_shutdown(services: &mut HashMap<u32, ManagedService>) {
+    for (pid, error) in stop_services_for_shutdown_with(services, terminate_service) {
+        tracing::error!(
+            pid,
+            %error,
+            "managed process tree may remain running after Developaa shutdown"
+        );
+    }
 }
 
 #[tauri::command]
@@ -1381,6 +1555,7 @@ pub fn run() {
             send_http_request,
             start_project_script,
             stop_project_script,
+            dismiss_orphaned_service,
             list_managed_services,
             export_logs,
             scan_project_security,
@@ -1504,12 +1679,7 @@ pub fn run() {
                 let _ = sender.send(true);
             }
             if let Ok(mut services) = state.services.lock() {
-                for (pid, service) in services.iter_mut() {
-                    #[cfg(windows)]
-                    let _ = Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).status();
-                    let _ = service.child.kill();
-                }
-                services.clear();
+                stop_services_for_shutdown(&mut services);
             }
             remove_own_runtime_file(&state);
         });
@@ -1525,7 +1695,8 @@ mod source_tests {
     }
 
     fn spawn_managed_service_fixture(mode: &str) -> Child {
-        Command::new(std::env::current_exe().expect("test executable"))
+        let mut command = Command::new(std::env::current_exe().expect("test executable"));
+        command
             .args([
                 "--exact",
                 "source_tests::managed_service_child_fixture",
@@ -1534,9 +1705,9 @@ mod source_tests {
             .env("DEVELOPAA_MANAGED_SERVICE_FIXTURE", mode)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("start controlled service fixture")
+            .stderr(Stdio::null());
+        configure_managed_process_tree(&mut command);
+        command.spawn().expect("start controlled service fixture")
     }
 
     #[test]
@@ -1557,6 +1728,7 @@ mod source_tests {
             workspace_id: "fixture-workspace".to_string(),
             script: "fixture-exit".to_string(),
             started_at: now(),
+            state: ManagedServiceState::Running,
         };
         let mut services = HashMap::from([(pid, service)]);
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -1581,11 +1753,114 @@ mod source_tests {
             workspace_id: "fixture-workspace".to_string(),
             script: "fixture-hold".to_string(),
             started_at: now(),
+            state: ManagedServiceState::Running,
         };
 
-        terminate_service(&mut service);
+        terminate_service(&mut service).expect("terminate fixture process tree");
 
         assert!(service.child.try_wait().expect("check fixture exit").is_some());
+    }
+
+    #[test]
+    fn failed_stop_keeps_the_service_visible_and_retryable() {
+        let child = spawn_managed_service_fixture("hold");
+        let pid = child.id();
+        let service = ManagedService {
+            child,
+            workspace_id: "fixture-workspace".to_string(),
+            script: "fixture-hold".to_string(),
+            started_at: now(),
+            state: ManagedServiceState::Running,
+        };
+        let mut services = HashMap::from([(pid, service)]);
+
+        let error = stop_managed_service_with(&mut services, pid, |_| {
+            Err("controlled termination failure".to_string())
+        })
+        .expect_err("the controlled stop should fail");
+        assert!(error.contains("remains listed as orphaned"));
+
+        let (visible, finished) = reap_finished_services(&mut services);
+        assert!(finished.is_empty());
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].state, ManagedServiceState::Orphaned);
+        assert!(forget_orphaned_service(&mut services, pid)
+            .expect_err("live orphan must not be dismissed")
+            .contains("still running"));
+
+        stop_managed_service_with(&mut services, pid, terminate_service)
+            .expect("retry should stop the fixture");
+        assert!(services.is_empty());
+    }
+
+    #[test]
+    fn dismisses_an_orphan_record_only_after_its_process_exits() {
+        let mut child = spawn_managed_service_fixture("exit");
+        let pid = child.id();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if child.try_wait().expect("check fixture exit").is_some() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "fixture did not exit in time");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let service = ManagedService {
+            child,
+            workspace_id: "fixture-workspace".to_string(),
+            script: "fixture-exit".to_string(),
+            started_at: now(),
+            state: ManagedServiceState::Orphaned,
+        };
+        let mut services = HashMap::from([(pid, service)]);
+
+        forget_orphaned_service(&mut services, pid).expect("dismiss exited orphan record");
+
+        assert!(services.is_empty());
+    }
+
+    #[test]
+    fn shutdown_stops_managed_service_fixtures() {
+        let child = spawn_managed_service_fixture("hold");
+        let pid = child.id();
+        let service = ManagedService {
+            child,
+            workspace_id: "fixture-workspace".to_string(),
+            script: "fixture-hold".to_string(),
+            started_at: now(),
+            state: ManagedServiceState::Running,
+        };
+        let mut services = HashMap::from([(pid, service)]);
+
+        stop_services_for_shutdown(&mut services);
+
+        assert!(services.is_empty());
+    }
+
+    #[test]
+    fn failed_shutdown_retains_orphan_state_for_logging() {
+        let child = spawn_managed_service_fixture("hold");
+        let pid = child.id();
+        let service = ManagedService {
+            child,
+            workspace_id: "fixture-workspace".to_string(),
+            script: "fixture-hold".to_string(),
+            started_at: now(),
+            state: ManagedServiceState::Running,
+        };
+        let mut services = HashMap::from([(pid, service)]);
+
+        let orphaned = stop_services_for_shutdown_with(&mut services, |_| {
+            Err("controlled shutdown failure".to_string())
+        });
+
+        assert_eq!(orphaned, vec![(pid, "controlled shutdown failure".to_string())]);
+        let (visible, finished) = reap_finished_services(&mut services);
+        assert!(finished.is_empty());
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].state, ManagedServiceState::Orphaned);
+        stop_managed_service_with(&mut services, pid, terminate_service)
+            .expect("cleanup after failure-path test");
     }
 
     #[test]

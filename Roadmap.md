@@ -127,7 +127,7 @@ These are not hidden defects; they are the remaining scope.
 | Remaining area | Work still required | Milestone |
 | --- | --- | --- |
 | Data safety | Additional ordered migrations; broader corruption recovery | M1 |
-| Runtime reliability | Process reaping fixture tests, shutdown cleanup verification, performance budgets, cross-platform verification | M1 |
+| Runtime reliability | Cross-platform process-tree verification, performance budgets | M1 |
 | Release engineering | Execute cross-platform CI; improve end-to-end coverage; publish signed packages; updater; security review | M2 |
 | Daily workflows | API collections and environments, database profiles and schema browsing, service history, runtime profiles, dependency intelligence, onboarding, search | M3 |
 | Reach | Task-oriented CLI, JetBrains and Neovim connectors, connector protocol hardening | M4 |
@@ -174,7 +174,7 @@ implied.
 
 ### Milestone 1 — Reliability and data safety
 
-**Status:** Data safety, unavailable-project handling, desktop single-instance protection, and controlled service process fixtures implemented; shutdown cleanup verification, performance budgets, and cross-platform verification remain
+**Status:** Data safety, unavailable-project handling, desktop single-instance protection, service shutdown handling, and orphan reporting/retry implemented; performance budgets and cross-platform verification remain
 **Relative size:** L
 **Depends on:** nothing
 **Why it matters:** Every later feature, including plugins, adds stored state and
