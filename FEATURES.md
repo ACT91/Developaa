@@ -38,7 +38,9 @@ projects and does not include sample workspaces or fabricated results.
 - Run a local pattern scan for likely credentials, private key blocks, and
   disabled TLS verification. Findings identify locations without displaying
   matched credential values.
-- Export the latest local application log to a path the developer chooses.
+- Review a bounded, sanitized preview of the latest rotating application log,
+  then save that exact preview to a new path the developer chooses. Credential-like
+  values are redacted, existing files are not overwritten, and nothing is uploaded.
 
 ## Plugin development tools
 

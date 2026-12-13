@@ -1,6 +1,7 @@
 import { Check, Copy, Download, LockKeyhole, Moon, Sun, X } from "lucide-react";
 import { useState } from "react";
 
+import type { LogExportPreview } from "../lib/api";
 import { relativeTime } from "../lib/format";
 import type { Theme } from "../lib/theme";
 import { cn } from "../lib/utils";
@@ -22,14 +23,39 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
   const { runtime, dashboard, api } = useDevelopaa();
   const [copied, setCopied] = useState<string | null>(null);
   const [logMessage, setLogMessage] = useState<string | null>(null);
+  const [logPreview, setLogPreview] = useState<LogExportPreview | null>(null);
+  const [logPreviewBusy, setLogPreviewBusy] = useState(false);
+
+  const previewLogs = async () => {
+    if (!api) return;
+    setLogPreviewBusy(true);
+    try {
+      setLogPreview(await api.previewLogs());
+      setLogMessage(null);
+    } catch (caught) {
+      setLogMessage(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setLogPreviewBusy(false);
+    }
+  };
+
+  const discardLogPreview = async () => {
+    const preview = logPreview;
+    setLogPreview(null);
+    if (preview) {
+      await api?.discardLogExportPreview(preview.snapshotId).catch(() => {});
+    }
+  };
 
   const exportLogs = async () => {
+    if (!api || !logPreview) return;
     try {
       const { save } = await import("@tauri-apps/plugin-dialog");
-      const path = await save({ title: "Export Developaa logs", defaultPath: "developaa.log", filters: [{ name: "Log file", extensions: ["log", "txt"] }] });
+      const path = await save({ title: "Save reviewed Developaa log", defaultPath: "developaa-diagnostics.log", filters: [{ name: "Log file", extensions: ["log", "txt"] }] });
       if (!path) return;
-      await api?.exportLogs(path.toString());
-      setLogMessage("Latest local log exported.");
+      await api.exportLogs(path.toString(), logPreview.snapshotId);
+      setLogPreview(null);
+      setLogMessage("Reviewed, sanitized log saved locally.");
     } catch (caught) {
       setLogMessage(caught instanceof Error ? caught.message : String(caught));
     }
@@ -185,11 +211,59 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
       <section className={section}>
         <header className={sectionHead}><h2 className={sectionTitle}>Diagnostics support</h2></header>
         <div className="flex min-h-14 items-center gap-3 px-3 py-2">
-          <p className="min-w-0 flex-1 text-[10.5px] text-muted-foreground">Export the latest rotating Developaa application log to a location you choose. Logs remain local unless you share the exported file.</p>
-          <button type="button" className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded border border-line bg-raised px-2.5 text-[10.5px] hover:bg-overlay disabled:opacity-50" onClick={() => void exportLogs()} disabled={!api?.live}><Download size={13}/> Export logs</button>
+          <p className="min-w-0 flex-1 text-[10.5px] text-muted-foreground">Review a sanitized preview of the latest application log before saving it. Nothing is uploaded.</p>
+          <button type="button" className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded border border-line bg-raised px-2.5 text-[10.5px] hover:bg-overlay disabled:opacity-50" onClick={() => void previewLogs()} disabled={!api?.live || logPreviewBusy}><Download size={13}/> {logPreviewBusy ? "Preparing…" : "Review logs"}</button>
         </div>
         {logMessage ? <p className="border-t border-line px-3 py-2 text-[10px] text-muted-foreground" role="status">{logMessage}</p> : null}
       </section>
+
+      {logPreview ? (
+        <div
+          className="log-preview-overlay fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) void discardLogPreview();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") void discardLogPreview();
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="log-preview-title"
+            className="log-preview flex max-h-[min(760px,90vh)] w-full max-w-[860px] flex-col overflow-hidden rounded-lg border border-line-strong bg-surface shadow-2xl"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <header className="flex items-center gap-3 border-b border-line px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <h2 id="log-preview-title" className="text-[12px] font-semibold text-foreground">Review log export</h2>
+                <p className="mt-1 truncate font-mono text-[10px] text-muted-foreground">{logPreview.fileName}</p>
+              </div>
+              <button type="button" className="rounded p-1 text-muted-foreground hover:bg-overlay hover:text-foreground" aria-label="Close log preview" onClick={() => void discardLogPreview()} autoFocus><X size={14}/></button>
+            </header>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 border-b border-line bg-raised/40 px-4 py-2 text-[10px] text-muted-foreground">
+              <span>Source {(logPreview.sourceSizeBytes / 1024).toFixed(1)} KB</span>
+              <span>Export {(logPreview.includedSizeBytes / 1024).toFixed(1)} KB</span>
+              <span>{logPreview.includedLines} lines included</span>
+              {logPreview.omittedLines > 0 ? <span>{logPreview.omittedLines} lines omitted</span> : null}
+              <span>Modified {new Date(logPreview.modifiedAtUnixSeconds * 1000).toLocaleString()}</span>
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto px-4 py-3">
+              <pre className="log-preview-content whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-muted-foreground">{logPreview.content || "The latest log has no exportable lines."}</pre>
+            </div>
+            <div className="border-t border-line bg-raised/30 px-4 py-3">
+              <p className="text-[10px] leading-relaxed text-muted-foreground">
+                This exact preview is the file that will be saved. Credential-like values are redacted ({logPreview.redactedValues} value(s)). Only recent application log lines are included; source files, API bodies, database results, and uploads are excluded.
+              </p>
+              {logMessage ? <p className="mt-2 text-[10px] text-destructive" role="status">{logMessage}</p> : null}
+              <div className="mt-3 flex justify-end gap-2">
+                <button type="button" className="log-preview-cancel h-7 rounded border border-line px-3 text-[10px] text-muted-foreground hover:bg-overlay" onClick={() => void discardLogPreview()}>Cancel</button>
+                <button type="button" className="log-preview-save inline-flex h-7 items-center gap-1.5 rounded bg-primary px-3 text-[10px] font-medium text-primary-foreground hover:opacity-90" onClick={() => void exportLogs()}><Download size={12}/> Save this preview</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      ) : null}
 
       <section className={section}>
         <header className={sectionHead}>

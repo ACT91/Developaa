@@ -188,6 +188,25 @@ the matched value. Results are capped and remain in the desktop session; they ar
 not persisted. The scanner is pattern-based and does not query a vulnerability
 database or generate an SBOM.
 
+### Local logs and reviewed export
+
+The desktop writes rotating daily application logs in its local data directory.
+Logging covers runtime lifecycle and service state, not source contents, API
+request or response bodies, database rows, managed-service output, or plugin
+payloads.
+
+The diagnostics action reads only the newest `developaa.log*` file, capped at
+50 MB. It selects a bounded, newest-first tail of at most 256 KiB and skips any
+individual line over 8 KiB. Before display, it redacts credential-like
+assignments, quoted JSON fields, bearer/basic authorization values, cookies,
+session identifiers, and credentials embedded in database or cache URLs. The
+preview shows the exact bytes that would be saved.
+
+Saving requires the preview's one-time snapshot identifier, writes only to a new
+file outside the log directory, and never overwrites an existing file. The
+export path does not upload anything. Redaction is pattern-based defense in
+depth, so a developer should still review the preview before sharing it.
+
 ## Plugin boundary (local development)
 
 Developaa runs local `.dap` packages as WebAssembly components through Wasmtime.
