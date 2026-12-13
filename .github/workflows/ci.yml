@@ -222,6 +222,7 @@ jobs:
           set -euo pipefail
           deb="$(find package -maxdepth 1 -name '*.deb' -type f -print -quit)"
           test -n "$deb"
+          deb="$(realpath "$deb")"
           sudo apt-get update
           sudo apt-get install -y "$deb"
           package_name="$(dpkg-deb -f "$deb" Package)"
@@ -229,7 +230,7 @@ jobs:
           trap cleanup EXIT
           binary="$(dpkg -L "$package_name" | awk '/^\/usr\/bin\/[^/]+$/ { print; exit }')"
           test -n "$binary"
-          xvfb-run --auto-servernum node tests/installed-app-smoke.mjs "$binary"
+          xvfb-run --auto-servernum env WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 node tests/installed-app-smoke.mjs "$binary"
       - name: Install, launch, and remove the macOS DMG app
         if: runner.os == 'macOS'
         shell: bash
@@ -246,9 +247,25 @@ jobs:
           }
           trap cleanup EXIT
           hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount_point" "$dmg"
-          ditto "$mount_point/Developaa.app" "$installed_app"
-          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$installed_app/Contents/Info.plist")"
-          node tests/installed-app-smoke.mjs "$installed_app/Contents/MacOS/$executable"
+          app_bundle="$(find "$mount_point" -maxdepth 1 -name '*.app' -type d -print -quit)"
+          if [[ -z "$app_bundle" ]]; then
+            echo "Could not locate the app bundle in the mounted DMG."
+            find "$mount_point" -maxdepth 2 -print
+            exit 1
+          fi
+          ditto "$app_bundle" "$installed_app"
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$installed_app/Contents/Info.plist" 2>/dev/null || true)"
+          app_binary="$installed_app/Contents/MacOS/$executable"
+          if [[ ! -x "$app_binary" ]]; then
+            app_binary="$(find "$installed_app/Contents/MacOS" -maxdepth 1 -type f -perm -111 -print -quit)"
+          fi
+          if [[ ! -x "$app_binary" ]]; then
+            echo "Could not locate the executable in the installed macOS app bundle."
+            find "$installed_app/Contents" -maxdepth 3 -type f -print
+            exit 1
+          fi
+          echo "Launching installed app executable: $app_binary"
+          node tests/installed-app-smoke.mjs "$app_binary"
 
   dependency-security-audit:
     name: Dependency security audit
