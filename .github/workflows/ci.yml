@@ -53,6 +53,7 @@ jobs:
           cache-dependency-path: |
             apps/desktop/package-lock.json
             extensions/vscode/package-lock.json
+      - run: node scripts/verify-release-version.mjs
       - name: Install Linux desktop dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev iproute2 lsof
@@ -97,6 +98,53 @@ jobs:
         env:
           DATABASE_URL: postgres://developaa:developaa@localhost:5432/developaa
         run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked postgres_adapter_reads_metadata_and_rows_without_writes -- --ignored --nocapture
+
+  desktop-packaging:
+    name: Desktop package · ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            bundles: deb
+          - os: macos-latest
+            bundles: dmg
+          - os: windows-latest
+            bundles: msi,nsis
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev
+      - run: npm ci
+        working-directory: apps/desktop
+      - name: Build unsigned packages for validation
+        run: npm run tauri:build -- --ci --no-sign --bundles "${{ matrix.bundles }}"
+        working-directory: apps/desktop
+      - name: Verify package outputs
+        shell: pwsh
+        if: runner.os == 'Windows'
+        run: |
+          $packages = Get-ChildItem -Path 'src-tauri/target/release/bundle' -Recurse -File | Where-Object { $_.Extension -in @('.exe', '.msi') }
+          if ($packages.Count -lt 2) { throw 'Expected both Windows installer formats.' }
+      - name: Verify package outputs
+        shell: bash
+        if: runner.os != 'Windows'
+        run: |
+          case "${{ runner.os }}" in
+            Linux) package_dir="src-tauri/target/release/bundle/deb"; pattern='*.deb' ;;
+            macOS) package_dir="src-tauri/target/release/bundle/dmg"; pattern='*.dmg' ;;
+            *) exit 1 ;;
+          esac
+          find "$package_dir" -maxdepth 1 -name "$pattern" -type f -print -quit | grep -q .
+        working-directory: apps/desktop
 
   plugin-platform:
     name: Plugin build, install, and execution

@@ -5,10 +5,25 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  verify-version:
+    name: Verify release version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check the tag against every shipped component
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: node scripts/verify-release-version.mjs "${RELEASE_TAG#v}"
+
   windows-release:
+    name: Windows installer
+    needs: verify-version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,8 +35,6 @@ jobs:
           cache-dependency-path: apps/desktop/package-lock.json
       - run: npm ci
         working-directory: apps/desktop
-      - run: npm run tauri:build
-        working-directory: apps/desktop
       - name: Import signing certificate
         shell: pwsh
         env:
@@ -32,13 +45,137 @@ jobs:
           $certificatePath = Join-Path $env:RUNNER_TEMP 'developaa-signing.pfx'
           [IO.File]::WriteAllBytes($certificatePath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64))
           Import-PfxCertificate -FilePath $certificatePath -CertStoreLocation Cert:\CurrentUser\My -Password (ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force) | Out-Null
-      - name: Sign Windows installers
+          Remove-Item -LiteralPath $certificatePath
+      - name: Build and sign the application binary and installers
         shell: pwsh
+        working-directory: apps/desktop
         run: |
-          $files = Get-ChildItem apps/desktop/src-tauri/target/release/bundle -Recurse -File | Where-Object { $_.Extension -in '.exe', '.msi' }
-          if (-not $files) { throw 'No Windows installer artifacts were produced.' }
-          foreach ($file in $files) { signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a $file.FullName; if ($LASTEXITCODE -ne 0) { throw "Signing failed: $($file.FullName)" } }
-      - uses: softprops/action-gh-release@v2
+          npm run tauri -- build --ci --no-bundle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $binaries = Get-ChildItem -Path 'src-tauri/target/release' -Filter '*.exe' -File
+          if (-not $binaries) { throw 'The Windows application binary was not produced.' }
+          foreach ($binary in $binaries) {
+            signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a $binary.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Signing failed: $($binary.FullName)" }
+          }
+          npm run tauri -- bundle --ci --no-binary-patching --bundles nsis,msi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installers = Get-ChildItem -Path 'src-tauri/target/release/bundle' -Recurse -File | Where-Object { $_.Extension -in @('.exe', '.msi') }
+          if (-not $installers) { throw 'No Windows installer artifacts were produced.' }
+          foreach ($installer in $installers) {
+            signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a $installer.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Signing failed: $($installer.FullName)" }
+            signtool verify /pa /v $installer.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Signature verification failed: $($installer.FullName)" }
+          }
+      - uses: actions/upload-artifact@v4
         with:
-          files: apps/desktop/src-tauri/target/release/bundle/**/*
+          name: developaa-windows
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/msi/*.msi
+            apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+
+  macos-release:
+    name: macOS signed and notarized bundle
+    needs: verify-version
+    runs-on: macos-latest
+    env:
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Require Apple signing and notarization credentials
+        shell: bash
+        run: |
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Configure the ${name} repository secret before creating a macOS release."
+              exit 1
+            fi
+          done
+      - run: npm ci
+        working-directory: apps/desktop
+      - name: Build, sign, and notarize the DMG
+        run: npm run tauri:build -- --ci --bundles dmg
+        working-directory: apps/desktop
+      - name: Verify the signed app and notarization ticket
+        shell: bash
+        run: |
+          app="$(find apps/desktop/src-tauri/target/release/bundle/macos -maxdepth 1 -name '*.app' -print -quit)"
+          test -n "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          xcrun stapler validate "$app"
+          test -n "$(find apps/desktop/src-tauri/target/release/bundle/dmg -maxdepth 1 -name '*.dmg' -print -quit)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: developaa-macos
+          path: apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+  linux-release:
+    name: Linux Debian package
+    needs: verify-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev
+      - run: npm ci
+        working-directory: apps/desktop
+      - name: Build the Debian package
+        run: npm run tauri:build -- --ci --bundles deb
+        working-directory: apps/desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: developaa-linux
+          path: apps/desktop/src-tauri/target/release/bundle/deb/*.deb
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish signed release assets
+    needs: [verify-version, windows-release, macos-release, linux-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate checksums
+        run: node scripts/create-release-checksums.mjs release-assets
+      - name: Attest release artifacts
+        uses: actions/attest@v4
+        with:
+          subject-path: release-assets/**/*
+      - name: Publish release notes and installers
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
           fail_on_unmatched_files: true
+          files: release-assets/**/*
