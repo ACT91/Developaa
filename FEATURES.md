@@ -118,8 +118,8 @@ remove a temporary project, then uninstall.
 
 The tag-driven release workflow is configured to add Windows Authenticode
 signing, macOS Developer ID signing and notarization, SHA-256 checksums, and
-GitHub build provenance. No public release has been published and the signing
-secrets have not been validated. Windows x86_64, Apple Silicon macOS, and
+GitHub build provenance. No public release has been published, no repository
+signing secrets are configured, and the signing path has not been validated. Windows x86_64, Apple Silicon macOS, and
 Ubuntu 24.04+ x86_64 are the currently built targets; Intel macOS, Linux ARM64,
 RPM, and AppImage are not produced.
 

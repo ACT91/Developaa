@@ -46,7 +46,7 @@ release workflow. It focused on the boundaries named in the M2 plan:
 | Logs and export | Local rotating logs contain lifecycle and error events, not source contents, HTTP bodies, database rows, or managed-service output. Export previews a bounded tail, redacts credential-like values, requires the preview snapshot ID, refuses to overwrite, rejects destinations inside the log directory, and saves exactly the reviewed bytes. | Redaction is pattern-based defense in depth. Logs can contain project paths, project names, error strings, and endpoint information. A developer must still review the preview. |
 | Plugin host | WASM only, manifest and package validation, explicit capability grants, fuel, 32 MiB memory, 16 MiB package, output and payload limits, instance/table limits, and a five-second guest wall-clock timeout. Denials and failures are audited locally. | Host handlers are not interrupted by the guest timeout, there is no process-level isolation, and trusted publisher identity is not implemented. The host is a local preview, not a marketplace boundary. |
 | Dependency audit | RustSec runs on the workspace and desktop lockfiles. Accepted exceptions are limited to two advisories reachable only through optional SQLx drivers that are not enabled (`postgres` feature only). npm audit runs at moderate severity for the desktop and connector. | Audit results depend on advisory coverage and freshness. The exceptions must be removed when SQLite or MySQL support is enabled. |
-| Release integrity | Tag-driven builds are designed to produce Authenticode-signed Windows installers, Developer ID-signed and notarized macOS bundles, SHA-256 checksums, and GitHub build provenance. The workflow fails closed when required secrets are missing. | Production secrets are not confirmed and no signed release has been produced or verified end to end. |
+| Release integrity | Tag-driven builds are designed to produce Authenticode-signed Windows installers, Developer ID-signed and notarized macOS bundles, SHA-256 checksums, and GitHub build provenance. The workflow fails closed when required secrets are missing. | No signing secrets are configured and no signed release has been produced or verified end to end. |
 
 ## Findings
 
@@ -77,7 +77,7 @@ release workflow. It focused on the boundaries named in the M2 plan:
 
 | ID | Gate | Current state |
 | --- | --- | --- |
-| REL-01 | Signed Windows and macOS artifacts validated end to end. | Workflow configured; production secrets not confirmed; no tag exercised. |
+| REL-01 | Signed Windows and macOS artifacts validated end to end. | Workflow configured; no repository signing secrets are configured; no tag has been exercised. |
 | REL-02 | Hosted clean-install smoke green on all three platforms. | Windows passed; macOS and Linux fixes are awaiting a completed CI run. |
 | REL-03 | Automated cross-version installer upgrade test. | Storage migration is tested; installer-to-installer upgrade is not. |
 | REL-04 | Auto-updater implementation and review. | Design only; no update client exists. |

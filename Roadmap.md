@@ -252,7 +252,7 @@ tested now, every future release risks data loss or silent corruption.
 
 ### Milestone 2 — Release engineering and security baseline
 
-**Status:** Implementation complete; hosted confirmation and signing validation remain. CI, expanded end-to-end coverage, installer builds, clean-install smoke jobs, version alignment, reviewed log export, upgrade-preservation coverage, third-party notices, and an internal security review record are implemented. The latest hosted run must finish green on Windows, macOS, and Linux, and production Windows/Apple signing has not been validated.
+**Status:** Implementation complete; hosted confirmation and signing validation remain. CI, expanded end-to-end coverage, installer builds, clean-install smoke jobs, version alignment, reviewed log export, upgrade-preservation coverage, third-party notices, and an internal security review record are implemented. The latest hosted run must finish green on Windows, macOS, and Linux; no repository signing secrets are configured, so production Windows/Apple signing has not been validated.
 **Relative size:** L
 **Depends on:** M1 for stable storage; CI can be started immediately
 **Why it matters:** A tool developers install must be reproducible, signed,
@@ -314,7 +314,8 @@ security mistake.
 #### Definition of done
 
 - [ ] A tag produces installers on all supported platforms. The workflow is
-  configured; production secrets and a signed tag have not been validated.
+  configured; no signing secrets are configured and a signed tag has not been
+  validated.
 - [ ] A clean machine can install, launch, register a project, and remove it.
   Windows hosted smoke passed; macOS and Linux fixes await a completed hosted
   run.

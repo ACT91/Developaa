@@ -17,8 +17,12 @@ assert.ok(appBinary, "pass the installed Developaa executable path");
 
 const delay = (milliseconds) =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
+// macOS limits Unix socket paths to roughly 104 bytes. The system temporary
+// directory includes a long per-machine prefix, so keep the smoke workspace in
+// /tmp on macOS to leave room for the runtime socket path.
+const temporaryBase = process.platform === "darwin" ? "/tmp" : os.tmpdir();
 const temporaryDirectory = await mkdtemp(
-  path.join(os.tmpdir(), "developaa-installed-smoke-")
+  path.join(temporaryBase, "developaa-installed-smoke-")
 );
 const runtimeDirectory = path.join(temporaryDirectory, "runtime");
 const dataDirectory = path.join(temporaryDirectory, "data");
@@ -41,6 +45,11 @@ if (process.platform === "win32") {
   environment.XDG_DATA_HOME = dataDirectory;
   environment.XDG_RUNTIME_DIR = runtimeDirectory;
   runtimeFile = path.join(runtimeDirectory, "developaa", "runtime.json");
+  const socketPath = path.join(runtimeDirectory, "developaa", "developaa.sock");
+  assert.ok(
+    Buffer.byteLength(socketPath) < 104,
+    `The IPC socket path must fit the platform limit: ${socketPath}`
+  );
 }
 
 const logDescriptor = openSync(appLog, "w");

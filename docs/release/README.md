@@ -4,9 +4,10 @@ This document describes how Developaa is versioned, packaged, signed, and
 verified. It also records the current release status and supported platforms.
 
 **Current status (2026-12-13):** the version is `0.1.0`, no public release has
-been published, and the signed tag workflow has not yet been exercised with
-production signing credentials. Unsigned packages and clean-install smoke tests
-run in hosted CI. The workflow fails closed when signing secrets are missing.
+been published, no repository signing secrets are configured, and the signed tag
+workflow has not yet been exercised with production signing credentials.
+Unsigned packages and clean-install smoke tests run in hosted CI. The workflow
+fails closed when signing secrets are missing.
 
 ## Supported platforms
 
@@ -185,7 +186,7 @@ implemented.
 
 ## Known release gaps
 
-- Production Windows and Apple signing secrets are not confirmed, and no tag
+- Production Windows and Apple signing secrets are not configured, and no tag
   has been released through the workflow.
 - No Intel or universal macOS build is produced.
 - No Linux RPM, AppImage, or ARM64 build is produced.
