@@ -193,4 +193,80 @@ mod tests {
         let frame = read_frame(&mut reader).await.expect("read").expect("frame");
         assert_eq!(frame, r#"{"method":"ping"}"#);
     }
+
+    #[tokio::test]
+    async fn platform_transport_connects_and_round_trips_frames() {
+        let endpoint = test_endpoint();
+        let listener = IpcListener::bind(&endpoint).expect("bind platform IPC endpoint");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&endpoint)
+                .expect("inspect Unix socket")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "Unix socket must be owner-only");
+        }
+
+        let server = tokio::spawn(async move {
+            let stream = listener.accept().await.expect("accept client");
+            let mut reader = tokio::io::BufReader::new(stream);
+            let request = read_frame(&mut reader)
+                .await
+                .expect("read client frame")
+                .expect("client frame");
+            let request: serde_json::Value =
+                serde_json::from_str(&request).expect("decode request JSON");
+            let reply =
+                encode_frame(&serde_json::json!({"echo": request})).expect("encode response");
+            write_frame(reader.get_mut(), &reply)
+                .await
+                .expect("write response");
+        });
+
+        let mut client = connect(&endpoint)
+            .await
+            .expect("connect platform transport");
+        let request = encode_frame(&serde_json::json!({"method": "ping"})).expect("encode request");
+        write_frame(&mut client, &request)
+            .await
+            .expect("write request");
+        let mut reader = tokio::io::BufReader::new(client);
+        let response = read_frame(&mut reader)
+            .await
+            .expect("read response")
+            .expect("response frame");
+        let response: serde_json::Value =
+            serde_json::from_str(&response).expect("decode response JSON");
+        assert_eq!(response["echo"], serde_json::json!({"method": "ping"}));
+        server.await.expect("server task");
+
+        #[cfg(unix)]
+        assert!(
+            !endpoint.exists(),
+            "dropping the listener removes its socket"
+        );
+    }
+
+    fn test_endpoint() -> PathBuf {
+        let id = uuid::Uuid::new_v4();
+        #[cfg(windows)]
+        {
+            PathBuf::from(format!(r"\\.\pipe\developaa-test-{id}"))
+        }
+        #[cfg(target_os = "macos")]
+        {
+            // macOS's sockaddr_un path limit is shorter than the long
+            // per-user temporary-directory paths used by hosted runners.
+            PathBuf::from(format!("/tmp/dv-{id}.sock"))
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            std::env::temp_dir()
+                .join(format!("developaa-ipc-test-{id}"))
+                .join("runtime.sock")
+        }
+    }
 }

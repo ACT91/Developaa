@@ -403,6 +403,7 @@ fn severity_rank(severity: Severity) -> u8 {
 mod tests {
     use super::*;
     use developaa_protocol::types::Severity;
+    use std::time::Duration;
 
     #[tokio::test]
     async fn registers_and_updates_project() {
@@ -524,5 +525,185 @@ mod tests {
             .await
             .expect("remove workspace");
         assert!(core.list_projects().await.is_empty());
+    }
+
+    #[test]
+    #[ignore = "repeatable M1 performance gate; run explicitly in the CI matrix"]
+    fn m1_performance_budget() {
+        use developaa_diagnostics::MAX_DIAGNOSTICS;
+
+        const PROJECT_COUNT: usize = 500;
+        const RESIDENT_MEMORY_BUDGET: u64 = 256 * 1024 * 1024;
+        const STARTUP_BUDGET: Duration = Duration::from_secs(10);
+        const DASHBOARD_BUDGET: Duration = Duration::from_secs(2);
+        const DIAGNOSTIC_PUBLISH_BUDGET: Duration = Duration::from_secs(2);
+
+        let directory = tempfile::tempdir().expect("performance fixture directory");
+        let data_dir = directory.path().join("data");
+        let storage = Storage::open(&data_dir).expect("open benchmark storage");
+        let registered_at = now();
+
+        for index in 0..PROJECT_COUNT {
+            let id = WorkspaceId::from_string(format!("performance-workspace-{index:04}"));
+            let project = ProjectInfo {
+                id: id.clone(),
+                name: format!("project-{index:04}"),
+                root_path: directory
+                    .path()
+                    .join("projects")
+                    .join(format!("project-{index:04}"))
+                    .to_string_lossy()
+                    .into_owned(),
+                language: "Rust".into(),
+                framework: None,
+                package_manager: None,
+                ide: IdeInfo {
+                    name: "performance-fixture".into(),
+                    version: "1".into(),
+                },
+                available: false,
+                registered_at: registered_at.clone(),
+                last_seen_at: registered_at.clone(),
+            };
+            storage
+                .set_workspace_data(&id, "project", &project)
+                .expect("seed project record");
+            if index == 0 {
+                storage
+                    .set_workspace_data(
+                        &id,
+                        "diagnostics",
+                        &performance_diagnostics(MAX_DIAGNOSTICS),
+                    )
+                    .expect("seed diagnostics at the configured limit");
+            }
+        }
+        storage.flush().expect("flush performance fixture");
+        drop(storage);
+
+        let startup_started = Instant::now();
+        let core = Core::open(&data_dir).expect("restore performance fixture");
+        let startup_elapsed = startup_started.elapsed();
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("create benchmark runtime");
+        let dashboard_started = Instant::now();
+        let dashboard = runtime.block_on(core.dashboard());
+        let dashboard_elapsed = dashboard_started.elapsed();
+        assert_eq!(dashboard.total_projects, PROJECT_COUNT);
+        let dashboard_bytes = serde_json::to_vec(&dashboard)
+            .expect("serialize dashboard fixture")
+            .len();
+
+        let diagnostics_started = Instant::now();
+        let published = runtime
+            .block_on(core.publish_diagnostics(
+                &WorkspaceId::from_string("performance-workspace-0000"),
+                performance_diagnostics(MAX_DIAGNOSTICS),
+            ))
+            .expect("publish diagnostics at the configured limit");
+        let diagnostics_elapsed = diagnostics_started.elapsed();
+        assert_eq!(published.diagnostics.len(), MAX_DIAGNOSTICS);
+
+        let resident_bytes = current_resident_bytes().expect("measure process resident memory");
+        eprintln!(
+            "M1 performance: restore_500_projects_and_5000_diagnostics_ms={}, dashboard_500_projects_ms={}, publish_5000_diagnostics_ms={}, dashboard_json_bytes={}, resident_bytes={}",
+            startup_elapsed.as_millis(),
+            dashboard_elapsed.as_millis(),
+            diagnostics_elapsed.as_millis(),
+            dashboard_bytes,
+            resident_bytes,
+        );
+
+        assert!(
+            startup_elapsed <= STARTUP_BUDGET,
+            "restoring 500 projects and 5,000 diagnostics took {startup_elapsed:?}; budget {STARTUP_BUDGET:?}"
+        );
+        assert!(
+            dashboard_elapsed <= DASHBOARD_BUDGET,
+            "building a 500-project dashboard took {dashboard_elapsed:?}; budget {DASHBOARD_BUDGET:?}"
+        );
+        assert!(
+            diagnostics_elapsed <= DIAGNOSTIC_PUBLISH_BUDGET,
+            "publishing 5,000 diagnostics took {diagnostics_elapsed:?}; budget {DIAGNOSTIC_PUBLISH_BUDGET:?}"
+        );
+        assert!(
+            resident_bytes <= RESIDENT_MEMORY_BUDGET,
+            "core benchmark resident memory was {resident_bytes} bytes; budget {RESIDENT_MEMORY_BUDGET} bytes"
+        );
+    }
+
+    fn performance_diagnostics(count: usize) -> Vec<Diagnostic> {
+        (0..count)
+            .map(|index| Diagnostic {
+                file: format!("src/module_{:04}.rs", index % 250),
+                severity: match index % 4 {
+                    0 => Severity::Error,
+                    1 => Severity::Warning,
+                    2 => Severity::Information,
+                    _ => Severity::Hint,
+                },
+                code: Some(format!("PERF{index}")),
+                source: Some("performance-fixture".into()),
+                message: format!("controlled diagnostic fixture {index}"),
+                line: index + 1,
+                column: 1,
+            })
+            .collect()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn current_resident_bytes() -> std::result::Result<u64, String> {
+        let status = std::fs::read_to_string("/proc/self/status")
+            .map_err(|error| format!("read process status: {error}"))?;
+        let kilobytes = status
+            .lines()
+            .find_map(|line| line.strip_prefix("VmRSS:")?.split_whitespace().next())
+            .ok_or_else(|| "VmRSS was not present in /proc/self/status".to_string())?
+            .parse::<u64>()
+            .map_err(|error| format!("parse VmRSS: {error}"))?;
+        Ok(kilobytes * 1024)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn current_resident_bytes() -> std::result::Result<u64, String> {
+        let output = std::process::Command::new("ps")
+            .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+            .output()
+            .map_err(|error| format!("run ps for resident memory: {error}"))?;
+        if !output.status.success() {
+            return Err("ps could not report resident memory".into());
+        }
+        let kilobytes = String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .parse::<u64>()
+            .map_err(|error| format!("parse ps resident memory: {error}"))?;
+        Ok(kilobytes * 1024)
+    }
+
+    #[cfg(windows)]
+    fn current_resident_bytes() -> std::result::Result<u64, String> {
+        let script = format!(
+            "[Console]::Write((Get-Process -Id {}).WorkingSet64)",
+            std::process::id()
+        );
+        let output = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .output()
+            .map_err(|error| format!("run PowerShell for resident memory: {error}"))?;
+        if !output.status.success() {
+            return Err("PowerShell could not report resident memory".into());
+        }
+        String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .parse::<u64>()
+            .map_err(|error| format!("parse PowerShell resident memory: {error}"))
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    fn current_resident_bytes() -> std::result::Result<u64, String> {
+        Err("resident memory measurement is not implemented on this OS".into())
     }
 }

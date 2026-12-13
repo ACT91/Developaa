@@ -1688,6 +1688,7 @@ pub fn run() {
 #[cfg(test)]
 mod source_tests {
     use super::*;
+    use std::net::{TcpListener, TcpStream};
     use std::time::Duration;
 
     fn temp_root() -> PathBuf {
@@ -1695,6 +1696,10 @@ mod source_tests {
     }
 
     fn spawn_managed_service_fixture(mode: &str) -> Child {
+        spawn_managed_service_fixture_with_marker(mode, None)
+    }
+
+    fn spawn_managed_service_fixture_with_marker(mode: &str, marker: Option<&Path>) -> Child {
         let mut command = Command::new(std::env::current_exe().expect("test executable"));
         command
             .args([
@@ -1706,14 +1711,57 @@ mod source_tests {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        if let Some(marker) = marker {
+            command.env("DEVELOPAA_MANAGED_SERVICE_PORT_FILE", marker);
+        }
         configure_managed_process_tree(&mut command);
         command.spawn().expect("start controlled service fixture")
+    }
+
+    fn run_tree_child_fixture(port_file: &Path) {
+        let mut child = Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "source_tests::managed_service_child_fixture",
+                "--nocapture",
+            ])
+            .env("DEVELOPAA_MANAGED_SERVICE_FIXTURE", "grandchild")
+            .env("DEVELOPAA_MANAGED_SERVICE_PORT_FILE", port_file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start descendant fixture");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !port_file.exists() {
+            if let Some(status) = child.try_wait().expect("check descendant startup") {
+                panic!("descendant fixture exited before publishing its port: {status}");
+            }
+            assert!(Instant::now() < deadline, "descendant did not start in time");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = child.wait();
     }
 
     #[test]
     fn managed_service_child_fixture() {
         match std::env::var("DEVELOPAA_MANAGED_SERVICE_FIXTURE").as_deref() {
             Ok("hold") => std::thread::sleep(Duration::from_secs(60)),
+            Ok("tree") => {
+                let port_file = std::env::var_os("DEVELOPAA_MANAGED_SERVICE_PORT_FILE")
+                    .map(PathBuf::from)
+                    .expect("tree fixture port-file path");
+                run_tree_child_fixture(&port_file);
+            }
+            Ok("grandchild") => {
+                let port_file = std::env::var_os("DEVELOPAA_MANAGED_SERVICE_PORT_FILE")
+                    .map(PathBuf::from)
+                    .expect("grandchild port-file path");
+                let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind fixture port");
+                let port = listener.local_addr().expect("read fixture port").port();
+                std::fs::write(port_file, port.to_string()).expect("publish fixture port");
+                std::thread::sleep(Duration::from_secs(60));
+            }
             Ok("exit") | Err(_) => {}
             Ok(mode) => panic!("unknown managed service fixture mode: {mode}"),
         }
@@ -1759,6 +1807,58 @@ mod source_tests {
         terminate_service(&mut service).expect("terminate fixture process tree");
 
         assert!(service.child.try_wait().expect("check fixture exit").is_some());
+    }
+
+    #[test]
+    fn terminates_descendants_of_a_managed_service() {
+        let directory = temp_root();
+        std::fs::create_dir_all(&directory).expect("create fixture directory");
+        let port_file = directory.join("descendant-port");
+        let child = spawn_managed_service_fixture_with_marker("tree", Some(&port_file));
+        let mut service = ManagedService {
+            child,
+            workspace_id: "fixture-workspace".to_string(),
+            script: "fixture-tree".to_string(),
+            started_at: now(),
+            state: ManagedServiceState::Running,
+        };
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let port = loop {
+            if let Ok(value) = std::fs::read_to_string(&port_file) {
+                if let Ok(port) = value.parse::<u16>() {
+                    break port;
+                }
+            }
+            if service
+                .child
+                .try_wait()
+                .expect("check process-tree fixture")
+                .is_some()
+            {
+                panic!("process-tree fixture exited before its descendant started");
+            }
+            if Instant::now() >= deadline {
+                terminate_service(&mut service).expect("clean up timed-out process-tree fixture");
+                panic!("process-tree fixture did not start in time");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+
+        let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let descendant_was_listening =
+            TcpStream::connect_timeout(&address, Duration::from_secs(2)).is_ok();
+        terminate_service(&mut service).expect("terminate managed process tree");
+        assert!(service.child.try_wait().expect("check parent exit").is_some());
+        assert!(
+            descendant_was_listening,
+            "descendant should be listening before the parent is stopped"
+        );
+        assert!(
+            TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_err(),
+            "descendant listener should close when its process tree is terminated"
+        );
+        std::fs::remove_dir_all(directory).expect("remove fixture directory");
     }
 
     #[test]
@@ -1883,6 +1983,49 @@ mod source_tests {
 
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn rejects_a_directory_link_that_escapes_the_project_root() {
+        let root = temp_root();
+        let outside = temp_root();
+        std::fs::create_dir_all(&root).expect("create project fixture");
+        std::fs::create_dir_all(&outside).expect("create external fixture");
+        std::fs::write(outside.join("secret.ts"), "export const token = 'secret';\n")
+            .expect("write external file");
+        create_directory_link(&root.join("linked"), &outside)
+            .expect("create external directory link");
+
+        let result = read_source_file(&root, "linked/secret.ts");
+        assert!(
+            result.is_err(),
+            "a canonical path outside the project root must be rejected"
+        );
+
+        std::fs::remove_dir_all(root).expect("remove project fixture");
+        std::fs::remove_dir_all(outside).expect("remove external fixture");
+    }
+
+    #[cfg(unix)]
+    fn create_directory_link(link: &Path, target: &Path) -> std::result::Result<(), String> {
+        std::os::unix::fs::symlink(target, link).map_err(|error| error.to_string())
+    }
+
+    #[cfg(windows)]
+    fn create_directory_link(link: &Path, target: &Path) -> std::result::Result<(), String> {
+        let output = Command::new("cmd.exe")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(link)
+            .arg(target)
+            .output()
+            .map_err(|error| format!("could not create directory junction: {error}"))?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&output.stderr).into_owned())
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1905,6 +2048,26 @@ mod port_tests {
         );
         assert_eq!(parse_socket_address("0.0.0.0:0"), None);
         assert_eq!(parse_socket_address("not-a-socket"), None);
+    }
+
+    #[test]
+    fn finds_a_live_loopback_listener_within_the_port_refresh_budget() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
+            .expect("bind controlled TCP listener");
+        let port = listener.local_addr().expect("read test port").port();
+        let started = Instant::now();
+        let ports = collect_listening_ports().expect("collect listening ports");
+        let elapsed = started.elapsed();
+
+        assert!(
+            ports.iter().any(|item| item.port == port),
+            "collector did not report the live listener on port {port}"
+        );
+        assert!(
+            elapsed < std::time::Duration::from_secs(10),
+            "port refresh exceeded the 10 second budget: {elapsed:?}"
+        );
+        eprintln!("M1 port refresh: {} ms", elapsed.as_millis());
     }
 
     #[cfg(windows)]
@@ -1938,5 +2101,31 @@ mod port_tests {
         );
         assert_eq!(processes.get(&4321).map(String::as_str), Some("node.exe"));
         assert_eq!(processes.get(&9876).map(String::as_str), Some("vite.exe"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn parses_lsof_and_ss_output() {
+        let lsof = parse_lsof_output(
+            "p4321\ncnode\nPTCP\nn127.0.0.1:3000\nn[::1]:5173\np9876\ncvite\nn*:8080\n",
+        );
+        assert_eq!(lsof.len(), 3);
+        assert!(lsof.iter().any(|item| {
+            item.port == 3000 && item.pid == Some(4321) && item.process.as_deref() == Some("node")
+        }));
+        assert!(lsof.iter().any(|item| item.address == "::1" && item.port == 5173));
+        assert!(lsof.iter().any(|item| item.address == "*" && item.port == 8080));
+
+        let ss = parse_ss_output(
+            "State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n\
+             LISTEN 0 128 127.0.0.1:3000 0.0.0.0:* users:((\"node\",pid=4321,fd=18))\n\
+             LISTEN 0 128 [::1]:5173 [::]:* users:((\"vite\",pid=9876,fd=19))\n\
+             ESTAB 0 0 127.0.0.1:40000 127.0.0.1:3000 users:((\"node\",pid=4321,fd=20))\n",
+        );
+        assert_eq!(ss.len(), 2);
+        assert!(ss.iter().any(|item| {
+            item.port == 3000 && item.pid == Some(4321) && item.process.as_deref() == Some("node")
+        }));
+        assert!(ss.iter().any(|item| item.address == "::1" && item.port == 5173));
     }
 }
