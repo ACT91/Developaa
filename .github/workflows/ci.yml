@@ -59,9 +59,17 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev iproute2 lsof
       - run: npm ci
         working-directory: apps/desktop
+      - name: Audit desktop npm dependencies
+        if: runner.os == 'Linux'
+        run: npm audit --audit-level=moderate
+        working-directory: apps/desktop
       - run: npm run build
         working-directory: apps/desktop
       - run: npm ci
+        working-directory: extensions/vscode
+      - name: Audit extension npm dependencies
+        if: runner.os == 'Linux'
+        run: npm audit --audit-level=moderate
         working-directory: extensions/vscode
       - run: npm run compile
         working-directory: extensions/vscode
@@ -132,8 +140,10 @@ jobs:
         shell: pwsh
         if: runner.os == 'Windows'
         run: |
-          $packages = Get-ChildItem -Path 'src-tauri/target/release/bundle' -Recurse -File | Where-Object { $_.Extension -in @('.exe', '.msi') }
-          if ($packages.Count -lt 2) { throw 'Expected both Windows installer formats.' }
+          $msiPackages = @(Get-ChildItem -Path 'src-tauri/target/release/bundle/msi' -Filter '*.msi' -File -ErrorAction SilentlyContinue)
+          $nsisPackages = @(Get-ChildItem -Path 'src-tauri/target/release/bundle/nsis' -Filter '*.exe' -File -ErrorAction SilentlyContinue)
+          Write-Host "Found $($msiPackages.Count) MSI package(s) and $($nsisPackages.Count) NSIS package(s)."
+          if (-not $msiPackages -or -not $nsisPackages) { throw 'Expected both the MSI and NSIS Windows installer formats.' }
       - name: Verify package outputs
         shell: bash
         if: runner.os != 'Windows'
@@ -145,6 +155,26 @@ jobs:
           esac
           find "$package_dir" -maxdepth 1 -name "$pattern" -type f -print -quit | grep -q .
         working-directory: apps/desktop
+
+  dependency-security-audit:
+    name: Dependency security audit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Audit workspace Rust dependencies
+        uses: rustsec/audit-check@v2.0.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          working-directory: .
+      - name: Audit desktop Rust dependencies
+        uses: rustsec/audit-check@v2.0.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          working-directory: apps/desktop/src-tauri
 
   plugin-platform:
     name: Plugin build, install, and execution
