@@ -92,12 +92,22 @@ mod tests {
             display_path(r"\\?\C:\Projects\Example\"),
             r"C:\Projects\Example"
         );
+        assert_eq!(display_path(r"C:\"), r"C:\");
+        assert_eq!(
+            display_path(r"\\?\UNC\BuildHost\Share\Project\"),
+            r"\\BuildHost\Share\Project"
+        );
+        assert!(same_path(
+            r"\\?\UNC\BuildHost\Share\Project\",
+            r"\\buildhost\share\project"
+        ));
     }
 
     #[cfg(not(windows))]
     #[test]
     fn posix_paths_keep_case_and_trim_trailing_separator() {
         assert_eq!(display_path("/Projects/Example/"), "/Projects/Example");
+        assert_eq!(display_path("/"), "/");
         assert_ne!(
             stable_workspace_id("/Projects/Example"),
             stable_workspace_id("/projects/example")

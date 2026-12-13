@@ -38,3 +38,45 @@ impl RuntimeInfo {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_file_round_trips_and_is_private_on_unix() {
+        let directory =
+            std::env::temp_dir().join(format!("developaa-runtime-info-{}", uuid::Uuid::new_v4()));
+        let path = directory.join("runtime.json");
+        let expected = RuntimeInfo {
+            endpoint: "local-endpoint".into(),
+            token: "test-token".into(),
+            pid: std::process::id(),
+            protocol_version: "1.0.0".into(),
+            server_version: "0.1.0".into(),
+            started_at: "2026-12-13T00:00:00Z".into(),
+        };
+
+        expected.write(&path).expect("write runtime file");
+        let actual = RuntimeInfo::read(&path).expect("read runtime file");
+        assert_eq!(actual.endpoint, expected.endpoint);
+        assert_eq!(actual.token, expected.token);
+        assert_eq!(actual.pid, expected.pid);
+        assert_eq!(actual.protocol_version, expected.protocol_version);
+        assert_eq!(actual.server_version, expected.server_version);
+        assert_eq!(actual.started_at, expected.started_at);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path)
+                .expect("inspect runtime file")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "runtime token file must be owner-only");
+        }
+
+        std::fs::remove_dir_all(directory).expect("remove runtime fixture");
+    }
+}
