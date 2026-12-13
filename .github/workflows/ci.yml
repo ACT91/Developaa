@@ -249,10 +249,10 @@ jobs:
             rm -rf "$installed_app" "$mount_point"
           }
           trap cleanup EXIT
-          if ! hdiutil attach -nobrowse -readonly -mountpoint "$mount_point" "$dmg"; then
+          if ! hdiutil attach -acceptlicense -nobrowse -readonly -mountpoint "$mount_point" "$dmg"; then
             echo "Mounting the DMG failed; retrying without image verification."
             hdiutil imageinfo "$dmg" || true
-            hdiutil attach -noverify -nobrowse -readonly -mountpoint "$mount_point" "$dmg"
+            hdiutil attach -acceptlicense -noverify -nobrowse -readonly -mountpoint "$mount_point" "$dmg"
           fi
           app_bundle="$(find "$mount_point" -maxdepth 1 -name '*.app' -type d -print -quit)"
           if [[ -z "$app_bundle" ]]; then
