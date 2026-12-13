@@ -256,7 +256,13 @@ mod tests {
         {
             PathBuf::from(format!(r"\\.\pipe\developaa-test-{id}"))
         }
-        #[cfg(unix)]
+        #[cfg(target_os = "macos")]
+        {
+            // macOS's sockaddr_un path limit is shorter than the long
+            // per-user temporary-directory paths used by hosted runners.
+            PathBuf::from(format!("/tmp/dv-{id}.sock"))
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
         {
             std::env::temp_dir()
                 .join(format!("developaa-ipc-test-{id}"))
