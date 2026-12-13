@@ -2,11 +2,11 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use chrono::Utc;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
-use rand_core::OsRng;
+use getrandom::{rand_core::UnwrapErr, SysRng};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use crate::{validate_package, PluginError, PluginManifest, Result};
 
@@ -77,7 +77,8 @@ pub fn create_developer_key(path: impl AsRef<Path>) -> Result<DeveloperKeyInfo> 
             "developer key already exists; refusing to overwrite it".into(),
         ));
     }
-    let signing_key = SigningKey::generate(&mut OsRng);
+    let mut random = UnwrapErr(SysRng);
+    let signing_key = SigningKey::generate(&mut random);
     let public_key = signing_key.verifying_key().to_bytes();
     let key = DeveloperKeyFile {
         schema_version: KEY_SCHEMA_VERSION.into(),
@@ -271,7 +272,9 @@ fn build_signature(manifest: &PluginManifest, signing_key: &SigningKey) -> Resul
         key_id: key_id_for(&public_key),
         public_key: hex::encode(public_key),
         manifest_sha256,
-        signed_at: Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        signed_at: OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .expect("current UTC timestamp should fit RFC 3339"),
         signature: hex::encode(signature.to_bytes()),
     })
 }

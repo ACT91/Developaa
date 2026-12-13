@@ -2,8 +2,8 @@ use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use crate::{PluginError, Result};
 
@@ -39,7 +39,9 @@ impl AuditEvent {
         detail: Option<String>,
     ) -> Self {
         Self {
-            timestamp: Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            timestamp: OffsetDateTime::now_utc()
+                .format(&Rfc3339)
+                .expect("current UTC timestamp should fit RFC 3339"),
             action: action.into(),
             plugin_id: plugin_id.into(),
             version: version.into(),
