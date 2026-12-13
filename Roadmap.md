@@ -175,7 +175,7 @@ implied.
 
 ### Milestone 1 — Reliability and data safety
 
-**Status:** Data safety, unavailable-project handling, desktop single-instance protection, service shutdown handling, and orphan reporting/retry implemented; hosted Windows/macOS/Linux CI passed ([run](https://github.com/ACT91/Developaa/actions/runs/49095708306)); targeted platform behavior checks and performance budgets remain
+**Status:** Implemented and verified on hosted Windows, macOS, and Linux CI ([run](https://github.com/ACT91/Developaa/actions/runs/49103535797)). This includes storage migrations and duplicate-path reconciliation, unavailable-project handling, desktop single-instance wiring, managed-process shutdown/orphan handling, platform behavior checks, and enforced performance budgets.
 **Relative size:** L
 **Depends on:** nothing
 **Why it matters:** Every later feature, including plugins, adds stored state and
@@ -216,14 +216,22 @@ tested now, every future release risks data loss or silent corruption.
    exclusion documented and tested.
 
 6. **Establish performance budgets.**
-   Measure startup time, dashboard load with a large project list, diagnostics at
-   the configured limit, memory use, and port-refresh cost. Record the budgets in
-   the repository and fail a check when a change regresses them materially.
+   The hosted CI gate restores 500 projects plus 5,000 diagnostics within 10 s,
+   builds a 500-project dashboard within 2 s, publishes 5,000 diagnostics within
+   2 s, and keeps the benchmark process below 256 MiB resident memory. A live
+   port refresh must find a controlled listener within 10 s. CI measured restore
+   at 28–152 ms, dashboard construction at 11–29 ms, diagnostics publication at
+   47–174 ms, and benchmark-process resident memory at 38–49 MiB across the
+   three hosted operating systems. The memory figure includes the test process,
+   not just the core library.
 
 7. **Verify Windows, macOS, and Linux behavior.**
-   Test path normalization, named pipes versus Unix sockets, process trees,
-   port collectors (`netstat`/`tasklist`, `lsof`, `ss`), file permissions, and
-   the source-viewer containment rules on each platform.
+   The hosted matrix tests path normalization, named pipes versus Unix sockets,
+   managed process-tree termination, live port collection, and source-viewer
+   containment through symlinks/junctions. Unix runtime files and sockets are
+   checked for owner-only permissions; Windows runtime-file ACLs are checked for
+   broad write access. Desktop tests, workspace tests, clippy, and the M1
+   performance gate pass on all three operating systems.
 
 #### Definition of done
 
@@ -240,7 +248,7 @@ tested now, every future release risks data loss or silent corruption.
 
 ### Milestone 2 — Release engineering and security baseline
 
-**Status:** CI and local log export implemented; hosted Windows/macOS/Linux matrix passed ([run](https://github.com/ACT91/Developaa/actions/runs/49095708306)); broader end-to-end coverage, release signing, and security review remain
+**Status:** CI and local log export implemented; hosted Windows/macOS/Linux matrix passed ([run](https://github.com/ACT91/Developaa/actions/runs/49103535797)); broader end-to-end coverage, release signing, and security review remain
 **Relative size:** L
 **Depends on:** M1 for stable storage; CI can be started immediately
 **Why it matters:** A tool developers install must be reproducible, signed,
@@ -251,8 +259,9 @@ security mistake.
 
 1. **Add continuous integration.**
    Run formatting, clippy, Rust tests, desktop type-check/build, extension
-   compile, and the IPC smoke test on Windows, macOS, and Linux. The hosted
-   matrix passed on 2026-12-13 ([run](https://github.com/ACT91/Developaa/actions/runs/49095708306)); keep merges blocked on failures.
+   compile, and the IPC smoke test on Windows, macOS, and Linux. The expanded
+   hosted matrix passed on 2026-12-13, including desktop tests and M1 performance
+   gates on all three operating systems ([run](https://github.com/ACT91/Developaa/actions/runs/49103535797)); keep merges blocked on failures.
 
 2. **Add end-to-end tests.**
    Cover handshake authentication, rejected tokens, frame limits, registration,
@@ -893,9 +902,9 @@ These are not planned unless a future decision changes them.
 Start with these, in order:
 
 1. Add a storage schema version and migration tests, including duplicate path
-   reconciliation and backup/restore. **M1 — implemented and tested**
+   reconciliation and backup/restore. **M1 — implemented; hosted Windows/macOS/Linux tests pass**
 2. Add the CI matrix, end-to-end test suite, signed packaging, and local log
-   export. **M2 — hosted Windows/macOS/Linux CI passed; broader end-to-end coverage and signed packaging remain; local log export implemented**
+   export. **M2 — hosted Windows/macOS/Linux CI passed; local log export implemented; broader end-to-end coverage and signed packaging remain**
 3. Write the plugin ADR set: runtime, package, manifest, capabilities,
    permissions, UI contributions, signing, and lifecycle. **M5 — design recorded; implementation limits documented**
 4. Publish manifest v1 JSON Schema and capability v1 definitions. **M5 — schemas available in-repository; public publication pending**
