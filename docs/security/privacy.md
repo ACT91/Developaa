@@ -188,6 +188,25 @@ the matched value. Results are capped and remain in the desktop session; they ar
 not persisted. The scanner is pattern-based and does not query a vulnerability
 database or generate an SBOM.
 
+### Local logs and reviewed export
+
+The desktop writes rotating daily application logs in its local data directory.
+Logging covers runtime lifecycle and service state, not source contents, API
+request or response bodies, database rows, managed-service output, or plugin
+payloads.
+
+The diagnostics action reads only the newest `developaa.log*` file, capped at
+50 MB. It selects a bounded, newest-first tail of at most 256 KiB and skips any
+individual line over 8 KiB. Before display, it redacts credential-like
+assignments, quoted JSON fields, bearer/basic authorization values, cookies,
+session identifiers, and credentials embedded in database or cache URLs. The
+preview shows the exact bytes that would be saved.
+
+Saving requires the preview's one-time snapshot identifier, writes only to a new
+file outside the log directory, and never overwrites an existing file. The
+export path does not upload anything. Redaction is pattern-based defense in
+depth, so a developer should still review the preview before sharing it.
+
 ## Plugin boundary (local development)
 
 Developaa runs local `.dap` packages as WebAssembly components through Wasmtime.
@@ -203,11 +222,12 @@ Tauri commands, arbitrary filesystem paths, credentials, or the local IPC token.
 This is a development sandbox boundary, not a security certification. Plugins
 execute in the application process; resource limits and WASM isolation do not
 protect against Wasmtime vulnerabilities or bugs in host capability handlers.
-Packages are unsigned: SHA-256 validates contents but does not establish
-publisher identity. Package signatures, publisher verification, lifecycle audit
-logs, update/rollback, and an external security review remain outstanding.
-Treat third-party `.dap` files as untrusted and install only packages whose code
-you trust.
+Local Ed25519 signatures verify package integrity, and updates and rollbacks are
+recorded in a local audit log. A local signature does not establish publisher
+identity, and a first side-loaded version may be unsigned. Trusted publisher
+verification, process-level isolation, host-handler deadlines, and an external
+security review remain outstanding. Treat third-party `.dap` files as untrusted
+and install only packages whose code you trust.
 
 See [the extension platform architecture](../architecture/plugins.md) for the
 host design, API, and remaining security gates.
@@ -325,7 +345,11 @@ The desktop command surface is deliberately bounded:
   correlation;
 - `send_http_request` — one explicit HTTP/HTTPS request;
 - `inspect_postgres` — one read-only PostgreSQL query;
-- `scan_project_security` — bounded local pattern scan.
+- `scan_project_security` — bounded local pattern scan;
+- `preview_logs`, `export_logs`, `discard_log_export_preview` — sanitized log
+  review and explicit save;
+- plugin package inspection, install, enable/disable, run, rollback, uninstall,
+  and audit read/export — local host lifecycle on explicit actions.
 
 No command provides a general file browser, arbitrary shell execution, or
 unrestricted process control. `read_project_source` enforces the
@@ -336,6 +360,14 @@ custom commands are registered by the desktop shell.
 The source viewer is part of the current desktop. Any change to the viewer must
 preserve this boundary; documentation must not describe it as a general-purpose
 editor or a source-analysis feature.
+
+## Review record and release boundary
+
+The [security review record](review.md) lists the controls, fixed findings,
+accepted risks, and open release gates for this baseline. Supported platforms,
+signing, checksums, upgrade behavior, and the release checklist are documented
+in [release engineering](../release/README.md). The update design in
+[auto-update.md](../release/auto-update.md) is not implemented.
 
 ## Reporting
 

@@ -11,8 +11,12 @@
 > **Related documents:**
 > [Product direction](docs/product/vision.md),
 > [architecture overview](docs/architecture/overview.md),
-> [extension platform design](docs/architecture/plugins.md), and
-> [security and privacy](docs/security/privacy.md).
+> [extension platform design](docs/architecture/plugins.md),
+> [security and privacy](docs/security/privacy.md),
+> [security review](docs/security/review.md),
+> [release engineering](docs/release/README.md),
+> [auto-update design](docs/release/auto-update.md), and
+> [changelog](CHANGELOG.md).
 
 This roadmap answers two questions:
 
@@ -129,7 +133,7 @@ These are not hidden defects; they are the remaining scope.
 | --- | --- | --- |
 | Data safety | Additional ordered migrations; broader corruption recovery | M1 |
 | Runtime reliability | Cross-platform process-tree verification, performance budgets | M1 |
-| Release engineering | Execute cross-platform CI; improve end-to-end coverage; publish signed packages; updater; security review | M2 |
+| Release engineering | Hosted CI and clean-install smoke confirmed; publish signed packages; updater; independent security review | M2 |
 | Daily workflows | API collections and environments, database profiles and schema browsing, service history, runtime profiles, dependency intelligence, onboarding, search | M3 |
 | Reach | Task-oriented CLI, JetBrains and Neovim connectors, connector protocol hardening | M4 |
 | Plugin contracts | ADRs and v1 manifest/capability schemas exist; external threat-model review remains | M5 |
@@ -248,7 +252,7 @@ tested now, every future release risks data loss or silent corruption.
 
 ### Milestone 2 — Release engineering and security baseline
 
-**Status:** CI and local log export implemented; hosted Windows/macOS/Linux matrix passed ([run](https://github.com/ACT91/Developaa/actions/runs/49103535797)); broader end-to-end coverage, release signing, and security review remain
+**Status:** Implementation and unsigned validation complete; signed-release validation and independent review remain. CI, expanded end-to-end coverage, installer builds, clean-install smoke jobs, version alignment, reviewed log export, upgrade-preservation coverage, third-party notices, and an internal security review record are implemented. Hosted run 49211302454 passed every job on Windows, macOS, and Linux, including MSI, DMG, and DEB clean-install smoke. No repository signing secrets are configured, so production Windows/Apple signing has not been validated; independent review is also outstanding.
 **Relative size:** L
 **Depends on:** M1 for stable storage; CI can be started immediately
 **Why it matters:** A tool developers install must be reproducible, signed,
@@ -258,51 +262,72 @@ security mistake.
 #### Work
 
 1. **Add continuous integration.**
-   Run formatting, clippy, Rust tests, desktop type-check/build, extension
-   compile, and the IPC smoke test on Windows, macOS, and Linux. The expanded
-   hosted matrix passed on 2026-12-13, including desktop tests and M1 performance
-   gates on all three operating systems ([run](https://github.com/ACT91/Developaa/actions/runs/49103535797)); keep merges blocked on failures.
+   Implemented: hosted jobs run formatting, Clippy, Rust tests, desktop
+   type-check/build/tests, extension compile, IPC smoke, plugin platform tests,
+   package builds, install smoke, and dependency audits on Windows, macOS, and
+   Linux. A `CI required` aggregate job is the single required status check on
+   `main`.
 
 2. **Add end-to-end tests.**
-   Cover handshake authentication, rejected tokens, frame limits, registration,
-   diagnostics and git publication, workspace removal, service start/stop, and
-   the API/PostgreSQL adapters against controlled local fixtures.
+   Implemented: the IPC smoke test covers handshake authentication, rejected
+   tokens and protocol versions, frame limits, registration, diagnostics and Git
+   publication, dashboard reads, and workspace removal. Desktop tests cover
+   managed service start/stop and process trees. The PostgreSQL adapter runs
+   against a disposable hosted database; HTTP adapter tests cover rejected
+   targets and oversized bodies. Installer smoke jobs exercise the installed
+   application lifecycle.
 
 3. **Build installable packages.**
-   Produce platform packages from a tag: Windows installer, macOS bundle, and
-   Linux package. Add application icons, version metadata, license files, and
-   third-party notices. Document supported operating-system versions.
+   Implemented: tag-driven Windows MSI/NSIS, macOS DMG, and Linux DEB builds;
+   application icons, version metadata, the MIT license, generated third-party
+   notices, and documented supported platforms. The signed release workflow is
+   configured but has not been exercised with production secrets.
 
 4. **Add release versioning and notes.**
-   One version source, a changelog, release notes generated from merged work,
-   and a tag-driven build. Keep the desktop, daemon, protocol, and connector
-   versions aligned and documented.
+   Implemented: one version across the Cargo workspace, desktop crate, Tauri
+   bundle, desktop frontend and lockfile, and VS Code extension and lockfile,
+   enforced by `scripts/verify-release-version.mjs`; [CHANGELOG.md](CHANGELOG.md)
+   records user-visible changes; GitHub generates release notes from merged
+   work. The protocol has an independent compatibility version.
 
 5. **Design auto-update deliberately.**
-   Updates must be opt-in, signature-verified, and recoverable. Define channels,
-   staged rollout, offline behavior, and rollback before shipping the updater.
-   Do not add telemetry to measure adoption.
+   Implemented as a design only in
+   [docs/release/auto-update.md](docs/release/auto-update.md): opt-in checks,
+   separate manifest and platform signatures, stable/beta channels, local
+   rollout buckets, offline behavior, atomic installation, health checks,
+   backup-before-migration, and post-migration rollback limits. No update client,
+   update host, or telemetry exists.
 
 6. **Add local diagnostics and log export.**
-   Write rotating local logs without secrets or source contents. Add an explicit
-   "export diagnostics" action that lets a developer inspect what will be shared
-   before sending it to anyone. No automatic upload.
+   Implemented: rotating local logs, a bounded sanitized preview of the newest
+   log, credential and session redaction, a one-time snapshot identifier, save
+   only to a new path outside the log directory, and no upload.
 
 7. **Complete a security review.**
-   Review IPC authentication, Tauri command validation, CSP, path containment,
-   SQL read-only enforcement, HTTP target expectations, process launch, and
-   dependency audit. Record accepted risks and residual limitations.
+   Implemented as an internal maintainer review in
+   [docs/security/review.md](docs/security/review.md). It records IPC, command,
+   CSP, path, SQL, HTTP, process, log, plugin, dependency, and release controls,
+   fixed findings, accepted risks, and open release gates. Independent review
+   remains outstanding.
 
 #### Definition of done
 
-- A tag produces installers on all supported platforms.
-- A clean machine can install, launch, register a project, and remove it.
-- Upgrading preserves existing project data.
-- The CI matrix is green and required.
-- Logs and diagnostic export contain no source contents, secrets, or database
-  credentials.
-- The security review is documented and unresolved findings are either fixed or
-  explicitly accepted.
+- [ ] A tag produces installers on all supported platforms. The workflow is
+  configured; no signing secrets are configured and a signed tag has not been
+  validated.
+- [x] A clean machine can install, launch, register a project, and remove it.
+  Hosted MSI, DMG, and DEB smoke jobs passed on Windows, macOS, and Linux in
+  run 49211302454.
+- [x] Upgrading preserves existing project data. The storage upgrade test covers
+  project, diagnostic, Git, and activity records plus the pre-migration backup;
+  an installer-to-installer upgrade test remains outstanding.
+- [x] The CI matrix is green and required. Run 49211302454 passed on all three
+  platforms, and `main` requires the `CI required` status check.
+- [x] Logs and diagnostic export contain no source contents, secrets, or database
+  credentials. Redaction and review-before-save are implemented and tested.
+- [x] The security review is documented and unresolved findings are either fixed
+  or explicitly accepted. The review is internal; independent review remains an
+  open gate.
 
 ---
 
@@ -904,7 +929,11 @@ Start with these, in order:
 1. Add a storage schema version and migration tests, including duplicate path
    reconciliation and backup/restore. **M1 — implemented; hosted Windows/macOS/Linux tests pass**
 2. Add the CI matrix, end-to-end test suite, signed packaging, and local log
-   export. **M2 — hosted Windows/macOS/Linux CI passed; local log export implemented; broader end-to-end coverage and signed packaging remain**
+   export. **M2 — implementation and unsigned validation complete: hosted matrix
+   green on all three platforms, end-to-end and clean-install coverage, package
+   builds, version alignment, reviewed log export, upgrade-preservation test,
+   and internal security review exist. Signed-tag validation, independent
+   review, and installer-to-installer upgrade coverage remain**
 3. Write the plugin ADR set: runtime, package, manifest, capabilities,
    permissions, UI contributions, signing, and lifecycle. **M5 — design recorded; implementation limits documented**
 4. Publish manifest v1 JSON Schema and capability v1 definitions. **M5 — schemas available in-repository; public publication pending**

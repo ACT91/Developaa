@@ -24,6 +24,7 @@ const repoRoot = path.resolve(
   ".."
 );
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 
 function log(step) {
   console.log(`\u2192 ${step}`);
@@ -186,7 +187,7 @@ try {
   );
 
   log("Building developaa-daemon");
-  execFileSync("cargo", ["build", "-p", "developaa-daemon"], {
+  execFileSync("cargo", ["build", "-p", "developaa-daemon", "--locked"], {
     cwd: repoRoot,
     stdio: "inherit",
   });
@@ -242,6 +243,34 @@ try {
     (error) => String(error).includes("invalid runtime token"),
   );
   rejectedClient.close();
+
+  log("Rejecting an incompatible protocol version");
+  const versionClient = createClient(await connectWithRetry(endpoint, 10_000));
+  await assert.rejects(
+    versionClient.request("initialize", {
+      token: runtime.token,
+      protocolVersion: "999.0",
+      client: { name: "incompatible-client", version: "0.1.0", kind: "cli" },
+    }),
+    (error) => String(error).includes("protocol version mismatch"),
+  );
+  versionClient.close();
+
+  log("Closing connections that exceed the IPC frame limit");
+  const oversizedSocket = await connectWithRetry(endpoint, 10_000);
+  const oversizedClosed = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      oversizedSocket.destroy();
+      reject(new Error("daemon did not close the oversized IPC frame"));
+    }, 10_000);
+    oversizedSocket.once("close", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    oversizedSocket.on("error", () => {});
+  });
+  oversizedSocket.write(Buffer.alloc(MAX_FRAME_BYTES + 1, 0x78));
+  await oversizedClosed;
 
   log("Connecting and authenticating");
   const socket = await connectWithRetry(endpoint, 10_000);

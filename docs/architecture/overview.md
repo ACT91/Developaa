@@ -26,7 +26,9 @@ pipeline.
   - services and ports: `start_project_script`, `stop_project_script`,
     `list_managed_services`, `list_listening_ports`;
   - network and data tools: `send_http_request`, `inspect_postgres`;
-  - local inspection: `scan_project_security`.
+  - local inspection: `scan_project_security`;
+  - local diagnostics: `preview_logs`, `export_logs`,
+    `discard_log_export_preview`.
 - Bridges engine events to the webview on `developaa://event` and service
   lifecycle/output events on `developaa://service`.
 - Requires the embedded desktop runtime for workspace data. Browser mode is a

@@ -1,0 +1,120 @@
+# Security review record
+
+| Field | Value |
+| --- | --- |
+| Scope | Developaa `0.1.0` desktop, embedded engine, local IPC, VS Code connector, local plugin preview, and release baseline |
+| Review date | 2026-12-13 |
+| Review type | Maintainer self-review of code, tests, and configuration |
+| Independent review | Not performed |
+| Clean-install validation | Passed on Windows, macOS, and Linux in hosted [run 49211302454](https://github.com/ACT91/Developaa/actions/runs/49211302454) |
+| Status | Baseline recorded; release signing and independent external review remain outstanding |
+
+This record is the M2 security baseline. It is not a claim that the product has
+passed an independent penetration test or a third-party audit. Findings are
+kept in the repository so later work can verify or close them rather than
+rediscover them.
+
+## Method
+
+The review covered the implementation, the automated tests that exercise it,
+the dependency audit configuration, the Tauri bundle configuration, and the
+release workflow. It focused on the boundaries named in the M2 plan:
+
+- IPC authentication and transport;
+- Tauri command validation and webview capabilities;
+- content security policy and remote-content exposure;
+- path containment for source preview and project registration;
+- SQL read-only enforcement;
+- HTTP request target expectations and response limits;
+- process launch and managed-service lifecycle;
+- local logs, diagnostic export, and redaction;
+- plugin host permissions and resource limits;
+- dependency audit and accepted exceptions;
+- release signing and package integrity.
+
+## Control summary
+
+| Area | Implemented control | Residual risk |
+| --- | --- | --- |
+| IPC authentication | A 256-bit random token is written to the runtime handshake file. `initialize` must be the first request, the token is compared in constant time, and incompatible protocol versions are rejected. | A process running as the same OS user can read the runtime file and use the token. The OS user account is the trust boundary. |
+| IPC transport | Named pipe on Windows, Unix socket on Unix-like systems. Unix socket mode is `0600`; runtime file mode is `0600`; Windows runtime-file ACLs are tested for broad write access. Handshake timeout, 8 MiB frame limit, connection cap, and write queue bound resource use. | The local endpoint is not an authorization boundary by itself. All requests still require the runtime token. |
+| Tauri command surface | Commands are registered explicitly in `invoke_handler`; the webview loads local bundled assets only; dialog capability is limited to open/save; no shell, HTTP, or filesystem plugin is exposed to the webview. | Any script running in the webview can invoke registered commands. CSP, local-only content, and dependency review are the protections against that. |
+| CSP | Production CSP allows `self`, Tauri IPC, data images, and inline styles only. The development-server WebSocket is confined to `devCsp`. | `style-src 'unsafe-inline'` remains because the UI uses inline style attributes. There is no nonce-based style policy. |
+| Path containment | Source preview canonicalizes the project root and candidate, rejects absolute paths, traversal, symlink/reparse escapes, sensitive names and suffixes, non-regular files, oversized files, binary data, and dependency/build directories. Registration canonicalizes the selected directory and requires a directory. | A project can still contain secrets under ordinary source names or inside an allowed file. The deny list is heuristic. |
+| PostgreSQL inspection | Connections run `BEGIN READ ONLY`, user statements are prepared rather than concatenated, results are capped at 501 fetched rows and 500 schema rows, and the transaction is rolled back. Connection attempts time out after 10 seconds. | The database user's own grants are the real write boundary. A read-only transaction is defense in depth, not a sandbox for database functions with side effects. |
+| HTTP inspector | Only `http` and `https` are accepted; methods are limited to GET, POST, PUT, PATCH, DELETE, and HEAD; headers are validated; request bodies are capped at 1 MB; responses at 5 MB; timeout is 60 seconds. | Requests to localhost, private networks, and arbitrary hosts are intentional for a developer tool. There is no SSRF allowlist, and redirects follow reqwest defaults. A compromised renderer could reach reachable services as the user. |
+| Process launch | Only scripts declared in the selected project's `package.json` can be started. The script name is restricted, the process runs in the project root, and Unix processes use a process group. Output is session-only. | Project scripts execute arbitrary project-defined code with the developer's OS privileges, exactly like a terminal. It is explicitly not sandboxed. |
+| Logs and export | Local rotating logs contain lifecycle and error events, not source contents, HTTP bodies, database rows, or managed-service output. Export previews a bounded tail, redacts credential-like values, requires the preview snapshot ID, refuses to overwrite, rejects destinations inside the log directory, and saves exactly the reviewed bytes. | Redaction is pattern-based defense in depth. Logs can contain project paths, project names, error strings, and endpoint information. A developer must still review the preview. |
+| Plugin host | WASM only, manifest and package validation, explicit capability grants, fuel, 32 MiB memory, 16 MiB package, output and payload limits, instance/table limits, and a five-second guest wall-clock timeout. Denials and failures are audited locally. | Host handlers are not interrupted by the guest timeout, there is no process-level isolation, and trusted publisher identity is not implemented. The host is a local preview, not a marketplace boundary. |
+| Dependency audit | RustSec runs on the workspace and desktop lockfiles. Accepted exceptions are limited to two advisories reachable only through optional SQLx drivers that are not enabled (`postgres` feature only). npm audit runs at moderate severity for the desktop and connector. | Audit results depend on advisory coverage and freshness. The exceptions must be removed when SQLite or MySQL support is enabled. |
+| Release integrity | Tag-driven builds are designed to produce Authenticode-signed Windows installers, Developer ID-signed and notarized macOS bundles, SHA-256 checksums, and GitHub build provenance. The workflow fails closed when required secrets are missing. | No signing secrets are configured and no signed release has been produced or verified end to end. |
+
+## Findings
+
+### Fixed in this review cycle
+
+| ID | Finding | Resolution |
+| --- | --- | --- |
+| SEC-01 | The log export saved raw log content that could include credential-like values. | Export now builds a sanitized preview and saves only the exact reviewed snapshot. Redaction covers key/value credentials, quoted JSON fields, authorization headers, cookies, session identifiers, cloud key names, and credentials embedded in connection URLs. Tests cover each case. |
+| SEC-02 | RustSec exceptions for optional SQLx drivers were stored in a nested directory that the CI action did not use, so the desktop audit failed. | Exceptions moved to the repository-root `.cargo/audit.toml`, which the action reads for both lockfiles. Each exception states why it is disabled-driver-only. |
+| SEC-03 | The production CSP allowed a development-server WebSocket connection. | The production CSP now allows only Tauri IPC and local assets. The development WebSocket is confined to `devCsp`. |
+| SEC-04 | Linux and macOS installer smoke jobs had fragile artifact and executable discovery. | The jobs now fail when no package is found, resolve absolute paths, discover the macOS app bundle from the mounted DMG, answer its embedded license prompt, keep the macOS temporary path within the Unix socket limit, and verify the executable before launch. |
+| SEC-05 | No automated proof that an upgraded database keeps project data. | Added `upgrading_from_v1_preserves_project_data`, which upgrades seeded project, diagnostic, Git, and activity records and verifies the pre-migration backup. |
+| SEC-13 | No third-party license or notice inventory was bundled with installers. | `scripts/generate-third-party-notices.mjs` generates an inventory from both Cargo workspaces and both npm lockfiles. The notice file and MIT license are bundled as application resources. |
+
+### Accepted risks for `0.1.0`
+
+| ID | Risk | Why accepted | Exit condition |
+| --- | --- | --- | --- |
+| SEC-06 | A same-user process can read the runtime token and call the local IPC surface. | The product is a local developer tool with no multi-user daemon. Authenticating against other OS users would require a different trust model and platform service. | Revisit before any shared-machine, remote, or server mode. |
+| SEC-07 | Sled data is not encrypted at rest. | It is stored under the user's profile and contains project metadata, diagnostics, Git status, and activity, not source contents. | Revisit when credential storage, saved API secrets, or database profiles are added. |
+| SEC-08 | The HTTP inspector can reach localhost, private networks, and arbitrary hosts. | Local API testing is a core workflow. The action is explicit and the inspector does not persist bodies. | Add an optional private-network warning or allowlist if remote content or untrusted plugins can drive requests. |
+| SEC-09 | Project service scripts run with the developer's privileges and are not sandboxed. | This matches the documented behavior of running `npm run` in a terminal. Sandboxing arbitrary build tooling is out of scope. | Keep the explicit action and warning; never auto-run scripts on registration. |
+| SEC-10 | `style-src 'unsafe-inline'` remains in the CSP. | The UI relies on inline style attributes; removing it requires a nonce/hash migration across the component library. | Replace inline styles or add a nonce-based policy. |
+| SEC-11 | The plugin host can be blocked by a slow host handler, and plugins share the desktop process. | The host is a local preview with no third-party marketplace. Guest execution has fuel, memory, output, and wall-clock limits. | Process-level isolation and host-handler deadlines before external plugin distribution. |
+| SEC-12 | No independent security review or penetration test has been performed. | This baseline is an internal review; external review is a later milestone gate. | Commission an external review before the Developer Preview or marketplace. |
+
+### Open release gates
+
+| ID | Gate | Current state |
+| --- | --- | --- |
+| REL-01 | Signed Windows and macOS artifacts validated end to end. | Workflow configured; no repository signing secrets are configured; no tag has been exercised. |
+| REL-02 | Hosted clean-install smoke green on all three platforms. | Passed for MSI, DMG, and DEB in hosted [run 49211302454](https://github.com/ACT91/Developaa/actions/runs/49211302454). |
+| REL-03 | Automated cross-version installer upgrade test. | Storage migration is tested; installer-to-installer upgrade is not. |
+| REL-04 | Auto-updater implementation and review. | Design only; no update client exists. |
+
+## Evidence
+
+The following automated checks support the control summary:
+
+- IPC authentication, invalid token, protocol mismatch, frame limit, registration,
+  diagnostics, Git publication, dashboard read, and removal:
+  `node tests/ipc-smoke.mjs`.
+- IPC transport permissions and constant-time comparison:
+  `crates/developaa-ipc` transport/server tests.
+- Runtime handshake file permissions and Windows ACL checks:
+  `crates/developaa-protocol/src/runtime.rs` tests.
+- Path containment, sensitive-file rejection, and symlink escapes:
+  desktop `source_tests`.
+- PostgreSQL read-only adapter: desktop `postgres_adapter_reads_metadata_and_rows_without_writes`
+  against a disposable hosted PostgreSQL service.
+- Log sanitization, bounded tail, oversized lines, preview generation, log
+  directory rejection, and existing-file rejection: desktop `log_export_tests`.
+- Plugin fuel, memory, output, trap, export, filesystem, network, and wall-clock
+  limits: plugin runtime tests.
+- Storage migration, backup, failed-migration restore, idempotence, and v1 data
+  preservation: `crates/developaa-storage` migration tests.
+- Dependency audits: hosted `Dependency security audit` plus npm audit steps.
+- Clean install and lifecycle: hosted installer smoke jobs for MSI, DEB, and DMG;
+  all passed in run 49211302454.
+
+## Review conclusion
+
+The local-first boundary and the highest-risk local interfaces have explicit
+controls and tests. No critical or high-severity vulnerability is known in the
+reviewed code as of this record. The accepted risks are bounded to a local,
+single-user developer tool.
+
+This is not a release sign-off. The open gates above, especially signed-release
+validation and independent review, must be closed or explicitly accepted before
+calling the release security-complete.

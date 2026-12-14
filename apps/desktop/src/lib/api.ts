@@ -18,6 +18,18 @@ import type {
 
 export const EVENT_NAME = "developaa://event";
 
+export interface LogExportPreview {
+  snapshotId: string;
+  fileName: string;
+  sourceSizeBytes: number;
+  includedSizeBytes: number;
+  modifiedAtUnixSeconds: number;
+  includedLines: number;
+  omittedLines: number;
+  redactedValues: number;
+  content: string;
+}
+
 export interface ApiClient {
   readonly live: boolean;
   getDashboard(): Promise<DashboardSnapshot>;
@@ -35,7 +47,9 @@ export interface ApiClient {
   listManagedServices(): Promise<ManagedService[]>;
   scanProjectSecurity(workspaceId: string): Promise<SecurityFinding[]>;
   inspectPostgres(connectionUrl: string, query?: string): Promise<DatabaseResultSnapshot>;
-  exportLogs(destination: string): Promise<void>;
+  previewLogs(): Promise<LogExportPreview>;
+  exportLogs(destination: string, snapshotId: string): Promise<void>;
+  discardLogExportPreview(snapshotId: string): Promise<void>;
   inspectPluginPackage(path: string): Promise<PluginPackagePreview>;
   listInstalledPlugins(): Promise<InstalledPlugin[]>;
   installPluginPackage(path: string, grantedCapabilities: string[]): Promise<InstalledPlugin>;
@@ -81,7 +95,9 @@ class BrowserApi implements ApiClient {
   async listManagedServices(): Promise<ManagedService[]> { return []; }
   async scanProjectSecurity(): Promise<SecurityFinding[]> { throw new Error("Security scanning requires the desktop application."); }
   async inspectPostgres(): Promise<DatabaseResultSnapshot> { throw new Error("Database inspection requires the desktop application."); }
+  async previewLogs(): Promise<LogExportPreview> { throw new Error("Log export requires the desktop application."); }
   async exportLogs(): Promise<void> { throw new Error("Log export requires the desktop application."); }
+  async discardLogExportPreview(): Promise<void> { throw new Error("Log export requires the desktop application."); }
   async inspectPluginPackage(): Promise<PluginPackagePreview> { throw new Error("Plugin management requires the desktop application."); }
   async listInstalledPlugins(): Promise<InstalledPlugin[]> { return []; }
   async installPluginPackage(): Promise<InstalledPlugin> { throw new Error("Plugin management requires the desktop application."); }
@@ -220,9 +236,19 @@ class TauriApi implements ApiClient {
     return invoke<DatabaseResultSnapshot>("inspect_postgres", { connectionUrl, query: query || null });
   }
 
-  async exportLogs(destination: string): Promise<void> {
+  async previewLogs(): Promise<LogExportPreview> {
     const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("export_logs", { destination });
+    return invoke<LogExportPreview>("preview_logs");
+  }
+
+  async exportLogs(destination: string, snapshotId: string): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("export_logs", { destination, snapshotId });
+  }
+
+  async discardLogExportPreview(snapshotId: string): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("discard_log_export_preview", { snapshotId });
   }
 
   async inspectPluginPackage(path: string): Promise<PluginPackagePreview> {

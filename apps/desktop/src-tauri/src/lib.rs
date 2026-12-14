@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use developaa_common::paths;
 use developaa_common::version::{PROTOCOL_VERSION, SERVER_VERSION};
@@ -18,6 +18,7 @@ use developaa_plugins::{
 };
 use developaa_protocol::runtime::RuntimeInfo;
 use developaa_protocol::types::{now, DashboardSnapshot, ProjectSnapshot, WorkspaceId};
+use regex::Regex;
 use serde::Serialize;
 use tauri::{Emitter, Manager, RunEvent, State};
 use std::time::Instant;
@@ -33,6 +34,7 @@ struct DesktopState {
     services: Mutex<HashMap<u32, ManagedService>>,
     plugin_host: Arc<WasmPluginHost>,
     plugin_store: PathBuf,
+    log_export_snapshot: Mutex<Option<(String, String)>>,
     _log_guard: tracing_appender::non_blocking::WorkerGuard,
 }
 
@@ -51,6 +53,20 @@ struct InstalledPluginInfo {
 struct PluginPackagePreview {
     manifest: PluginManifest,
     signature: Option<PluginSignature>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LogExportPreview {
+    snapshot_id: String,
+    file_name: String,
+    source_size_bytes: u64,
+    included_size_bytes: usize,
+    modified_at_unix_seconds: u64,
+    included_lines: usize,
+    omitted_lines: usize,
+    redacted_values: usize,
+    content: String,
 }
 
 struct ManagedService {
@@ -1024,24 +1040,179 @@ async fn list_managed_services(
     Ok(active)
 }
 
-#[tauri::command]
-async fn export_logs(destination: String, state: State<'_, DesktopState>) -> Result<(), String> {
-    let log_directory = state.core.data_dir().join("logs");
-    let mut files = std::fs::read_dir(&log_directory)
+const MAX_LOG_SOURCE_BYTES: u64 = 50 * 1_048_576;
+const MAX_LOG_EXPORT_BYTES: usize = 256 * 1_024;
+const MAX_LOG_LINE_BYTES: usize = 8 * 1_024;
+
+fn sanitize_log_tail(source: &str) -> (String, usize, usize, usize) {
+    static SECRET_VALUE: OnceLock<Regex> = OnceLock::new();
+    static JSON_SECRET_VALUE: OnceLock<Regex> = OnceLock::new();
+    static CREDENTIAL_URL: OnceLock<Regex> = OnceLock::new();
+    let secret_value = SECRET_VALUE.get_or_init(|| {
+        Regex::new(
+            r#"(?i)\b([a-z0-9_-]*(?:authorization|auth|password|passwd|token|secret|credential|cookie|session(?:[_-]?id)?|api[_-]?key|access[_-]?key(?:[_-]?id)?|private[_-]?key))(\s*[:=]\s*)(?:(?:bearer|basic)\s+)?("[^"]*"|'[^']*'|[^\s,;&}]+)"#,
+        )
+        .expect("valid log redaction expression")
+    });
+    let json_secret_value = JSON_SECRET_VALUE.get_or_init(|| {
+        Regex::new(
+            r#"(?i)("(?:[a-z0-9_-]*(?:authorization|auth|password|passwd|token|secret|credential|cookie|session(?:[_-]?id)?|api[_-]?key|access[_-]?key(?:[_-]?id)?|private[_-]?key))"\s*:\s*")(?:[^"\\]|\\.)*(")"#,
+        )
+        .expect("valid JSON log redaction expression")
+    });
+    let credential_url = CREDENTIAL_URL.get_or_init(|| {
+        Regex::new(r"(?i)\b(postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis)://[^@\s]*:[^@\s]*@")
+            .expect("valid connection redaction expression")
+    });
+
+    let total_lines = source.lines().count();
+    let mut lines = Vec::new();
+    let mut byte_count: usize = 0;
+    let mut redacted_values = 0;
+    for line in source.lines().rev() {
+        if line.len() > MAX_LOG_LINE_BYTES {
+            continue;
+        }
+        let secret_matches = secret_value.find_iter(line).count();
+        let json_secret_matches = json_secret_value.find_iter(line).count();
+        let sanitized = json_secret_value.replace_all(line, "$1[REDACTED]$2");
+        let sanitized = secret_value.replace_all(&sanitized, "$1$2[REDACTED]");
+        let url_matches = credential_url.find_iter(&sanitized).count();
+        let sanitized = credential_url.replace_all(&sanitized, "$1://[REDACTED]@");
+        if sanitized.len() > MAX_LOG_LINE_BYTES {
+            continue;
+        }
+        let line_bytes = sanitized.len().saturating_add(1);
+        if byte_count.saturating_add(line_bytes) > MAX_LOG_EXPORT_BYTES {
+            break;
+        }
+        redacted_values += secret_matches + json_secret_matches + url_matches;
+        byte_count += line_bytes;
+        lines.push(sanitized.into_owned());
+    }
+
+    let included_lines = lines.len();
+    let omitted_lines = total_lines.saturating_sub(included_lines);
+    lines.reverse();
+    let mut content = lines.join("\n");
+    if !content.is_empty() {
+        content.push('\n');
+    }
+    if omitted_lines > 0 {
+        let marker = format!("[{omitted_lines} earlier or oversized log lines omitted]\n");
+        if content.len().saturating_add(marker.len()) <= MAX_LOG_EXPORT_BYTES {
+            content.insert_str(0, &marker);
+        }
+    }
+    (content, redacted_values, included_lines, omitted_lines)
+}
+
+fn prepare_log_export(log_directory: &Path) -> Result<(String, LogExportPreview), String> {
+    let mut files = std::fs::read_dir(log_directory)
         .map_err(|error| format!("No Developaa logs are available: {error}"))?
         .filter_map(std::result::Result::ok)
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with("developaa.log"))
+        .filter(|entry| {
+            entry.file_name().to_string_lossy().starts_with("developaa.log")
+                && entry.file_type().is_ok_and(|kind| kind.is_file())
+        })
         .collect::<Vec<_>>();
-    files.sort_by_key(|entry| entry.metadata().and_then(|metadata| metadata.modified()).ok());
-    let source = files.last().ok_or_else(|| "No Developaa log file was found.".to_string())?.path();
-    if std::fs::metadata(&source).map_err(|error| error.to_string())?.len() > 50 * 1_048_576 {
-        return Err("The latest log file exceeds the 50 MB export limit.".into());
+    files.sort_by_key(|entry| {
+        entry.metadata().and_then(|metadata| metadata.modified()).unwrap_or(std::time::SystemTime::UNIX_EPOCH)
+    });
+    let source = files.last().ok_or_else(|| "No Developaa log file was found.".to_string())?;
+    let metadata = source.metadata().map_err(|error| error.to_string())?;
+    if metadata.len() > MAX_LOG_SOURCE_BYTES {
+        return Err("The latest log file exceeds the 50 MB preview limit.".into());
     }
-    let target = PathBuf::from(destination);
-    if target.exists() && target.canonicalize().ok() == source.canonicalize().ok() {
+    let raw = std::fs::read(source.path()).map_err(|error| error.to_string())?;
+    let raw = String::from_utf8_lossy(&raw);
+    let (content, redacted_values, included_lines, omitted_lines) = sanitize_log_tail(&raw);
+    let modified_at_unix_seconds = metadata.modified().ok()
+        .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |duration| duration.as_secs());
+    let snapshot_id = uuid::Uuid::new_v4().to_string();
+    let preview = LogExportPreview {
+        snapshot_id,
+        file_name: source.file_name().to_string_lossy().into_owned(),
+        source_size_bytes: metadata.len(),
+        included_size_bytes: content.len(),
+        modified_at_unix_seconds,
+        included_lines,
+        omitted_lines,
+        redacted_values,
+        content: content.clone(),
+    };
+    Ok((content, preview))
+}
+
+fn validate_log_export_destination(log_directory: &Path, destination: &Path) -> Result<(), String> {
+    let file_name = destination.file_name()
+        .ok_or_else(|| "Choose a destination file for the log export.".to_string())?;
+    let parent = destination.parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .canonicalize()
+        .map_err(|error| format!("Could not access the destination folder: {error}"))?;
+    let log_directory = log_directory.canonicalize()
+        .map_err(|error| format!("No Developaa logs are available: {error}"))?;
+    if parent.starts_with(&log_directory) {
         return Err("Choose a destination outside the Developaa log directory.".into());
     }
-    std::fs::copy(source, &target).map_err(|error| format!("Could not export logs: {error}"))?;
+    if parent.join(file_name).exists() {
+        return Err("Choose a new destination; existing files are not overwritten.".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn preview_logs(state: State<'_, DesktopState>) -> Result<LogExportPreview, String> {
+    let log_directory = state.core.data_dir().join("logs");
+    let (content, preview) = prepare_log_export(&log_directory)?;
+    *state.log_export_snapshot.lock()
+        .map_err(|_| "Log export is unavailable.".to_string())? = Some((preview.snapshot_id.clone(), content));
+    Ok(preview)
+}
+
+#[tauri::command]
+async fn export_logs(destination: String, snapshot_id: String, state: State<'_, DesktopState>) -> Result<(), String> {
+    let log_directory = state.core.data_dir().join("logs");
+    let target = PathBuf::from(destination);
+    validate_log_export_destination(&log_directory, &target)?;
+    let content = state.log_export_snapshot.lock()
+        .map_err(|_| "Log export is unavailable.".to_string())?
+        .as_ref()
+        .filter(|(id, _)| id == &snapshot_id)
+        .map(|(_, content)| content.clone())
+        .ok_or_else(|| "Preview the log export again before saving it.".to_string())?;
+    let parent = target.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let file_name = target.file_name().ok_or_else(|| "Choose a destination file for the log export.".to_string())?;
+    let target = parent.join(file_name);
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&target)
+        .map_err(|error| format!("Could not create log export: {error}"))?;
+    if let Err(error) = std::io::Write::write_all(&mut file, content.as_bytes()) {
+        let _ = std::fs::remove_file(&target);
+        return Err(format!("Could not write log export: {error}"));
+    }
+    if let Err(error) = file.sync_all() {
+        drop(file);
+        let _ = std::fs::remove_file(&target);
+        return Err(format!("Could not finish log export: {error}"));
+    }
+    let mut snapshot = state.log_export_snapshot.lock()
+        .map_err(|_| "Log export is unavailable.".to_string())?;
+    if snapshot.as_ref().is_some_and(|(id, _)| id == &snapshot_id) {
+        *snapshot = None;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn discard_log_export_preview(snapshot_id: String, state: State<'_, DesktopState>) -> Result<(), String> {
+    let mut snapshot = state.log_export_snapshot.lock()
+        .map_err(|_| "Log export is unavailable.".to_string())?;
+    if snapshot.as_ref().is_some_and(|(id, _)| id == &snapshot_id) {
+        *snapshot = None;
+    }
     Ok(())
 }
 
@@ -1557,7 +1728,9 @@ pub fn run() {
             stop_project_script,
             dismiss_orphaned_service,
             list_managed_services,
+            preview_logs,
             export_logs,
+            discard_log_export_preview,
             scan_project_security,
             inspect_postgres,
             get_runtime_status,
@@ -1600,7 +1773,11 @@ pub fn run() {
             let token = format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
             let started_at = now();
 
-            let listener = IpcListener::bind(&endpoint)?;
+            // On Unix, binding the socket registers it with the Tokio reactor,
+            // which requires running inside the Tauri async runtime. The
+            // surrounding setup callback is synchronous, so bind explicitly
+            // within the runtime instead of relying on the caller's context.
+            let listener = tauri::async_runtime::block_on(async { IpcListener::bind(&endpoint) })?;
             RuntimeInfo {
                 endpoint: endpoint.to_string_lossy().to_string(),
                 token: token.clone(),
@@ -1656,6 +1833,7 @@ pub fn run() {
                 services: Mutex::new(HashMap::new()),
                 plugin_host,
                 plugin_store,
+                log_export_snapshot: Mutex::new(None),
                 _log_guard: log_guard,
             });
 
@@ -2029,6 +2207,147 @@ mod source_tests {
 }
 
 #[cfg(test)]
+mod log_export_tests {
+    use super::*;
+
+    fn fixture_dir(label: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "developaa-{label}-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&path).expect("create log export fixture");
+        path
+    }
+
+    #[test]
+    fn sanitizes_named_and_quoted_credentials_and_connection_urls() {
+        let source = [
+            r#"{"password":"hunter2","note":"keep"}"#,
+            "Authorization: Bearer abc.def.ghi",
+            "aws_access_key_id = AKIAIOSFODNN7EXAMPLE",
+            "aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "postgres://developer:supersecret@localhost:5432/app",
+            "api_key: plainvalue",
+            "token = abc123",
+            "session_id=session-secret",
+            "harmless line",
+        ]
+        .join("\n");
+
+        let (content, redacted, included, omitted) = sanitize_log_tail(&source);
+
+        assert_eq!(included, 9);
+        assert_eq!(omitted, 0);
+        assert_eq!(redacted, 8);
+        assert!(content.contains(r#""password":"[REDACTED]""#));
+        assert!(content.contains(r#""note":"keep""#));
+        assert!(content.contains("postgres://[REDACTED]@localhost:5432/app"));
+        assert!(content.contains("harmless line"));
+        for secret in [
+            "hunter2",
+            "abc.def.ghi",
+            "AKIAIOSFODNN7EXAMPLE",
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "supersecret",
+            "plainvalue",
+            "abc123",
+            "session-secret",
+        ] {
+            assert!(
+                !content.contains(secret),
+                "exported log still contains {secret}"
+            );
+        }
+    }
+
+    #[test]
+    fn keeps_a_bounded_tail_and_reports_omitted_lines() {
+        let source = (0..3_000)
+            .map(|index| format!("line {index:04} {}", "x".repeat(96)))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let (content, redacted, included, omitted) = sanitize_log_tail(&source);
+
+        assert_eq!(redacted, 0);
+        assert_eq!(included + omitted, 3_000);
+        assert!(omitted > 0);
+        assert!(content.len() <= MAX_LOG_EXPORT_BYTES);
+        assert!(content.starts_with(&format!(
+            "[{omitted} earlier or oversized log lines omitted]\n"
+        )));
+        assert!(content.contains("line 2999 "));
+        assert!(!content.contains("line 0000 "));
+    }
+
+    #[test]
+    fn skips_oversized_lines_without_hiding_neighboring_logs() {
+        let source = format!(
+            "line one\n{}\nline three",
+            "x".repeat(MAX_LOG_LINE_BYTES + 1)
+        );
+
+        let (content, _, included, omitted) = sanitize_log_tail(&source);
+
+        assert_eq!(included, 2);
+        assert_eq!(omitted, 1);
+        assert!(content.starts_with("[1 earlier or oversized log lines omitted]\n"));
+        assert!(content.contains("line one\n"));
+        assert!(content.contains("line three\n"));
+        assert!(!content.contains(&"x".repeat(MAX_LOG_LINE_BYTES)));
+    }
+
+    #[test]
+    fn prepares_a_sanitized_preview_from_the_latest_log_file() {
+        let root = fixture_dir("log-preview");
+        let logs = root.join("logs");
+        std::fs::create_dir_all(&logs).expect("create log directory");
+        std::fs::write(
+            logs.join("developaa.log.2026-12-13"),
+            "password = topsecret\nINFO ready\n",
+        )
+        .expect("write log fixture");
+
+        let (content, preview) = prepare_log_export(&logs).expect("prepare log preview");
+
+        assert_eq!(preview.file_name, "developaa.log.2026-12-13");
+        assert_eq!(preview.included_lines, 2);
+        assert_eq!(preview.omitted_lines, 0);
+        assert_eq!(preview.redacted_values, 1);
+        assert_eq!(preview.included_size_bytes, content.len());
+        assert_eq!(preview.snapshot_id.len(), 36);
+        assert!(content.contains("password = [REDACTED]"));
+        assert!(!content.contains("topsecret"));
+
+        std::fs::remove_dir_all(root).expect("remove log preview fixture");
+    }
+
+    #[test]
+    fn rejects_existing_files_and_destinations_inside_the_log_directory() {
+        let root = fixture_dir("log-destination");
+        let logs = root.join("logs");
+        let exports = root.join("exports");
+        std::fs::create_dir_all(&logs).expect("create log directory");
+        std::fs::create_dir_all(&exports).expect("create export directory");
+        let existing = exports.join("existing.log");
+        std::fs::write(&existing, "keep").expect("write existing destination");
+
+        let inside_error = validate_log_export_destination(&logs, &logs.join("new.log"))
+            .expect_err("log directory destinations must be rejected");
+        assert!(inside_error.contains("outside the Developaa log directory"));
+
+        let existing_error = validate_log_export_destination(&logs, &existing)
+            .expect_err("existing destinations must not be overwritten");
+        assert!(existing_error.contains("existing files are not overwritten"));
+
+        validate_log_export_destination(&logs, &exports.join("new.log"))
+            .expect("a new destination outside the log directory is allowed");
+
+        std::fs::remove_dir_all(root).expect("remove log destination fixture");
+    }
+}
+
+#[cfg(test)]
 mod port_tests {
     use super::*;
 
@@ -2127,5 +2446,164 @@ mod port_tests {
             item.port == 3000 && item.pid == Some(4321) && item.process.as_deref() == Some("node")
         }));
         assert!(ss.iter().any(|item| item.address == "::1" && item.port == 5173));
+    }
+}
+
+#[cfg(test)]
+mod adapter_e2e_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread::JoinHandle;
+
+    fn http_fixture_response(
+        declared_length: usize,
+        response_body: Option<Vec<u8>>,
+    ) -> (String, JoinHandle<Vec<u8>>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind HTTP fixture");
+        let address = listener.local_addr().expect("read HTTP fixture address");
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept HTTP request");
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .expect("set HTTP fixture timeout");
+            let mut request = Vec::new();
+            let mut byte = [0_u8; 1];
+            while !request.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).expect("read HTTP headers");
+                request.push(byte[0]);
+            }
+
+            let response_header = format!(
+                "HTTP/1.1 201 Created\r\nContent-Length: {declared_length}\r\nConnection: close\r\n\r\n",
+            );
+            let _ = stream.write_all(response_header.as_bytes());
+            if let Some(response_body) = response_body {
+                let _ = stream.write_all(&response_body);
+            }
+            request
+        });
+        (format!("http://{address}/fixture"), server)
+    }
+
+    fn http_fixture(response_body: Vec<u8>) -> (String, JoinHandle<Vec<u8>>) {
+        http_fixture_response(response_body.len(), Some(response_body))
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn http_adapter_sends_a_request_and_returns_the_controlled_response() {
+        let (url, server) = http_fixture(br#"{"fixture":true}"#.to_vec());
+        let response = send_http_request(
+            "GET".into(),
+            url,
+            vec![("x-fixture".into(), "  m2  ".into())],
+            None,
+        )
+        .await
+        .expect("send HTTP request to local fixture");
+
+        assert_eq!(response.status, 201);
+        assert_eq!(response.status_text, "Created");
+        assert_eq!(response.body, r#"{"fixture":true}"#);
+        let request = String::from_utf8(server.join().expect("HTTP fixture thread"))
+            .expect("HTTP request is UTF-8");
+        assert!(request.starts_with("GET /fixture HTTP/1.1\r\n"));
+        assert!(request.to_ascii_lowercase().contains("x-fixture: m2\r\n"));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn http_adapter_rejects_unsupported_targets_and_oversized_bodies() {
+        let scheme_error =
+            send_http_request("GET".into(), "file:///etc/passwd".into(), vec![], None)
+                .await
+                .expect_err("non-HTTP scheme must be rejected");
+        assert!(scheme_error.contains("Only HTTP and HTTPS"));
+
+        let method_error =
+            send_http_request("TRACE".into(), "http://127.0.0.1:1/".into(), vec![], None)
+                .await
+                .expect_err("unsupported method must be rejected before connecting");
+        assert!(method_error.contains("Supported methods"));
+
+        let body_error = send_http_request(
+            "POST".into(),
+            "http://127.0.0.1:1/".into(),
+            vec![],
+            Some("x".repeat(1_048_577)),
+        )
+        .await
+        .expect_err("request body over 1 MB must be rejected");
+        assert!(body_error.contains("1 MB limit"));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn http_adapter_rejects_responses_over_the_display_limit() {
+        // Declare the oversized body but do not send it: the adapter rejects on
+        // Content-Length, and writing a body the client will not read can block
+        // the fixture thread indefinitely on macOS.
+        let (url, server) = http_fixture_response(5 * 1_048_576 + 1, None);
+        let error = send_http_request("GET".into(), url, vec![], None)
+            .await
+            .expect_err("response over 5 MB must not be returned");
+        assert!(error.contains("5 MB display limit"));
+        let _ = server.join().expect("HTTP fixture thread");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "runs against the ephemeral PostgreSQL service in M2 CI"]
+    async fn postgres_adapter_reads_metadata_and_rows_without_writes() {
+        use sqlx::{Connection, Executor};
+
+        let connection_url = std::env::var("DATABASE_URL").expect("CI PostgreSQL URL");
+        let mut setup = sqlx::PgConnection::connect(&connection_url)
+            .await
+            .expect("connect to fixture PostgreSQL");
+        setup
+            .execute("DROP TABLE IF EXISTS developaa_m2_fixture")
+            .await
+            .expect("remove stale fixture table");
+        setup
+            .execute("CREATE TABLE developaa_m2_fixture (value integer NOT NULL)")
+            .await
+            .expect("create fixture table");
+        setup
+            .execute("INSERT INTO developaa_m2_fixture(value) VALUES (7), (11)")
+            .await
+            .expect("seed fixture table");
+
+        let schema = inspect_postgres(connection_url.clone(), None)
+            .await
+            .expect("inspect fixture schema");
+        assert!(schema.columns.contains(&"schema".to_string()));
+        assert!(schema.rows.iter().any(|row| {
+            row.get(1)
+                .is_some_and(|table| table == "developaa_m2_fixture")
+        }));
+
+        let result = inspect_postgres(
+            connection_url.clone(),
+            Some("SELECT value FROM developaa_m2_fixture ORDER BY value".into()),
+        )
+        .await
+        .expect("read fixture rows through adapter");
+        assert_eq!(result.columns, vec!["value".to_string()]);
+        assert_eq!(result.rows, [vec!["7".to_string()], vec!["11".to_string()]]);
+
+        let write_error = inspect_postgres(
+            connection_url.clone(),
+            Some("DELETE FROM developaa_m2_fixture".into()),
+        )
+        .await
+        .expect_err("write statement must be rejected");
+        assert!(write_error.contains("Only SELECT, WITH, and EXPLAIN"));
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM developaa_m2_fixture")
+            .fetch_one(&mut setup)
+            .await
+            .expect("verify fixture remains unchanged");
+        assert_eq!(count, 2);
+        setup
+            .execute("DROP TABLE developaa_m2_fixture")
+            .await
+            .expect("remove fixture table");
     }
 }
