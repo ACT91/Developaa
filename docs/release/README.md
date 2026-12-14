@@ -4,20 +4,24 @@ This document describes how Developaa is versioned, packaged, signed, and
 verified. It also records the current release status and supported platforms.
 
 **Current status (2026-12-14):** the version is `0.1.0`, no public release has
-been published, no repository signing secrets are configured, and the signed tag
-workflow has not yet been exercised with production signing credentials. The
-unsigned package builds and clean-install smoke jobs pass in hosted CI on
+been published, and no paid Windows or Apple signing credentials are configured.
+The unsigned package builds and clean-install smoke jobs pass in hosted CI on
 Windows, macOS, and Linux (run
 [49211302454](https://github.com/ACT91/Developaa/actions/runs/49211302454)).
-The workflow fails closed when signing secrets are missing.
+Stable tags are configured to create a draft release that must be verified and
+published manually once signing credentials are available. Windows signing is
+planned through the free SignPath Foundation OSS program, pending acceptance.
+macOS signing and notarization require the paid Apple Developer Program and are
+deferred. A manual workflow can prepare an unsigned
+Windows/Linux preview while those credentials are unavailable.
 
 ## Supported platforms
 
 | Platform | Artifact | Status | Requirements and limits |
 | --- | --- | --- | --- |
-| Windows 10/11 x86_64 | MSI and NSIS `.exe` | MSI install-smoke tested in hosted CI; NSIS built | Microsoft WebView2 Runtime. The installers are configured to install it when missing. |
-| macOS 11+ Apple Silicon | DMG containing the `.app` | Built and install-smoke tested in hosted CI | Built on the `macos-latest` arm64 runner. No Intel or universal artifact is produced yet. |
-| Linux x86_64 | Debian `.deb` | Built and install-smoke tested in hosted CI | Built on Ubuntu 24.04. Requires WebKitGTK 4.1 and the package dependencies declared by the DEB, so Ubuntu 24.04+ or a distribution with an equivalent glibc baseline. No RPM, AppImage, or ARM64 artifact is produced yet. |
+| Windows 10/11 x86_64 | MSI and NSIS `.exe` | MSI install-smoke tested in hosted CI; NSIS built; unsigned | Microsoft WebView2 Runtime. The installers are configured to install it when missing. SignPath Foundation signing is pending acceptance. |
+| macOS 11+ Apple Silicon | DMG containing the `.app` | Built and install-smoke tested in hosted CI; unsigned and not published as a supported release | Built on the `macos-latest` arm64 runner. Trusted distribution requires the paid Apple Developer Program; no Intel or universal artifact is produced yet. |
+| Linux x86_64 | Debian `.deb` | Built and install-smoke tested in hosted CI; unsigned | Built on Ubuntu 24.04. Requires WebKitGTK 4.1 and the package dependencies declared by the DEB, so Ubuntu 24.04+ or a distribution with an equivalent glibc baseline. Integrity comes from `SHA256SUMS` and GitHub attestations. No RPM, AppImage, or ARM64 artifact is produced yet. |
 
 The VS Code connector is distributed separately as a `.vsix` built from
 `extensions/vscode`. It is not bundled in the desktop installers.
@@ -63,13 +67,32 @@ npm run tauri:build -- --ci --bundles dmg       # macOS
 npm run tauri:build -- --ci --bundles deb       # Linux
 ```
 
-Unsigned local builds are for validation only. Release artifacts must come from
-the `Signed release` workflow so that signing, checksums, and provenance are
-applied consistently.
+Unsigned local builds are for validation only. Supported release artifacts must
+come from the `Signed release` workflow so that signing, checksums, and
+provenance are applied consistently. Unsigned previews are clearly labeled and
+are not a substitute for a signed release.
+
+## Unsigned preview releases
+
+While signing credentials are unavailable, the manual `Unsigned preview release`
+workflow can prepare a Windows/Linux draft:
+
+```sh
+gh workflow run "Unsigned preview release" --ref main -f tag=v0.1.0-preview.1
+```
+
+It builds the MSI/NSIS and DEB packages, writes `SHA256SUMS`, attests the
+artifacts, and creates a **draft** prerelease. It must be dispatched from
+`main`, and it does not include macOS. Review the draft and its artifacts before
+publishing. Windows shows an "Unknown publisher" or SmartScreen warning because
+the preview is unsigned. Prerelease tags such as `v0.1.0-preview.1` do not
+trigger the signed-release workflow. If the draft is wrong, delete the draft and
+its tag before re-running.
 
 ## Signed release workflow
 
-The workflow in `.github/workflows/release.yml` runs on tags matching `v*`.
+The workflow in `.github/workflows/release.yml` runs on stable `v*` tags and
+ignores prerelease tags such as `v0.1.0-rc.1`.
 
 1. `Verify release version` checks the tag against every shipped component.
 2. `Windows installer` imports the Authenticode certificate, builds the
@@ -83,7 +106,8 @@ The workflow in `.github/workflows/release.yml` runs on tags matching `v*`.
    attestation.
 5. `Publish signed release assets` downloads all artifacts, writes
    `SHA256SUMS`, attests the artifacts through GitHub's attestation service, and
-   publishes the installers with generated release notes.
+   creates a **draft** release with generated release notes. Verify the draft
+   artifacts before publishing it manually.
 
 Required repository secrets:
 
@@ -98,7 +122,36 @@ Required repository secrets:
 | `APPLE_PASSWORD` | App-specific password or notarytool credential |
 | `APPLE_TEAM_ID` | Apple developer team identifier |
 
-The workflow has not been run with these secrets. Do not call the release
+### Free OSS signing (Windows)
+
+[SignPath Foundation](https://signpath.org/) provides free OV-level Authenticode
+signing to qualifying OSI-licensed open-source projects. The certificate is
+issued to SignPath Foundation, so users see **SignPath Foundation** as the
+publisher rather than Developaa.
+
+Requirements include a public, actively maintained repository, an existing
+release in the form to be signed, a published code signing policy, multi-factor
+authentication, and manual approval of every signing request. Integration is
+through SignPath.io and is not configured until the project is accepted.
+
+- Application: <https://signpath.org/apply>
+- Policy: [code-signing-policy.md](code-signing-policy.md)
+- Current status: not yet applied; an unsigned preview release must be published
+  first to satisfy the existing-release requirement.
+
+[Certum's Open Source Code Signing](https://shop.certum.eu/open-source-code-signing-on-simplysign.html)
+is a low-cost fallback (from €49/year at the time of writing) if the free
+program is unavailable or the SignPath Foundation publisher name is unsuitable.
+
+### Paid signing (macOS)
+
+Trusted macOS distribution requires an Apple Developer Program membership
+(US$99/year), a Developer ID Application certificate, and notarization. No Mac
+hardware is required to create or use these credentials, but the membership fee
+cannot be avoided. Until it is configured, macOS packages remain unsigned and
+are not published as supported installers.
+
+The workflow has not been run with paid signing secrets. Do not call the release
 process verified until a tag has produced signed artifacts, the signatures and
 notarization ticket have been checked, and the published `SHA256SUMS` and
 attestation have been verified from a clean machine.
@@ -118,13 +171,14 @@ attestation have been verified from a clean machine.
 6. Create and push an annotated tag: `git tag -a v0.1.0 -m "Developaa 0.1.0"` and
    `git push origin v0.1.0`.
 7. Watch the `Signed release` workflow. It must fail closed if a secret or
-   signature check is missing.
-8. Download the published artifacts on a clean machine. Verify `SHA256SUMS`,
-   the Windows Authenticode signature, and the macOS signature and notarization
-   ticket. Install, launch, register a project, remove it, and uninstall.
-9. Publish checksum and installation notes with the release. If an artifact is
-   wrong, mark the release as a draft or pre-release and publish a corrected
-   version; see [Rollback](#rollback).
+   signature check is missing, and it creates a **draft** release.
+8. Download the draft artifacts on a clean machine. Verify `SHA256SUMS`, the
+   GitHub attestation, the Windows Authenticode signature, and the macOS
+   signature and notarization ticket. Install, launch, register a project,
+   remove it, and uninstall.
+9. Publish the verified draft with its checksum and installation notes. If an
+   artifact is wrong, keep the release as a draft or mark it as a pre-release
+   and publish a corrected version; see [Rollback](#rollback).
 
 ## Upgrade and data preservation
 
@@ -179,8 +233,10 @@ implemented.
   release.
 - Installers bundle `LICENSE` and the generated `THIRD_PARTY_NOTICES.md` as
   application resources. Regenerate the notices whenever dependencies change.
-- Windows binaries and installers are Authenticode-signed and timestamped.
-- macOS bundles are Developer ID-signed and notarized.
+- When Windows signing credentials are configured, binaries and installers are
+  Authenticode-signed and timestamped. Unsigned previews are labeled as such.
+- When Apple credentials are configured, macOS bundles are Developer ID-signed
+  and notarized. Current unsigned previews do not include macOS.
 - Linux packages are not distribution-signed; verify the SHA-256 digest and the
   GitHub attestation, which binds the artifact to the workflow, commit, and
   repository.
@@ -190,8 +246,11 @@ implemented.
 
 ## Known release gaps
 
-- Production Windows and Apple signing secrets are not configured, and no tag
-  has been released through the workflow.
+- Windows signing is pending acceptance into the free SignPath Foundation
+  program; no signed Windows release has been produced.
+- macOS signing and notarization require the paid Apple Developer Program and
+  are deferred.
+- No stable tag has been released through the signed-release workflow.
 - No Intel or universal macOS build is produced.
 - No Linux RPM, AppImage, or ARM64 build is produced.
 - There is no auto-updater, update channel, or rollback client.
@@ -200,5 +259,5 @@ implemented.
   the final DMG should also be checked with `spctl` and Gatekeeper on a clean
   machine before publishing.
 
-These gaps are release blockers for the first public developer preview, not
-hidden behavior.
+These gaps block declaring M2 complete and publishing a signed first public
+developer preview. They are documented rather than hidden.

@@ -252,7 +252,7 @@ tested now, every future release risks data loss or silent corruption.
 
 ### Milestone 2 — Release engineering and security baseline
 
-**Status:** Implementation and unsigned validation complete; signed-release validation and independent review remain. CI, expanded end-to-end coverage, installer builds, clean-install smoke jobs, version alignment, reviewed log export, upgrade-preservation coverage, third-party notices, and an internal security review record are implemented. Hosted run 49211302454 passed every job on Windows, macOS, and Linux, including MSI, DMG, and DEB clean-install smoke. No repository signing secrets are configured, so production Windows/Apple signing has not been validated; independent review is also outstanding.
+**Status:** Implementation and unsigned validation complete; signed-release validation and independent review remain. CI, expanded end-to-end coverage, installer builds, clean-install smoke jobs, version alignment, reviewed log export, upgrade-preservation coverage, third-party notices, and an internal security review record are implemented. Hosted run 49211302454 passed every job on Windows, macOS, and Linux, including MSI, DMG, and DEB clean-install smoke. No paid signing credentials are configured. Windows signing is planned through the free SignPath Foundation OSS program, pending acceptance; macOS signing requires the paid Apple Developer Program and is deferred. A manual unsigned Windows/Linux preview workflow and a code signing policy are in place. Independent review is also outstanding.
 **Relative size:** L
 **Depends on:** M1 for stable storage; CI can be started immediately
 **Why it matters:** A tool developers install must be reproducible, signed,
@@ -312,9 +312,10 @@ security mistake.
 
 #### Definition of done
 
-- [ ] A tag produces installers on all supported platforms. The workflow is
-  configured; no signing secrets are configured and a signed tag has not been
-  validated.
+- [ ] A tag produces installers on all supported platforms. Stable tags produce
+  a draft release; no signed tag has been validated. Windows signing awaits
+  acceptance into the free SignPath Foundation program, and macOS signing
+  requires the paid Apple Developer Program.
 - [x] A clean machine can install, launch, register a project, and remove it.
   Hosted MSI, DMG, and DEB smoke jobs passed on Windows, macOS, and Linux in
   run 49211302454.
@@ -932,8 +933,10 @@ Start with these, in order:
    export. **M2 — implementation and unsigned validation complete: hosted matrix
    green on all three platforms, end-to-end and clean-install coverage, package
    builds, version alignment, reviewed log export, upgrade-preservation test,
-   and internal security review exist. Signed-tag validation, independent
-   review, and installer-to-installer upgrade coverage remain**
+   and internal security review exist. The free Windows SignPath Foundation
+   path, unsigned preview workflow, and code signing policy are prepared.
+   Signed-tag validation, independent review, and installer-to-installer
+   upgrade coverage remain; macOS signing requires paid Apple credentials**
 3. Write the plugin ADR set: runtime, package, manifest, capabilities,
    permissions, UI contributions, signing, and lifecycle. **M5 — design recorded; implementation limits documented**
 4. Publish manifest v1 JSON Schema and capability v1 definitions. **M5 — schemas available in-repository; public publication pending**
