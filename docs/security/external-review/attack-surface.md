@@ -1,0 +1,155 @@
+# Attack surface inventory
+
+This inventory lists the entry points a reviewer should trace. Line numbers
+move, so entries use function and file names. The Tauri commands are registered
+in `apps/desktop/src-tauri/src/lib.rs` in `run()`.
+
+## Tauri commands
+
+The webview can invoke these commands. The Rust side must enforce every
+boundary; the React UI is not a security control. The production CSP allows only
+local assets and Tauri IPC, but a compromised webview is still in the threat
+model.
+
+| Command | Input | Boundary and controls | Evidence |
+| --- | --- | --- | --- |
+| `get_dashboard` | none | Reads the local dashboard snapshot. No path or network input. | desktop unit tests |
+| `register_project` | `path` | Canonicalizes the path and requires a directory. It does not require a project marker, so a webview that can call it could register a broad directory. | `source_tests`; manual review |
+| `remove_project` | `workspace_id` | Stops managed services for the workspace before unregistering. | `failed_stop_keeps_the_service_visible_and_retryable` |
+| `get_project` | `workspace_id` | Reads stored project metadata. | desktop tests |
+| `refresh_project` | `workspace_id` | Runs local Git status in the registered root. | core/Git tests |
+| `inspect_dependencies` | `workspace_id` | Reads supported manifests at the root; no registry or transitive resolution. | core tests |
+| `inspect_environment` | `workspace_id` | Reads manifests and runs fixed version probes for Git, Node, npm, Python, Rust, Docker. | desktop tests |
+| `list_listening_ports` | none | Runs `netstat`/`tasklist` or `lsof`/`ss`; parses local output. | `port_tests` |
+| `send_http_request` | method, URL, headers, body | Allows `http`/`https`; limits methods to GET/POST/PUT/PATCH/DELETE/HEAD; validates header names/values; caps body at 1 MB and response at 5 MB; 60 s timeout. Local/private targets and redirects are accepted risk. | desktop tests |
+| `start_project_script` | `workspace_id`, `script` | Requires the script to exist in the project's `package.json`; restricts the name to ASCII alphanumerics and `_:-.`; runs `npm run -- <script>` in the canonical root; pipes output to the session. | process-tree tests |
+| `stop_project_script` | `pid` | Stops a managed process tree; returns orphan state on failure. | process-tree tests |
+| `dismiss_orphaned_service` | `pid` | Verifies the PID is no longer running before forgetting it. | orphan tests |
+| `list_managed_services` | none | Returns session-scoped process state and recent output. | process tests |
+| `preview_logs` | none | Reads the newest log, caps at 50 MB, takes a 256 KiB tail, redacts credential patterns, stores a one-time snapshot. | `log_export_tests` |
+| `export_logs` | destination, snapshot ID | Requires the preview snapshot; writes only a new file outside the log directory; never overwrites; saves exactly the reviewed bytes. | `log_export_tests` |
+| `discard_log_export_preview` | snapshot ID | Clears the one-time preview. | `log_export_tests` |
+| `scan_project_security` | `workspace_id` | Reads bounded text files under the root; skips symlinks and build/dependency directories; returns rule, file, line, message, never the matched value; caps findings. | `source_tests`; scan tests |
+| `inspect_postgres` | URL, optional query | Requires `postgres://` or `postgresql://`; 10 s connect timeout; `BEGIN READ ONLY`; allows statements beginning with `SELECT`, `WITH`, or `EXPLAIN`; 15 s query timeout; caps rows at 501 fetched/500 returned; rolls back. The DB user's grants are the real write boundary. | `postgres_adapter_reads_metadata_and_rows_without_writes` |
+| `get_runtime_status` | none | Returns endpoint, versions, data directory, connection counts. The IPC token is not included. | desktop tests |
+| `inspect_plugin_package` | package path | Validates manifest, hashes, and signature status; does not install. | plugin validation tests |
+| `list_installed_plugins` | none | Lists local plugin versions and grants. | plugin tests |
+| `install_plugin_package` | package path, granted capabilities | Validates the package and writes an installed version; grants are explicit. | plugin install tests |
+| `uninstall_plugin` | id, version | Finds the installed version; removes files and grants. A corrupt package can still be removed. | plugin tests |
+| `set_installed_plugin_enabled` | id, version, enabled | Validates the installed package before toggling. | plugin tests |
+| `rollback_plugin` | id, version | Activates an installed older version; validates the target. | plugin update/rollback tests |
+| `list_plugin_audit` | limit | Clamps to 1–1000 events; reads the local audit log. | `developaa-plugins` audit tests |
+| `export_plugin_audit` | destination | Writes JSONL only to a new file outside application data; never overwrites; syncs and removes partial output on failure. | `plugin_audit_export_refuses_existing_files_and_app_data` |
+| `run_plugin` | id, version | Validates the installed package and grants; builds a capability router; runs the guest with fuel, memory, output, and wall-clock limits; records audit events. | plugin runtime tests |
+| `read_project_source` | `workspace_id`, relative path | Rejects absolute paths, traversal, symlink/reparse escapes, sensitive names/suffixes, non-regular files, files over 1 MB, binary/non-UTF-8 data, and dependency/build directories. | `source_tests` |
+
+### Command surface risks to trace
+
+- `register_project` accepts any canonical directory. A compromised webview
+  could register a broad root and then use `read_project_source` to read files
+  inside it, subject to the deny list. Determine whether this is an accepted
+  webview-compromise consequence or a boundary that should require a native
+  dialog.
+- Several commands accept file paths (`register_project`,
+  `inspect_plugin_package`, `install_plugin_package`, `export_logs`,
+  `export_plugin_audit`). The UI obtains them from native dialogs, but the Rust
+  commands do not prove the path came from a dialog. Check whether a compromised
+  webview can exploit this beyond the documented UI action.
+- `send_http_request` and `inspect_postgres` are intentionally able to reach
+  arbitrary local/private targets. Check whether their validation and limits can
+  be bypassed, not whether SSRF is possible by design.
+
+## Local IPC
+
+The protocol is documented in `docs/protocol/ipc.md`. The transport is a Windows
+named pipe or a Unix domain socket; there is no TCP listener.
+
+| Method | Input | Controls |
+| --- | --- | --- |
+| `initialize` | token, protocol version, client info | Must be the first frame; token compared in constant time; incompatible versions rejected; 15 s handshake timeout. |
+| `ping` | none | Requires an initialized connection. |
+| `workspace/register` | workspace ID, path, optional IDE/language/framework | Registers a project path in the engine. The desktop command has its own canonicalization; check the IPC path too. |
+| `workspace/unregister` | workspace ID | Removes project data. |
+| `diagnostics/publish` | workspace ID, diagnostics | Stores IDE-provided diagnostics; request or notification. |
+| `git/publish` | workspace ID, Git status | Stores IDE-provided Git state; request or notification. |
+| `activity/publish` | workspace ID, activity | Stores IDE-provided activity; request or notification. |
+| `project/get` | workspace ID | Reads a project snapshot. |
+| `project/list` | none | Lists projects. |
+| `dashboard/get` | none | Reads the dashboard. |
+
+Relevant code:
+
+- `crates/developaa-ipc/src/transport.rs` — endpoint binding, permissions.
+- `crates/developaa-ipc/src/connection.rs` — framing and connection state.
+- `crates/developaa-ipc/src/server.rs` — handshake, limits, method dispatch.
+- `crates/developaa-protocol/src/runtime.rs` — runtime handshake file and token.
+- `crates/developaa-core/src/server.rs` — method handlers.
+- `extensions/vscode/src/client.ts` and `runtime.ts` — connector side.
+
+Tests: `crates/developaa-ipc` transport/server tests, `tests/ipc-smoke.mjs`.
+
+## Process and OS execution
+
+- Environment probes: `inspect_environment` runs fixed commands with fixed
+  arguments (`git --version`, `node --version`, etc.).
+- Port inspection: `list_listening_ports` runs `netstat`/`tasklist` on Windows
+  and `lsof`/`ss` on Unix-like systems.
+- Git: registration and refresh run the developer's `git` executable with fixed
+  status arguments in the project root.
+- Project scripts: `start_project_script` runs `npm run -- <script>`; this is
+  arbitrary project code by design.
+- Process termination: `stop_project_script` and shutdown terminate the managed
+  process tree on Windows and the process group on Unix.
+
+Relevant code: `apps/desktop/src-tauri/src/lib.rs`, `crates/developaa-git`,
+`crates/developaa-core`.
+
+## Plugin host
+
+- Package validation: `crates/developaa-plugins/src/lib.rs`.
+- Runtime and limits: `crates/developaa-plugins/src/runtime.rs`.
+- Signing: `crates/developaa-plugins/src/signing.rs`.
+- Audit log: `crates/developaa-plugins/src/audit.rs`.
+- CLI: `crates/developaa-daemon/src/bin/developaa.rs`.
+- Internal plugins: `plugins/`.
+
+Tests: `crates/developaa-plugins` unit tests, `tests/plugin-schema-smoke.mjs`,
+`tests/plugin-cli-e2e.mjs`, `scripts/build-internal-plugins.mjs`.
+
+## Storage
+
+- Sled database: `crates/developaa-storage/src/storage.rs`.
+- Migrations and backup: `crates/developaa-storage/src/migration.rs`.
+- Data location: platform data directory; logs are under `logs/`, plugins under
+  `plugins/`.
+- The database is not encrypted at rest (accepted risk).
+
+Tests: `crates/developaa-storage` migration and preservation tests.
+
+## Release pipeline
+
+- `.github/workflows/ci.yml` — tests, package builds, install smoke, dependency
+  audit, required status.
+- `.github/workflows/preview-release.yml` — unsigned Windows/Linux preview,
+  asset flattening, checksums, attestation, draft prerelease.
+- `.github/workflows/release.yml` — signed draft release; fails closed without
+  signing secrets.
+- `scripts/create-release-checksums.mjs` — rejects nested or duplicate asset
+  names before writing `SHA256SUMS`.
+- `scripts/verify-release-version.mjs` — version alignment gate.
+- `scripts/generate-third-party-notices.mjs` — license inventory.
+
+## Network and remote content
+
+- HTTP inspector: `send_http_request` in the desktop crate.
+- PostgreSQL inspector: `inspect_postgres` in the desktop crate.
+- No telemetry endpoint, account system, or upload path.
+- The desktop loads local bundled assets only; the development server is
+  confined to `devCsp`.
+
+## Out of scope for this inventory
+
+- the unimplemented auto-updater and marketplace;
+- macOS signing/notarization;
+- third-party services the developer explicitly contacts;
+- attacks that require the user's OS account.

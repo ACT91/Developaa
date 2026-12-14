@@ -1145,23 +1145,34 @@ fn prepare_log_export(log_directory: &Path) -> Result<(String, LogExportPreview)
     Ok((content, preview))
 }
 
-fn validate_log_export_destination(log_directory: &Path, destination: &Path) -> Result<(), String> {
+fn validate_new_export_destination(
+    protected_directory: &Path,
+    destination: &Path,
+    protected_label: &str,
+) -> Result<PathBuf, String> {
     let file_name = destination.file_name()
-        .ok_or_else(|| "Choose a destination file for the log export.".to_string())?;
+        .ok_or_else(|| format!("Choose a destination file for the {protected_label} export."))?;
     let parent = destination.parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
         .canonicalize()
         .map_err(|error| format!("Could not access the destination folder: {error}"))?;
-    let log_directory = log_directory.canonicalize()
-        .map_err(|error| format!("No Developaa logs are available: {error}"))?;
-    if parent.starts_with(&log_directory) {
-        return Err("Choose a destination outside the Developaa log directory.".into());
+    let protected_directory = protected_directory.canonicalize()
+        .map_err(|error| format!("Could not access the {protected_label} directory: {error}"))?;
+    if parent.starts_with(&protected_directory) {
+        return Err(format!(
+            "Choose a destination outside the Developaa {protected_label} directory."
+        ));
     }
-    if parent.join(file_name).exists() {
+    let target = parent.join(file_name);
+    if target.exists() {
         return Err("Choose a new destination; existing files are not overwritten.".into());
     }
-    Ok(())
+    Ok(target)
+}
+
+fn validate_log_export_destination(log_directory: &Path, destination: &Path) -> Result<(), String> {
+    validate_new_export_destination(log_directory, destination, "log").map(|_| ())
 }
 
 #[tauri::command]
@@ -1437,9 +1448,25 @@ fn export_plugin_audit(
         );
         output.push(b'\n');
     }
-    std::fs::write(&destination, output).map_err(|error| {
-        format!("could not export plugin audit log to {destination}: {error}")
-    })?;
+    let target = validate_new_export_destination(
+        state.core.data_dir(),
+        Path::new(&destination),
+        "application data",
+    )?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+        .map_err(|error| format!("Could not create plugin audit export: {error}"))?;
+    if let Err(error) = std::io::Write::write_all(&mut file, &output) {
+        let _ = std::fs::remove_file(&target);
+        return Err(format!("Could not write plugin audit export: {error}"));
+    }
+    if let Err(error) = file.sync_all() {
+        drop(file);
+        let _ = std::fs::remove_file(&target);
+        return Err(format!("Could not finish plugin audit export: {error}"));
+    }
     Ok(events.len())
 }
 
@@ -2351,6 +2378,37 @@ mod log_export_tests {
             .expect("a new destination outside the log directory is allowed");
 
         std::fs::remove_dir_all(root).expect("remove log destination fixture");
+    }
+
+    #[test]
+    fn plugin_audit_export_refuses_existing_files_and_app_data() {
+        let root = fixture_dir("plugin-audit-destination");
+        let data = root.join("data");
+        let exports = root.join("exports");
+        std::fs::create_dir_all(&data).expect("create data directory");
+        std::fs::create_dir_all(&exports).expect("create export directory");
+        let existing = exports.join("existing.jsonl");
+        std::fs::write(&existing, "keep").expect("write existing destination");
+
+        let inside_error =
+            validate_new_export_destination(&data, &data.join("audit.jsonl"), "application data")
+                .expect_err("application-data destinations must be rejected");
+        assert!(inside_error.contains("outside the Developaa application data directory"));
+
+        let existing_error =
+            validate_new_export_destination(&data, &existing, "application data")
+                .expect_err("existing destinations must not be overwritten");
+        assert!(existing_error.contains("existing files are not overwritten"));
+
+        let target = validate_new_export_destination(
+            &data,
+            &exports.join("new.jsonl"),
+            "application data",
+        )
+        .expect("a new destination outside application data is allowed");
+        assert_eq!(target.file_name().and_then(|name| name.to_str()), Some("new.jsonl"));
+
+        std::fs::remove_dir_all(root).expect("remove plugin audit destination fixture");
     }
 }
 

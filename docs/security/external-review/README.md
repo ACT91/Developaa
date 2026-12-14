@@ -1,0 +1,249 @@
+# External security review packet
+
+| Field | Value |
+| --- | --- |
+| Project | Developaa `0.1.0` |
+| Repository | <https://github.com/ACT91/Developaa> |
+| Packet prepared | 2026-12-14 |
+| Review status | **Not completed** |
+| Independent report | None |
+| Maintainer | `@ACT91` |
+| Funding | Unfunded; free or sponsored review only |
+
+This packet exists so an independent reviewer can start without reverse
+engineering the project or negotiating scope. It is also the checklist the
+maintainer will use to record the review when one is completed.
+
+An AI-only scan, a dependency audit, or a maintainer self-review does **not**
+satisfy the independent-review gate. Those activities are recorded separately.
+
+## Why this review is needed
+
+Milestone 2 of the [roadmap](../../../Roadmap.md) requires an independent
+security review before Developaa can call its release baseline complete. The
+current [review record](../review.md) is a maintainer self-review. The project
+is a local-first desktop application that reads project files, runs project
+scripts, opens local network connections, inspects PostgreSQL, and hosts local
+WebAssembly plugins, so the review should focus on boundary crossings rather
+than generic web-application checklists.
+
+## Scope
+
+In scope:
+
+- the Tauri 2 desktop shell and its Rust command surface;
+- the embedded Rust engine, local storage, and local IPC server;
+- the VS Code connector and its JSON-RPC client;
+- the source viewer, security scanner, dependency inventory, environment probes,
+  port inspection, HTTP inspector, and PostgreSQL inspector;
+- managed project-script launch and process-tree termination;
+- application-log and plugin-audit export;
+- local plugin package validation, signing, capability grants, and the Wasmtime
+  host;
+- the release workflows, checksum generation, artifact flattening, and build
+  provenance;
+- dependency and supply-chain risks in shipped components.
+
+Out of scope:
+
+- attacks that require control of the user's operating-system account; that
+  account is the documented trust boundary;
+- a compromised webview that only invokes commands the UI can already invoke,
+  unless the finding crosses an additional boundary;
+- a compromised local database, IDE, or project that the developer has already
+  chosen to trust;
+- the intentional ability to send HTTP requests to localhost and private
+  networks;
+- running project scripts, which is equivalent to running project code in a
+  terminal;
+- the unimplemented auto-updater and marketplace;
+- macOS signing and notarization, which require a paid Apple Developer Program
+  membership and are deferred.
+
+## What counts as an independent review
+
+A reviewer or team must:
+
+1. have no involvement in writing the reviewed code;
+2. disclose any employment, funding, or personal relationship that could affect
+   independence;
+3. produce a written report with a finding ID, severity, affected code, impact,
+   prerequisites, and reproduction steps for each issue;
+4. distinguish confirmed findings from speculative concerns;
+5. make a reasonable attempt to retest fixes, or state that retesting was not
+   performed.
+
+The report can be private. A public summary is published only with the
+reviewer's consent. Credit is offered by default.
+
+## System overview
+
+Developaa has five trust zones:
+
+1. **Rust host.** The Tauri shell, engine, storage, IPC server, process manager,
+   and plugin host. This code is trusted, but it parses untrusted input.
+2. **Webview.** The React UI and Monaco viewer. It is less trusted than the Rust
+   host because a dependency or content bug could run script there. Rust
+   commands must enforce their own validation.
+3. **Local IPC peers.** The VS Code connector and the headless daemon. They
+   authenticate with a per-run token stored in a user-only runtime file.
+4. **Project and plugin content.** Source files, manifests, `package.json`
+   scripts, and `.dap` plugin packages. Project content is untrusted until the
+   developer acts on it; project scripts are explicitly trusted when launched.
+   Plugin guests are untrusted WASM.
+5. **Network peers.** HTTP servers and PostgreSQL servers. Responses, rows, and
+   errors are untrusted input.
+
+The detailed threat model is in [threat-model.md](threat-model.md). The
+entry-point inventory is in [attack-surface.md](attack-surface.md).
+
+## Build and test
+
+Requirements: Rust 1.92+, Node.js 20+, npm 10+, and the Tauri platform
+prerequisites. The hosted CI matrix runs on Windows, macOS, and Ubuntu.
+
+From the repository root:
+
+```sh
+# Rust engine, protocol, storage, IPC, and plugin host
+cargo test --workspace --locked
+
+# Desktop shell (separate Cargo workspace)
+cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
+
+# Desktop frontend and VS Code connector
+npm ci --prefix apps/desktop
+npm run build --prefix apps/desktop
+npm ci --prefix extensions/vscode
+npm run compile --prefix extensions/vscode
+
+# End-to-end local checks
+cargo build -p developaa-daemon --locked
+node tests/ipc-smoke.mjs
+node scripts/build-internal-plugins.mjs
+node tests/plugin-cli-e2e.mjs
+```
+
+Linux desktop prerequisites:
+
+```sh
+sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+  libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev iproute2 lsof
+```
+
+The release build is not required for a source review. If a packaged build is
+needed, `npm run tauri:build --prefix apps/desktop` produces the platform
+bundle after the prerequisites are installed.
+
+The [Anthropic OSS Scanner](https://github.com/anthropics/oss-scanner) build is
+described by the Dockerfile in `.oss-scanner/Dockerfile`. It builds both Rust
+workspaces, both npm projects, and runs the test suites without network access
+after dependency fetching.
+
+## Review focus
+
+Ranked by expected risk:
+
+1. **Webview-to-Rust boundary.** Can a compromised or buggy webview invoke a
+   command with a path, URL, query, script name, plugin package, or export
+   destination that crosses a boundary? All 29 commands are listed in
+   [attack-surface.md](attack-surface.md).
+2. **File access and export writes.** `read_project_source` must stay inside a
+   registered root and reject sensitive files. `export_logs` and
+   `export_plugin_audit` must not overwrite existing files or write inside
+   application data. Check symlink/reparse behavior and time-of-check versus
+   time-of-use.
+3. **Command and process execution.** `start_project_script` accepts only a
+   script declared in the project's `package.json`; check argument injection,
+   shell behavior on Windows, process-tree termination, and output handling.
+4. **HTTP and PostgreSQL inspectors.** Check URL/header validation, redirects,
+   response limits, read-only enforcement, statement restrictions, timeouts, and
+   error leakage. SSRF is an accepted local-tool behavior, but a bypass of the
+   documented limits is not.
+5. **Local IPC.** Check token generation, constant-time comparison, handshake
+   ordering, framing limits, connection limits, runtime-file permissions, and
+   Windows ACL handling.
+6. **Plugin host.** Check package/manifest validation, hash coverage, signature
+   verification, capability routing, fuel/memory/time/output limits, host
+   handler behavior, and whether a guest can reach ambient capabilities.
+7. **Log and audit redaction.** Check whether source contents, credentials,
+   database rows, HTTP bodies, or service output can reach logs or exports.
+8. **Release integrity.** Check whether unsigned or signed artifacts can be
+   published from an unintended ref, whether checksums and attestations bind to
+   the actual assets, and whether the workflow fails closed.
+9. **Dependencies and build.** Check lockfiles, advisory exceptions, action
+   pinning, and whether a compromised dependency can reach a trust boundary.
+
+## Known accepted risks
+
+The following are documented in [the review record](../review.md) and are not
+treated as new findings unless the reviewer can show a boundary crossing:
+
+- a same-user process can read the IPC token and the Sled database;
+- Sled data is not encrypted at rest;
+- the HTTP inspector can reach localhost and private networks;
+- project scripts run with the developer's privileges and are not sandboxed;
+- `style-src 'unsafe-inline'` remains in the CSP;
+- plugin guests share the desktop process and a slow host handler can block the
+  guest timeout;
+- no signed Windows or macOS release exists yet.
+
+Accepted risks are still useful review targets: if one can be turned into a
+higher-impact issue than documented, report it.
+
+## Reporting
+
+Use GitHub private vulnerability reporting:
+
+<https://github.com/ACT91/Developaa/security/advisories/new>
+
+For a review engagement, contact `@ACT91` through GitHub to agree on a private
+channel before sharing a report. Do not put vulnerability details in a public
+issue.
+
+Please include the finding ID, severity, affected file and line, prerequisites,
+reproduction, impact, and any suggested fix. The maintainer will record each
+finding in [the review record](../review.md), fix or explicitly accept it, and
+ask the reviewer to retest where practical.
+
+## Logistics
+
+- **Compensation:** none. This is an unfunded project. The review must be free,
+  volunteer, or sponsored by an open-source audit program.
+- **Estimated effort:** a focused review of the highest-risk paths is roughly
+  2–5 reviewer-days. A full review of every command and plugin path is larger.
+- **Access:** the repository is public; no test account is needed. The reviewer
+  can build from source or use the unsigned preview.
+- **Data:** use disposable projects and test databases. Do not test against
+  third-party systems.
+- **Credit:** offered by default, including a link to the reviewer's site or
+  profile if desired.
+- **Disclosure:** coordinate with the maintainer. No fixed 90-day deadline is
+  imposed; the goal is a fix or mitigation before publication.
+
+## Completion criteria
+
+The independent-review gate is complete only when:
+
+1. a written report from an independent reviewer exists;
+2. every finding is fixed, explicitly accepted with a rationale, or shown to be
+   out of scope;
+3. fixes are retested or the lack of retesting is recorded;
+4. the review record names the reviewer or team, the date, the scope, and the
+   report location (or states that the report is private);
+5. a public summary is published if the reviewer consents.
+
+Until then, the status remains **not completed**, and the roadmap keeps the gate
+open.
+
+## Current outreach
+
+| Route | Status | Notes |
+| --- | --- | --- |
+| Anthropic OSS Scanner | Enrollment prepared; contact address required | Free, model-generated reports; not a human review and not a substitute for this gate |
+| Striga open-source audit | Request prepared | Free audit for qualifying OSS projects; acceptance is discretionary |
+| OSTIF | Not applied | Funded audits target widely used or critical projects; Developaa is too early |
+| Volunteer reviewer | Sought | Contact `@ACT91` if you can perform an independent review |
+
+This table is updated when a route is actually submitted or accepted. "Prepared"
+does not mean "in progress" or "completed".

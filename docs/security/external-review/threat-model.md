@@ -1,0 +1,229 @@
+# Developaa threat model
+
+This threat model is written for an external reviewer and for automated
+scanners. It describes the intended security boundaries, the attacker models
+that matter, and the severity guidance for this project. It is not a claim that
+every control is perfect.
+
+## Project and scope
+
+Developaa is a local-first desktop workspace built with Rust, Tauri 2, React,
+and a local WebAssembly plugin host. It inspects registered project folders,
+displays IDE diagnostics and Git state, runs declared npm scripts, sends HTTP
+requests, queries PostgreSQL in a read-only transaction, scans project text for
+credential patterns, previews source files, and runs local `.dap` plugins.
+
+The review covers the repository at `0.1.0`, including:
+
+- `apps/desktop/src-tauri` — Tauri shell, commands, process manager, log export;
+- `crates/` — engine, protocol, IPC, storage, projects, diagnostics, Git,
+  analysis, plugin host, plugin SDK, daemon;
+- `extensions/vscode` — local IDE connector;
+- `.github/workflows` and release scripts — build and release integrity;
+- the local plugin preview, but not a marketplace or remote registry.
+
+## Assets
+
+- source code and project files that the developer opens;
+- project names, paths, Git state, diagnostics, and activity metadata;
+- the local IPC token and runtime handshake file;
+- PostgreSQL connection URLs and query results;
+- HTTP request and response data;
+- application logs and plugin audit records;
+- plugin packages, manifests, signatures, capability grants, and audit logs;
+- release artifacts, checksums, and provenance.
+
+## Trust boundaries
+
+### Operating-system account
+
+The user's OS account is the primary trust boundary. Developaa does not defend a
+machine against a process running as the same user. Such a process can read the
+runtime token, the Sled database, logs, and project files, and can invoke the
+local IPC endpoint. This is documented in the privacy and review records.
+
+### Webview to Rust host
+
+The React webview is less trusted than the Rust host. A dependency compromise,
+CSP bypass, or content-injection bug could run script in the webview and invoke
+any registered Tauri command. Therefore:
+
+- the Rust command layer must validate paths, URLs, queries, script names,
+  plugin packages, and export destinations;
+- the webview must not be the only enforcement point for a boundary;
+- the CSP is defense in depth, not an authorization system.
+
+The production CSP allows local assets, Tauri IPC, data images, and inline
+styles. It does not allow remote scripts. The development CSP additionally
+allows the Vite WebSocket on `localhost:1420`.
+
+### Local IPC peers
+
+The VS Code connector and the headless daemon authenticate with a random token
+written to a per-user runtime file. On Unix the file and socket are mode `0600`;
+on Windows the runtime-file ACL is tested. The token is compared in constant
+time, `initialize` must be the first frame, frames are capped at 8 MiB, and
+connections are capped and timed out.
+
+The IPC surface exposes project registration, diagnostics, Git, activity, and
+dashboard reads. It does not expose arbitrary file reads, command execution, or
+the Tauri command surface. A same-user process can still read the token and use
+the documented IPC methods.
+
+### Project content
+
+Project files, manifests, and `package.json` scripts are untrusted input. The
+source viewer canonicalizes the root and candidate, rejects absolute paths,
+traversal, symlink/reparse escapes, sensitive names and suffixes, non-regular
+files, oversized files, binary data, and dependency/build directories. The
+security scan reads bounded text files but returns only rule, file, line, and a
+description, never the matched value.
+
+Launching a declared project script is an explicit trust decision. It runs the
+project's code with the developer's privileges, exactly like a terminal. It is
+not sandboxed. The command only accepts a script name that exists in the
+project's `package.json` and restricts the name to a safe character set.
+
+### Plugin content
+
+A `.dap` package is untrusted until validated. The host validates the manifest
+and file hashes, verifies a local Ed25519 signature for updates, stores explicit
+per-plugin capability grants, and runs the guest as WebAssembly with fuel,
+memory, instance, table, payload, output, and wall-clock limits. The WASI context
+has no filesystem preopens, inherited standard streams, environment variables,
+arguments, TCP, or UDP. Host callbacks expose only registered capability
+handlers.
+
+Plugins share the desktop process. A Wasmtime bug, a host-handler bug, or a slow
+host handler could escape or block the intended boundary. Process-level
+isolation and host-handler deadlines are not implemented.
+
+### Network peers
+
+The HTTP inspector sends requests to arbitrary `http` and `https` URLs, including
+localhost and private networks. Methods are limited, headers are validated,
+request bodies are capped at 1 MB, responses at 5 MB, and the timeout is 60
+seconds. Redirects follow the HTTP client defaults. The inspector is not an SSRF
+protection layer; reaching local services is intentional for a developer tool.
+
+The PostgreSQL inspector accepts a `postgres://` or `postgresql://` URL, opens a
+read-only transaction, allows statements that begin with `SELECT`, `WITH`, or
+`EXPLAIN`, and caps results and time. The database user's grants are the real
+write boundary. Read-only enforcement is defense in depth, not a sandbox for
+database functions with side effects.
+
+### Release supply chain
+
+Tag-driven release workflows build installers, flatten assets, generate
+`SHA256SUMS`, attest artifacts, and create a draft release. The signed workflow
+fails closed when signing secrets are missing. The current public preview is
+unsigned and Windows/Linux only. GitHub Actions are referenced by tag rather than
+commit SHA, which is a supply-chain hardening opportunity.
+
+## Attacker models
+
+| ID | Attacker | Capability | Primary concern |
+| --- | --- | --- | --- |
+| A1 | Malicious project | Controls files, manifests, and `package.json` scripts in a project the developer registers or opens | path escape, source exfiltration, script argument injection, scan/log injection |
+| A2 | Malicious plugin | Controls a `.dap` package the developer installs | host escape, capability bypass, resource exhaustion, audit tampering |
+| A3 | Compromised webview | Runs script in the webview through a dependency or content bug | invoking commands with arbitrary paths, URLs, queries, or export destinations |
+| A4 | Same-user process | Runs as the developer on the same machine | reading the IPC token, database, logs, and project files; calling IPC methods |
+| A5 | Malicious network peer | Controls an HTTP or PostgreSQL endpoint the developer contacts | response parsing, resource exhaustion, error leakage, query side effects |
+| A6 | Compromised dependency or build | Controls a crate, npm package, action, or build step | code execution in the app or release artifact |
+| A7 | Release attacker | Can alter artifacts, tags, or release metadata | unsigned or substituted installers, checksum mismatch, provenance mismatch |
+
+## Security goals
+
+1. No source contents, project data, telemetry, or credentials are uploaded by
+   Developaa.
+2. The source viewer cannot read outside a registered project root, and
+   sensitive files are denied even inside it.
+3. Exports write only new files outside application data and never overwrite
+   existing files.
+4. Only declared project scripts can be launched, and they run in the project
+   root with explicit user action.
+5. The HTTP and PostgreSQL inspectors enforce their documented methods, limits,
+   timeouts, and read-only transaction.
+6. The IPC token is not exposed to the webview or plugin guests, and handshake
+   ordering and framing are enforced.
+7. Plugin guests cannot reach ambient filesystem, network, environment, or
+   process capabilities, and capability grants are checked on every call.
+8. Logs and exports do not contain source contents, HTTP bodies, database rows,
+   service output, or unredacted credentials.
+9. Release artifacts are attributable to a workflow and commit, checksums match
+   the published assets, and the signed workflow fails closed.
+10. Dependency advisories are visible and exceptions are narrow and justified.
+
+## Severity guidance
+
+Use this guidance to keep reports consistent. A finding's severity should reflect
+the boundary crossed, not only the code pattern.
+
+- **Critical** — remote code execution with no user action; source or credential
+  exfiltration to a remote party; authentication bypass across OS users; a
+  plugin guest escaping to arbitrary host filesystem, network, or process
+  access; release artifact substitution without detection.
+- **High** — arbitrary file read or write as the user from a malicious project or
+  plugin; command injection through project metadata; IPC token disclosure to a
+  webview or plugin; a documented boundary bypass that exposes source contents
+  or credentials; signed-release verification bypass.
+- **Medium** — local denial of service that requires a user action; bypass of a
+  defense-in-depth limit with no additional boundary crossing; sensitive
+  information in logs that requires the same-user boundary; a plugin capability
+  check that can be bypassed without host escape.
+- **Low** — hardening gaps, missing validation with no demonstrated impact,
+  sanitizer or redaction gaps that do not expose a secret, documentation that
+  overstates a control.
+- **Informational** — observations, defense-in-depth suggestions, and questions.
+
+If a finding requires the attacker to already control the user's OS account, say
+so explicitly. It may still be a valid hardening issue, but it is inside the
+documented trust boundary and should be rated accordingly.
+
+## Accepted risks
+
+These are documented in the review record and should not be reported as new
+unless the reviewer can show a higher-impact consequence:
+
+- same-user processes can read the runtime token and Sled data;
+- Sled data is not encrypted at rest;
+- the HTTP inspector can reach localhost and private networks;
+- project scripts run with the developer's privileges and are not sandboxed;
+- `style-src 'unsafe-inline'` remains in the CSP;
+- plugin guests share the desktop process and a slow host handler can block the
+  guest timeout;
+- no signed Windows or macOS release exists yet.
+
+## Questions for the reviewer
+
+1. Can a compromised webview turn any command into arbitrary file read, write,
+   or execution beyond the documented UI action?
+2. Can a malicious project make the source viewer, security scan, or dependency
+   inventory read outside the registered root or follow a symlink/reparse point?
+3. Can a malicious `package.json` influence the script name, working directory,
+   shell, or process tree in a way the command does not intend?
+4. Can the HTTP inspector be made to leak data, bypass its limits, or follow a
+   redirect into an unintended scheme or credential scope?
+5. Can the PostgreSQL inspector escape the read-only transaction, execute
+   multiple statements, or leak connection credentials in errors?
+6. Can an IPC peer bypass the handshake, replay a token, exceed framing or
+   connection limits, or reach an unintended method?
+7. Can a malicious plugin package pass validation with a manifest/hash mismatch,
+   reach a capability it was not granted, or block the host indefinitely?
+8. Can logs or exports contain source contents, credentials, database rows, HTTP
+   bodies, or service output despite the redaction rules?
+9. Can the release workflow publish an artifact from an unintended ref, omit an
+   artifact from the checksum, or produce a checksum/provenance mismatch?
+10. Can a compromised dependency or action reach a trust boundary that the
+    project claims is isolated?
+
+## Out of scope
+
+- attacks that require control of the user's OS account, unless the finding
+  crosses an additional boundary;
+- the intentional local-network reachability of the HTTP inspector;
+- arbitrary code execution through a project script the developer explicitly
+  launched;
+- the unimplemented auto-updater and marketplace;
+- macOS signing and notarization, which require a paid Apple Developer Program
+  membership and are deferred.

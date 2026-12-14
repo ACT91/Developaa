@@ -137,13 +137,19 @@ newer signed package manually. See
 checklist, rollback limits, and outstanding release gates.
 
 The log export shows a bounded, sanitized preview and saves exactly that
-reviewed content to a new path the developer chooses. Nothing is uploaded; the
+reviewed content to a new path the developer chooses. The plugin-audit export
+uses the same new-file-only rule and refuses destinations inside application
+data. Nothing is uploaded; the
 [security review](docs/security/review.md) records controls and accepted risks.
+Suspected vulnerabilities go through the private process in
+[SECURITY.md](SECURITY.md). The
+[external review packet](docs/security/external-review/README.md) is prepared,
+but no independent review has been completed.
 
 Local package signatures, plugin update/rollback, lifecycle audit logs, a guest
 wall-clock timeout, and in-process adversarial runtime fixtures for denied host
 calls, malformed payloads, resource limits, traps, and blocked
 filesystem/network access are implemented. Trusted plugin publisher identity,
-process-level isolation, host-handler deadlines, external security review, and
-the external Developer Preview remain before a public plugin ecosystem.
-Marketplace work is gated on that preview.
+process-level isolation, host-handler deadlines, an independent security review
+(packet prepared, no reviewer engaged), and the external Developer Preview remain
+before a public plugin ecosystem. Marketplace work is gated on that preview.

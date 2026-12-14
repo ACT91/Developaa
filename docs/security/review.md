@@ -4,8 +4,10 @@
 | --- | --- |
 | Scope | Developaa `0.1.0` desktop, embedded engine, local IPC, VS Code connector, local plugin preview, and release baseline |
 | Review date | 2026-12-13 |
+| Readiness update | 2026-12-14 |
 | Review type | Maintainer self-review of code, tests, and configuration |
-| Independent review | Not performed |
+| Independent review | Not performed; reviewer packet prepared, no reviewer engaged |
+| Automated scanning | CodeQL for Actions, JavaScript/TypeScript, and Rust; Dependabot security updates; secret scanning with push protection |
 | Clean-install validation | Passed on Windows, macOS, and Linux in hosted [run 49257883415](https://github.com/ACT91/Developaa/actions/runs/49257883415) |
 | Status | Baseline recorded; release signing and independent external review remain outstanding |
 
@@ -13,6 +15,31 @@ This record is the M2 security baseline. It is not a claim that the product has
 passed an independent penetration test or a third-party audit. Findings are
 kept in the repository so later work can verify or close them rather than
 rediscover them.
+
+## External review readiness
+
+Prepared on 2026-12-14, without changing the conclusion that no independent
+review has been completed:
+
+- A public [security policy](../../SECURITY.md) defines supported versions,
+  private reporting, scope, response expectations, and good-faith research.
+- An [external review packet](external-review/README.md) defines the engagement
+  scope, build and test commands, reporting process, logistics, and completion
+  criteria.
+- A [threat model](external-review/threat-model.md) and
+  [attack-surface inventory](external-review/attack-surface.md) give a reviewer
+  the trust boundaries, attacker models, entry points, and severity guidance.
+- The [Anthropic OSS Scanner enrollment](external-review/oss-scanner-enrollment.md)
+  is prepared but not submitted; it is automated external scanning, not an
+  independent human review.
+- A [Striga open-source audit request](external-review/striga-request.md) is
+  prepared but not submitted.
+- GitHub private vulnerability reporting, CodeQL, Dependabot security updates,
+  and secret scanning with push protection are enabled on the public repository.
+  The additional secret-scanning modes that require a paid plan are not
+  enabled.
+
+These are readiness measures. They do not close SEC-12.
 
 ## Method
 
@@ -61,6 +88,7 @@ release workflow. It focused on the boundaries named in the M2 plan:
 | SEC-04 | Linux and macOS installer smoke jobs had fragile artifact and executable discovery. | The jobs now fail when no package is found, resolve absolute paths, discover the macOS app bundle from the mounted DMG, answer its embedded license prompt, keep the macOS temporary path within the Unix socket limit, and verify the executable before launch. |
 | SEC-05 | No automated proof that an upgraded database keeps project data. | Added `upgrading_from_v1_preserves_project_data`, which upgrades seeded project, diagnostic, Git, and activity records and verifies the pre-migration backup. |
 | SEC-13 | No third-party license or notice inventory was bundled with installers. | `scripts/generate-third-party-notices.mjs` generates an inventory from both Cargo workspaces and both npm lockfiles. The notice file and MIT license are bundled as application resources. |
+| SEC-14 | The plugin-audit export used `std::fs::write` with an arbitrary destination, so it could truncate or overwrite any file writable by the user. | The export now rejects destinations inside application data, refuses existing files, creates the target exclusively, syncs it, and removes partial output on failure. A regression test covers both refusals. |
 
 ### Accepted risks for `0.1.0`
 
@@ -72,7 +100,7 @@ release workflow. It focused on the boundaries named in the M2 plan:
 | SEC-09 | Project service scripts run with the developer's privileges and are not sandboxed. | This matches the documented behavior of running `npm run` in a terminal. Sandboxing arbitrary build tooling is out of scope. | Keep the explicit action and warning; never auto-run scripts on registration. |
 | SEC-10 | `style-src 'unsafe-inline'` remains in the CSP. | The UI relies on inline style attributes; removing it requires a nonce/hash migration across the component library. | Replace inline styles or add a nonce-based policy. |
 | SEC-11 | The plugin host can be blocked by a slow host handler, and plugins share the desktop process. | The host is a local preview with no third-party marketplace. Guest execution has fuel, memory, output, and wall-clock limits. | Process-level isolation and host-handler deadlines before external plugin distribution. |
-| SEC-12 | No independent security review or penetration test has been performed. | This baseline is an internal review; external review is a later milestone gate. | Commission an external review before the Developer Preview or marketplace. |
+| SEC-12 | No independent security review or penetration test has been performed. | This baseline is an internal review. The public policy, reviewer packet, threat model, attack-surface inventory, and automated scanning improve readiness, but no external reviewer has produced a report. | Engage an independent reviewer, record the report and dispositions, and retest fixes before the Developer Preview or marketplace. |
 
 ### Open release gates
 
@@ -107,6 +135,13 @@ The following automated checks support the control summary:
 - Dependency audits: hosted `Dependency security audit` plus npm audit steps.
 - Clean install and lifecycle: hosted installer smoke jobs for MSI, DEB, and DMG;
   all passed in run 49257883415.
+- Plugin-audit export destination safety: desktop
+  `plugin_audit_export_refuses_existing_files_and_app_data`.
+- Automated code scanning: GitHub CodeQL default setup for Actions,
+  JavaScript, and TypeScript, plus the Rust workflow in
+  `.github/workflows/codeql.yml`.
+- Security intake: GitHub private vulnerability reporting, Dependabot security
+  updates, and secret scanning with push protection are enabled.
 
 ## Review conclusion
 
@@ -117,4 +152,6 @@ single-user developer tool.
 
 This is not a release sign-off. The open gates above, especially signed-release
 validation and independent review, must be closed or explicitly accepted before
-calling the release security-complete.
+calling the release security-complete. The readiness work recorded above makes
+an external engagement practical; it does not substitute for the reviewer's
+report.

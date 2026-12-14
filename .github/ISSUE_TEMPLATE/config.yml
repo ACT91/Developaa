@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/ACT91/Developaa/security/advisories/new
+    about: Report suspected vulnerabilities privately. Do not open a public issue with exploit details.
+  - name: Read the security policy
+    url: https://github.com/ACT91/Developaa/blob/main/SECURITY.md
+    about: Supported versions, scope, response expectations, and good-faith research terms.
+  - name: External security review packet
+    url: https://github.com/ACT91/Developaa/blob/main/docs/security/external-review/README.md
+    about: Scope, build instructions, threat model, and reporting process for independent reviewers.
