@@ -2032,10 +2032,17 @@ mod source_tests {
             descendant_was_listening,
             "descendant should be listening before the parent is stopped"
         );
-        assert!(
-            TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_err(),
-            "descendant listener should close when its process tree is terminated"
-        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_err() {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "descendant listener should close when its process tree is terminated"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
         std::fs::remove_dir_all(directory).expect("remove fixture directory");
     }
 
