@@ -183,6 +183,30 @@ mod tests {
         Diagnostic, EditorActivity, GitStatus, IdeInfo, Severity, WorkspaceId,
     };
 
+    /// Sled releases its database-file lock from cleanup threads, so an
+    /// immediate reopen in the same process can briefly observe the previous
+    /// handle's lock. Production restarts run in a new process, where the OS
+    /// has already released every descriptor. Retry only that transient error.
+    fn reopen_with_retry<T>(mut open: impl FnMut() -> std::result::Result<T, String>) -> T {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match open() {
+                Ok(value) => return value,
+                Err(message)
+                    if message.contains("could not acquire lock")
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                Err(message) => panic!("reopen after drop: {message}"),
+            }
+        }
+    }
+
+    fn reopen_storage(data_dir: &Path) -> Storage {
+        reopen_with_retry(|| Storage::open(data_dir).map_err(|error| error.to_string()))
+    }
+
     fn project(id: &str, root: &str, seen: &str) -> ProjectInfo {
         ProjectInfo {
             id: WorkspaceId::from_string(id),
@@ -238,7 +262,7 @@ mod tests {
         // Simulate a database written before the schema marker existed.
         fs::remove_file(directory.path().join(SCHEMA_FILE)).expect("remove marker");
 
-        let storage = Storage::open(directory.path()).expect("reopen");
+        let storage = reopen_storage(directory.path());
         assert_eq!(storage.schema_version(), CURRENT_SCHEMA_VERSION);
         assert_eq!(
             storage.workspace_ids().expect("ids"),
@@ -305,7 +329,7 @@ mod tests {
         }
         write_marker(directory.path(), 1).expect("v1 marker");
 
-        let storage = Storage::open(directory.path()).expect("upgrade fixture");
+        let storage = reopen_storage(directory.path());
         assert_eq!(storage.schema_version(), CURRENT_SCHEMA_VERSION);
         assert_eq!(
             storage
@@ -351,7 +375,7 @@ mod tests {
     fn migration_is_idempotent() {
         let directory = tempfile::tempdir().expect("temp dir");
         drop(Storage::open(directory.path()).expect("open"));
-        drop(Storage::open(directory.path()).expect("reopen"));
+        drop(reopen_storage(directory.path()));
         let backups = fs::read_dir(directory.path().join("backups"))
             .map(|entries| entries.count())
             .unwrap_or(0);
@@ -379,7 +403,9 @@ mod tests {
         assert!(matches!(error, Error::Serialization(_)));
 
         // The original database, including the bad record, is still present.
-        let db = sled::open(directory.path().join("db")).expect("reopen raw");
+        let db = reopen_with_retry(|| {
+            sled::open(directory.path().join("db")).map_err(|error| error.to_string())
+        });
         assert!(db.get("workspace:broken:project").expect("read").is_some());
         assert_eq!(
             db.get("meta:schema_version").expect("version").as_deref(),
