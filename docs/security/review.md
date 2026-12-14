@@ -6,7 +6,7 @@
 | Review date | 2026-12-13 |
 | Review type | Maintainer self-review of code, tests, and configuration |
 | Independent review | Not performed |
-| Clean-install validation | Passed on Windows, macOS, and Linux in hosted [run 49211302454](https://github.com/ACT91/Developaa/actions/runs/49211302454) |
+| Clean-install validation | Passed on Windows, macOS, and Linux in hosted [run 49257883415](https://github.com/ACT91/Developaa/actions/runs/49257883415) |
 | Status | Baseline recorded; release signing and independent external review remain outstanding |
 
 This record is the M2 security baseline. It is not a claim that the product has
@@ -78,8 +78,8 @@ release workflow. It focused on the boundaries named in the M2 plan:
 
 | ID | Gate | Current state |
 | --- | --- | --- |
-| REL-01 | Signed Windows and macOS artifacts validated end to end. | Workflow configured and creates a draft release; no paid signing credentials are configured, no stable tag has been exercised, Windows signing awaits the free SignPath Foundation program, and macOS signing requires the paid Apple Developer Program. |
-| REL-02 | Hosted clean-install smoke green on all three platforms. | Passed for MSI, DMG, and DEB in hosted [run 49211302454](https://github.com/ACT91/Developaa/actions/runs/49211302454). |
+| REL-01 | Signed Windows and macOS artifacts validated end to end. | Workflow configured and creates a draft release; the unsigned `v0.1.0-preview.1` Windows/Linux preview is published, but no signed artifact exists, no paid signing credentials are configured, no stable tag has been exercised, Windows signing awaits the free SignPath Foundation program, and macOS signing requires the paid Apple Developer Program. |
+| REL-02 | Hosted clean-install smoke green on all three platforms. | Passed for MSI, DMG, and DEB in hosted [run 49257883415](https://github.com/ACT91/Developaa/actions/runs/49257883415). |
 | REL-03 | Automated cross-version installer upgrade test. | Storage migration is tested; installer-to-installer upgrade is not. |
 | REL-04 | Auto-updater implementation and review. | Design only; no update client exists. |
 
@@ -106,7 +106,7 @@ The following automated checks support the control summary:
   preservation: `crates/developaa-storage` migration tests.
 - Dependency audits: hosted `Dependency security audit` plus npm audit steps.
 - Clean install and lifecycle: hosted installer smoke jobs for MSI, DEB, and DMG;
-  all passed in run 49211302454.
+  all passed in run 49257883415.
 
 ## Review conclusion
 

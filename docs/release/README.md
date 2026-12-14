@@ -3,25 +3,27 @@
 This document describes how Developaa is versioned, packaged, signed, and
 verified. It also records the current release status and supported platforms.
 
-**Current status (2026-12-14):** the version is `0.1.0`, no public release has
-been published, and no paid Windows or Apple signing credentials are configured.
-The unsigned package builds and clean-install smoke jobs pass in hosted CI on
-Windows, macOS, and Linux (run
-[49211302454](https://github.com/ACT91/Developaa/actions/runs/49211302454)).
+**Current status (2026-12-14):** the version is `0.1.0`. The unsigned
+[`v0.1.0-preview.1`](https://github.com/ACT91/Developaa/releases/tag/v0.1.0-preview.1)
+Windows/Linux preview is published, but no signed release has been published and
+no paid Windows or Apple signing credentials are configured. The unsigned
+package builds and clean-install smoke jobs pass in hosted CI on Windows, macOS,
+and Linux (run
+[49257883415](https://github.com/ACT91/Developaa/actions/runs/49257883415)).
 Stable tags are configured to create a draft release that must be verified and
 published manually once signing credentials are available. Windows signing is
 planned through the free SignPath Foundation OSS program, pending acceptance.
 macOS signing and notarization require the paid Apple Developer Program and are
-deferred. A manual workflow can prepare an unsigned
-Windows/Linux preview while those credentials are unavailable.
+deferred. The manual preview workflow can prepare later Windows/Linux previews
+while those credentials are unavailable.
 
 ## Supported platforms
 
 | Platform | Artifact | Status | Requirements and limits |
 | --- | --- | --- | --- |
-| Windows 10/11 x86_64 | MSI and NSIS `.exe` | MSI install-smoke tested in hosted CI; NSIS built; unsigned | Microsoft WebView2 Runtime. The installers are configured to install it when missing. SignPath Foundation signing is pending acceptance. |
-| macOS 11+ Apple Silicon | DMG containing the `.app` | Built and install-smoke tested in hosted CI; unsigned and not published as a supported release | Built on the `macos-latest` arm64 runner. Trusted distribution requires the paid Apple Developer Program; no Intel or universal artifact is produced yet. |
-| Linux x86_64 | Debian `.deb` | Built and install-smoke tested in hosted CI; unsigned | Built on Ubuntu 24.04. Requires WebKitGTK 4.1 and the package dependencies declared by the DEB, so Ubuntu 24.04+ or a distribution with an equivalent glibc baseline. Integrity comes from `SHA256SUMS` and GitHub attestations. No RPM, AppImage, or ARM64 artifact is produced yet. |
+| Windows 10/11 x86_64 | MSI and NSIS `.exe` | MSI install-smoke tested in hosted CI; NSIS built; unsigned preview published | Microsoft WebView2 Runtime. The installers are configured to install it when missing. SignPath Foundation signing is pending acceptance. |
+| macOS 11+ Apple Silicon | DMG containing the `.app` | Built and install-smoke tested in hosted CI; unsigned and excluded from the published preview | Built on the `macos-latest` arm64 runner. Trusted distribution requires the paid Apple Developer Program; no Intel or universal artifact is produced yet. |
+| Linux x86_64 | Debian `.deb` | Built and install-smoke tested in hosted CI; unsigned preview published | Built on Ubuntu 24.04. Requires WebKitGTK 4.1 and the package dependencies declared by the DEB, so Ubuntu 24.04+ or a distribution with an equivalent glibc baseline. Integrity comes from `SHA256SUMS` and GitHub attestations. No RPM, AppImage, or ARM64 artifact is produced yet. |
 
 The VS Code connector is distributed separately as a `.vsix` built from
 `extensions/vscode`. It is not bundled in the desktop installers.
@@ -29,7 +31,7 @@ The VS Code connector is distributed separately as a `.vsix` built from
 Hosted clean-install jobs install the real package, launch the installed
 application, authenticate over the local IPC endpoint, register and remove a
 temporary project, and uninstall or delete the installed application. The MSI,
-DMG, and DEB jobs passed in run 49211302454 on Windows, macOS, and Linux. These
+DMG, and DEB jobs passed in run 49257883415 on Windows, macOS, and Linux. These
 jobs validate installation and first-run behavior; they are not a substitute
 for interactive testing on every supported desktop environment.
 
@@ -74,11 +76,16 @@ are not a substitute for a signed release.
 
 ## Unsigned preview releases
 
+The first unsigned preview,
+[`v0.1.0-preview.1`](https://github.com/ACT91/Developaa/releases/tag/v0.1.0-preview.1),
+was published on 2026-12-14 from commit `e47236d`. It contains the Windows
+MSI/NSIS and Linux DEB installers, `SHA256SUMS`, and GitHub attestations.
+
 While signing credentials are unavailable, the manual `Unsigned preview release`
-workflow can prepare a Windows/Linux draft:
+workflow can prepare later Windows/Linux drafts:
 
 ```sh
-gh workflow run "Unsigned preview release" --ref main -f tag=v0.1.0-preview.1
+gh workflow run "Unsigned preview release" --ref main -f tag=v0.1.0-preview.2
 ```
 
 It builds the MSI/NSIS and DEB packages, writes `SHA256SUMS`, attests the
@@ -136,8 +143,8 @@ through SignPath.io and is not configured until the project is accepted.
 
 - Application: <https://signpath.org/apply>
 - Policy: [code-signing-policy.md](code-signing-policy.md)
-- Current status: not yet applied; an unsigned preview release must be published
-  first to satisfy the existing-release requirement.
+- Current status: not yet applied; the published unsigned preview satisfies the
+  existing-release requirement.
 
 [Certum's Open Source Code Signing](https://shop.certum.eu/open-source-code-signing-on-simplysign.html)
 is a low-cost fallback (from €49/year at the time of writing) if the free
@@ -248,6 +255,8 @@ implemented.
 
 - Windows signing is pending acceptance into the free SignPath Foundation
   program; no signed Windows release has been produced.
+- The only public release is the unsigned Windows/Linux `v0.1.0-preview.1`
+  preview.
 - macOS signing and notarization require the paid Apple Developer Program and
   are deferred.
 - No stable tag has been released through the signed-release workflow.
@@ -259,5 +268,5 @@ implemented.
   the final DMG should also be checked with `spctl` and Gatekeeper on a clean
   machine before publishing.
 
-These gaps block declaring M2 complete and publishing a signed first public
-developer preview. They are documented rather than hidden.
+These gaps block declaring M2 complete and publishing a signed developer
+preview. They are documented rather than hidden.
