@@ -2456,7 +2456,10 @@ mod adapter_e2e_tests {
     use std::net::TcpListener;
     use std::thread::JoinHandle;
 
-    fn http_fixture(response_body: Vec<u8>) -> (String, JoinHandle<Vec<u8>>) {
+    fn http_fixture_response(
+        declared_length: usize,
+        response_body: Option<Vec<u8>>,
+    ) -> (String, JoinHandle<Vec<u8>>) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind HTTP fixture");
         let address = listener.local_addr().expect("read HTTP fixture address");
         let server = std::thread::spawn(move || {
@@ -2472,14 +2475,19 @@ mod adapter_e2e_tests {
             }
 
             let response_header = format!(
-                "HTTP/1.1 201 Created\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                response_body.len()
+                "HTTP/1.1 201 Created\r\nContent-Length: {declared_length}\r\nConnection: close\r\n\r\n",
             );
             let _ = stream.write_all(response_header.as_bytes());
-            let _ = stream.write_all(&response_body);
+            if let Some(response_body) = response_body {
+                let _ = stream.write_all(&response_body);
+            }
             request
         });
         (format!("http://{address}/fixture"), server)
+    }
+
+    fn http_fixture(response_body: Vec<u8>) -> (String, JoinHandle<Vec<u8>>) {
+        http_fixture_response(response_body.len(), Some(response_body))
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -2530,7 +2538,10 @@ mod adapter_e2e_tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn http_adapter_rejects_responses_over_the_display_limit() {
-        let (url, server) = http_fixture(vec![b'x'; 5 * 1_048_576 + 1]);
+        // Declare the oversized body but do not send it: the adapter rejects on
+        // Content-Length, and writing a body the client will not read can block
+        // the fixture thread indefinitely on macOS.
+        let (url, server) = http_fixture_response(5 * 1_048_576 + 1, None);
         let error = send_http_request("GET".into(), url, vec![], None)
             .await
             .expect_err("response over 5 MB must not be returned");
