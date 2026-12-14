@@ -78,7 +78,7 @@ release workflow. It focused on the boundaries named in the M2 plan:
 
 | ID | Gate | Current state |
 | --- | --- | --- |
-| REL-01 | Signed Windows and macOS artifacts validated end to end. | Workflow configured; no repository signing secrets are configured; no tag has been exercised. |
+| REL-01 | Signed Windows and macOS artifacts validated end to end. | Workflow configured and creates a draft release; no paid signing credentials are configured, no stable tag has been exercised, Windows signing awaits the free SignPath Foundation program, and macOS signing requires the paid Apple Developer Program. |
 | REL-02 | Hosted clean-install smoke green on all three platforms. | Passed for MSI, DMG, and DEB in hosted [run 49211302454](https://github.com/ACT91/Developaa/actions/runs/49211302454). |
 | REL-03 | Automated cross-version installer upgrade test. | Storage migration is tested; installer-to-installer upgrade is not. |
 | REL-04 | Auto-updater implementation and review. | Design only; no update client exists. |

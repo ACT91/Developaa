@@ -1,0 +1,146 @@
+name: Unsigned preview release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Preview tag, for example v0.1.0-preview.1"
+        required: true
+        default: "v0.1.0-preview.1"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-preview:
+    name: Preview package · ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            bundles: deb
+          - os: windows-latest
+            bundles: msi,nsis
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev
+      - run: npm ci
+        working-directory: apps/desktop
+      - name: Build unsigned preview packages
+        run: npm run tauri:build -- --ci --no-sign --bundles "${{ matrix.bundles }}"
+        working-directory: apps/desktop
+      - name: Verify Windows installer outputs
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: apps/desktop
+        run: |
+          $msi = @(Get-ChildItem -Path 'src-tauri/target/release/bundle/msi' -Filter '*.msi' -File -ErrorAction SilentlyContinue)
+          $nsis = @(Get-ChildItem -Path 'src-tauri/target/release/bundle/nsis' -Filter '*.exe' -File -ErrorAction SilentlyContinue)
+          if (-not $msi -or -not $nsis) { throw 'Expected both the MSI and NSIS Windows installers.' }
+      - name: Verify Linux package output
+        if: runner.os == 'Linux'
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          find src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb' -type f -print -quit | grep -q .
+      - name: Upload Windows installers
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: developaa-preview-windows
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/msi/*
+            apps/desktop/src-tauri/target/release/bundle/nsis/*
+          if-no-files-found: error
+      - name: Upload Linux package
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: developaa-preview-linux
+          path: apps/desktop/src-tauri/target/release/bundle/deb/*
+          if-no-files-found: error
+
+  publish-preview:
+    name: Prepare draft preview release
+    needs: build-preview
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate the preview tag
+        env:
+          PREVIEW_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ "$GITHUB_REF_NAME" != "main" ]]; then
+            echo "::error::Dispatch this workflow from main."
+            exit 1
+          fi
+          if [[ ! "$PREVIEW_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$ ]]; then
+            echo "::error::Use a prerelease tag such as v0.1.0-preview.1."
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$PREVIEW_TAG" >/dev/null 2>&1; then
+            echo "::error::Tag $PREVIEW_TAG already exists."
+            exit 1
+          fi
+          version="${PREVIEW_TAG#v}"
+          node scripts/verify-release-version.mjs "${version%%-*}"
+      - uses: actions/download-artifact@v4
+        with:
+          path: preview-assets
+          merge-multiple: true
+      - name: Generate checksums
+        run: node scripts/create-release-checksums.mjs preview-assets
+      - name: Attest preview artifacts
+        uses: actions/attest@v4
+        with:
+          subject-path: preview-assets/**/*
+      - name: Create the draft preview release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Developaa ${{ inputs.tag }} (unsigned preview)
+          draft: true
+          prerelease: true
+          fail_on_unmatched_files: true
+          body: |
+            Developaa is a local-first desktop workspace for inspecting project
+            state and using common development tools. It does not upload source
+            contents, workspace data, or telemetry.
+
+            This is an unsigned developer preview. Windows shows an "Unknown
+            publisher" or SmartScreen warning, and macOS is not included.
+
+            - Windows x86_64: MSI and NSIS installers
+            - Linux x86_64: Debian package
+            - `SHA256SUMS`: verify downloads before installing
+            - Build provenance: GitHub artifact attestation
+
+            Code signing policy:
+            https://github.com/ACT91/Developaa/blob/main/docs/release/code-signing-policy.md
+
+            Developaa stores project data locally and does not upload source
+            contents or workspace data. See:
+            https://github.com/ACT91/Developaa/blob/main/docs/release/README.md
+
+            This draft must be reviewed and published manually.
+          files: preview-assets/**/*

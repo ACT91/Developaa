@@ -56,7 +56,13 @@ unreleased until signed installers are published from a release tag.
   uninstall. The MSI, DMG, and DEB jobs pass on Windows, macOS, and Linux.
 - Tag-driven signed release workflow with Windows Authenticode, Apple Developer
   ID signing and notarization, SHA-256 checksums, GitHub build provenance, and
-  generated release notes.
+  generated release notes. Stable tags create a draft release that must be
+  verified and published manually; prerelease tags are ignored.
+- Manual unsigned preview workflow that builds Windows MSI/NSIS and Linux DEB
+  packages, generates `SHA256SUMS`, attests the artifacts, and creates a draft
+  prerelease. It is the free path while Windows signing is pending.
+- Published code signing policy for the free SignPath Foundation OSS program,
+  including roles, build controls, scope, and privacy references.
 - Version-alignment gate across the Cargo workspace, desktop crate, Tauri
   bundle, frontend and lockfile, and VS Code extension and lockfile.
 - Generated third-party notices from the Rust and npm lockfiles, bundled with

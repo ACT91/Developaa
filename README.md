@@ -57,12 +57,16 @@ scaffold, packaging, signing, install, and testing workflow.
 
 Developaa is pre-release: version `0.1.0` has no published signed installer yet.
 Hosted CI builds Windows MSI/NSIS, macOS DMG, and Linux DEB packages and passes
-clean-install smoke on all three platforms. The tag-driven release workflow adds
-signing, notarization, checksums, and provenance; no signing secrets are
-configured yet. Supported targets, version alignment, the release checklist,
-and upgrade and rollback behavior are in
-[docs/release/README.md](docs/release/README.md). The update design is documented
-in [docs/release/auto-update.md](docs/release/auto-update.md); no updater exists
+clean-install smoke on all three platforms. Stable tags are configured to
+produce a draft release with checksums and provenance once signing credentials
+are available. Windows signing is planned through the free
+SignPath Foundation program, pending acceptance; macOS signing and notarization
+require the paid Apple Developer Program, so no signed release exists yet. A
+manual workflow can prepare an unsigned Windows/Linux preview. Supported
+targets, version alignment, the release checklist, and upgrade and rollback
+behavior are in [docs/release/README.md](docs/release/README.md). The update
+design is documented in
+[docs/release/auto-update.md](docs/release/auto-update.md); no updater exists
 yet.
 
 Project data is stored locally under the platform data directory and is kept
@@ -70,6 +74,14 @@ across application upgrades. Logs stay local and are exported only through a
 sanitized preview that the developer reviews first. The security baseline and
 accepted risks are recorded in
 [docs/security/review.md](docs/security/review.md).
+
+## Code signing policy
+
+Windows release packages are intended to be signed through the free SignPath
+Foundation program once the project is accepted. Until then, they are unsigned.
+The signing scope, roles, build process, and privacy and uninstallation
+references are in
+[docs/release/code-signing-policy.md](docs/release/code-signing-policy.md).
 
 ## Feature guide and project status
 
