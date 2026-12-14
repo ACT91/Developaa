@@ -101,7 +101,7 @@ offline without an account.
 These are not hidden defects; they are the remaining scope.
 
 - Future schema changes still need additional ordered migrations.
-- The hosted Windows, macOS, and Linux CI matrix passed on 2026-12-13 ([run](https://github.com/ACT91/Developaa/actions/runs/49095708306)); no signed release has been published.
+- The hosted Windows, macOS, and Linux CI matrix passed on 2026-12-14 ([run 49257883415](https://github.com/ACT91/Developaa/actions/runs/49257883415)); the unsigned [v0.1.0-preview.1](https://github.com/ACT91/Developaa/releases/tag/v0.1.0-preview.1) Windows/Linux preview is public, but no signed release has been published.
 - CI covers Rust tests, desktop builds, connector compilation, IPC smoke, plugin schemas, and plugin package lifecycle. Broader UI and adapter end-to-end coverage remains.
 - The hosted matrix verifies builds and automated checks on macOS and Linux;
   interactive desktop validation and additional platform-specific behavior
@@ -252,7 +252,7 @@ tested now, every future release risks data loss or silent corruption.
 
 ### Milestone 2 — Release engineering and security baseline
 
-**Status:** Implementation and unsigned validation complete; signed-release validation and independent review remain. CI, expanded end-to-end coverage, installer builds, clean-install smoke jobs, version alignment, reviewed log export, upgrade-preservation coverage, third-party notices, and an internal security review record are implemented. Hosted run 49211302454 passed every job on Windows, macOS, and Linux, including MSI, DMG, and DEB clean-install smoke. No paid signing credentials are configured. Windows signing is planned through the free SignPath Foundation OSS program, pending acceptance; macOS signing requires the paid Apple Developer Program and is deferred. A manual unsigned Windows/Linux preview workflow and a code signing policy are in place. Independent review is also outstanding.
+**Status:** Implementation and unsigned validation complete; signed-release validation and independent review remain. CI, expanded end-to-end coverage, installer builds, clean-install smoke jobs, version alignment, reviewed log export, upgrade-preservation coverage, third-party notices, and an internal security review record are implemented. Hosted run 49257883415 passed every job on Windows, macOS, and Linux, including MSI, DMG, and DEB clean-install smoke. No paid signing credentials are configured. Windows signing is planned through the free SignPath Foundation OSS program, pending acceptance; macOS signing requires the paid Apple Developer Program and is deferred. A manual unsigned Windows/Linux preview workflow and a code signing policy are in place, and the unsigned v0.1.0-preview.1 Windows/Linux preview is published. No signed release has been produced. Independent review is also outstanding.
 **Relative size:** L
 **Depends on:** M1 for stable storage; CI can be started immediately
 **Why it matters:** A tool developers install must be reproducible, signed,
@@ -313,16 +313,17 @@ security mistake.
 #### Definition of done
 
 - [ ] A tag produces installers on all supported platforms. Stable tags produce
-  a draft release; no signed tag has been validated. Windows signing awaits
-  acceptance into the free SignPath Foundation program, and macOS signing
-  requires the paid Apple Developer Program.
+  a draft release; the unsigned `v0.1.0-preview.1` preview is published, but no
+  signed tag has been validated. Windows signing awaits acceptance into the
+  free SignPath Foundation program, and macOS signing requires the paid Apple
+  Developer Program.
 - [x] A clean machine can install, launch, register a project, and remove it.
   Hosted MSI, DMG, and DEB smoke jobs passed on Windows, macOS, and Linux in
-  run 49211302454.
+  run 49257883415.
 - [x] Upgrading preserves existing project data. The storage upgrade test covers
   project, diagnostic, Git, and activity records plus the pre-migration backup;
   an installer-to-installer upgrade test remains outstanding.
-- [x] The CI matrix is green and required. Run 49211302454 passed on all three
+- [x] The CI matrix is green and required. Run 49257883415 passed on all three
   platforms, and `main` requires the `CI required` status check.
 - [x] Logs and diagnostic export contain no source contents, secrets, or database
   credentials. Redaction and review-before-save are implemented and tested.
@@ -934,9 +935,10 @@ Start with these, in order:
    green on all three platforms, end-to-end and clean-install coverage, package
    builds, version alignment, reviewed log export, upgrade-preservation test,
    and internal security review exist. The free Windows SignPath Foundation
-   path, unsigned preview workflow, and code signing policy are prepared.
-   Signed-tag validation, independent review, and installer-to-installer
-   upgrade coverage remain; macOS signing requires paid Apple credentials**
+   path, unsigned preview workflow, and code signing policy are prepared, and
+   the unsigned v0.1.0-preview.1 Windows/Linux preview is published. Signed-tag
+   validation, independent review, and installer-to-installer upgrade coverage
+   remain; macOS signing requires paid Apple credentials**
 3. Write the plugin ADR set: runtime, package, manifest, capabilities,
    permissions, UI contributions, signing, and lifecycle. **M5 — design recorded; implementation limits documented**
 4. Publish manifest v1 JSON Schema and capability v1 definitions. **M5 — schemas available in-repository; public publication pending**

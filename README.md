@@ -55,14 +55,15 @@ scaffold, packaging, signing, install, and testing workflow.
 
 ## Releases and local data
 
-Developaa is pre-release: version `0.1.0` has no published signed installer yet.
+Developaa is pre-release: the first public build is the unsigned
+[`v0.1.0-preview.1`](https://github.com/ACT91/Developaa/releases/tag/v0.1.0-preview.1)
+preview for Windows and Linux. No signed installer has been published yet.
 Hosted CI builds Windows MSI/NSIS, macOS DMG, and Linux DEB packages and passes
 clean-install smoke on all three platforms. Stable tags are configured to
 produce a draft release with checksums and provenance once signing credentials
 are available. Windows signing is planned through the free
 SignPath Foundation program, pending acceptance; macOS signing and notarization
-require the paid Apple Developer Program, so no signed release exists yet. A
-manual workflow can prepare an unsigned Windows/Linux preview. Supported
+require the paid Apple Developer Program and are deferred. Supported
 targets, version alignment, the release checklist, and upgrade and rollback
 behavior are in [docs/release/README.md](docs/release/README.md). The update
 design is documented in
