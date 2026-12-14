@@ -29,6 +29,11 @@ const lines = [];
 for (const file of files) {
   const digest = createHash("sha256").update(await readFile(file)).digest("hex");
   const relativePath = path.relative(releaseDirectory, file).split(path.sep).join("/");
+  if (relativePath.includes("/")) {
+    throw new Error(
+      `Release assets must be flat before generating SHA256SUMS: ${relativePath}`,
+    );
+  }
   lines.push(`${digest}  ${relativePath}`);
 }
 
