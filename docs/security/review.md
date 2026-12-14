@@ -6,7 +6,8 @@
 | Review date | 2026-12-13 |
 | Review type | Maintainer self-review of code, tests, and configuration |
 | Independent review | Not performed |
-| Status | Baseline recorded; release signing, clean-install confirmation on all platforms, and external review remain outstanding |
+| Clean-install validation | Passed on Windows, macOS, and Linux in hosted [run 49211302454](https://github.com/ACT91/Developaa/actions/runs/49211302454) |
+| Status | Baseline recorded; release signing and independent external review remain outstanding |
 
 This record is the M2 security baseline. It is not a claim that the product has
 passed an independent penetration test or a third-party audit. Findings are
@@ -57,7 +58,7 @@ release workflow. It focused on the boundaries named in the M2 plan:
 | SEC-01 | The log export saved raw log content that could include credential-like values. | Export now builds a sanitized preview and saves only the exact reviewed snapshot. Redaction covers key/value credentials, quoted JSON fields, authorization headers, cookies, session identifiers, cloud key names, and credentials embedded in connection URLs. Tests cover each case. |
 | SEC-02 | RustSec exceptions for optional SQLx drivers were stored in a nested directory that the CI action did not use, so the desktop audit failed. | Exceptions moved to the repository-root `.cargo/audit.toml`, which the action reads for both lockfiles. Each exception states why it is disabled-driver-only. |
 | SEC-03 | The production CSP allowed a development-server WebSocket connection. | The production CSP now allows only Tauri IPC and local assets. The development WebSocket is confined to `devCsp`. |
-| SEC-04 | Linux and macOS installer smoke jobs had fragile artifact and executable discovery. | The jobs now fail when no package is found, resolve absolute paths, discover the macOS app bundle from the mounted DMG, and verify the executable before launch. |
+| SEC-04 | Linux and macOS installer smoke jobs had fragile artifact and executable discovery. | The jobs now fail when no package is found, resolve absolute paths, discover the macOS app bundle from the mounted DMG, answer its embedded license prompt, keep the macOS temporary path within the Unix socket limit, and verify the executable before launch. |
 | SEC-05 | No automated proof that an upgraded database keeps project data. | Added `upgrading_from_v1_preserves_project_data`, which upgrades seeded project, diagnostic, Git, and activity records and verifies the pre-migration backup. |
 | SEC-13 | No third-party license or notice inventory was bundled with installers. | `scripts/generate-third-party-notices.mjs` generates an inventory from both Cargo workspaces and both npm lockfiles. The notice file and MIT license are bundled as application resources. |
 
@@ -78,7 +79,7 @@ release workflow. It focused on the boundaries named in the M2 plan:
 | ID | Gate | Current state |
 | --- | --- | --- |
 | REL-01 | Signed Windows and macOS artifacts validated end to end. | Workflow configured; no repository signing secrets are configured; no tag has been exercised. |
-| REL-02 | Hosted clean-install smoke green on all three platforms. | Windows passed; macOS and Linux fixes are awaiting a completed CI run. |
+| REL-02 | Hosted clean-install smoke green on all three platforms. | Passed for MSI, DMG, and DEB in hosted [run 49211302454](https://github.com/ACT91/Developaa/actions/runs/49211302454). |
 | REL-03 | Automated cross-version installer upgrade test. | Storage migration is tested; installer-to-installer upgrade is not. |
 | REL-04 | Auto-updater implementation and review. | Design only; no update client exists. |
 
@@ -104,7 +105,8 @@ The following automated checks support the control summary:
 - Storage migration, backup, failed-migration restore, idempotence, and v1 data
   preservation: `crates/developaa-storage` migration tests.
 - Dependency audits: hosted `Dependency security audit` plus npm audit steps.
-- Clean install and lifecycle: hosted installer smoke jobs for MSI, DEB, and DMG.
+- Clean install and lifecycle: hosted installer smoke jobs for MSI, DEB, and DMG;
+  all passed in run 49211302454.
 
 ## Review conclusion
 

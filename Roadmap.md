@@ -133,7 +133,7 @@ These are not hidden defects; they are the remaining scope.
 | --- | --- | --- |
 | Data safety | Additional ordered migrations; broader corruption recovery | M1 |
 | Runtime reliability | Cross-platform process-tree verification, performance budgets | M1 |
-| Release engineering | Confirm hosted CI and clean-install smoke; publish signed packages; updater; independent security review | M2 |
+| Release engineering | Hosted CI and clean-install smoke confirmed; publish signed packages; updater; independent security review | M2 |
 | Daily workflows | API collections and environments, database profiles and schema browsing, service history, runtime profiles, dependency intelligence, onboarding, search | M3 |
 | Reach | Task-oriented CLI, JetBrains and Neovim connectors, connector protocol hardening | M4 |
 | Plugin contracts | ADRs and v1 manifest/capability schemas exist; external threat-model review remains | M5 |
@@ -252,7 +252,7 @@ tested now, every future release risks data loss or silent corruption.
 
 ### Milestone 2 — Release engineering and security baseline
 
-**Status:** Implementation complete; hosted confirmation and signing validation remain. CI, expanded end-to-end coverage, installer builds, clean-install smoke jobs, version alignment, reviewed log export, upgrade-preservation coverage, third-party notices, and an internal security review record are implemented. The latest hosted run must finish green on Windows, macOS, and Linux; no repository signing secrets are configured, so production Windows/Apple signing has not been validated.
+**Status:** Implementation and unsigned validation complete; signed-release validation and independent review remain. CI, expanded end-to-end coverage, installer builds, clean-install smoke jobs, version alignment, reviewed log export, upgrade-preservation coverage, third-party notices, and an internal security review record are implemented. Hosted run 49211302454 passed every job on Windows, macOS, and Linux, including MSI, DMG, and DEB clean-install smoke. No repository signing secrets are configured, so production Windows/Apple signing has not been validated; independent review is also outstanding.
 **Relative size:** L
 **Depends on:** M1 for stable storage; CI can be started immediately
 **Why it matters:** A tool developers install must be reproducible, signed,
@@ -265,9 +265,8 @@ security mistake.
    Implemented: hosted jobs run formatting, Clippy, Rust tests, desktop
    type-check/build/tests, extension compile, IPC smoke, plugin platform tests,
    package builds, install smoke, and dependency audits on Windows, macOS, and
-   Linux. A `CI required` aggregate job is intended to be the single required
-   status check; branch protection must require it before the milestone gate is
-   satisfied.
+   Linux. A `CI required` aggregate job is the single required status check on
+   `main`.
 
 2. **Add end-to-end tests.**
    Implemented: the IPC smoke test covers handshake authentication, rejected
@@ -316,14 +315,14 @@ security mistake.
 - [ ] A tag produces installers on all supported platforms. The workflow is
   configured; no signing secrets are configured and a signed tag has not been
   validated.
-- [ ] A clean machine can install, launch, register a project, and remove it.
-  Windows hosted smoke passed; macOS and Linux fixes await a completed hosted
-  run.
+- [x] A clean machine can install, launch, register a project, and remove it.
+  Hosted MSI, DMG, and DEB smoke jobs passed on Windows, macOS, and Linux in
+  run 49211302454.
 - [x] Upgrading preserves existing project data. The storage upgrade test covers
   project, diagnostic, Git, and activity records plus the pre-migration backup;
   an installer-to-installer upgrade test remains outstanding.
-- [ ] The CI matrix is green and required. The latest matrix run must finish
-  green, and the `CI required` check must be configured in branch protection.
+- [x] The CI matrix is green and required. Run 49211302454 passed on all three
+  platforms, and `main` requires the `CI required` status check.
 - [x] Logs and diagnostic export contain no source contents, secrets, or database
   credentials. Redaction and review-before-save are implemented and tested.
 - [x] The security review is documented and unresolved findings are either fixed
@@ -930,11 +929,11 @@ Start with these, in order:
 1. Add a storage schema version and migration tests, including duplicate path
    reconciliation and backup/restore. **M1 — implemented; hosted Windows/macOS/Linux tests pass**
 2. Add the CI matrix, end-to-end test suite, signed packaging, and local log
-   export. **M2 — implementation complete: hosted matrix, end-to-end and
-   clean-install coverage, package builds, version alignment, reviewed log
-   export, upgrade-preservation test, and internal security review exist. Latest
-   hosted run confirmation, signed-tag validation, and installer-to-installer
-   upgrade coverage remain**
+   export. **M2 — implementation and unsigned validation complete: hosted matrix
+   green on all three platforms, end-to-end and clean-install coverage, package
+   builds, version alignment, reviewed log export, upgrade-preservation test,
+   and internal security review exist. Signed-tag validation, independent
+   review, and installer-to-installer upgrade coverage remain**
 3. Write the plugin ADR set: runtime, package, manifest, capabilities,
    permissions, UI contributions, signing, and lifecycle. **M5 — design recorded; implementation limits documented**
 4. Publish manifest v1 JSON Schema and capability v1 definitions. **M5 — schemas available in-repository; public publication pending**

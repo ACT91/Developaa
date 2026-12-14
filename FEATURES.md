@@ -114,14 +114,15 @@ Hosted CI runs formatting, Clippy, Rust and desktop tests, the connector build,
 IPC smoke tests, plugin platform tests, and the M1 performance gate on Windows,
 macOS, and Linux. It also builds unsigned MSI/NSIS, DMG, and DEB packages and
 runs clean-install smoke jobs that install, launch, authenticate, register and
-remove a temporary project, then uninstall.
+remove a temporary project, then uninstall. The MSI, DMG, and DEB smoke jobs
+pass on all three platforms.
 
 The tag-driven release workflow is configured to add Windows Authenticode
 signing, macOS Developer ID signing and notarization, SHA-256 checksums, and
 GitHub build provenance. No public release has been published, no repository
-signing secrets are configured, and the signing path has not been validated. Windows x86_64, Apple Silicon macOS, and
-Ubuntu 24.04+ x86_64 are the currently built targets; Intel macOS, Linux ARM64,
-RPM, and AppImage are not produced.
+signing secrets are configured, and the signing path has not been validated.
+Windows x86_64, Apple Silicon macOS, and Ubuntu 24.04+ x86_64 are the currently
+built targets; Intel macOS, Linux ARM64, RPM, and AppImage are not produced.
 
 Upgrades preserve the local data directory, and storage migrations create a
 pre-migration backup. There is no auto-updater yet; updates require installing a

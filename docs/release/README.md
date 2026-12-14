@@ -3,17 +3,19 @@
 This document describes how Developaa is versioned, packaged, signed, and
 verified. It also records the current release status and supported platforms.
 
-**Current status (2026-12-13):** the version is `0.1.0`, no public release has
+**Current status (2026-12-14):** the version is `0.1.0`, no public release has
 been published, no repository signing secrets are configured, and the signed tag
-workflow has not yet been exercised with production signing credentials.
-Unsigned packages and clean-install smoke tests run in hosted CI. The workflow
-fails closed when signing secrets are missing.
+workflow has not yet been exercised with production signing credentials. The
+unsigned package builds and clean-install smoke jobs pass in hosted CI on
+Windows, macOS, and Linux (run
+[49211302454](https://github.com/ACT91/Developaa/actions/runs/49211302454)).
+The workflow fails closed when signing secrets are missing.
 
 ## Supported platforms
 
 | Platform | Artifact | Status | Requirements and limits |
 | --- | --- | --- | --- |
-| Windows 10/11 x86_64 | MSI and NSIS `.exe` | Built and install-smoke tested in hosted CI | Microsoft WebView2 Runtime. The installers are configured to install it when missing. |
+| Windows 10/11 x86_64 | MSI and NSIS `.exe` | MSI install-smoke tested in hosted CI; NSIS built | Microsoft WebView2 Runtime. The installers are configured to install it when missing. |
 | macOS 11+ Apple Silicon | DMG containing the `.app` | Built and install-smoke tested in hosted CI | Built on the `macos-latest` arm64 runner. No Intel or universal artifact is produced yet. |
 | Linux x86_64 | Debian `.deb` | Built and install-smoke tested in hosted CI | Built on Ubuntu 24.04. Requires WebKitGTK 4.1 and the package dependencies declared by the DEB, so Ubuntu 24.04+ or a distribution with an equivalent glibc baseline. No RPM, AppImage, or ARM64 artifact is produced yet. |
 
@@ -22,7 +24,8 @@ The VS Code connector is distributed separately as a `.vsix` built from
 
 Hosted clean-install jobs install the real package, launch the installed
 application, authenticate over the local IPC endpoint, register and remove a
-temporary project, and uninstall or delete the installed application. These
+temporary project, and uninstall or delete the installed application. The MSI,
+DMG, and DEB jobs passed in run 49211302454 on Windows, macOS, and Linux. These
 jobs validate installation and first-run behavior; they are not a substitute
 for interactive testing on every supported desktop environment.
 
@@ -109,7 +112,8 @@ attestation have been verified from a clean machine.
 3. Regenerate `THIRD_PARTY_NOTICES.md` with
    `node scripts/generate-third-party-notices.mjs` after any dependency change.
 4. Run `node scripts/verify-release-version.mjs`, the desktop production build,
-   and the CI suite on the release commit.
+   and the CI suite on the release commit. `main` requires the `CI required`
+   status check.
 5. Confirm the repository signing secrets are present and current.
 6. Create and push an annotated tag: `git tag -a v0.1.0 -m "Developaa 0.1.0"` and
    `git push origin v0.1.0`.

@@ -56,10 +56,11 @@ scaffold, packaging, signing, install, and testing workflow.
 ## Releases and local data
 
 Developaa is pre-release: version `0.1.0` has no published signed installer yet.
-The release workflow builds Windows MSI/NSIS, macOS DMG, and Linux DEB packages,
-with signing, notarization, checksums, and provenance configured for tags.
-Supported targets, version alignment, the release checklist, and upgrade and
-rollback behavior are in
+Hosted CI builds Windows MSI/NSIS, macOS DMG, and Linux DEB packages and passes
+clean-install smoke on all three platforms. The tag-driven release workflow adds
+signing, notarization, checksums, and provenance; no signing secrets are
+configured yet. Supported targets, version alignment, the release checklist,
+and upgrade and rollback behavior are in
 [docs/release/README.md](docs/release/README.md). The update design is documented
 in [docs/release/auto-update.md](docs/release/auto-update.md); no updater exists
 yet.

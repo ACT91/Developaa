@@ -51,9 +51,9 @@ unreleased until signed installers are published from a release tag.
 - Hosted CI matrix on Windows, macOS, and Linux covering formatting, Clippy,
   Rust tests, desktop tests and build, connector compile, IPC smoke tests,
   plugin platform tests, and the M1 performance gate.
-- Unsigned MSI/NSIS, DMG, and DEB package builds with install-smoke jobs that
+- Unsigned MSI/NSIS, DMG, and DEB package builds with clean-install jobs that
   install, launch, authenticate, register and remove a temporary project, then
-  uninstall.
+  uninstall. The MSI, DMG, and DEB jobs pass on Windows, macOS, and Linux.
 - Tag-driven signed release workflow with Windows Authenticode, Apple Developer
   ID signing and notarization, SHA-256 checksums, GitHub build provenance, and
   generated release notes.
