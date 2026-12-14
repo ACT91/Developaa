@@ -169,6 +169,14 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
+      - name: Flatten release assets
+        run: |
+          find release-assets -mindepth 2 -type f -exec mv -v --no-clobber -t release-assets {} +
+          if find release-assets -mindepth 2 -type f -print -quit | grep -q .; then
+            echo "::error::Release assets contain duplicate or unflattened file names."
+            exit 1
+          fi
+          find release-assets -mindepth 1 -type d -empty -delete
       - name: Generate checksums
         run: node scripts/create-release-checksums.mjs release-assets
       - name: Attest release artifacts
