@@ -22,7 +22,8 @@ pipeline.
   - registry and intelligence: `get_dashboard`, `get_project`,
     `get_runtime_status`, `register_project`, `remove_project`,
     `refresh_project`, `read_project_source`;
-  - environment and inventory: `inspect_environment`, `inspect_dependencies`;
+  - environment and inventory: `inspect_environment`, `inspect_dependencies`,
+    `export_dependency_sbom`;
   - services and ports: `start_project_script`, `stop_project_script`,
     `list_managed_services`, `list_listening_ports`;
   - network and data tools: `send_http_request`, `inspect_postgres`;
@@ -46,7 +47,8 @@ version commands; dependency inventory reads supported manifests and lockfiles;
 service launch executes a declared npm script; port inspection reads the
 operating system's listener table; the API inspector opens an HTTP connection;
 the database inspector opens a read-only PostgreSQL connection; the security
-scan reads bounded text files under a registered root; and project removal stops
+scan reads bounded text files under a registered root; dependency SBOM export
+writes a new local file chosen by the developer; and project removal stops
 managed processes before unregistering metadata. None of them runs from an IDE
 event, and none uploads data. See
 [security/privacy.md](../security/privacy.md).
@@ -65,7 +67,8 @@ The core is a library, not an HTTP service. It owns:
 - git status snapshots (`developaa-git`), collected by the engine with the
   installed git executable, including file-level state codes and a bounded
   recent-commit sample, and optionally refreshed by connector publications;
-- direct dependency inventory parsing (`developaa-projects`);
+- direct dependency inventory parsing and CycloneDX SBOM generation
+  (`developaa-projects`);
 - editor activity;
 - analysis summaries and the dashboard (`developaa-analysis`);
 - Sled persistence (`developaa-storage`);
@@ -76,9 +79,10 @@ forwarders can share it cheaply.
 
 The core does not crawl source trees or read arbitrary source files. It reads
 the supported manifests and lockfiles at a registered project root when
-dependency inventory is requested, and runs `git status` in that root when git
-state is refreshed or a project is registered. Its other input is metadata
-pushed by connectors; its output is normalized state, analysis, and events.
+dependency inventory is requested or a dependency SBOM is exported, and runs
+`git status` in that root when git state is refreshed or a project is
+registered. Its other input is metadata pushed by connectors; its output is
+normalized state, analysis, and events.
 
 Git support is read-only. The engine runs `git status --porcelain=v2` and a
 bounded `git log` sample; it never stages, commits, checks out branches, or
@@ -122,7 +126,7 @@ collection:
 - environment probing for common toolchains, with declared-requirement
   comparison and requirement-driven package-manager probes;
 - dependency inventory from direct manifest declarations and supported
-  root-level lockfiles;
+  root-level lockfiles, plus CycloneDX 1.5 SBOM export to a new local file;
 - npm script launch with stdout/stderr capture and process-tree stop;
 - local TCP listener inspection with exact-PID managed-service correlation;
 - HTTP requests through the local engine;
@@ -251,19 +255,19 @@ migration that exists today. Source-viewer contents are never written to Sled.
 | Sled persistence | Current | Versioned migrations, pre-migration backup, duplicate-path reconciliation |
 | VS Code connector | Current | Metadata only; no source contents |
 | Environment inspector | Current | Base toolchain probes, requirement-driven package-manager probes, declared-version comparison, manifests, and npm scripts per workspace. Read-only: no install or switch |
-| Dependency inventory | Current | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`. Direct, local, and transitive entries are marked; no installed-state, registry, or advisory data |
+| Dependency inventory | Current | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`. Direct, local, and transitive entries are marked, and the resolved snapshot can be exported as CycloneDX 1.5 JSON; no installed-state, registry, or advisory data |
 | Service manager | Current | Declared npm scripts, process metadata, stdout/stderr, process-tree stop |
 | Local port inspection | Current | TCP listeners with process metadata; exact-PID correlation to managed services |
 | API inspector | Current | HTTP/HTTPS requests, headers, bodies, response inspection, timing |
 | PostgreSQL inspector | Current | Schema metadata and read-only SELECT, WITH, EXPLAIN |
-| Security inspection | Current | Local pattern scan; no dependency advisories or SBOM |
+| Security inspection | Current | Local pattern scan; no dependency advisories |
 | Headless daemon | Current | Same core and IPC server as the desktop |
 | Plugin development CLI | Current | Scaffold, build, pack, validate, install, list, run, enable, disable, uninstall |
 | Plugin host and Rust SDK | Current | Local Wasmtime host and minimal workspace SDK; unsigned packages and public SDK release remain |
 | Extension marketplace | Planned | No registry, publisher verification, reviews, downloads, or update service |
 | Runtime switching and environment installation | Planned | Profiles compare declarations with installed versions; no install or switch workflow |
 | Additional database drivers | Planned | PostgreSQL is the only driver |
-| Dependency advisory intelligence | Planned | No advisory feed or SBOM generator |
+| Dependency advisory intelligence | Planned | No advisory feed; SBOM export is available from the dependency inventory |
 | AI development assistant integration | Planned | No AI provider or context assembly |
 | JetBrains and Neovim connectors | Planned | No connector code |
 | SQLite storage | Planned | Not used anywhere in the current tree |

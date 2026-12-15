@@ -38,6 +38,7 @@ export interface ApiClient {
   refreshProject(id: string): Promise<ProjectSnapshot>;
   getProject(id: string): Promise<ProjectSnapshot>;
   inspectDependencies(id: string): Promise<DependencyInventory>;
+  exportDependencySbom(id: string, destination: string): Promise<number>;
   inspectEnvironment(id: string): Promise<EnvironmentSnapshot>;
   listListeningPorts(): Promise<ListeningPort[]>;
   sendHttpRequest(request: { method: string; url: string; headers: [string, string][]; body?: string }): Promise<HttpResponseSnapshot>;
@@ -124,6 +125,13 @@ class BrowserApi implements ApiClient {
     throw new Error("Dependency inventory is available in the desktop application.");
   }
 
+  async exportDependencySbom(
+    _id: string,
+    _destination: string
+  ): Promise<number> {
+    throw new Error("SBOM export is available in the desktop application.");
+  }
+
   async listListeningPorts(): Promise<ListeningPort[]> {
     return [];
   }
@@ -188,6 +196,17 @@ class TauriApi implements ApiClient {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<DependencyInventory>("inspect_dependencies", {
       workspaceId: id,
+    });
+  }
+
+  async exportDependencySbom(
+    id: string,
+    destination: string
+  ): Promise<number> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<number>("export_dependency_sbom", {
+      workspaceId: id,
+      destination,
     });
   }
 

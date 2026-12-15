@@ -136,6 +136,17 @@ package directories, query a registry, or check advisories. Lockfile reads are
 bounded by file size and entry count. The inventory is computed on request and
 is not persisted.
 
+On explicit action, the resolved snapshot can be exported as a CycloneDX 1.5
+JSON SBOM. The export re-reads the root manifests and lockfiles, includes the
+project and package names and versions, and writes only to a new path chosen by
+the developer. It refuses destinations inside the application data directory,
+never overwrites, syncs the file before reporting success, and removes partial
+output on failure. Package URLs are derived from lockfile entries rather than
+registry metadata, and unparsed or truncated lockfiles are marked in the BOM.
+The export contains no license, hash, signature, installed-state, or advisory
+data and uploads nothing. The resulting file is outside Developaa's control once
+saved.
+
 ### Git collection
 
 Registration and explicit refresh run `git status --porcelain=v2 --branch` with
@@ -193,7 +204,7 @@ private key blocks, likely credential assignments, cloud credential markers, and
 disabled TLS verification. It returns rule, file, line, and a description, never
 the matched value. Results are capped and remain in the desktop session; they are
 not persisted. The scanner is pattern-based and does not query a vulnerability
-database or generate an SBOM.
+database. SBOM export is a separate dependency action.
 
 ### Local logs and reviewed export
 
@@ -348,6 +359,8 @@ The desktop command surface is deliberately bounded:
   workspace;
 - `inspect_dependencies` — direct declarations from supported manifests plus
   resolved versions from root-level lockfiles in a registered workspace;
+- `export_dependency_sbom` — an explicit CycloneDX 1.5 JSON export of the
+  resolved dependency snapshot to a new local file outside application data;
 - `start_project_script`, `stop_project_script`, `list_managed_services` — npm
   script lifecycle and metadata;
 - `list_listening_ports` — local TCP listeners with exact-PID managed-service

@@ -3,6 +3,7 @@ import {
   Check,
   Clock3,
   Copy,
+  Download,
   Eye,
   FileCode2,
   GitBranch,
@@ -176,6 +177,8 @@ function ProjectDependencies({
   const [inventory, setInventory] = useState<DependencyInventory | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -272,6 +275,35 @@ function ProjectDependencies({
     }
     const head = versions.slice(0, 2).join(" · ");
     return versions.length > 2 ? `${head} +${versions.length - 2}` : head;
+  };
+
+  const exportSbom = async () => {
+    if (!api || !inventory?.locked.length) {
+      return;
+    }
+    setExporting(true);
+    setExportError(null);
+    try {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const path = await save({
+        title: "Export CycloneDX SBOM",
+        defaultPath: "developaa-sbom.cdx.json",
+        filters: [{ name: "CycloneDX JSON", extensions: ["json"] }],
+      });
+      if (!path) {
+        return;
+      }
+      const count = await api.exportDependencySbom(projectId, path.toString());
+      window.alert(
+        `Exported ${count} resolved ${
+          count === 1 ? "component" : "components"
+        } to a CycloneDX 1.5 SBOM.`
+      );
+    } catch (caught) {
+      setExportError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setExporting(false);
+    }
   };
 
   if (loading && !inventory) {
@@ -432,8 +464,28 @@ function ProjectDependencies({
       <Panel
         title="Resolved versions"
         meta={`${inventory?.locked.length ?? 0} locked`}
+        action={
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
+            disabled={exporting || !api?.live || !inventory?.locked.length}
+            onClick={() => void exportSbom()}
+            title="Export resolved packages as a CycloneDX 1.5 JSON file"
+          >
+            <Download size={11} />
+            {exporting ? "Exporting…" : "Export SBOM"}
+          </button>
+        }
         flush
       >
+        {exportError ? (
+          <p
+            role="alert"
+            className="border-b border-line px-3 py-1.5 text-[10px] text-destructive"
+          >
+            {exportError}
+          </p>
+        ) : null}
         {inventory?.lockfiles.length ? (
           <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-3 py-2">
             {inventory.lockfiles
@@ -553,6 +605,11 @@ function ProjectDependencies({
             ) : null}
           </>
         )}
+        <p className="border-t border-line px-3 py-2 text-[10px] text-faint">
+          CycloneDX 1.5 JSON from lockfile-resolved packages. The export
+          re-reads the root lockfiles, writes a new file, marks unparsed or
+          truncated lockfiles, and includes no license, hash, or advisory data.
+        </p>
       </Panel>
 
       <Panel title="Inventory boundary" flush>

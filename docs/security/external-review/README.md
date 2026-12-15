@@ -146,13 +146,13 @@ Ranked by expected risk:
 
 1. **Webview-to-Rust boundary.** Can a compromised or buggy webview invoke a
    command with a path, URL, query, script name, plugin package, or export
-   destination that crosses a boundary? All 29 commands are listed in
+   destination that crosses a boundary? All 30 commands are listed in
    [attack-surface.md](attack-surface.md).
 2. **File access and export writes.** `read_project_source` must stay inside a
-   registered root and reject sensitive files. `export_logs` and
-   `export_plugin_audit` must not overwrite existing files or write inside
-   application data. Check symlink/reparse behavior and time-of-check versus
-   time-of-use.
+   registered root and reject sensitive files. `export_logs`,
+   `export_plugin_audit`, and `export_dependency_sbom` must not overwrite
+   existing files or write inside application data. Check symlink/reparse
+   behavior and time-of-check versus time-of-use.
 3. **Command and process execution.** `start_project_script` accepts only a
    script declared in the project's `package.json`; check argument injection,
    shell behavior on Windows, process-tree termination, and output handling.

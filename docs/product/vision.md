@@ -165,8 +165,9 @@ likely credential assignments, cloud credential markers, and disabled TLS
 verification. Findings identify rule, file, and line without showing the matched
 value.
 
-**Current:** available as a limited pattern scan. Dependency advisories, SBOM
-generation, and package reachability analysis are planned.
+**Current:** available as a limited pattern scan. Dependency advisories and
+package reachability analysis are planned; the resolved dependency inventory can
+be exported separately as a CycloneDX 1.5 SBOM.
 
 ## 5. Capability areas
 
@@ -174,13 +175,13 @@ generation, and package reachability analysis are planned.
 | --- | --- | --- |
 | Project Intelligence | Available | Dashboard, diagnostics, engine-collected git state, activity, health score, project views |
 | Environment Inspector | Available | Toolchain probes with declared-requirement comparison, manifests, npm scripts per workspace; no install or switch |
-| Dependency Inventory | Available | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`; direct, local, and transitive markers; no installed-state, registry, or advisory data |
+| Dependency Inventory | Available | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`; direct, local, and transitive markers; CycloneDX 1.5 SBOM export; no installed-state, registry, or advisory data |
 | Services & Process Output | Available | Declared npm scripts, process metadata, stdout/stderr, process stop |
 | Local Ports | Available | TCP listeners with process metadata and exact-PID managed-service correlation |
 | API Inspector | Available | HTTP/HTTPS requests, headers, body, response, timing |
 | PostgreSQL Inspector | Available | Schema metadata and read-only queries |
-| Git Workspace | Partial | Status only; staging, commit, branch, and history workflows are planned |
-| Security Inspection | Partial | Local pattern scan; advisory intelligence and SBOM are planned |
+| Git Workspace | Partial | Branch, upstream, file states, and a bounded commit sample; staging, committing, and branch switching remain in the IDE |
+| Security Inspection | Partial | Local pattern scan; advisory intelligence is planned |
 | Extension Platform | Planned | Plugin host, SDK, permissions, signing, sandbox, marketplace |
 | AI Integration | Planned | No provider or context assembly surface |
 | CLI | Planned | Headless daemon exists; no task-oriented CLI |
@@ -210,8 +211,11 @@ should be introduced only with clear versioning and rollback.
 The dependency inventory is a declaration and lockfile view, not a package
 manager. It reads direct declarations from supported manifests, labels their
 scope, and links them to resolved versions from `package-lock.json` and
-`Cargo.lock`. Installed-package verification, other lockfile formats, registry
-lookups, advisories, outdated checks, and SBOM export remain future work.
+`Cargo.lock`. The resolved snapshot can be exported as a CycloneDX 1.5 JSON
+SBOM to a new local file; package URLs are derived from lockfile entries and the
+export carries no license, hash, installed-state, or advisory data.
+Installed-package verification, other lockfile formats, registry lookups,
+advisories, and outdated checks remain future work.
 
 ### 5.3 Services and logs
 
@@ -253,9 +257,10 @@ The current scanner is a local pattern scan. It is useful for catching obvious
 credential material and disabled TLS verification, and it must not be presented
 as a full audit.
 
-Dependency inventories, advisory databases, SBOM export, and reachability
-analysis are planned. Any advisory lookup that requires a network connection
-must be an explicit, documented action.
+Dependency inventory and CycloneDX SBOM export are available from the
+dependency view. Advisory databases and reachability analysis are planned. Any
+advisory lookup that requires a network connection must be an explicit,
+documented action.
 
 ### 5.7 AI integration
 
