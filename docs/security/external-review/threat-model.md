@@ -112,6 +112,13 @@ read-only transaction, allows statements that begin with `SELECT`, `WITH`, or
 write boundary. Read-only enforcement is defense in depth, not a sandbox for
 database functions with side effects.
 
+The OSV.dev advisory check sends a fixed-schema query to `api.osv.dev` only
+after a confirmation step in the desktop UI. It sends the names, versions, and
+ecosystems of registry-identified lockfile entries, never project paths, file
+contents, or the SBOM, and bounds the number of queries and detail requests,
+response sizes, concurrency, and time. The Rust command accepts no URL, but a
+compromised webview could invoke it without the UI confirmation step.
+
 ### Release supply chain
 
 Tag-driven release workflows build installers, flatten assets, generate
@@ -128,14 +135,16 @@ commit SHA, which is a supply-chain hardening opportunity.
 | A2 | Malicious plugin | Controls a `.dap` package the developer installs | host escape, capability bypass, resource exhaustion, audit tampering |
 | A3 | Compromised webview | Runs script in the webview through a dependency or content bug | invoking commands with arbitrary paths, URLs, queries, or export destinations |
 | A4 | Same-user process | Runs as the developer on the same machine | reading the IPC token, database, logs, and project files; calling IPC methods |
-| A5 | Malicious network peer | Controls an HTTP or PostgreSQL endpoint the developer contacts | response parsing, resource exhaustion, error leakage, query side effects |
+| A5 | Malicious network peer | Controls an HTTP or PostgreSQL endpoint or OSV.dev response the developer contacts | response parsing, resource exhaustion, error leakage, query side effects, untrusted advisory text |
 | A6 | Compromised dependency or build | Controls a crate, npm package, action, or build step | code execution in the app or release artifact |
 | A7 | Release attacker | Can alter artifacts, tags, or release metadata | unsigned or substituted installers, checksum mismatch, provenance mismatch |
 
 ## Security goals
 
-1. No source contents, project data, telemetry, or credentials are uploaded by
-   Developaa.
+1. No source contents, telemetry, credentials, project paths, or lockfile
+   contents are uploaded by Developaa. The only outbound dependency action is
+   the confirmed OSV.dev advisory check, which sends registry-identified package
+   names, versions, and ecosystems.
 2. The source viewer cannot read outside a registered project root, and
    sensitive files are denied even inside it.
 3. Exports write only new files outside application data and never overwrite

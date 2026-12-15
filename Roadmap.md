@@ -86,7 +86,7 @@ offline without an account.
 | Diagnostics | Normalization, deduplication, severity filtering, health score, priority queue |
 | Git | Engine-side status collection with local git; connector publications |
 | Environment | Git, Node.js, npm, Python, Rust, and Docker probes; declared-requirement comparison; manifests; npm scripts |
-| Dependencies | Direct declarations from seven manifest formats; resolved versions from `package-lock.json` and `Cargo.lock`; CycloneDX 1.5 SBOM export |
+| Dependencies | Direct declarations from seven manifest formats; resolved versions from `package-lock.json` and `Cargo.lock`; CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup |
 | Services | Declared npm scripts, in-memory output, process-tree stop |
 | Ports | Local TCP listeners with process metadata and exact-PID service correlation |
 | API inspector | HTTP/HTTPS requests, headers, body, response, timing |
@@ -113,9 +113,11 @@ These are not hidden defects; they are the remaining scope.
   policy, or container integration.
 - Environment inspection does not install, switch, or pin runtimes.
 - Dependency inventory reads direct declarations and resolved versions from
-  root-level `package-lock.json` and `Cargo.lock`, and can export a CycloneDX 1.5
-  SBOM of that resolved snapshot. Installed-package verification, other lockfile
-  formats, advisories, and outdated checks are not implemented.
+  root-level `package-lock.json` and `Cargo.lock`, can export a CycloneDX 1.5
+  SBOM of that resolved snapshot, and can check registry-identified resolved
+  versions against OSV.dev on an explicit, confirmed action. Installed-package
+  verification, other lockfile formats, outdated checks, and automatic advisory
+  feeds are not implemented.
 - Git is read-only. Staging, committing, branch switching, and full history
   views are not implemented.
 - Listening-port correlation is exact-PID only. Child processes may listen under
@@ -361,7 +363,7 @@ surfaces land before credential-backed persistence and new network actions.
 | 1 | First-run onboarding and truthful empty states | 7 | Complete |
 | 2 | Git workspace depth: history, changed-file details, and branch visibility; no staging or committing | 6 | Complete |
 | 3 | Environment profiles: expected runtime compared with what is installed, with actionable guidance and no silent installation | 4 | Complete |
-| 4 | Dependency intelligence: declared, installed, and resolved state; explicit advisory check; SBOM export | 5 | In progress — resolved versions and CycloneDX 1.5 SBOM export are complete; the explicit advisory check remains |
+| 4 | Dependency intelligence: declared, installed, and resolved state; explicit advisory check; SBOM export | 5 | In progress — resolved versions, CycloneDX 1.5 SBOM export, and the explicit OSV.dev advisory check are complete; outdated declarations and installed-state verification remain |
 | 5 | API inspector persistence: collections, environments, history, keyring secrets, import/export, and redaction | 1 | Planned |
 | 6 | Database inspector depth: keyring profiles, schema tree, history, cancellation, result export, and additional drivers | 2 | Planned |
 | 7 | Services reliability: opt-in persisted logs with retention, restart, health checks, and bounded container integration | 3 | Planned |
@@ -394,10 +396,10 @@ surfaces land before credential-backed persistence and new network actions.
 5. **Dependency intelligence.**
    Read resolved versions from lockfiles (`package-lock.json` and `Cargo.lock`
    are implemented), export a CycloneDX 1.5 SBOM of the resolved snapshot
-   (implemented), show outdated declarations on an explicit network action, add
-   advisory results, and distinguish declared, resolved, and installed states.
-   Installed-state checks require reading dependency directories and remain a
-   separate decision.
+   (implemented), show outdated declarations on an explicit network action, check
+   advisories through an explicit, confirmed OSV.dev lookup (implemented), and
+   distinguish declared, resolved, and installed states. Installed-state checks
+   require reading dependency directories and remain a separate decision.
 
 6. **Git workspace depth.**
    Add commit history, changed-file details, and branch visibility. Decide
@@ -811,9 +813,10 @@ process.
 #### Work
 
 1. **Dependency advisory intelligence.**
-   Add advisory feeds and reachability context on top of the existing resolved
-   inventory and CycloneDX SBOM export. Any network lookup must be explicit,
-   documented, and removable.
+   Extend the explicit OSV.dev advisory check with broader advisory coverage,
+   outdated-declaration checks, fix guidance, and reachability context on top of
+   the existing resolved inventory and CycloneDX SBOM export. Any network lookup
+   must stay explicit, documented, and removable.
 
 2. **Trend history.**
    Record diagnostics, health, dependency, and service trends with a bounded

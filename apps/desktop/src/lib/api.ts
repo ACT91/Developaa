@@ -1,4 +1,5 @@
 import type {
+  AdvisoryReport,
   CoreEventPayload,
   DashboardSnapshot,
   DependencyInventory,
@@ -39,6 +40,7 @@ export interface ApiClient {
   getProject(id: string): Promise<ProjectSnapshot>;
   inspectDependencies(id: string): Promise<DependencyInventory>;
   exportDependencySbom(id: string, destination: string): Promise<number>;
+  checkDependencyAdvisories(id: string): Promise<AdvisoryReport>;
   inspectEnvironment(id: string): Promise<EnvironmentSnapshot>;
   listListeningPorts(): Promise<ListeningPort[]>;
   sendHttpRequest(request: { method: string; url: string; headers: [string, string][]; body?: string }): Promise<HttpResponseSnapshot>;
@@ -132,6 +134,12 @@ class BrowserApi implements ApiClient {
     throw new Error("SBOM export is available in the desktop application.");
   }
 
+  async checkDependencyAdvisories(_id: string): Promise<AdvisoryReport> {
+    throw new Error(
+      "Advisory checks are available in the desktop application."
+    );
+  }
+
   async listListeningPorts(): Promise<ListeningPort[]> {
     return [];
   }
@@ -207,6 +215,13 @@ class TauriApi implements ApiClient {
     return invoke<number>("export_dependency_sbom", {
       workspaceId: id,
       destination,
+    });
+  }
+
+  async checkDependencyAdvisories(id: string): Promise<AdvisoryReport> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<AdvisoryReport>("check_dependency_advisories", {
+      workspaceId: id,
     });
   }
 

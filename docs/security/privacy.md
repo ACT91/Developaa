@@ -1,7 +1,7 @@
 # Security and privacy
 
-Developaa is a local-only tool. There is no account, no telemetry endpoint, and
-no code path that uploads workspace data. Its implemented data paths are:
+Developaa is a local-first tool. There is no account, no telemetry endpoint, and
+no background upload of workspace data. Its implemented data paths are:
 
 1. **IDE metadata collection.** The VS Code connector sends project metadata to
    the local engine over an authenticated local socket. It never sends source
@@ -18,6 +18,11 @@ no code path that uploads workspace data. Its implemented data paths are:
    requests, PostgreSQL queries, and the pattern-based security scan run only
    when the developer explicitly invokes them. Their results are session-scoped,
    with the exceptions described below.
+5. **Explicit OSV.dev advisory check.** After a confirmation step in the
+   desktop, package names, versions, and ecosystems of registry-identified
+   lockfile entries are sent to the fixed `api.osv.dev` endpoint described
+   below. Project names, paths, file contents, and the SBOM are not sent, and
+   results are session-scoped.
 
 The distinction matters. The extension is not a source collector, and the
 desktop viewer and local tools are not protocol features available to IDE
@@ -109,9 +114,9 @@ completed a report.
 
 These workflows are separate from IDE metadata collection. Each runs on the
 local machine; environment probes, dependency inventory, port inspection,
-service launch, requests, queries, and scans start from an explicit action.
-Git collection also runs automatically when a project is registered or
-refreshed.
+service launch, requests, queries, scans, and the confirmed OSV.dev advisory
+lookup start from an explicit action. Git collection also runs automatically
+when a project is registered or refreshed.
 
 ### Environment inspection
 
@@ -131,10 +136,9 @@ their declared requirement, scope, and source manifest, plus resolved versions
 from the supported lockfiles with a direct, local, or transitive marker. Local
 means a Cargo.lock package without a registry source, such as a workspace member
 or path dependency. Other lockfile formats are reported by name without being
-parsed. It does not read installed
-package directories, query a registry, or check advisories. Lockfile reads are
-bounded by file size and entry count. The inventory is computed on request and
-is not persisted.
+parsed. The inventory itself does not read installed package directories, query
+a registry, or check advisories. Lockfile reads are bounded by file size and
+entry count. The inventory is computed on request and is not persisted.
 
 On explicit action, the resolved snapshot can be exported as a CycloneDX 1.5
 JSON SBOM. The export re-reads the root manifests and lockfiles, includes the
@@ -146,6 +150,25 @@ registry metadata, and unparsed or truncated lockfiles are marked in the BOM.
 The export contains no license, hash, signature, installed-state, or advisory
 data and uploads nothing. The resulting file is outside Developaa's control once
 saved.
+
+A separate explicit action checks resolved versions against OSV.dev. The
+desktop asks for confirmation before sending anything, and the confirmation
+names the endpoint. Only the package name, version, and ecosystem of entries
+with a confirmed npm or crates.io registry identity are sent, at most 500
+distinct package versions per check; local, git, and unconfirmed entries are
+skipped and counted in the report. The request goes to the fixed
+`https://api.osv.dev/v1/querybatch` endpoint, which returns advisory IDs, and
+detail requests for at most 40 unique IDs go to
+`https://api.osv.dev/v1/vulns/{id}`. The project name, project path, file
+contents, lockfile contents, and SBOM are not sent. The batch request times out
+after 20 seconds, each detail request after 8 seconds, and the detail phase has
+a 30 second budget with at most 6 requests in flight. Response bodies are capped
+at 4 MB for the batch and 512 KB per detail. Results are displayed in the
+desktop session with package, version, advisory ID, summary, severity when the
+OSV record states one, and aliases; they are not persisted. OSV.dev is a
+third-party service and the results reflect its records at lookup time. The
+check does not verify installed state, reachability, or available fixes, and an
+empty result is not a safety guarantee.
 
 ### Git collection
 
@@ -204,7 +227,8 @@ private key blocks, likely credential assignments, cloud credential markers, and
 disabled TLS verification. It returns rule, file, line, and a description, never
 the matched value. Results are capped and remain in the desktop session; they are
 not persisted. The scanner is pattern-based and does not query a vulnerability
-database. SBOM export is a separate dependency action.
+database. SBOM export and the confirmed OSV.dev advisory check are separate
+dependency actions.
 
 ### Local logs and reviewed export
 
@@ -275,12 +299,13 @@ and connect, just as it can read the Sled database. Developaa is not designed to
 defend a machine against a compromised local account.
 
 The desktop tools add explicit local surfaces: file reads (source viewer and
-security scan), process execution (npm scripts), and outbound connections (API
-and PostgreSQL). Their containment, read-only, script allowlist, and
-session-scoped storage rules are the relevant controls. A compromised desktop
-webview could invoke the registered Tauri commands, so validation must be
-enforced in Rust rather than relying on the React UI. The CSP limits remote
-content but is not a substitute for command-level validation.
+security scan), process execution (npm scripts), and outbound connections (API,
+PostgreSQL, and the confirmed OSV.dev advisory check). Their containment,
+read-only, script allowlist, and session-scoped storage rules are the relevant
+controls. A compromised desktop webview could invoke the registered Tauri
+commands, so validation must be enforced in Rust rather than relying on the
+React UI. The CSP limits remote content but is not a substitute for
+command-level validation.
 
 Starting a project script is equivalent to running that project's code. The
 developer should treat the project as trusted before launching a service. The
@@ -309,8 +334,8 @@ below.
 - Developer signing keys created by `plugin keygen` are unencrypted files at the
   path the developer chose. Private key bytes are never copied into `.dap`
   packages or the plugin store.
-- Source-viewer contents, dependency inventory results, and listening-port
-  results are not stored in the database or in Developaa logs.
+- Source-viewer contents, dependency inventory results, advisory results, and
+  listening-port results are not stored in the database or in Developaa logs.
 - Workspace removal deletes all records for that workspace. Desktop removal
   stops managed processes started from that project first, and never deletes
   project files. Uninstalling the app does not automatically delete the data
@@ -361,6 +386,10 @@ The desktop command surface is deliberately bounded:
   resolved versions from root-level lockfiles in a registered workspace;
 - `export_dependency_sbom` — an explicit CycloneDX 1.5 JSON export of the
   resolved dependency snapshot to a new local file outside application data;
+- `check_dependency_advisories` — an explicit OSV.dev lookup of
+  registry-identified resolved package names, versions, and ecosystems; the UI
+  asks for confirmation first, endpoints are fixed, requests and responses are
+  bounded, no paths or contents are sent, and results are session-only;
 - `start_project_script`, `stop_project_script`, `list_managed_services` — npm
   script lifecycle and metadata;
 - `list_listening_ports` — local TCP listeners with exact-PID managed-service

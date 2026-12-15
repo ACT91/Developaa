@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 
 use crate::lockfile::{LockedDependency, LockfileSummary};
+use crate::registry::registry_ecosystem;
 
 const MAX_PROJECT_NAME_CHARS: usize = 200;
 
@@ -150,42 +151,15 @@ fn bom_ref(entry: &LockedDependency) -> String {
 }
 
 fn purl(entry: &LockedDependency) -> Option<String> {
-    if entry.local {
-        return None;
-    }
-    match entry.source.as_str() {
-        "package-lock.json" if npm_resolved_from_registry(entry) => {
-            Some(npm_purl(&entry.name, &entry.version))
-        }
-        "Cargo.lock" if entry.resolved.as_deref().is_some_and(is_crates_io) => Some(format!(
+    match registry_ecosystem(entry)? {
+        "npm" => Some(npm_purl(&entry.name, &entry.version)),
+        "crates.io" => Some(format!(
             "pkg:cargo/{}@{}",
             encode(&entry.name),
             encode(&entry.version)
         )),
         _ => None,
     }
-}
-
-fn is_crates_io(source: &str) -> bool {
-    source == "registry+https://github.com/rust-lang/crates.io-index"
-}
-
-fn npm_resolved_from_registry(entry: &LockedDependency) -> bool {
-    let Some(resolved) = entry.resolved.as_deref() else {
-        return false;
-    };
-    if !resolved.starts_with("http://") && !resolved.starts_with("https://") {
-        return false;
-    }
-    let Some(file) = resolved
-        .split(['?', '#'])
-        .next()
-        .and_then(|path| path.rsplit('/').next())
-    else {
-        return false;
-    };
-    let package = entry.name.rsplit('/').next().unwrap_or(&entry.name);
-    file == format!("{package}-{}.tgz", entry.version)
 }
 
 fn npm_purl(name: &str, version: &str) -> String {

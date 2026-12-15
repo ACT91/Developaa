@@ -9,6 +9,7 @@ import {
   GitBranch,
   Layers3,
   RefreshCw,
+  ShieldAlert,
   Trash2,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
@@ -29,6 +30,7 @@ import {
   TableRow,
 } from "../components/ui/table";
 import {
+  formatTime,
   healthTone,
   languageColor,
   relativeTime,
@@ -44,6 +46,9 @@ import {
   changedFileTitle,
 } from "../lib/git";
 import type {
+  AdvisoryDetail,
+  AdvisoryPackage,
+  AdvisoryReport,
   Dependency,
   DependencyInventory,
   DependencyKind,
@@ -166,6 +171,15 @@ const DEPENDENCY_KIND_CLASS: Record<DependencyKind, string> = {
   optional: "border-line bg-surface text-faint",
 };
 
+const ADVISORY_SEVERITY_CLASS: Record<string, string> = {
+  critical: "border-destructive/40 bg-destructive/10 text-destructive",
+  high: "border-destructive/30 bg-destructive/10 text-destructive",
+  moderate: "border-warning/30 bg-warning/10 text-warning",
+  medium: "border-warning/30 bg-warning/10 text-warning",
+  low: "border-info/30 bg-info/10 text-info",
+  info: "border-line bg-raised text-muted-foreground",
+};
+
 function ProjectDependencies({
   projectId,
   query,
@@ -179,6 +193,10 @@ function ProjectDependencies({
   const [error, setError] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [advisoryReport, setAdvisoryReport] = useState<AdvisoryReport | null>(null);
+  const [advisoryError, setAdvisoryError] = useState<string | null>(null);
+  const [checkingAdvisories, setCheckingAdvisories] = useState(false);
+  const [advisoryConsent, setAdvisoryConsent] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -209,6 +227,12 @@ function ProjectDependencies({
       cancelled = true;
     };
   }, [api, projectId, revision, attempt]);
+
+  useEffect(() => {
+    setAdvisoryReport(null);
+    setAdvisoryError(null);
+    setAdvisoryConsent(false);
+  }, [attempt, projectId]);
 
   const normalized = query.trim().toLowerCase();
   const dependencies = useMemo(() => {
@@ -246,6 +270,20 @@ function ProjectDependencies({
         .includes(normalized)
     );
   }, [inventory, normalized]);
+
+  const advisoryRows = useMemo(() => {
+    const details = new Map(
+      (advisoryReport?.details ?? []).map((detail) => [detail.id, detail])
+    );
+    const rows: { pkg: AdvisoryPackage; id: string; detail?: AdvisoryDetail }[] =
+      [];
+    for (const pkg of advisoryReport?.packages ?? []) {
+      for (const id of pkg.ids) {
+        rows.push({ pkg, id, detail: details.get(id) });
+      }
+    }
+    return rows;
+  }, [advisoryReport]);
 
   const lockSourceFor = (manifest: string) =>
     manifest === "package.json"
@@ -303,6 +341,24 @@ function ProjectDependencies({
       setExportError(caught instanceof Error ? caught.message : String(caught));
     } finally {
       setExporting(false);
+    }
+  };
+
+  const checkAdvisories = async () => {
+    if (!api) {
+      return;
+    }
+    setAdvisoryConsent(false);
+    setCheckingAdvisories(true);
+    setAdvisoryError(null);
+    try {
+      const report = await api.checkDependencyAdvisories(projectId);
+      setAdvisoryReport(report);
+    } catch (caught) {
+      setAdvisoryReport(null);
+      setAdvisoryError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setCheckingAdvisories(false);
     }
   };
 
@@ -465,16 +521,36 @@ function ProjectDependencies({
         title="Resolved versions"
         meta={`${inventory?.locked.length ?? 0} locked`}
         action={
-          <button
-            type="button"
-            className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
-            disabled={exporting || !api?.live || !inventory?.locked.length}
-            onClick={() => void exportSbom()}
-            title="Export resolved packages as a CycloneDX 1.5 JSON file"
-          >
-            <Download size={11} />
-            {exporting ? "Exporting…" : "Export SBOM"}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
+              disabled={
+                checkingAdvisories ||
+                exporting ||
+                !api?.live ||
+                !inventory?.locked.length
+              }
+              onClick={() => {
+                setAdvisoryError(null);
+                setAdvisoryConsent(true);
+              }}
+              title="Send registry-identified package names and versions to OSV.dev after confirmation"
+            >
+              <ShieldAlert size={11} />
+              {checkingAdvisories ? "Checking…" : "Check advisories"}
+            </button>
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
+              disabled={exporting || !api?.live || !inventory?.locked.length}
+              onClick={() => void exportSbom()}
+              title="Export resolved packages as a CycloneDX 1.5 JSON file"
+            >
+              <Download size={11} />
+              {exporting ? "Exporting…" : "Export SBOM"}
+            </button>
+          </div>
         }
         flush
       >
@@ -485,6 +561,45 @@ function ProjectDependencies({
           >
             {exportError}
           </p>
+        ) : null}
+        {advisoryError ? (
+          <p
+            role="alert"
+            className="border-b border-line px-3 py-1.5 text-[10px] text-destructive"
+          >
+            {advisoryError}
+          </p>
+        ) : null}
+        {advisoryConsent ? (
+          <div
+            role="region"
+            aria-label="Advisory check confirmation"
+            className="border-b border-line bg-raised/40 px-3 py-2.5"
+          >
+            <p className="text-[10.5px] leading-relaxed text-muted-foreground">
+              Send the names, versions, and ecosystems of registry-identified
+              packages to{" "}
+              <code className="font-mono text-foreground">api.osv.dev</code> for
+              an advisory lookup? No project name, path, lockfile contents, or
+              SBOM is sent, and results stay in this session.
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="rounded border border-line-strong bg-raised px-2 py-1 text-[10px] font-medium text-foreground hover:bg-surface"
+                onClick={() => void checkAdvisories()}
+              >
+                Send to OSV.dev
+              </button>
+              <button
+                type="button"
+                className="rounded px-2 py-1 text-[10px] text-muted-foreground hover:text-foreground"
+                onClick={() => setAdvisoryConsent(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
         ) : null}
         {inventory?.lockfiles.length ? (
           <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-3 py-2">
@@ -606,20 +721,155 @@ function ProjectDependencies({
           </>
         )}
         <p className="border-t border-line px-3 py-2 text-[10px] text-faint">
-          CycloneDX 1.5 JSON from lockfile-resolved packages. The export
-          re-reads the root lockfiles, writes a new file, marks unparsed or
-          truncated lockfiles, and includes no license, hash, or advisory data.
+          SBOM export writes CycloneDX 1.5 JSON from lockfile-resolved packages.
+          The export re-reads the root lockfiles, marks unparsed or truncated
+          lockfiles, and includes no license, hash, or advisory data. Advisory
+          checks are a separate, confirmed OSV.dev lookup.
         </p>
       </Panel>
+
+      {advisoryReport ? (
+        <Panel
+          title="Advisories"
+          meta={
+            advisoryReport.packages.length
+              ? `${advisoryReport.packages.length} ${
+                  advisoryReport.packages.length === 1
+                    ? "package"
+                    : "packages"
+                } flagged`
+              : "none reported"
+          }
+          flush
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-3 py-2 text-[10px] text-faint">
+            <span>
+              Checked {advisoryReport.checkedPackages} registry{" "}
+              {advisoryReport.checkedPackages === 1 ? "package" : "packages"} on
+              OSV.dev at {formatTime(advisoryReport.checkedAt)}
+            </span>
+            {advisoryReport.skippedPackages ? (
+              <span>
+                {advisoryReport.skippedPackages} lockfile{" "}
+                {advisoryReport.skippedPackages === 1 ? "entry" : "entries"}{" "}
+                skipped (local or unconfirmed registry identity)
+              </span>
+            ) : null}
+          </div>
+          {advisoryReport.truncated ? (
+            <p className="border-b border-line px-3 py-1.5 text-[10px] text-warning">
+              The query or results were truncated by a safety limit; some
+              packages or advisories may be missing.
+            </p>
+          ) : null}
+          {advisoryReport.checkedPackages === 0 ? (
+            <p className="px-4 py-6 text-center text-[11px] text-muted-foreground">
+              No registry-identified packages were available to check. Local
+              and unconfirmed entries are not sent to OSV.dev.
+            </p>
+          ) : advisoryReport.packages.length === 0 ? (
+            <p className="px-4 py-6 text-center text-[11px] text-muted-foreground">
+              OSV.dev returned no advisories for the checked versions. This is
+              not a guarantee that the packages are unaffected.
+            </p>
+          ) : (
+            <div className="table-wrap w-full overflow-x-auto">
+              <Table className="data-table text-[11.5px]">
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead scope="col">Package</TableHead>
+                    <TableHead scope="col" className="w-[100px]">
+                      Version
+                    </TableHead>
+                    <TableHead scope="col" className="w-[150px]">
+                      Advisory
+                    </TableHead>
+                    <TableHead scope="col" className="w-[90px]">
+                      Severity
+                    </TableHead>
+                    <TableHead scope="col">Summary</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {advisoryRows.slice(0, 100).map(({ pkg, id, detail }) => (
+                    <TableRow
+                      key={`${pkg.ecosystem}:${pkg.name}:${pkg.version}:${id}`}
+                    >
+                      <TableCell>
+                        <div className="font-mono text-[10.5px] font-medium">
+                          {pkg.name}
+                        </div>
+                        <div className="mt-0.5 text-[9px] text-faint">
+                          {pkg.ecosystem} · {pkg.direct ? "direct" : "transitive"}
+                        </div>
+                      </TableCell>
+                      <TableCell className="font-mono text-[10px] text-muted-foreground">
+                        {pkg.version}
+                      </TableCell>
+                      <TableCell className="font-mono text-[10px] text-muted-foreground">
+                        <div>{id}</div>
+                        {detail?.aliases.length ? (
+                          <div className="mt-0.5 font-sans text-[9px] text-faint">
+                            {detail.aliases.join(", ")}
+                          </div>
+                        ) : null}
+                      </TableCell>
+                      <TableCell>
+                        {detail?.severity ? (
+                          <span
+                            className={cn(
+                              "inline-flex rounded-[3px] border px-1.5 py-px text-[9px] font-medium uppercase",
+                              ADVISORY_SEVERITY_CLASS[detail.severity] ??
+                                ADVISORY_SEVERITY_CLASS.info
+                            )}
+                          >
+                            {detail.severity}
+                          </span>
+                        ) : (
+                          <span className="text-[9px] text-faint">
+                            not stated
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="max-w-[420px] text-[10px] leading-relaxed text-muted-foreground">
+                        {detail?.summary ?? (
+                          <span className="text-faint">Summary unavailable</span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+          {advisoryRows.length > 100 ? (
+            <p className="border-t border-line px-3 py-2 text-[10px] text-faint">
+              Showing the first 100 of {advisoryRows.length} advisory matches.
+            </p>
+          ) : null}
+          {advisoryReport.detailsTruncated ? (
+            <p className="border-t border-line px-3 py-1.5 text-[10px] text-warning">
+              Some advisory details were not fetched within the safety limits.
+            </p>
+          ) : null}
+          <p className="border-t border-line px-3 py-2 text-[10px] text-faint">
+            OSV.dev records matched by exact resolved version. Installed state,
+            reachability, and available fixes are not checked. An empty result
+            is not a safety guarantee.
+          </p>
+        </Panel>
+      ) : null}
 
       <Panel title="Inventory boundary" flush>
         <p className="p-3 text-[10.5px] leading-relaxed text-muted-foreground">
           This inventory lists direct declarations from supported manifests and
           resolved versions from root-level package-lock.json and Cargo.lock.
-          It does not verify installed packages, contact registries, check
-          advisories, or detect outdated releases. Other lockfile formats are
-          not parsed. Cargo.lock packages without a registry source, such as
-          workspace members and path dependencies, are marked local.
+          It does not verify installed packages, detect outdated releases, or
+          query registries. Advisory checks run only after confirmation and send
+          just package names, versions, and ecosystems to OSV.dev. Other
+          lockfile formats are not parsed. Cargo.lock packages without a
+          registry source, such as workspace members and path dependencies, are
+          marked local.
           {inventory?.truncated
             ? " The inventory reached a safety limit; entries may be incomplete."
             : ""}
