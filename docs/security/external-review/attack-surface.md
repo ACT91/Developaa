@@ -19,7 +19,7 @@ model.
 | `get_project` | `workspace_id` | Reads stored project metadata. | desktop tests |
 | `refresh_project` | `workspace_id` | Runs local Git status in the registered root. | core/Git tests |
 | `inspect_dependencies` | `workspace_id` | Reads supported manifests at the root; no registry or transitive resolution. | core tests |
-| `inspect_environment` | `workspace_id` | Reads manifests and runs fixed version probes for Git, Node, npm, Python, Rust, Docker. | desktop tests |
+| `inspect_environment` | `workspace_id` | Reads root-level manifests and version files, then runs fixed version probes for Git, Node, npm, Python, Rust, Docker, plus pnpm/Yarn/Bun/Go when declared. Comparisons are advisory and never install or switch tools. | desktop tests |
 | `list_listening_ports` | none | Runs `netstat`/`tasklist` or `lsof`/`ss`; parses local output. | `port_tests` |
 | `send_http_request` | method, URL, headers, body | Allows `http`/`https`; limits methods to GET/POST/PUT/PATCH/DELETE/HEAD; validates header names/values; caps body at 1 MB and response at 5 MB; 60 s timeout. Local/private targets and redirects are accepted risk. | desktop tests |
 | `start_project_script` | `workspace_id`, `script` | Requires the script to exist in the project's `package.json`; restricts the name to ASCII alphanumerics and `_:-.`; runs `npm run -- <script>` in the canonical root; pipes output to the session. | process-tree tests |
@@ -91,7 +91,8 @@ Tests: `crates/developaa-ipc` transport/server tests, `tests/ipc-smoke.mjs`.
 ## Process and OS execution
 
 - Environment probes: `inspect_environment` runs fixed commands with fixed
-  arguments (`git --version`, `node --version`, etc.).
+  arguments (`git --version`, `node --version`, etc.) and the ambient PATH. It
+  never installs, upgrades, or switches a tool.
 - Port inspection: `list_listening_ports` runs `netstat`/`tasklist` on Windows
   and `lsof`/`ss` on Unix-like systems.
 - Git: registration and refresh run the developer's `git` executable with fixed

@@ -17,6 +17,9 @@ stable release exists yet.
 - Git view with branch synchronization, file-level staged and worktree states,
   and a bounded recent-commit sample. Git remains read-only; staging and
   committing stay in the IDE or terminal.
+- Environment profiles compare declared Node.js, npm, pnpm/Yarn/Bun, Python,
+  Rust, Go, and Docker requirements with locally installed versions. Results
+  are advisory; no installation, upgrade, or version switching is performed.
 - IDE diagnostics through the authenticated VS Code connector, normalized and
   grouped by project, severity, file, and rule.
 - Environment, dependency, npm script, service, listening-port, HTTP, and

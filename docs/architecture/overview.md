@@ -118,7 +118,8 @@ Neovim connectors are planned; none exists today.
 The desktop shell also hosts bounded local workflows that are not IDE
 collection:
 
-- environment probing for six common toolchains;
+- environment probing for common toolchains, with declared-requirement
+  comparison and requirement-driven package-manager probes;
 - dependency inventory from direct manifest declarations;
 - npm script launch with stdout/stderr capture and process-tree stop;
 - local TCP listener inspection with exact-PID managed-service correlation;
@@ -247,7 +248,7 @@ migration that exists today. Source-viewer contents are never written to Sled.
 | Rust core, IPC, diagnostics, git, projects, analysis | Current | Local intelligence foundation |
 | Sled persistence | Current | Versioned migrations, pre-migration backup, duplicate-path reconciliation |
 | VS Code connector | Current | Metadata only; no source contents |
-| Environment inspector | Current | Six toolchain probes, manifests, and npm scripts per workspace |
+| Environment inspector | Current | Base toolchain probes, requirement-driven package-manager probes, declared-version comparison, manifests, and npm scripts per workspace. Read-only: no install or switch |
 | Dependency inventory | Current | Direct declarations from seven manifest formats; no transitive or advisory data |
 | Service manager | Current | Declared npm scripts, process metadata, stdout/stderr, process-tree stop |
 | Local port inspection | Current | TCP listeners with process metadata; exact-PID correlation to managed services |
@@ -258,7 +259,7 @@ migration that exists today. Source-viewer contents are never written to Sled.
 | Plugin development CLI | Current | Scaffold, build, pack, validate, install, list, run, enable, disable, uninstall |
 | Plugin host and Rust SDK | Current | Local Wasmtime host and minimal workspace SDK; unsigned packages and public SDK release remain |
 | Extension marketplace | Planned | No registry, publisher verification, reviews, downloads, or update service |
-| Runtime switching and environment profiles | Planned | Inspection only; no install or switch workflow |
+| Runtime switching and environment installation | Planned | Profiles compare declarations with installed versions; no install or switch workflow |
 | Additional database drivers | Planned | PostgreSQL is the only driver |
 | Dependency advisory intelligence | Planned | No advisory feed or SBOM generator |
 | AI development assistant integration | Planned | No AI provider or context assembly |
@@ -289,7 +290,9 @@ migration that exists today. Source-viewer contents are never written to Sled.
   connector converge on one workspace record for the same folder.
 - Source-file reads for display use only the scoped `read_project_source`
   command. Contents are never persisted.
-- Environment inspection reads manifests and executes version probes.
+- Environment inspection reads root-level manifests and version files, then
+  executes fixed version probes with the ambient PATH. Comparisons are advisory;
+  Developaa never installs, upgrades, or switches tools.
 - Dependency inventory reads direct declarations only; it does not resolve
   transitive packages, installed versions, advisories, or releases.
 - The security scan reads bounded text files only when the developer starts a

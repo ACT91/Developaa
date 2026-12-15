@@ -24,6 +24,8 @@ use tauri::{Emitter, Manager, RunEvent, State};
 use std::time::Instant;
 use tokio::sync::watch;
 
+mod environment;
+
 struct DesktopState {
     core: Arc<Core>,
     server: Arc<IpcServer>,
@@ -126,6 +128,7 @@ struct SourceFile {
 #[serde(rename_all = "camelCase")]
 struct EnvironmentSnapshot {
     tools: Vec<EnvironmentTool>,
+    requirements: Vec<environment::EnvironmentRequirement>,
     scripts: Vec<EnvironmentScript>,
     manifests: Vec<String>,
 }
@@ -141,6 +144,36 @@ struct EnvironmentTool {
 struct EnvironmentScript {
     name: String,
     command: String,
+}
+
+#[derive(Clone, Copy)]
+struct EnvironmentProbe {
+    key: &'static str,
+    name: &'static str,
+    executable: &'static str,
+    args: &'static [&'static str],
+}
+
+const DEFAULT_ENVIRONMENT_PROBES: &[EnvironmentProbe] = &[
+    EnvironmentProbe { key: "git", name: "Git", executable: "git", args: &["--version"] },
+    EnvironmentProbe { key: "node", name: "Node.js", executable: "node", args: &["--version"] },
+    EnvironmentProbe { key: "npm", name: "npm", executable: "npm", args: &["--version"] },
+    EnvironmentProbe { key: "python", name: "Python", executable: "python", args: &["--version"] },
+    EnvironmentProbe { key: "rust", name: "Rust", executable: "rustc", args: &["--version"] },
+    EnvironmentProbe { key: "docker", name: "Docker", executable: "docker", args: &["--version"] },
+];
+
+/// Probe package managers and toolchains only when project metadata declares
+/// them, so the extra process spawns match a real requirement.
+fn required_environment_probe(key: &str) -> Option<EnvironmentProbe> {
+    let probe = match key {
+        "pnpm" => EnvironmentProbe { key: "pnpm", name: "pnpm", executable: "pnpm", args: &["--version"] },
+        "yarn" => EnvironmentProbe { key: "yarn", name: "Yarn", executable: "yarn", args: &["--version"] },
+        "bun" => EnvironmentProbe { key: "bun", name: "Bun", executable: "bun", args: &["--version"] },
+        "go" => EnvironmentProbe { key: "go", name: "Go", executable: "go", args: &["version"] },
+        _ => return None,
+    };
+    Some(probe)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -699,13 +732,73 @@ async fn inspect_environment(
         .and_then(|json| json.get("scripts").and_then(serde_json::Value::as_object).cloned())
         .map(|items| items.into_iter().map(|(name, command)| EnvironmentScript { name, command: command.as_str().unwrap_or("").to_string() }).collect())
         .unwrap_or_default();
-    let probes = [("Git", "git", "--version"), ("Node.js", "node", "--version"), ("npm", "npm", "--version"), ("Python", "python", "--version"), ("Rust", "rustc", "--version"), ("Docker", "docker", "--version")];
-    let tools = probes.into_iter().map(|(name, executable, argument)| {
-        let output = std::process::Command::new(executable).arg(argument).output().ok();
-        let version = output.as_ref().filter(|result| result.status.success()).map(|result| String::from_utf8_lossy(&result.stdout).trim().to_string()).filter(|value| !value.is_empty());
-        EnvironmentTool { name: name.to_string(), available: version.is_some(), version }
-    }).collect();
-    Ok(EnvironmentSnapshot { tools, scripts, manifests })
+
+    let expected = environment::collect_requirements(root);
+    let mut probes = DEFAULT_ENVIRONMENT_PROBES.to_vec();
+    for requirement in &expected {
+        if !probes.iter().any(|probe| probe.key == requirement.tool_key) {
+            if let Some(probe) = required_environment_probe(&requirement.tool_key) {
+                probes.push(probe);
+            }
+        }
+    }
+
+    // Probes run with fixed arguments and the ambient PATH. They are read-only
+    // version checks; nothing is installed, upgraded, or fetched.
+    let results: HashMap<&'static str, (&'static str, Option<String>)> = probes
+        .iter()
+        .map(|probe| {
+            let output = Command::new(probe.executable).args(probe.args).output().ok();
+            let version = output
+                .as_ref()
+                .filter(|result| result.status.success())
+                .map(|result| {
+                    let stdout = String::from_utf8_lossy(&result.stdout).trim().to_string();
+                    if stdout.is_empty() {
+                        String::from_utf8_lossy(&result.stderr).trim().to_string()
+                    } else {
+                        stdout
+                    }
+                })
+                .filter(|value| !value.is_empty());
+            (probe.key, (probe.name, version))
+        })
+        .collect();
+
+    let tools = probes
+        .iter()
+        .map(|probe| {
+            let version = results.get(probe.key).and_then(|(_, version)| version.clone());
+            EnvironmentTool { name: probe.name.to_string(), available: version.is_some(), version }
+        })
+        .collect();
+
+    let mut requirements: Vec<environment::EnvironmentRequirement> = expected
+        .into_iter()
+        .map(|item| {
+            let (display, output) = results
+                .get(item.tool_key.as_str())
+                .map(|(name, version)| (*name, version.as_deref()))
+                .unwrap_or((item.tool_key.as_str(), None));
+            let evaluation = environment::evaluate_requirement(display, &item.expected, output);
+            environment::EnvironmentRequirement {
+                tool: display.to_string(),
+                expected: item.expected,
+                source: item.source,
+                actual: evaluation.actual,
+                status: evaluation.status,
+                guidance: evaluation.guidance,
+            }
+        })
+        .collect();
+    requirements.sort_by(|left, right| {
+        left.status
+            .rank()
+            .cmp(&right.status.rank())
+            .then_with(|| left.tool.cmp(&right.tool))
+    });
+
+    Ok(EnvironmentSnapshot { tools, requirements, scripts, manifests })
 }
 
 #[tauri::command]
