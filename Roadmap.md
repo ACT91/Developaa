@@ -252,7 +252,7 @@ tested now, every future release risks data loss or silent corruption.
 
 ### Milestone 2 — Release engineering and security baseline
 
-**Status:** Implementation and unsigned validation complete; signed-release validation and independent review remain. CI, expanded end-to-end coverage, installer builds, clean-install smoke jobs, version alignment, reviewed log export, upgrade-preservation coverage, third-party notices, and an internal security review record are implemented. Hosted run 49257883415 passed every job on Windows, macOS, and Linux, including MSI, DMG, and DEB clean-install smoke. No paid signing credentials are configured. Windows signing is planned through the free SignPath Foundation OSS program, pending acceptance; macOS signing requires the paid Apple Developer Program and is deferred. A manual unsigned Windows/Linux preview workflow and a code signing policy are in place, and the unsigned v0.1.0-preview.1 Windows/Linux preview is published. No signed release has been produced. Independent review is also outstanding.
+**Status:** Implementation and unsigned validation complete; signed-release validation and independent review remain. CI, expanded end-to-end coverage, installer builds, clean-install smoke jobs, version alignment, reviewed log export, upgrade-preservation coverage, third-party notices, and an internal security review record are implemented. Hosted run 49257883415 passed every job on Windows, macOS, and Linux, including MSI, DMG, and DEB clean-install smoke. No paid signing credentials are configured. Windows signing is planned through the free SignPath Foundation OSS program, pending acceptance; macOS signing requires the paid Apple Developer Program and is deferred. A manual unsigned Windows/Linux preview workflow and a code signing policy are in place, and the unsigned v0.1.0-preview.1 Windows/Linux preview is published. No signed release has been produced. A public security policy, external-review packet, threat model, attack-surface inventory, private vulnerability reporting, CodeQL, Dependabot security updates, and secret scanning are now in place, but no independent report exists.
 **Relative size:** L
 **Depends on:** M1 for stable storage; CI can be started immediately
 **Why it matters:** A tool developers install must be reproducible, signed,
@@ -307,8 +307,13 @@ security mistake.
    Implemented as an internal maintainer review in
    [docs/security/review.md](docs/security/review.md). It records IPC, command,
    CSP, path, SQL, HTTP, process, log, plugin, dependency, and release controls,
-   fixed findings, accepted risks, and open release gates. Independent review
-   remains outstanding.
+   fixed findings, accepted risks, and open release gates. A public
+   [security policy](SECURITY.md),
+   [external-review packet](docs/security/external-review/README.md),
+   [threat model](docs/security/external-review/threat-model.md), and
+   [attack-surface inventory](docs/security/external-review/attack-surface.md)
+   are prepared, and free automated scanning and private reporting are enabled.
+   No independent reviewer has completed a report.
 
 #### Definition of done
 
@@ -938,7 +943,8 @@ Start with these, in order:
    path, unsigned preview workflow, and code signing policy are prepared, and
    the unsigned v0.1.0-preview.1 Windows/Linux preview is published. Signed-tag
    validation, independent review, and installer-to-installer upgrade coverage
-   remain; macOS signing requires paid Apple credentials**
+   remain; macOS signing requires paid Apple credentials. The external-review
+   packet is prepared, but no reviewer has completed a report**
 3. Write the plugin ADR set: runtime, package, manifest, capabilities,
    permissions, UI contributions, signing, and lifecycle. **M5 — design recorded; implementation limits documented**
 4. Publish manifest v1 JSON Schema and capability v1 definitions. **M5 — schemas available in-repository; public publication pending**

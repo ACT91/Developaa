@@ -1,0 +1,7 @@
+.git
+**/target
+**/node_modules
+apps/desktop/dist
+extensions/vscode/out
+*.vsix
+*.log

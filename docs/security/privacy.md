@@ -102,7 +102,9 @@ The viewer is a file-access boundary, not a sandbox. It reduces accidental
 exposure of sensitive project files; it does not defend against a compromised
 webview, a compromised same-user process, or malicious plugin code. The local
 plugin runtime is not a complete process-level sandbox and has not received an
-external security review.
+independent external security review. The
+[reviewer packet](external-review/README.md) is prepared, but no reviewer has
+completed a report.
 ## Desktop local tools
 
 These workflows are separate from IDE metadata collection. Each runs on the
@@ -225,9 +227,11 @@ protect against Wasmtime vulnerabilities or bugs in host capability handlers.
 Local Ed25519 signatures verify package integrity, and updates and rollbacks are
 recorded in a local audit log. A local signature does not establish publisher
 identity, and a first side-loaded version may be unsigned. Trusted publisher
-verification, process-level isolation, host-handler deadlines, and an external
-security review remain outstanding. Treat third-party `.dap` files as untrusted
-and install only packages whose code you trust.
+verification, process-level isolation, host-handler deadlines, and an
+independent external security review remain outstanding. The
+[reviewer packet](external-review/README.md) is prepared, but no reviewer has
+completed a report. Treat third-party `.dap` files as untrusted and install only
+packages whose code you trust.
 
 See [the extension platform architecture](../architecture/plugins.md) for the
 host design, API, and remaining security gates.

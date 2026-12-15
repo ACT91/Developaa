@@ -1,8 +1,8 @@
 # Changelog
 
-All notable changes to Developaa are recorded here. The project has not
-published a public release yet; the first version is `0.1.0` and remains
-unreleased until signed installers are published from a release tag.
+All notable changes to Developaa are recorded here. The project has published
+an unsigned Windows/Linux preview; the first version is `0.1.0`, and no signed
+stable release exists yet.
 
 ## 0.1.0 — Unreleased
 
@@ -44,7 +44,9 @@ unreleased until signed installers are published from a release tag.
 - Local lifecycle audit log and host-rendered panels and commands.
 - Rust guest SDK, plugin CLI, template, schemas, and developer documentation.
 - Trusted publisher identity, process-level isolation, host-handler deadlines,
-  marketplace distribution, and an external security review remain outstanding.
+  marketplace distribution, and an independent external security review remain
+  outstanding. The reviewer packet is prepared, but no reviewer has completed a
+  report.
 
 ### Release engineering
 
@@ -80,6 +82,17 @@ unreleased until signed installers are published from a release tag.
   that does not allow development-server connections.
 - Read-only PostgreSQL transactions and bounded HTTP request/response handling.
 - No telemetry, accounts, background uploads, or silent network activity.
+- Plugin-audit exports now reject destinations inside application data, refuse
+  existing files, create the target exclusively, and remove partial output on
+  failure. This closes an arbitrary-overwrite path in the previous export.
+- Public [security policy](SECURITY.md) with GitHub private vulnerability
+  reporting, scope, response expectations, and good-faith research terms.
+- External-review packet with engagement scope, build and test commands,
+  [threat model](docs/security/external-review/threat-model.md), and
+  [attack-surface inventory](docs/security/external-review/attack-surface.md).
+- CodeQL for Actions, JavaScript/TypeScript, and Rust; Dependabot security
+  updates; and secret scanning with push protection enabled on the public
+  repository.
 - Internal security review recorded in
   [docs/security/review.md](docs/security/review.md); signed-release validation
-  and external review remain outstanding.
+  and an independent external review remain outstanding.

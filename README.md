@@ -74,7 +74,11 @@ Project data is stored locally under the platform data directory and is kept
 across application upgrades. Logs stay local and are exported only through a
 sanitized preview that the developer reviews first. The security baseline and
 accepted risks are recorded in
-[docs/security/review.md](docs/security/review.md).
+[docs/security/review.md](docs/security/review.md). Report suspected
+vulnerabilities through GitHub private vulnerability reporting as described in
+[SECURITY.md](SECURITY.md). The
+[external review packet](docs/security/external-review/README.md) is prepared,
+but no independent security review has been completed yet.
 
 ## Code signing policy
 
