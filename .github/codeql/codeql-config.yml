@@ -1,0 +1,8 @@
+name: Developaa CodeQL configuration
+
+# The Rust plugin template ships unrendered `{{crate_name}}` placeholders, so
+# Cargo cannot load it as a workspace and CodeQL reports extraction errors for
+# it. The template is embedded and exercised through the CLI scaffolding code,
+# so exclude the raw template tree from database creation.
+paths-ignore:
+  - templates/plugin-rust/**

@@ -137,9 +137,10 @@ The following automated checks support the control summary:
   all passed in run 49257883415.
 - Plugin-audit export destination safety: desktop
   `plugin_audit_export_refuses_existing_files_and_app_data`.
-- Automated code scanning: GitHub CodeQL default setup for Actions,
-  JavaScript, and TypeScript, plus the Rust workflow in
-  `.github/workflows/codeql.yml`.
+- Automated code scanning: the advanced CodeQL workflow in
+  `.github/workflows/codeql.yml` covers Actions, JavaScript/TypeScript, and
+  Rust. The raw Rust plugin template is excluded because it contains unrendered
+  placeholders; see `.github/codeql/codeql-config.yml`.
 - Security intake: GitHub private vulnerability reporting, Dependabot security
   updates, and secret scanning with push protection are enabled.
 
