@@ -32,7 +32,8 @@ conclusion that no independent review has been completed:
 - The [Anthropic OSS Scanner enrollment](external-review/oss-scanner-enrollment.md)
   was submitted on 2026-12-15 as
   [anthropics/oss-scanner#1757](https://github.com/anthropics/oss-scanner/pull/1757).
-  The CLA is pending and acceptance is discretionary. It is automated external
+  The CLA was signed on 2026-12-15; acceptance is discretionary and no decision
+  has been made. It is automated external
   scanning, not an independent human review.
 - A [Striga open-source audit request](external-review/striga-request.md) was
   submitted on 2026-12-15 by email from the published contact address. No

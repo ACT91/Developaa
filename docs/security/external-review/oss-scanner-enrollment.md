@@ -24,10 +24,10 @@ gate.
 - Inclusion criterion: the "established project that users depend on" checkbox
   is deliberately left unticked. The repository is days old and has no external
   users. The submission explains this and asks the maintainers to judge.
-- Open items: the CLA has not been signed yet, so `CLAAssistant` fails until the
-  maintainer posts the signing comment. The `Claude Approvals` check is blocked
-  until someone with write access to `anthropics/oss-scanner` starts the
-  classifiers on commit `6daabce`; that is an upstream maintainer action.
+- CLA: signed by the maintainer on 2026-12-15; `CLAAssistant` passes.
+- Open items: `Claude Approvals` is blocked until someone with write access to
+  `anthropics/oss-scanner` starts the classifiers on commit `6daabce`, and the
+  pull request needs a code-owner review. Both are upstream actions.
 - Acceptance: not accepted yet. Submission is not enrollment.
 
 ## What the scanner needs
@@ -106,8 +106,7 @@ Docker if a dry-run workflow is needed.
 - [x] `python tools/validate.py` passes.
 - [x] `tools/check developaa` builds and tests successfully. Verified by the
   pull request's `project-builds` job (14m48s, commit `6daabce`), not locally.
-- [ ] The CLA bot's instruction has been followed. Pending the maintainer's
-  signing comment.
+- [x] The CLA bot's instruction has been followed. Signed 2026-12-15.
 - [ ] The project is established and users depend on it. Not claimed: the
   repository is new and has no external users yet.
 - [ ] If GitHub advisories are enabled, `oss-scanner` is a trusted reporter.
