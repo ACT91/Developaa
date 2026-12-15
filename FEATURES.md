@@ -9,6 +9,10 @@ projects and does not include sample workspaces or fabricated results.
 - Register, refresh, and remove project folders. Workspace identity is stable
   for the normalized path; repeated registration reconciles to the existing
   project. Removing a project does not delete project files.
+- Start from a first-run guide that explains the local-first boundary, registers
+  a real project folder, and shows the optional VS Code connector command.
+  Empty project states point to the same action instead of implying that the
+  connector is required.
 - Persist workspace state with versioned storage, pre-migration backups, and
   duplicate-path reconciliation.
 - Report a registered folder that was deleted, moved, or disconnected as

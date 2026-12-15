@@ -35,6 +35,8 @@ export function viewTitle(
       return "Extensions & Integrations";
     case "settings":
       return "Settings";
+    case "onboarding":
+      return "Welcome";
     default:
       return "Overview";
   }
@@ -54,5 +56,11 @@ export function activityForView(
   | "security"
   | "extensions"
   | "settings" {
-  return view.name === "project" ? "projects" : view.name;
+  if (view.name === "project") {
+    return "projects";
+  }
+  if (view.name === "onboarding") {
+    return "dashboard";
+  }
+  return view.name;
 }

@@ -93,7 +93,20 @@ export function ProjectsView({ query, onOpenProject }: ProjectsViewProps) {
             description={
               normalizedQuery
                 ? "Try clearing the search or selecting another language."
-                : "Choose a project folder to add it to your local workspace."
+                : "Add a local folder to analyze its manifests, Git state, and diagnostics. Developaa reads it in place and does not modify project files."
+            }
+            action={
+              !normalizedQuery ? (
+                <button
+                  type="button"
+                  className="inline-flex h-7 items-center gap-1.5 rounded border border-line bg-raised px-2.5 text-[10.5px] text-foreground hover:bg-overlay disabled:opacity-50"
+                  onClick={() => void addProject()}
+                  disabled={!api?.live}
+                >
+                  <FolderPlus size={12} />
+                  Add project
+                </button>
+              ) : undefined
             }
           />
         ) : (

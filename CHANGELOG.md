@@ -10,6 +10,9 @@ stable release exists yet.
 
 - Register, refresh, and remove real local projects without sample data or
   fabricated results.
+- First-run welcome guide explains the local-first boundary, registers a real
+  folder, and shows the optional VS Code connector command. It can be reopened
+  from the command palette, and empty project states point to adding a folder.
 - Dashboard with project health, diagnostics, Git state, and editor activity.
 - IDE diagnostics through the authenticated VS Code connector, normalized and
   grouped by project, severity, file, and rule.

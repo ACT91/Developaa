@@ -398,7 +398,7 @@ export function DashboardView({
                 <span>
                   {normalizedQuery
                     ? "No projects match your search."
-                    : "Open a workspace with the Developaa extension."}
+                    : "No projects registered yet. Add a local folder from Projects to start."}
                 </span>
               </div>
             ) : (

@@ -2,6 +2,7 @@ import {
   Boxes,
   Bug,
   CirclePlay,
+  Compass,
   Database,
   FileCode2,
   FolderTree,
@@ -56,6 +57,8 @@ function tabIcon(view: View): LucideIcon {
       return Puzzle;
     case "settings":
       return Settings;
+    case "onboarding":
+      return Compass;
     default:
       return LayoutDashboard;
   }
