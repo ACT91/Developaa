@@ -21,7 +21,10 @@ projects and does not include sample workspaces or fabricated results.
 - Collect IDE diagnostics and activity through the authenticated VS Code
   connector; normalize and deduplicate diagnostics and group them by project,
   severity, file, and rule.
-- Read local Git branch, upstream, ahead/behind counts, and working-tree state.
+- Read local Git branch, upstream, ahead/behind counts, file-level staged and
+  worktree states, and a bounded recent-commit sample. Git is read-only:
+  staging, committing, checkout, and history changes remain in the IDE or
+  terminal.
 - Inspect direct dependencies from `package.json`, `Cargo.toml`, `pyproject.toml`,
   `requirements.txt`, `Pipfile`, `go.mod`, and `composer.json`.
 - Preview one source file on demand inside a registered project root. The

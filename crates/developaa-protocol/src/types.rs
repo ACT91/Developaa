@@ -107,6 +107,36 @@ fn default_line() -> usize {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct GitChangedFile {
+    pub path: String,
+    #[serde(default = "default_git_status_code")]
+    pub index_status: String,
+    #[serde(default = "default_git_status_code")]
+    pub worktree_status: String,
+    #[serde(default)]
+    pub untracked: bool,
+    #[serde(default)]
+    pub conflicted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_path: Option<String>,
+}
+
+fn default_git_status_code() -> String {
+    ".".into()
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommit {
+    pub hash: String,
+    pub short_hash: String,
+    pub author: String,
+    pub authored_at: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct GitStatus {
     pub is_repository: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -129,6 +159,10 @@ pub struct GitStatus {
     pub renamed: usize,
     #[serde(default)]
     pub changed_files: Vec<String>,
+    #[serde(default)]
+    pub changed_file_details: Vec<GitChangedFile>,
+    #[serde(default)]
+    pub recent_commits: Vec<GitCommit>,
     pub collected_at: String,
 }
 

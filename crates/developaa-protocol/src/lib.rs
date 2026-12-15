@@ -11,7 +11,7 @@ pub use message::{
 };
 pub use runtime::RuntimeInfo;
 pub use types::{
-    AnalysisSummary, DashboardSnapshot, Diagnostic, EditorActivity, FileIssueCount, GitStatus,
-    IdeInfo, PriorityIssue, ProjectInfo, ProjectSnapshot, ProjectSummary, RuleIssueCount, Severity,
-    WorkspaceId,
+    AnalysisSummary, DashboardSnapshot, Diagnostic, EditorActivity, FileIssueCount, GitChangedFile,
+    GitCommit, GitStatus, IdeInfo, PriorityIssue, ProjectInfo, ProjectSnapshot, ProjectSummary,
+    RuleIssueCount, Severity, WorkspaceId,
 };

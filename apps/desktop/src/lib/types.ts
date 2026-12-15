@@ -38,6 +38,23 @@ export interface AnalysisSummary {
   generatedAt: string;
 }
 
+export interface GitChangedFile {
+  path: string;
+  indexStatus: string;
+  worktreeStatus: string;
+  untracked: boolean;
+  conflicted: boolean;
+  previousPath?: string;
+}
+
+export interface GitCommit {
+  hash: string;
+  shortHash: string;
+  author: string;
+  authoredAt: string;
+  summary: string;
+}
+
 export interface GitStatus {
   isRepository: boolean;
   branch?: string;
@@ -50,6 +67,8 @@ export interface GitStatus {
   deleted: number;
   renamed: number;
   changedFiles: string[];
+  changedFileDetails: GitChangedFile[];
+  recentCommits: GitCommit[];
   collectedAt: string;
 }
 

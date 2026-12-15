@@ -152,8 +152,46 @@ impl Core {
     }
 
     pub async fn publish_git(&self, workspace_id: &WorkspaceId, status: GitStatus) -> Result<()> {
+        self.store_git(workspace_id, status, false).await
+    }
+
+    /// Store connector-provided branch and change counts. The connector does not
+    /// collect file-level detail or commit history, so keep the engine's latest
+    /// read-only sample instead of clearing it.
+    pub async fn publish_git_from_connector(
+        &self,
+        workspace_id: &WorkspaceId,
+        status: GitStatus,
+    ) -> Result<()> {
+        self.store_git(workspace_id, status, true).await
+    }
+
+    async fn store_git(
+        &self,
+        workspace_id: &WorkspaceId,
+        mut status: GitStatus,
+        preserve_detail: bool,
+    ) -> Result<()> {
         self.project(workspace_id).await?;
         {
+            let existing = { self.git.read().await.get(workspace_id).cloned() };
+            if preserve_detail && status.is_repository {
+                if let Some(existing) = existing {
+                    if status.changed_file_details.is_empty() {
+                        status.changed_file_details = existing.changed_file_details;
+                        if !status.changed_file_details.is_empty() {
+                            status.changed_files = status
+                                .changed_file_details
+                                .iter()
+                                .map(|file| file.path.clone())
+                                .collect();
+                        }
+                    }
+                    if status.recent_commits.is_empty() {
+                        status.recent_commits = existing.recent_commits;
+                    }
+                }
+            }
             let mut manager = self.git.write().await;
             manager.publish(workspace_id, status.clone());
         }
@@ -402,7 +440,7 @@ fn severity_rank(severity: Severity) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use developaa_protocol::types::Severity;
+    use developaa_protocol::types::{GitChangedFile, GitCommit, Severity};
     use std::time::Duration;
 
     #[tokio::test]
@@ -492,6 +530,88 @@ mod tests {
         let dashboard = core.dashboard().await;
         assert_eq!(dashboard.total_projects, 1);
         assert_eq!(dashboard.projects[0].id, id);
+    }
+
+    #[tokio::test]
+    async fn connector_git_publication_preserves_engine_detail() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let project_dir = directory.path().join("demo-app");
+        std::fs::create_dir_all(&project_dir).expect("project dir");
+        let core = Core::open(directory.path().join("data")).expect("core");
+        let project = core
+            .register_workspace(WorkspaceRegisterParams {
+                workspace_id: WorkspaceId::new(),
+                path: project_dir.to_string_lossy().to_string(),
+                ide: None,
+                language: None,
+                framework: None,
+            })
+            .await
+            .expect("register");
+        let id = project.id.clone();
+
+        let detailed = GitStatus {
+            is_repository: true,
+            changed_files: vec!["src/a.ts".into()],
+            changed_file_details: vec![GitChangedFile {
+                path: "src/a.ts".into(),
+                index_status: "M".into(),
+                worktree_status: ".".into(),
+                ..GitChangedFile::default()
+            }],
+            recent_commits: vec![GitCommit {
+                hash: "abc".into(),
+                short_hash: "abc1234".into(),
+                author: "Ada".into(),
+                authored_at: "2026-12-15T09:00:00Z".into(),
+                summary: "Add a.ts".into(),
+            }],
+            collected_at: now(),
+            ..GitStatus::default()
+        };
+        core.publish_git(&id, detailed)
+            .await
+            .expect("engine publish");
+
+        let connector = GitStatus {
+            is_repository: true,
+            collected_at: now(),
+            ..GitStatus::default()
+        };
+        core.publish_git_from_connector(&id, connector)
+            .await
+            .expect("connector publish");
+        let git = core
+            .snapshot(&id)
+            .await
+            .expect("snapshot")
+            .git
+            .expect("git");
+        assert_eq!(git.changed_file_details.len(), 1);
+        assert_eq!(git.changed_files, vec!["src/a.ts"]);
+        assert_eq!(git.recent_commits.len(), 1);
+
+        // A real engine refresh that observes a clean tree must clear the
+        // previous detail instead of preserving it.
+        core.publish_git(
+            &id,
+            GitStatus {
+                is_repository: true,
+                collected_at: now(),
+                ..GitStatus::default()
+            },
+        )
+        .await
+        .expect("clean publish");
+        let git = core
+            .snapshot(&id)
+            .await
+            .expect("snapshot")
+            .git
+            .expect("git");
+        assert!(git.changed_file_details.is_empty());
+        assert!(git.changed_files.is_empty());
+        assert!(git.recent_commits.is_empty());
     }
 
     #[tokio::test]

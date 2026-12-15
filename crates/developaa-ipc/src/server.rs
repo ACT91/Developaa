@@ -399,7 +399,7 @@ async fn dispatch(
 
         method::GIT_PUBLISH => {
             let params: GitPublishParams = parse_params(params)?;
-            core.publish_git(&params.workspace_id, params.status)
+            core.publish_git_from_connector(&params.workspace_id, params.status)
                 .await
                 .map_err(core_error)?;
             let snapshot = core

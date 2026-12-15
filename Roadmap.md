@@ -343,7 +343,7 @@ security mistake.
 
 ### Milestone 3 — Daily-driver completeness
 
-**Status:** In progress — slice 1 (first-run onboarding) complete; slices 2–8 planned
+**Status:** In progress — slices 1–2 complete; slices 3–8 planned
 **Relative size:** XL, split into smaller releases
 **Depends on:** M1 and M2 for safe storage and releases
 **Why it matters:** Plugins should extend a complete product, not compensate for
@@ -358,7 +358,7 @@ surfaces land before credential-backed persistence and new network actions.
 | # | Slice | Roadmap work | Status |
 | --- | --- | --- | --- |
 | 1 | First-run onboarding and truthful empty states | 7 | Complete |
-| 2 | Git workspace depth: history, changed-file details, and branch visibility; no staging or committing | 6 | Planned |
+| 2 | Git workspace depth: history, changed-file details, and branch visibility; no staging or committing | 6 | Complete |
 | 3 | Environment profiles: expected runtime compared with what is installed, with actionable guidance and no silent installation | 4 | Planned |
 | 4 | Dependency intelligence: declared, installed, and resolved state; explicit advisory check; SBOM export | 5 | Planned |
 | 5 | API inspector persistence: collections, environments, history, keyring secrets, import/export, and redaction | 1 | Planned |
