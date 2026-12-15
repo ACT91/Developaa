@@ -252,7 +252,7 @@ tested now, every future release risks data loss or silent corruption.
 
 ### Milestone 2 — Release engineering and security baseline
 
-**Status:** Implementation and unsigned validation complete; signed-release validation and independent review remain. CI, expanded end-to-end coverage, installer builds, clean-install smoke jobs, version alignment, reviewed log export, upgrade-preservation coverage, third-party notices, and an internal security review record are implemented. Hosted run 49257883415 passed every job on Windows, macOS, and Linux, including MSI, DMG, and DEB clean-install smoke. No paid signing credentials are configured. Windows signing is planned through the free SignPath Foundation OSS program, pending acceptance; macOS signing requires the paid Apple Developer Program and is deferred. A manual unsigned Windows/Linux preview workflow and a code signing policy are in place, and the unsigned v0.1.0-preview.1 Windows/Linux preview is published. No signed release has been produced. A public security policy, external-review packet, threat model, attack-surface inventory, private vulnerability reporting, CodeQL, Dependabot security updates, and secret scanning are now in place, but no independent report exists.
+**Status:** Implementation and unsigned validation complete; signed-release validation and independent review remain. CI, expanded end-to-end coverage, installer builds, clean-install smoke jobs, version alignment, reviewed log export, upgrade-preservation coverage, third-party notices, and an internal security review record are implemented. Hosted run 49257883415 passed every job on Windows, macOS, and Linux, including MSI, DMG, and DEB clean-install smoke. No paid signing credentials are configured. Windows signing is planned through the free SignPath Foundation OSS program, pending acceptance; macOS signing requires the paid Apple Developer Program and is deferred. A manual unsigned Windows/Linux preview workflow and a code signing policy are in place, and the unsigned v0.1.0-preview.1 Windows/Linux preview is published. No signed release has been produced. A public security policy, external-review packet, threat model, attack-surface inventory, private vulnerability reporting, CodeQL, Dependabot security updates, and secret scanning are now in place. The free Anthropic OSS Scanner enrollment was submitted on 2026-12-15 (PR #1757, CLA pending), and the Striga request is prepared but not sent. No independent report exists.
 **Relative size:** L
 **Depends on:** M1 for stable storage; CI can be started immediately
 **Why it matters:** A tool developers install must be reproducible, signed,
@@ -313,7 +313,10 @@ security mistake.
    [threat model](docs/security/external-review/threat-model.md), and
    [attack-surface inventory](docs/security/external-review/attack-surface.md)
    are prepared, and free automated scanning and private reporting are enabled.
-   No independent reviewer has completed a report.
+   The free Anthropic OSS Scanner enrollment is submitted
+   ([PR #1757](https://github.com/anthropics/oss-scanner/pull/1757), CLA
+   pending), and the Striga request is prepared for the maintainer to send. No
+   independent reviewer has completed a report.
 
 #### Definition of done
 

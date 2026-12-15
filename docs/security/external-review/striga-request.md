@@ -1,9 +1,9 @@
 # Striga open-source audit request
 
-[Striga](https://striga.ai/open-source) offers free audits to qualifying
-open-source projects. Acceptance is discretionary. This is the request text to
-send through <https://striga.ai/contact/open-source> or the contact address on
-that page.
+[Striga](https://www.striga.ai/contact/open-source) offers free audits to
+qualifying open-source projects. Acceptance is discretionary. This is the
+request text to send through the contact form or the contact address on that
+page.
 
 ## Status
 
@@ -11,8 +11,10 @@ that page.
 - Submitted: no
 - Requester: Stanley Gersom, Maintainer
 - Contact: `mwactac@gmail.com` (confirmed by the maintainer on 2026-12-15)
-- Blocker: none before sending. The request has to be sent from that address so
-  the vendor's reply reaches the maintainer.
+- Blocker: the maintainer has to send it. An automated form submission on
+  2026-12-15 was rejected by the site's server action (`400 Invalid Server
+  Action request`), so email to <info@striga.ai> from `mwactac@gmail.com` is the
+  reliable path. The vendor's reply has to reach that address.
 
 ## Request text
 
@@ -63,12 +65,14 @@ GITHUB: https://github.com/ACT91
 
 ## How to send
 
-Use the open-source audit form at <https://striga.ai/contact/open-source> or
-email <info@striga.ai>. The form asks for a name, work email, optional company,
-and the project/message text. Paste the request above into the message field and
-use `mwactac@gmail.com` as the work email. The request must come from that
-address because the vendor replies to it; do not send it from an address the
-maintainer does not monitor.
+Email <info@striga.ai> from `mwactac@gmail.com`. The contact form at
+<https://www.striga.ai/contact/open-source> is an alternative if it accepts the
+submission, but its generated server action rejected an automated POST, so email
+is the path that does not depend on browser automation. The form asks for a
+name, work email, optional company, and the project/message text. Paste the
+request above into the message field and use `mwactac@gmail.com` as the work
+email. The request must come from that address because the vendor replies to it;
+do not send it from an address the maintainer does not monitor.
 
 ## What to attach or link
 
