@@ -19,6 +19,7 @@ model.
 | `get_project` | `workspace_id` | Reads stored project metadata. | desktop tests |
 | `refresh_project` | `workspace_id` | Runs local Git status in the registered root. | core/Git tests |
 | `inspect_dependencies` | `workspace_id` | Reads supported manifests and root-level `package-lock.json`/`Cargo.lock`; bounded file sizes and entry counts; other lockfile formats are reported without parsing. No registry, installed-package, or advisory access. | core tests |
+| `export_dependency_sbom` | `workspace_id`, destination | Re-reads the resolved dependency inventory and writes CycloneDX 1.5 JSON only to a new file outside application data; never overwrites; syncs before success and removes partial output on failure. Package URLs are derived conservatively from lockfile entries, and unparsed or truncated lockfiles are marked. No network, license, hash, installed-state, or advisory access. | `sbom` tests; `sbom_export_writes_new_cyclonedx_json_and_refuses_reuse` |
 | `inspect_environment` | `workspace_id` | Reads root-level manifests and version files, then runs fixed version probes for Git, Node, npm, Python, Rust, Docker, plus pnpm/Yarn/Bun/Go when declared. Comparisons are advisory and never install or switch tools. | desktop tests |
 | `list_listening_ports` | none | Runs `netstat`/`tasklist` or `lsof`/`ss`; parses local output. | `port_tests` |
 | `send_http_request` | method, URL, headers, body | Allows `http`/`https`; limits methods to GET/POST/PUT/PATCH/DELETE/HEAD; validates header names/values; caps body at 1 MB and response at 5 MB; 60 s timeout. Local/private targets and redirects are accepted risk. | desktop tests |
@@ -52,9 +53,10 @@ model.
   dialog.
 - Several commands accept file paths (`register_project`,
   `inspect_plugin_package`, `install_plugin_package`, `export_logs`,
-  `export_plugin_audit`). The UI obtains them from native dialogs, but the Rust
-  commands do not prove the path came from a dialog. Check whether a compromised
-  webview can exploit this beyond the documented UI action.
+  `export_plugin_audit`, `export_dependency_sbom`). The UI obtains them from
+  native dialogs, but the Rust commands do not prove the path came from a
+  dialog. Check whether a compromised webview can exploit this beyond the
+  documented UI action.
 - `send_http_request` and `inspect_postgres` are intentionally able to reach
   arbitrary local/private targets. Check whether their validation and limits can
   be bypassed, not whether SSRF is possible by design.

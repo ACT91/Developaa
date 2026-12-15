@@ -443,6 +443,47 @@ async fn inspect_dependencies(
 }
 
 #[tauri::command]
+async fn export_dependency_sbom(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+    destination: String,
+) -> Result<usize, String> {
+    let id = WorkspaceId::from_string(workspace_id);
+    let snapshot = state
+        .core
+        .snapshot(&id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let inventory = state
+        .core
+        .dependencies(&id)
+        .await
+        .map_err(|error| error.to_string())?;
+    if inventory.locked.is_empty() {
+        return Err("No lockfile-resolved packages are available to export.".to_string());
+    }
+    let document = developaa_core::cyclonedx_sbom(
+        &snapshot.project.name,
+        &inventory.locked,
+        &inventory.lockfiles,
+    );
+    let components = document
+        .get("components")
+        .and_then(serde_json::Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0);
+    let content = serde_json::to_string_pretty(&document)
+        .map_err(|error| format!("Could not generate the SBOM: {error}"))?;
+    let target = validate_new_export_destination(
+        state.core.data_dir(),
+        Path::new(&destination),
+        "application data",
+    )?;
+    write_new_export(&target, content.as_bytes(), "SBOM")?;
+    Ok(components)
+}
+
+#[tauri::command]
 async fn list_listening_ports(
     state: State<'_, DesktopState>,
 ) -> Result<Vec<ListeningPort>, String> {
@@ -1238,6 +1279,25 @@ fn prepare_log_export(log_directory: &Path) -> Result<(String, LogExportPreview)
     Ok((content, preview))
 }
 
+fn write_new_export(target: &Path, content: &[u8], label: &str) -> Result<(), String> {
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)
+        .map_err(|error| format!("Could not create {label} export: {error}"))?;
+    if let Err(error) = std::io::Write::write_all(&mut file, content) {
+        drop(file);
+        let _ = std::fs::remove_file(target);
+        return Err(format!("Could not write {label} export: {error}"));
+    }
+    if let Err(error) = file.sync_all() {
+        drop(file);
+        let _ = std::fs::remove_file(target);
+        return Err(format!("Could not finish {label} export: {error}"));
+    }
+    Ok(())
+}
+
 fn validate_new_export_destination(
     protected_directory: &Path,
     destination: &Path,
@@ -1291,17 +1351,7 @@ async fn export_logs(destination: String, snapshot_id: String, state: State<'_, 
     let parent = target.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let file_name = target.file_name().ok_or_else(|| "Choose a destination file for the log export.".to_string())?;
     let target = parent.join(file_name);
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&target)
-        .map_err(|error| format!("Could not create log export: {error}"))?;
-    if let Err(error) = std::io::Write::write_all(&mut file, content.as_bytes()) {
-        let _ = std::fs::remove_file(&target);
-        return Err(format!("Could not write log export: {error}"));
-    }
-    if let Err(error) = file.sync_all() {
-        drop(file);
-        let _ = std::fs::remove_file(&target);
-        return Err(format!("Could not finish log export: {error}"));
-    }
+    write_new_export(&target, content.as_bytes(), "log")?;
     let mut snapshot = state.log_export_snapshot.lock()
         .map_err(|_| "Log export is unavailable.".to_string())?;
     if snapshot.as_ref().is_some_and(|(id, _)| id == &snapshot_id) {
@@ -1546,20 +1596,7 @@ fn export_plugin_audit(
         Path::new(&destination),
         "application data",
     )?;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&target)
-        .map_err(|error| format!("Could not create plugin audit export: {error}"))?;
-    if let Err(error) = std::io::Write::write_all(&mut file, &output) {
-        let _ = std::fs::remove_file(&target);
-        return Err(format!("Could not write plugin audit export: {error}"));
-    }
-    if let Err(error) = file.sync_all() {
-        drop(file);
-        let _ = std::fs::remove_file(&target);
-        return Err(format!("Could not finish plugin audit export: {error}"));
-    }
+    write_new_export(&target, &output, "plugin audit")?;
     Ok(events.len())
 }
 
@@ -1841,6 +1878,7 @@ pub fn run() {
             get_project,
             refresh_project,
             inspect_dependencies,
+            export_dependency_sbom,
             inspect_environment,
             list_listening_ports,
             send_http_request,
@@ -2502,6 +2540,31 @@ mod log_export_tests {
         assert_eq!(target.file_name().and_then(|name| name.to_str()), Some("new.jsonl"));
 
         std::fs::remove_dir_all(root).expect("remove plugin audit destination fixture");
+    }
+
+    #[test]
+    fn sbom_export_writes_new_cyclonedx_json_and_refuses_reuse() {
+        let root = fixture_dir("sbom-export");
+        let target = root.join("demo.cdx.json");
+        let document = developaa_core::cyclonedx_sbom("demo", &[], &[]);
+        let content = serde_json::to_string_pretty(&document).expect("serialize SBOM");
+
+        write_new_export(&target, content.as_bytes(), "SBOM").expect("write SBOM export");
+        let saved = std::fs::read_to_string(&target).expect("read SBOM export");
+        assert_eq!(saved, content);
+        let parsed: serde_json::Value = serde_json::from_str(&saved).expect("valid SBOM JSON");
+        assert_eq!(parsed["bomFormat"], "CycloneDX");
+        assert_eq!(parsed["specVersion"], "1.5");
+
+        let error = write_new_export(&target, content.as_bytes(), "SBOM")
+            .expect_err("existing SBOM exports must not be overwritten");
+        assert!(error.contains("Could not create SBOM export"));
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("read existing SBOM"),
+            content
+        );
+
+        std::fs::remove_dir_all(root).expect("remove SBOM fixture");
     }
 }
 

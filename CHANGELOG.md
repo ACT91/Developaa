@@ -24,6 +24,11 @@ stable release exists yet.
   root-level package-lock.json and Cargo.lock, marking direct, local, and
   transitive packages. Other lockfile formats are reported but not parsed.
   Installed packages, registries, and advisories are not read.
+- Export the resolved dependency snapshot as a CycloneDX 1.5 JSON SBOM to a new
+  local file chosen by the developer. Package URLs are derived conservatively
+  from lockfile entries, unparsed or truncated lockfiles are marked in the BOM,
+  the export contains no license, hash, installed-state, or advisory data, and
+  existing files are never overwritten.
 - IDE diagnostics through the authenticated VS Code connector, normalized and
   grouped by project, severity, file, and rule.
 - Environment, dependency, npm script, service, listening-port, HTTP, and
@@ -46,6 +51,9 @@ stable release exists yet.
 - Single-instance desktop launch focuses the existing window.
 - Managed service process-tree shutdown, orphan reporting, and session-only
   output.
+- Log, plugin-audit, and dependency-SBOM exports share one new-file writer that
+  creates exclusively, syncs before success, and closes partial output before
+  removing it so failed writes do not leave a locked file on Windows.
 - Enforced startup, dashboard, diagnostics, and memory budgets in hosted CI.
 
 ### Plugin platform (local preview)
