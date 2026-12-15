@@ -1,9 +1,11 @@
+pub mod advisory;
 pub mod detect;
 pub mod error;
 pub mod identity;
 pub mod inventory;
 pub mod lockfile;
 pub mod manager;
+mod registry;
 pub mod sbom;
 
 pub use detect::{detect_project, DetectedProject};

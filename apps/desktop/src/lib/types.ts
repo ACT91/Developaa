@@ -188,6 +188,33 @@ export interface DependencyInventory {
   truncated: boolean;
 }
 
+export interface AdvisoryPackage {
+  name: string;
+  version: string;
+  ecosystem: string;
+  source: string;
+  direct: boolean;
+  scope?: DependencyKind;
+  ids: string[];
+}
+
+export interface AdvisoryDetail {
+  id: string;
+  summary?: string;
+  severity?: string;
+  aliases: string[];
+}
+
+export interface AdvisoryReport {
+  checkedAt: string;
+  checkedPackages: number;
+  skippedPackages: number;
+  truncated: boolean;
+  packages: AdvisoryPackage[];
+  details: AdvisoryDetail[];
+  detailsTruncated: boolean;
+}
+
 export interface ListeningPort {
   address: string;
   port: number;

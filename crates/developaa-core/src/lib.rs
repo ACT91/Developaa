@@ -4,6 +4,8 @@ pub mod error;
 pub mod events;
 
 pub use core::{open_core, Core};
-pub use developaa_projects::{cyclonedx_sbom, Dependency, DependencyInventory, DependencyKind};
+pub use developaa_projects::{
+    advisory, cyclonedx_sbom, Dependency, DependencyInventory, DependencyKind,
+};
 pub use error::{Error, Result};
 pub use events::CoreEvent;

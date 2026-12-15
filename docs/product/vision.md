@@ -117,9 +117,10 @@ resolved version, and source file.
 
 **Current:** environment profiles compare declared requirements with versions
 on `PATH`, and dependency inventory links direct declarations with resolved
-versions. Installed-package verification, registry metadata, advisories,
-outdated releases, runtime installation, and version switching are not
-implemented.
+versions. Installed-package verification, registry metadata, outdated releases,
+automatic advisory feeds, runtime installation, and version switching are not
+implemented. Resolved entries with a confirmed registry identity can be checked
+against OSV.dev after explicit confirmation.
 
 ### Step 3 — Run and monitor services
 
@@ -165,9 +166,10 @@ likely credential assignments, cloud credential markers, and disabled TLS
 verification. Findings identify rule, file, and line without showing the matched
 value.
 
-**Current:** available as a limited pattern scan. Dependency advisories and
-package reachability analysis are planned; the resolved dependency inventory can
-be exported separately as a CycloneDX 1.5 SBOM.
+**Current:** available as a limited pattern scan. The resolved dependency
+inventory can be exported as a CycloneDX 1.5 SBOM and checked against OSV.dev
+on an explicit, confirmed action; package reachability analysis and broader
+advisory intelligence are planned.
 
 ## 5. Capability areas
 
@@ -175,13 +177,13 @@ be exported separately as a CycloneDX 1.5 SBOM.
 | --- | --- | --- |
 | Project Intelligence | Available | Dashboard, diagnostics, engine-collected git state, activity, health score, project views |
 | Environment Inspector | Available | Toolchain probes with declared-requirement comparison, manifests, npm scripts per workspace; no install or switch |
-| Dependency Inventory | Available | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`; direct, local, and transitive markers; CycloneDX 1.5 SBOM export; no installed-state, registry, or advisory data |
+| Dependency Inventory | Available | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`; direct, local, and transitive markers; CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup; no installed-state, outdated, or fix data |
 | Services & Process Output | Available | Declared npm scripts, process metadata, stdout/stderr, process stop |
 | Local Ports | Available | TCP listeners with process metadata and exact-PID managed-service correlation |
 | API Inspector | Available | HTTP/HTTPS requests, headers, body, response, timing |
 | PostgreSQL Inspector | Available | Schema metadata and read-only queries |
 | Git Workspace | Partial | Branch, upstream, file states, and a bounded commit sample; staging, committing, and branch switching remain in the IDE |
-| Security Inspection | Partial | Local pattern scan; advisory intelligence is planned |
+| Security Inspection | Partial | Local pattern scan only; advisory lookup is a separate dependency action; broader advisory intelligence is planned |
 | Extension Platform | Planned | Plugin host, SDK, permissions, signing, sandbox, marketplace |
 | AI Integration | Planned | No provider or context assembly surface |
 | CLI | Planned | Headless daemon exists; no task-oriented CLI |
@@ -213,9 +215,12 @@ manager. It reads direct declarations from supported manifests, labels their
 scope, and links them to resolved versions from `package-lock.json` and
 `Cargo.lock`. The resolved snapshot can be exported as a CycloneDX 1.5 JSON
 SBOM to a new local file; package URLs are derived from lockfile entries and the
-export carries no license, hash, installed-state, or advisory data.
-Installed-package verification, other lockfile formats, registry lookups,
-advisories, and outdated checks remain future work.
+export carries no license, hash, installed-state, or advisory data. On a
+separate explicit action, the desktop asks for confirmation and checks
+registry-identified entries against OSV.dev, sending only package names,
+versions, and ecosystems. Installed-package verification, other lockfile
+formats, registry metadata, automated advisory feeds, reachability, fix
+guidance, and outdated checks remain future work.
 
 ### 5.3 Services and logs
 
@@ -257,10 +262,11 @@ The current scanner is a local pattern scan. It is useful for catching obvious
 credential material and disabled TLS verification, and it must not be presented
 as a full audit.
 
-Dependency inventory and CycloneDX SBOM export are available from the
-dependency view. Advisory databases and reachability analysis are planned. Any
-advisory lookup that requires a network connection must be an explicit,
-documented action.
+Dependency inventory, CycloneDX SBOM export, and an explicit, confirmed OSV.dev
+advisory check are available from the dependency view. Reachability analysis,
+automatic advisory feeds, and fix guidance are planned. Any advisory lookup that
+requires a network connection stays an explicit, documented action that sends
+only registry-identified package names, versions, and ecosystems.
 
 ### 5.7 AI integration
 

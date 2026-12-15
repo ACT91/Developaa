@@ -20,6 +20,7 @@ model.
 | `refresh_project` | `workspace_id` | Runs local Git status in the registered root. | core/Git tests |
 | `inspect_dependencies` | `workspace_id` | Reads supported manifests and root-level `package-lock.json`/`Cargo.lock`; bounded file sizes and entry counts; other lockfile formats are reported without parsing. No registry, installed-package, or advisory access. | core tests |
 | `export_dependency_sbom` | `workspace_id`, destination | Re-reads the resolved dependency inventory and writes CycloneDX 1.5 JSON only to a new file outside application data; never overwrites; syncs before success and removes partial output on failure. Package URLs are derived conservatively from lockfile entries, and unparsed or truncated lockfiles are marked. No network, license, hash, installed-state, or advisory access. | `sbom` tests; `sbom_export_writes_new_cyclonedx_json_and_refuses_reuse` |
+| `check_dependency_advisories` | `workspace_id` | Re-reads the resolved inventory and queries fixed OSV.dev endpoints only for registry-identified entries; local, git, and unconfirmed entries are skipped. Caps at 500 queries, 40 detail IDs, and 6 concurrent detail requests; 20 s batch timeout, 8 s per-detail timeout, 30 s detail budget; 4 MB batch and 512 KB detail response caps. Sends only package name, version, and ecosystem; no path, lockfile contents, or SBOM. Reports advisory IDs, summaries, aliases, and severity only when OSV supplies it; results are session-only. The Rust command does not enforce the UI confirmation step. | `advisory` tests; desktop HTTP response-cap test |
 | `inspect_environment` | `workspace_id` | Reads root-level manifests and version files, then runs fixed version probes for Git, Node, npm, Python, Rust, Docker, plus pnpm/Yarn/Bun/Go when declared. Comparisons are advisory and never install or switch tools. | desktop tests |
 | `list_listening_ports` | none | Runs `netstat`/`tasklist` or `lsof`/`ss`; parses local output. | `port_tests` |
 | `send_http_request` | method, URL, headers, body | Allows `http`/`https`; limits methods to GET/POST/PUT/PATCH/DELETE/HEAD; validates header names/values; caps body at 1 MB and response at 5 MB; 60 s timeout. Local/private targets and redirects are accepted risk. | desktop tests |
@@ -60,6 +61,11 @@ model.
 - `send_http_request` and `inspect_postgres` are intentionally able to reach
   arbitrary local/private targets. Check whether their validation and limits can
   be bypassed, not whether SSRF is possible by design.
+- `check_dependency_advisories` accepts no URL and sends only bounded package
+  identities to fixed OSV.dev endpoints, but a compromised webview can invoke it
+  without the UI confirmation step. Check whether the endpoint, query shape, and
+  response limits preserve that boundary; packaging the request as an explicit
+  confirmation only in the UI is a known accepted risk.
 
 ## Local IPC
 

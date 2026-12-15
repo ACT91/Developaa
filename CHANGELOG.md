@@ -23,12 +23,18 @@ stable release exists yet.
 - Dependency inventory links direct declarations with resolved versions from
   root-level package-lock.json and Cargo.lock, marking direct, local, and
   transitive packages. Other lockfile formats are reported but not parsed.
-  Installed packages, registries, and advisories are not read.
+  Installed packages, registries, and automatic advisory feeds are not read.
 - Export the resolved dependency snapshot as a CycloneDX 1.5 JSON SBOM to a new
   local file chosen by the developer. Package URLs are derived conservatively
   from lockfile entries, unparsed or truncated lockfiles are marked in the BOM,
   the export contains no license, hash, installed-state, or advisory data, and
   existing files are never overwritten.
+- Check registry-identified resolved packages against OSV.dev only after
+  explicit confirmation. The check sends only package names, versions, and
+  ecosystems to fixed endpoints with bounded queries, timeouts, concurrency, and
+  response sizes; results show advisory IDs, summaries, aliases, and severity
+  when OSV states it, stay in the session, and do not prove installed state,
+  reachability, or fixes.
 - IDE diagnostics through the authenticated VS Code connector, normalized and
   grouped by project, severity, file, and rule.
 - Environment, dependency, npm script, service, listening-port, HTTP, and

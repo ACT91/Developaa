@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use developaa_common::paths;
 use developaa_common::version::{PROTOCOL_VERSION, SERVER_VERSION};
+use developaa_core::advisory::{self, AdvisoryDetail, AdvisoryReport};
 use developaa_core::{open_core, Core, DependencyInventory};
 use developaa_ipc::{IpcListener, IpcServer, IpcServerConfig};
 use developaa_plugins::{
@@ -18,6 +19,7 @@ use developaa_plugins::{
 };
 use developaa_protocol::runtime::RuntimeInfo;
 use developaa_protocol::types::{now, DashboardSnapshot, ProjectSnapshot, WorkspaceId};
+use futures_util::{stream, StreamExt};
 use regex::Regex;
 use serde::Serialize;
 use tauri::{Emitter, Manager, RunEvent, State};
@@ -483,6 +485,151 @@ async fn export_dependency_sbom(
     Ok(components)
 }
 
+const OSV_BATCH_TIMEOUT_SECONDS: u64 = 20;
+const OSV_DETAIL_TIMEOUT_SECONDS: u64 = 8;
+const OSV_DETAIL_BUDGET_SECONDS: u64 = 30;
+const OSV_MAX_BATCH_RESPONSE_BYTES: usize = 4 * 1_048_576;
+const OSV_MAX_DETAIL_RESPONSE_BYTES: usize = 512 * 1024;
+const OSV_MAX_DETAILS: usize = 40;
+const OSV_DETAIL_CONCURRENCY: usize = 6;
+
+#[tauri::command]
+async fn check_dependency_advisories(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+) -> Result<AdvisoryReport, String> {
+    let id = WorkspaceId::from_string(workspace_id);
+    let inventory = state
+        .core
+        .dependencies(&id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let prepared = advisory::prepare_queries(&inventory.locked);
+    let mut details_truncated = false;
+    if prepared.targets.is_empty() {
+        return Ok(AdvisoryReport {
+            checked_at: now(),
+            checked_packages: 0,
+            skipped_packages: prepared.skipped,
+            truncated: prepared.truncated,
+            packages: Vec::new(),
+            details: Vec::new(),
+            details_truncated,
+        });
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(OSV_BATCH_TIMEOUT_SECONDS))
+        .build()
+        .map_err(|error| format!("Could not prepare the OSV.dev request: {error}"))?;
+    let request = advisory::querybatch_request(&prepared.targets);
+    let body = serde_json::to_vec(&request)
+        .map_err(|error| format!("Could not prepare the OSV.dev request: {error}"))?;
+    if body.len() > 1_048_576 {
+        return Err("OSV.dev request exceeds the 1 MB limit.".to_string());
+    }
+    let response = client
+        .post(advisory::OSV_QUERYBATCH_ENDPOINT)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body)
+        .send()
+        .await
+        .map_err(|error| format!("OSV.dev request failed: {error}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("OSV.dev returned HTTP {}.", status.as_u16()));
+    }
+    let bytes = read_response_body(
+        response,
+        OSV_MAX_BATCH_RESPONSE_BYTES,
+        "4 MB advisory",
+    )
+    .await?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|_| "OSV.dev returned an unreadable response.".to_string())?;
+    let parsed = advisory::parse_querybatch(&prepared.targets, &value)?;
+
+    let mut unique_ids = BTreeSet::new();
+    for package in &parsed.packages {
+        unique_ids.extend(package.ids.iter().cloned());
+    }
+    let mut detail_ids: Vec<String> = unique_ids.into_iter().collect();
+    if detail_ids.len() > OSV_MAX_DETAILS {
+        detail_ids.truncate(OSV_MAX_DETAILS);
+        details_truncated = true;
+    }
+    let details = fetch_advisory_details(&detail_ids, &mut details_truncated).await;
+
+    Ok(AdvisoryReport {
+        checked_at: now(),
+        checked_packages: prepared.targets.len(),
+        skipped_packages: prepared.skipped,
+        truncated: prepared.truncated || parsed.truncated,
+        packages: parsed.packages,
+        details,
+        details_truncated,
+    })
+}
+
+async fn fetch_advisory_details(ids: &[String], truncated: &mut bool) -> Vec<AdvisoryDetail> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(OSV_DETAIL_TIMEOUT_SECONDS))
+        .build()
+    {
+        Ok(client) => client,
+        Err(_) => {
+            *truncated = true;
+            return Vec::new();
+        }
+    };
+    let mut details = stream::iter(
+        ids.iter()
+            .cloned()
+            .map(|id| fetch_advisory_detail(&client, id)),
+    )
+    .buffer_unordered(OSV_DETAIL_CONCURRENCY);
+    let deadline = Instant::now() + std::time::Duration::from_secs(OSV_DETAIL_BUDGET_SECONDS);
+    let mut collected = Vec::new();
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            *truncated = true;
+            break;
+        }
+        match tokio::time::timeout(remaining, details.next()).await {
+            Ok(Some(Some(detail))) => collected.push(detail),
+            Ok(Some(None)) => {}
+            Ok(None) => break,
+            Err(_) => {
+                *truncated = true;
+                break;
+            }
+        }
+    }
+    collected.sort_by(|left, right| left.id.cmp(&right.id));
+    collected
+}
+
+async fn fetch_advisory_detail(client: &reqwest::Client, id: String) -> Option<AdvisoryDetail> {
+    let url = advisory::vulnerability_url(&id)?;
+    let response = client.get(url).send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let bytes = read_response_body(
+        response,
+        OSV_MAX_DETAIL_RESPONSE_BYTES,
+        "512 KB advisory",
+    )
+    .await
+    .ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    Some(advisory::parse_vulnerability(&id, &value))
+}
+
 #[tauri::command]
 async fn list_listening_ports(
     state: State<'_, DesktopState>,
@@ -873,20 +1020,28 @@ async fn send_http_request(
     let status = response.status();
     let response_headers = response.headers().iter().map(|(name, value)| (name.to_string(), value.to_str().unwrap_or("[binary]").to_string())).collect();
     const MAX_RESPONSE_BYTES: usize = 5 * 1_048_576;
-    if response.content_length().is_some_and(|length| length > MAX_RESPONSE_BYTES as u64) {
-        return Err("Response body exceeds the 5 MB display limit.".into());
+    let bytes = read_response_body(response, MAX_RESPONSE_BYTES, "5 MB display").await?;
+    Ok(HttpResponse { status: status.as_u16(), status_text: status.canonical_reason().unwrap_or("").to_string(), duration_ms: started.elapsed().as_millis(), headers: response_headers, body: String::from_utf8_lossy(&bytes).into_owned() })
+}
+
+async fn read_response_body(
+    response: reqwest::Response,
+    limit: usize,
+    limit_label: &str,
+) -> Result<Vec<u8>, String> {
+    if response.content_length().is_some_and(|length| length > limit as u64) {
+        return Err(format!("Response body exceeds the {limit_label} limit."));
     }
-    use futures_util::StreamExt;
     let mut stream = response.bytes_stream();
     let mut bytes = Vec::new();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|error| error.to_string())?;
-        if bytes.len() + chunk.len() > MAX_RESPONSE_BYTES {
-            return Err("Response body exceeds the 5 MB display limit.".into());
+        if bytes.len() + chunk.len() > limit {
+            return Err(format!("Response body exceeds the {limit_label} limit."));
         }
         bytes.extend_from_slice(&chunk);
     }
-    Ok(HttpResponse { status: status.as_u16(), status_text: status.canonical_reason().unwrap_or("").to_string(), duration_ms: started.elapsed().as_millis(), headers: response_headers, body: String::from_utf8_lossy(&bytes).into_owned() })
+    Ok(bytes)
 }
 
 #[tauri::command]
@@ -1879,6 +2034,7 @@ pub fn run() {
             refresh_project,
             inspect_dependencies,
             export_dependency_sbom,
+            check_dependency_advisories,
             inspect_environment,
             list_listening_ports,
             send_http_request,
@@ -2767,6 +2923,17 @@ mod adapter_e2e_tests {
             .await
             .expect_err("response over 5 MB must not be returned");
         assert!(error.contains("5 MB display limit"));
+        let _ = server.join().expect("HTTP fixture thread");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn http_response_reader_enforces_the_caller_limit() {
+        let (url, server) = http_fixture_response(1025, None);
+        let response = reqwest::get(url).await.expect("fixture response");
+        let error = read_response_body(response, 1024, "1 KB test")
+            .await
+            .expect_err("responses above the caller limit must be rejected");
+        assert!(error.contains("1 KB test limit"));
         let _ = server.join().expect("HTTP fixture thread");
     }
 

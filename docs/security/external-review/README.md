@@ -146,7 +146,7 @@ Ranked by expected risk:
 
 1. **Webview-to-Rust boundary.** Can a compromised or buggy webview invoke a
    command with a path, URL, query, script name, plugin package, or export
-   destination that crosses a boundary? All 30 commands are listed in
+   destination that crosses a boundary? All 31 commands are listed in
    [attack-surface.md](attack-surface.md).
 2. **File access and export writes.** `read_project_source` must stay inside a
    registered root and reject sensitive files. `export_logs`,
@@ -156,10 +156,12 @@ Ranked by expected risk:
 3. **Command and process execution.** `start_project_script` accepts only a
    script declared in the project's `package.json`; check argument injection,
    shell behavior on Windows, process-tree termination, and output handling.
-4. **HTTP and PostgreSQL inspectors.** Check URL/header validation, redirects,
-   response limits, read-only enforcement, statement restrictions, timeouts, and
-   error leakage. SSRF is an accepted local-tool behavior, but a bypass of the
-   documented limits is not.
+4. **HTTP, PostgreSQL, and advisory lookups.** Check URL/header validation,
+   redirects, response limits, read-only enforcement, statement restrictions,
+   timeouts, and error leakage. SSRF is an accepted local-tool behavior, but a
+   bypass of the documented limits is not. For the OSV.dev advisory check, check
+   the fixed endpoints, query and detail caps, and that no paths or file
+   contents leave the machine; the UI confirmation is not enforced in Rust.
 5. **Local IPC.** Check token generation, constant-time comparison, handshake
    ordering, framing limits, connection limits, runtime-file permissions, and
    Windows ACL handling.
@@ -182,6 +184,9 @@ treated as new findings unless the reviewer can show a boundary crossing:
 - a same-user process can read the IPC token and the Sled database;
 - Sled data is not encrypted at rest;
 - the HTTP inspector can reach localhost and private networks;
+- a compromised webview can invoke the fixed OSV.dev advisory lookup without the
+  UI confirmation step, sending registry package names, versions, and
+  ecosystems only;
 - project scripts run with the developer's privileges and are not sandboxed;
 - `style-src 'unsafe-inline'` remains in the CSP;
 - plugin guests share the desktop process and a slow host handler can block the

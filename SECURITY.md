@@ -1,7 +1,9 @@
 # Security policy
 
 Developaa is a local-first desktop application. It has no account system, no
-telemetry endpoint, and no upload path for workspace data. The security model
+telemetry endpoint, and no background upload path. Explicit developer-initiated
+actions (HTTP requests, database queries, and the confirmed OSV.dev advisory
+lookup) send only what their documentation describes. The security model
 and accepted residual risks are documented in
 [docs/security/review.md](docs/security/review.md) and
 [docs/security/privacy.md](docs/security/privacy.md).
@@ -46,6 +48,7 @@ In scope:
 - Tauri command validation, CSP, and webview capabilities;
 - source-viewer path containment and sensitive-file handling;
 - HTTP and PostgreSQL inspectors;
+- the OSV.dev advisory lookup and its package-identity data boundary;
 - project-script launch and managed-service lifecycle;
 - application-log and plugin-audit export;
 - plugin package validation, capability grants, and WASM host limits;

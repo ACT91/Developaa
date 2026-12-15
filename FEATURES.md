@@ -30,9 +30,12 @@ projects and does not include sample workspaces or fabricated results.
   versions from root-level `package-lock.json` and `Cargo.lock`. Resolved
   entries mark direct, local (Cargo workspace or path), and transitive
   packages. Other lockfile formats are reported but not parsed. Installed-state
-  checks, registry metadata, and advisories are not included. The resolved
-  snapshot can be exported as a CycloneDX 1.5 JSON SBOM to a new local file;
-  the export includes no license, hash, or advisory data.
+  checks, registry metadata, and automatic advisory feeds are not included. The
+  resolved snapshot can be exported as a CycloneDX 1.5 JSON SBOM to a new local
+  file; the export includes no license, hash, or advisory data. Registry-identified
+  entries can also be checked against OSV.dev after explicit confirmation; only
+  package names, versions, and ecosystems are sent, results stay in the session,
+  and installed state, reachability, and fixes are not checked.
 - Preview one source file on demand inside a registered project root. The
   viewer is read-only and checks path containment, symlinks, sensitive files,
   encoding, binary content, and size.
