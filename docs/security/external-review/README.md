@@ -240,7 +240,7 @@ open.
 
 | Route | Status | Notes |
 | --- | --- | --- |
-| Anthropic OSS Scanner | Submitted 2026-12-15 | [PR #1757](https://github.com/anthropics/oss-scanner/pull/1757); CLA pending; free, model-generated reports, not a human review and not a substitute for this gate |
+| Anthropic OSS Scanner | Submitted 2026-12-15 | [PR #1757](https://github.com/anthropics/oss-scanner/pull/1757); CLA signed 2026-12-15, awaiting maintainer review; free, model-generated reports, not a human review and not a substitute for this gate |
 | Striga open-source audit | Submitted 2026-12-15 | [Request text](striga-request.md); free audit for qualifying OSS projects, awaiting a response, acceptance is discretionary |
 | OSTIF | Not applied | Funded audits target widely used or critical projects; Developaa is too early |
 | Volunteer reviewer | Sought | Contact `@ACT91` if you can perform an independent review |

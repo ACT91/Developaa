@@ -101,6 +101,6 @@ stable release exists yet.
   and an independent external review remain outstanding.
 - Anthropic OSS Scanner enrollment submitted as
   [anthropics/oss-scanner#1757](https://github.com/anthropics/oss-scanner/pull/1757);
-  CLA signature and upstream acceptance are pending, and the reports are
-  model-generated rather than an independent human review. The Striga audit
-  request was submitted on 2026-12-15; there is no response yet.
+  CLA was signed on 2026-12-15 and upstream acceptance is pending, and the
+  reports are model-generated rather than an independent human review. The
+  Striga audit request was submitted on 2026-12-15; there is no response yet.
