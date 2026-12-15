@@ -53,7 +53,7 @@ output_format:
   email:
     min_severity: low
   github_security_advisory:
-    min_severity: high
+    min_severity: none
 ```
 
 `primary_contact` is public. Use an address you are willing to publish. A
@@ -61,9 +61,12 @@ dedicated alias such as `security@your-domain` is better than a personal
 mailbox. Do not use a GitHub `users.noreply.github.com` address unless you have
 confirmed it receives external mail.
 
-The GitHub advisory channel additionally requires private vulnerability
-reporting on the Developaa repository and `oss-scanner` as a trusted reporter.
-Email delivery works without that channel.
+The GitHub advisory channel is disabled in this enrollment because it also
+requires `oss-scanner` to be added as a trusted reporter in the repository's
+private vulnerability reporting settings, which is a GitHub UI setting rather
+than a REST API operation. Email delivery works without that channel. After the
+trusted reporter is configured, raise `github_security_advisory.min_severity`
+to `high` in the scanner entry.
 
 ## Validation before opening the pull request
 
