@@ -240,8 +240,8 @@ open.
 
 | Route | Status | Notes |
 | --- | --- | --- |
-| Anthropic OSS Scanner | Enrollment prepared; contact address required | Free, model-generated reports; not a human review and not a substitute for this gate |
-| Striga open-source audit | Request prepared | Free audit for qualifying OSS projects; acceptance is discretionary |
+| Anthropic OSS Scanner | Submitted 2026-12-15 | [PR #1757](https://github.com/anthropics/oss-scanner/pull/1757); CLA pending; free, model-generated reports, not a human review and not a substitute for this gate |
+| Striga open-source audit | Prepared; not sent | [Request text](striga-request.md) is ready. The maintainer must send it from `mwactac@gmail.com` because the site rejects automated form posts. Acceptance is discretionary |
 | OSTIF | Not applied | Funded audits target widely used or critical projects; Developaa is too early |
 | Volunteer reviewer | Sought | Contact `@ACT91` if you can perform an independent review |
 

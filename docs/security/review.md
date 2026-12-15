@@ -4,9 +4,9 @@
 | --- | --- |
 | Scope | Developaa `0.1.0` desktop, embedded engine, local IPC, VS Code connector, local plugin preview, and release baseline |
 | Review date | 2026-12-13 |
-| Readiness update | 2026-12-14 |
+| Readiness update | 2026-12-15 |
 | Review type | Maintainer self-review of code, tests, and configuration |
-| Independent review | Not performed; reviewer packet prepared, no reviewer engaged |
+| Independent review | Not performed; reviewer packet prepared and OSS Scanner enrollment submitted, no reviewer engaged |
 | Automated scanning | CodeQL for Actions, JavaScript/TypeScript, and Rust; Dependabot security updates; secret scanning with push protection |
 | Clean-install validation | Passed on Windows, macOS, and Linux in hosted [run 49257883415](https://github.com/ACT91/Developaa/actions/runs/49257883415) |
 | Status | Baseline recorded; release signing and independent external review remain outstanding |
@@ -18,8 +18,8 @@ rediscover them.
 
 ## External review readiness
 
-Prepared on 2026-12-14, without changing the conclusion that no independent
-review has been completed:
+Prepared on 2026-12-14 and updated on 2026-12-15, without changing the
+conclusion that no independent review has been completed:
 
 - A public [security policy](../../SECURITY.md) defines supported versions,
   private reporting, scope, response expectations, and good-faith research.
@@ -30,10 +30,13 @@ review has been completed:
   [attack-surface inventory](external-review/attack-surface.md) give a reviewer
   the trust boundaries, attacker models, entry points, and severity guidance.
 - The [Anthropic OSS Scanner enrollment](external-review/oss-scanner-enrollment.md)
-  is prepared but not submitted; it is automated external scanning, not an
-  independent human review.
+  was submitted on 2026-12-15 as
+  [anthropics/oss-scanner#1757](https://github.com/anthropics/oss-scanner/pull/1757).
+  The CLA is pending and acceptance is discretionary. It is automated external
+  scanning, not an independent human review.
 - A [Striga open-source audit request](external-review/striga-request.md) is
-  prepared but not submitted.
+  prepared but not sent. The maintainer must send it from the published contact
+  address; automated form submission was rejected by the site.
 - GitHub private vulnerability reporting, CodeQL, Dependabot security updates,
   and secret scanning with push protection are enabled on the public repository.
   The additional secret-scanning modes that require a paid plan are not

@@ -10,11 +10,21 @@ gate.
 ## Status
 
 - Prepared: 2026-12-14
-- Submitted: no
+- Submitted: 2026-12-15 —
+  [anthropics/oss-scanner#1757](https://github.com/anthropics/oss-scanner/pull/1757)
+- Entry commit: `6daabce`
 - `primary_contact`: `mwactac@gmail.com` (confirmed by the maintainer on
   2026-12-15; already public in the repository's commit history)
-- Blocker: none before opening the pull request; the CLA still has to be signed
-  after the pull request is opened.
+- Validation: `python tools/validate.py` passes. The repository `check` and
+  `terms-accepted` checks pass on the pull request. `tools/check developaa` was
+  not run locally because Docker is unavailable in the maintainer environment;
+  that checklist box is left unticked and the reason is stated in the pull
+  request.
+- Open items: the CLA has not been signed yet, so `CLAAssistant` fails until the
+  maintainer posts the signing comment. The `Claude Approvals` check is blocked
+  until someone with write access to `anthropics/oss-scanner` starts the
+  classifiers on commit `6daabce`; that is an upstream maintainer action.
+- Acceptance: not accepted yet. Submission is not enrollment.
 
 ## What the scanner needs
 
@@ -84,15 +94,19 @@ Docker if a dry-run workflow is needed.
 
 ## Pull request checklist
 
-- [ ] `projects/developaa/project.yaml` is the only added project directory.
-- [ ] `primary_contact` is public and monitored.
-- [ ] `repo` points at `https://github.com/ACT91/Developaa#main`.
-- [ ] `dockerfile` points at `.oss-scanner/Dockerfile`.
-- [ ] `threat_model` points at the reviewer threat model.
-- [ ] `python tools/validate.py` passes.
-- [ ] `tools/check developaa` builds and tests successfully.
-- [ ] The CLA bot's instruction has been followed.
+- [x] `projects/developaa/project.yaml` is the only added project directory.
+- [x] `primary_contact` is public and monitored.
+- [x] `repo` points at `https://github.com/ACT91/Developaa#main`.
+- [x] `dockerfile` points at `.oss-scanner/Dockerfile`.
+- [x] `threat_model` points at the reviewer threat model.
+- [x] `python tools/validate.py` passes.
+- [ ] `tools/check developaa` builds and tests successfully. Not run: Docker is
+  unavailable in the maintainer environment. The hosted CI matrix builds and
+  tests the same workspaces on Windows, macOS, and Ubuntu.
+- [ ] The CLA bot's instruction has been followed. Pending the maintainer's
+  signing comment.
 - [ ] If GitHub advisories are enabled, `oss-scanner` is a trusted reporter.
+  Advisories are disabled (`min_severity: none`) for now.
 
 ## Handling reports
 

@@ -96,3 +96,8 @@ stable release exists yet.
 - Internal security review recorded in
   [docs/security/review.md](docs/security/review.md); signed-release validation
   and an independent external review remain outstanding.
+- Anthropic OSS Scanner enrollment submitted as
+  [anthropics/oss-scanner#1757](https://github.com/anthropics/oss-scanner/pull/1757);
+  CLA signature and upstream acceptance are pending, and the reports are
+  model-generated rather than an independent human review. The Striga audit
+  request is prepared but still needs to be sent by the maintainer.
