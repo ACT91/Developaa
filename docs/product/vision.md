@@ -380,4 +380,6 @@ ready: trusted publisher verification, process-level isolation, host-handler
 deadlines, external security review, and a preview with non-contributor
 developers remain. Marketplace work is gated on that preview.
 
-There is no demo mode, sample workspace, or fabricated project data.
+There is no demo mode, sample workspace, or fabricated project data. A first-run
+guide explains the local boundary, registers a real folder, and points to the
+optional VS Code connector; empty project states keep the same truthful state.

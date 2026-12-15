@@ -21,6 +21,10 @@ import {
   panelHeightMax,
   useResize,
 } from "./lib/layout";
+import {
+  hasDismissedOnboarding,
+  markOnboardingDismissed,
+} from "./lib/onboarding";
 import { applyTheme, getInitialTheme, type Theme } from "./lib/theme";
 import type { View } from "./lib/types";
 import { cn } from "./lib/utils";
@@ -34,6 +38,7 @@ import { DiagnosticsView } from "./views/DiagnosticsView";
 import { EnvironmentView } from "./views/EnvironmentView";
 import { ExtensionsView } from "./views/ExtensionsView";
 import { GitView } from "./views/GitView";
+import { OnboardingView } from "./views/OnboardingView";
 import { ProjectView } from "./views/ProjectView";
 import { ProjectsView } from "./views/ProjectsView";
 import { SecurityView } from "./views/SecurityView";
@@ -182,6 +187,10 @@ export default function App() {
     () => window.innerWidth >= 1200
   );
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [onboardingDismissed, setOnboardingDismissed] = useState(() =>
+    hasDismissedOnboarding()
+  );
+  const firstRunChecked = useRef(false);
   const contentRef = useRef<HTMLElement>(null);
 
   const explorer = useResize({
@@ -223,10 +232,20 @@ export default function App() {
 
   const closePalette = useCallback(() => setPaletteOpen(false), []);
 
+  const skipOnboarding = useCallback(() => {
+    markOnboardingDismissed();
+    setOnboardingDismissed(true);
+    dispatch({ type: "close", view: { name: "onboarding" } });
+  }, []);
+
   const closeTab = useCallback(
     (target: View) => {
       if (target.name === "dashboard") {
         return;
+      }
+      if (target.name === "onboarding") {
+        markOnboardingDismissed();
+        setOnboardingDismissed(true);
       }
       dispatch({ type: "close", view: target });
     },
@@ -258,6 +277,16 @@ export default function App() {
   useEffect(() => {
     document.title = `${title} — Developaa`;
   }, [title]);
+
+  useEffect(() => {
+    if (firstRunChecked.current || !dashboard) {
+      return;
+    }
+    firstRunChecked.current = true;
+    if (!onboardingDismissed && dashboard.totalProjects === 0) {
+      dispatch({ type: "push", view: { name: "onboarding" } });
+    }
+  }, [dashboard, onboardingDismissed]);
 
   useEffect(() => {
     applyTheme(theme);
@@ -372,6 +401,13 @@ export default function App() {
       label: "Go to Settings",
       detail: "Navigation",
       run: () => navigate({ name: "settings" }),
+    },
+    {
+      id: "go.welcome",
+      label: "Open Welcome Guide",
+      detail: "Help",
+      keywords: "onboarding first run setup connector local-first",
+      run: () => navigate({ name: "onboarding" }),
     },
     {
       id: "view.theme",
@@ -584,6 +620,12 @@ export default function App() {
               ) : null}
               {view.name === "settings" ? (
                 <SettingsView theme={theme} onThemeChange={setTheme} />
+              ) : null}
+              {view.name === "onboarding" ? (
+                <OnboardingView
+                  onNavigate={navigate}
+                  onDismiss={skipOnboarding}
+                />
               ) : null}
             </main>
           </div>

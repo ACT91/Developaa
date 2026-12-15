@@ -297,4 +297,5 @@ export type View =
   | { name: "database" }
   | { name: "security" }
   | { name: "extensions" }
-  | { name: "settings" };
+  | { name: "settings" }
+  | { name: "onboarding" };

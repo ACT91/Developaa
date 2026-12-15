@@ -134,7 +134,7 @@ These are not hidden defects; they are the remaining scope.
 | Data safety | Additional ordered migrations; broader corruption recovery | M1 |
 | Runtime reliability | Cross-platform process-tree verification, performance budgets | M1 |
 | Release engineering | Hosted CI and clean-install smoke confirmed; publish signed packages; updater; independent security review | M2 |
-| Daily workflows | API collections and environments, database profiles and schema browsing, service history, runtime profiles, dependency intelligence, onboarding, search | M3 |
+| Daily workflows | API collections and environments, database profiles and schema browsing, service history, runtime profiles, dependency intelligence, search; first-run onboarding is complete | M3 |
 | Reach | Task-oriented CLI, JetBrains and Neovim connectors, connector protocol hardening | M4 |
 | Plugin contracts | ADRs and v1 manifest/capability schemas exist; external threat-model review remains | M5 |
 | Plugin runtime | WASM host, capability router, package validation, resource limits, guest wall-clock timeout, local lifecycle, permission UI, local signatures, audit log, update/rollback, and in-process adversarial runtime fixtures; trusted publisher keys, process-level isolation, host-handler deadlines, and external review remain | M6 |
@@ -343,12 +343,28 @@ security mistake.
 
 ### Milestone 3 — Daily-driver completeness
 
-**Status:** Planned — can run in parallel with the plugin track
+**Status:** In progress — slice 1 (first-run onboarding) complete; slices 2–8 planned
 **Relative size:** XL, split into smaller releases
 **Depends on:** M1 and M2 for safe storage and releases
 **Why it matters:** Plugins should extend a complete product, not compensate for
 missing core workflows. This milestone closes the largest gaps between
 "interesting local dashboard" and "tool used every day".
+
+#### Delivery slices
+
+The milestone ships as independent slices, ordered so read-only, local-first
+surfaces land before credential-backed persistence and new network actions.
+
+| # | Slice | Roadmap work | Status |
+| --- | --- | --- | --- |
+| 1 | First-run onboarding and truthful empty states | 7 | Complete |
+| 2 | Git workspace depth: history, changed-file details, and branch visibility; no staging or committing | 6 | Planned |
+| 3 | Environment profiles: expected runtime compared with what is installed, with actionable guidance and no silent installation | 4 | Planned |
+| 4 | Dependency intelligence: declared, installed, and resolved state; explicit advisory check; SBOM export | 5 | Planned |
+| 5 | API inspector persistence: collections, environments, history, keyring secrets, import/export, and redaction | 1 | Planned |
+| 6 | Database inspector depth: keyring profiles, schema tree, history, cancellation, result export, and additional drivers | 2 | Planned |
+| 7 | Services reliability: opt-in persisted logs with retention, restart, health checks, and bounded container integration | 3 | Planned |
+| 8 | Cross-project search and commands over metadata, diagnostics, dependencies, ports, and actions; source indexing stays out of scope | 8 | Planned |
 
 #### Work
 

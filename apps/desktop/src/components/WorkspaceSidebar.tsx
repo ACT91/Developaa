@@ -115,7 +115,7 @@ export function WorkspaceSidebar({
 
           {collapsed.projects ? null : visibleProjects.length === 0 ? (
             <p className="context-empty px-3 py-2 text-[10.5px] leading-relaxed text-faint">
-              No workspaces yet. Open a folder with the Developaa extension.
+              No projects yet. Add a local folder from Projects.
             </p>
           ) : (
             <div className="context-project-list mt-0.5">
