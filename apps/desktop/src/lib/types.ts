@@ -162,8 +162,28 @@ export interface Dependency {
   manifest: string;
 }
 
+export interface LockedDependency {
+  name: string;
+  version: string;
+  source: string;
+  direct: boolean;
+  local?: boolean;
+  resolved?: string;
+  scope?: DependencyKind;
+}
+
+export interface LockfileSummary {
+  path: string;
+  ecosystem: string;
+  packages: number;
+  truncated: boolean;
+  note?: string;
+}
+
 export interface DependencyInventory {
   dependencies: Dependency[];
+  locked: LockedDependency[];
+  lockfiles: LockfileSummary[];
   manifests: string[];
   truncated: boolean;
 }

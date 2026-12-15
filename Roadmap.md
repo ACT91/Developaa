@@ -85,8 +85,8 @@ offline without an account.
 | Project lifecycle | Stable path-derived identity, duplicate reuse, refresh, removal |
 | Diagnostics | Normalization, deduplication, severity filtering, health score, priority queue |
 | Git | Engine-side status collection with local git; connector publications |
-| Environment | Git, Node.js, npm, Python, Rust, and Docker probes; manifests; npm scripts |
-| Dependencies | Direct declarations from seven manifest formats |
+| Environment | Git, Node.js, npm, Python, Rust, and Docker probes; declared-requirement comparison; manifests; npm scripts |
+| Dependencies | Direct declarations from seven manifest formats; resolved versions from `package-lock.json` and `Cargo.lock` |
 | Services | Declared npm scripts, in-memory output, process-tree stop |
 | Ports | Local TCP listeners with process metadata and exact-PID service correlation |
 | API inspector | HTTP/HTTPS requests, headers, body, response, timing |
@@ -112,9 +112,10 @@ These are not hidden defects; they are the remaining scope.
 - Service output is session-only; there is no history, health check, restart
   policy, or container integration.
 - Environment inspection does not install, switch, or pin runtimes.
-- Dependency inventory is direct declarations only. Installed versions,
-  transitive resolution, advisories, outdated checks, and SBOM export are not
-  implemented.
+- Dependency inventory reads direct declarations and resolved versions from
+  root-level `package-lock.json` and `Cargo.lock`. Installed-package
+  verification, other lockfile formats, advisories, outdated checks, and SBOM
+  export are not implemented.
 - Git is status-only. Staging, committing, branch, and history workflows are not
   implemented.
 - Listening-port correlation is exact-PID only. Child processes may listen under
@@ -343,7 +344,7 @@ security mistake.
 
 ### Milestone 3 — Daily-driver completeness
 
-**Status:** In progress — slices 1–3 complete; slices 4–8 planned
+**Status:** In progress — slices 1–3 complete; slice 4 in progress; slices 5–8 planned
 **Relative size:** XL, split into smaller releases
 **Depends on:** M1 and M2 for safe storage and releases
 **Why it matters:** Plugins should extend a complete product, not compensate for
@@ -360,7 +361,7 @@ surfaces land before credential-backed persistence and new network actions.
 | 1 | First-run onboarding and truthful empty states | 7 | Complete |
 | 2 | Git workspace depth: history, changed-file details, and branch visibility; no staging or committing | 6 | Complete |
 | 3 | Environment profiles: expected runtime compared with what is installed, with actionable guidance and no silent installation | 4 | Complete |
-| 4 | Dependency intelligence: declared, installed, and resolved state; explicit advisory check; SBOM export | 5 | Planned |
+| 4 | Dependency intelligence: declared, installed, and resolved state; explicit advisory check; SBOM export | 5 | In progress — resolved versions from `package-lock.json` and `Cargo.lock`; advisory check and SBOM export remain |
 | 5 | API inspector persistence: collections, environments, history, keyring secrets, import/export, and redaction | 1 | Planned |
 | 6 | Database inspector depth: keyring profiles, schema tree, history, cancellation, result export, and additional drivers | 2 | Planned |
 | 7 | Services reliability: opt-in persisted logs with retention, restart, health checks, and bounded container integration | 3 | Planned |
@@ -391,9 +392,11 @@ surfaces land before credential-backed persistence and new network actions.
    switching must be explicit, reversible, and never silent.
 
 5. **Dependency intelligence.**
-   Read installed versions from lockfiles, show outdated declarations on an
-   explicit network action, add advisory results and SBOM export (for example
-   CycloneDX or SPDX), and distinguish declared, installed, and resolved states.
+   Read resolved versions from lockfiles (`package-lock.json` and `Cargo.lock`
+   are implemented), show outdated declarations on an explicit network action,
+   add advisory results and SBOM export (for example CycloneDX or SPDX), and
+   distinguish declared, resolved, and installed states. Installed-state checks
+   require reading dependency directories and remain a separate decision.
 
 6. **Git workspace depth.**
    Add commit history, changed-file details, and branch visibility. Decide

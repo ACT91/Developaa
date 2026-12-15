@@ -26,7 +26,11 @@ projects and does not include sample workspaces or fabricated results.
   staging, committing, checkout, and history changes remain in the IDE or
   terminal.
 - Inspect direct dependencies from `package.json`, `Cargo.toml`, `pyproject.toml`,
-  `requirements.txt`, `Pipfile`, `go.mod`, and `composer.json`.
+  `requirements.txt`, `Pipfile`, `go.mod`, and `composer.json`, and resolved
+  versions from root-level `package-lock.json` and `Cargo.lock`. Resolved
+  entries mark direct, local (Cargo workspace or path), and transitive
+  packages. Other lockfile formats are reported but not parsed. Installed-state
+  checks, registry metadata, and advisories are not included.
 - Preview one source file on demand inside a registered project root. The
   viewer is read-only and checks path containment, symlinks, sensitive files,
   encoding, binary content, and size.
