@@ -42,13 +42,14 @@ write the file, persist the contents, or send them through the JSON-RPC
 connector protocol.
 
 The remaining adapters are explicit developer actions: environment probing runs
-version commands; dependency inventory reads supported manifests; service launch
-executes a declared npm script; port inspection reads the operating system's
-listener table; the API inspector opens an HTTP connection; the database
-inspector opens a read-only PostgreSQL connection; the security scan reads
-bounded text files under a registered root; and project removal stops managed
-processes before unregistering metadata. None of them runs from an IDE event,
-and none uploads data. See [security/privacy.md](../security/privacy.md).
+version commands; dependency inventory reads supported manifests and lockfiles;
+service launch executes a declared npm script; port inspection reads the
+operating system's listener table; the API inspector opens an HTTP connection;
+the database inspector opens a read-only PostgreSQL connection; the security
+scan reads bounded text files under a registered root; and project removal stops
+managed processes before unregistering metadata. None of them runs from an IDE
+event, and none uploads data. See
+[security/privacy.md](../security/privacy.md).
 
 The desktop presentation layer has no CDN dependency: fonts, icons, and Monaco
 are bundled by Vite. The React UI presents results; it does not reimplement
@@ -74,10 +75,10 @@ State is held behind `RwLock` inside `Arc<Core>`, so command handlers and event
 forwarders can share it cheaply.
 
 The core does not crawl source trees or read arbitrary source files. It reads
-the supported manifests at a registered project root when dependency inventory
-is requested, and runs `git status` in that root when git state is refreshed or
-a project is registered. Its other input is metadata pushed by connectors; its
-output is normalized state, analysis, and events.
+the supported manifests and lockfiles at a registered project root when
+dependency inventory is requested, and runs `git status` in that root when git
+state is refreshed or a project is registered. Its other input is metadata
+pushed by connectors; its output is normalized state, analysis, and events.
 
 Git support is read-only. The engine runs `git status --porcelain=v2` and a
 bounded `git log` sample; it never stages, commits, checks out branches, or
@@ -120,7 +121,8 @@ collection:
 
 - environment probing for common toolchains, with declared-requirement
   comparison and requirement-driven package-manager probes;
-- dependency inventory from direct manifest declarations;
+- dependency inventory from direct manifest declarations and supported
+  root-level lockfiles;
 - npm script launch with stdout/stderr capture and process-tree stop;
 - local TCP listener inspection with exact-PID managed-service correlation;
 - HTTP requests through the local engine;
@@ -249,7 +251,7 @@ migration that exists today. Source-viewer contents are never written to Sled.
 | Sled persistence | Current | Versioned migrations, pre-migration backup, duplicate-path reconciliation |
 | VS Code connector | Current | Metadata only; no source contents |
 | Environment inspector | Current | Base toolchain probes, requirement-driven package-manager probes, declared-version comparison, manifests, and npm scripts per workspace. Read-only: no install or switch |
-| Dependency inventory | Current | Direct declarations from seven manifest formats; no transitive or advisory data |
+| Dependency inventory | Current | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`. Direct, local, and transitive entries are marked; no installed-state, registry, or advisory data |
 | Service manager | Current | Declared npm scripts, process metadata, stdout/stderr, process-tree stop |
 | Local port inspection | Current | TCP listeners with process metadata; exact-PID correlation to managed services |
 | API inspector | Current | HTTP/HTTPS requests, headers, bodies, response inspection, timing |
@@ -283,9 +285,9 @@ migration that exists today. Source-viewer contents are never written to Sled.
   form input for local tools.
 - Workspace metadata collection is push-based from connectors. The engine does
   not crawl source trees or read arbitrary project files on its own. It reads
-  supported manifests for dependency inventory and runs `git status` for git
-  collection, both against a registered project root and only on registration,
-  refresh, or an explicit inventory request.
+  supported manifests and lockfiles for dependency inventory and runs
+  `git status` for git collection, both against a registered project root and
+  only on registration, refresh, or an explicit inventory request.
 - Project identity is derived from the normalized path, so the desktop and a
   connector converge on one workspace record for the same folder.
 - Source-file reads for display use only the scoped `read_project_source`
@@ -293,8 +295,9 @@ migration that exists today. Source-viewer contents are never written to Sled.
 - Environment inspection reads root-level manifests and version files, then
   executes fixed version probes with the ambient PATH. Comparisons are advisory;
   Developaa never installs, upgrades, or switches tools.
-- Dependency inventory reads direct declarations only; it does not resolve
-  transitive packages, installed versions, advisories, or releases.
+- Dependency inventory reads direct declarations plus supported root-level
+  lockfiles. It does not read dependency directories, verify installed packages,
+  contact registries, or check advisories.
 - The security scan reads bounded text files only when the developer starts a
   scan, and never returns matched values.
 - API and database adapters open connections only for a submitted request or

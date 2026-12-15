@@ -43,8 +43,10 @@ import {
   changedFileTitle,
 } from "../lib/git";
 import type {
+  Dependency,
   DependencyInventory,
   DependencyKind,
+  LockedDependency,
   PriorityIssue,
   ProjectSnapshot,
   Severity,
@@ -219,6 +221,59 @@ function ProjectDependencies({
     );
   }, [inventory, normalized]);
 
+  const lockedByName = useMemo(() => {
+    const map = new Map<string, LockedDependency[]>();
+    for (const item of inventory?.locked ?? []) {
+      const list = map.get(item.name) ?? [];
+      list.push(item);
+      map.set(item.name, list);
+    }
+    return map;
+  }, [inventory]);
+
+  const resolved = useMemo(() => {
+    const items = inventory?.locked ?? [];
+    if (!normalized) {
+      return items;
+    }
+    return items.filter((dependency) =>
+      [dependency.name, dependency.version, dependency.source]
+        .join(" ")
+        .toLowerCase()
+        .includes(normalized)
+    );
+  }, [inventory, normalized]);
+
+  const lockSourceFor = (manifest: string) =>
+    manifest === "package.json"
+      ? "package-lock.json"
+      : manifest === "Cargo.toml"
+        ? "Cargo.lock"
+        : null;
+
+  const resolvedFor = (dependency: Dependency) => {
+    const source = lockSourceFor(dependency.manifest);
+    if (!source) {
+      return null;
+    }
+    const entries = (lockedByName.get(dependency.name) ?? []).filter(
+      (entry) => entry.source === source
+    );
+    if (entries.length === 0) {
+      return null;
+    }
+    return Array.from(new Set(entries.map((entry) => entry.version)));
+  };
+
+  const resolvedLabel = (dependency: Dependency) => {
+    const versions = resolvedFor(dependency);
+    if (!versions) {
+      return null;
+    }
+    const head = versions.slice(0, 2).join(" · ");
+    return versions.length > 2 ? `${head} +${versions.length - 2}` : head;
+  };
+
   if (loading && !inventory) {
     return (
       <Panel>
@@ -318,6 +373,9 @@ function ProjectDependencies({
                 <TableRow className="hover:bg-transparent">
                   <TableHead scope="col">Package</TableHead>
                   <TableHead scope="col">Declared requirement</TableHead>
+                  <TableHead scope="col" className="w-[130px]">
+                    Resolved
+                  </TableHead>
                   <TableHead scope="col" className="w-[112px]">
                     Scope
                   </TableHead>
@@ -336,6 +394,19 @@ function ProjectDependencies({
                     </TableCell>
                     <TableCell className="max-w-[380px] truncate font-mono text-[10px] text-muted-foreground">
                       {dependency.requirement}
+                    </TableCell>
+                    <TableCell
+                      className="max-w-[130px] truncate font-mono text-[10px] text-muted-foreground"
+                      title={resolvedFor(dependency)?.join(", ")}
+                    >
+                      {resolvedLabel(dependency) ?? (
+                        <span
+                          className="text-faint"
+                          title="No resolved version from a supported root-level lockfile"
+                        >
+                          —
+                        </span>
+                      )}
                     </TableCell>
                     <TableCell>
                       <span
@@ -358,13 +429,142 @@ function ProjectDependencies({
         )}
       </Panel>
 
+      <Panel
+        title="Resolved versions"
+        meta={`${inventory?.locked.length ?? 0} locked`}
+        flush
+      >
+        {inventory?.lockfiles.length ? (
+          <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-3 py-2">
+            {inventory.lockfiles
+              .filter((lockfile) => !lockfile.note)
+              .map((lockfile) => (
+                <span
+                  key={lockfile.path}
+                  className="inline-flex items-center gap-1.5 rounded-[3px] border border-line bg-surface px-1.5 py-0.5 text-[9.5px] text-muted-foreground"
+                >
+                  <code className="font-mono text-foreground">
+                    {lockfile.path}
+                  </code>
+                  <strong className="tabular-nums">{lockfile.packages}</strong>
+                  {lockfile.truncated ? (
+                    <span className="text-warning">truncated</span>
+                  ) : null}
+                </span>
+              ))}
+            {inventory.lockfiles
+              .filter((lockfile) => lockfile.note)
+              .map((lockfile) => (
+                <span
+                  key={lockfile.path}
+                  className="inline-flex items-center gap-1.5 rounded-[3px] border border-line bg-surface px-1.5 py-0.5 text-[9.5px] text-faint"
+                >
+                  <code className="font-mono">{lockfile.path}</code>
+                  not parsed
+                </span>
+              ))}
+          </div>
+        ) : null}
+
+        {inventory?.lockfiles
+          .filter((lockfile) => lockfile.note)
+          .map((lockfile) => (
+            <p
+              key={lockfile.path}
+              className="border-b border-line px-3 py-1.5 text-[10px] text-faint"
+            >
+              <code className="font-mono">{lockfile.path}</code>:{" "}
+              {lockfile.note}
+            </p>
+          ))}
+
+        {resolved.length === 0 ? (
+          <div className="px-4 py-6 text-center">
+            <p className="text-[11px] text-muted-foreground">
+              {inventory?.locked.length
+                ? "No resolved package matches the current filter."
+                : "No resolved versions were found in package-lock.json or Cargo.lock at the project root."}
+            </p>
+            <p className="mt-1 text-[10px] text-faint">
+              Other lockfile formats are reported above but are not parsed yet.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="table-wrap w-full overflow-x-auto">
+              <Table className="data-table text-[11.5px]">
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead scope="col">Package</TableHead>
+                    <TableHead scope="col" className="w-[110px]">
+                      Version
+                    </TableHead>
+                    <TableHead scope="col" className="w-[110px]">
+                      Relationship
+                    </TableHead>
+                    <TableHead scope="col" className="w-[150px]">
+                      Lockfile
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {resolved.slice(0, 200).map((entry, index) => (
+                    <TableRow
+                      key={`${entry.source}:${entry.name}:${entry.version}:${index}`}
+                      title={entry.resolved}
+                    >
+                      <TableCell className="font-mono text-[10.5px] font-medium">
+                        {entry.name}
+                      </TableCell>
+                      <TableCell className="font-mono text-[10px] text-muted-foreground">
+                        {entry.version}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {entry.direct ? (
+                            <span className="inline-flex rounded-[3px] border border-success/30 bg-success/10 px-1.5 py-px text-[9px] font-medium text-success">
+                              direct
+                            </span>
+                          ) : null}
+                          {entry.local ? (
+                            <span className="inline-flex rounded-[3px] border border-line bg-raised px-1.5 py-px text-[9px] font-medium text-muted-foreground">
+                              local
+                            </span>
+                          ) : null}
+                          {!entry.direct && !entry.local ? (
+                            <span className="inline-flex rounded-[3px] border border-line bg-raised px-1.5 py-px text-[9px] font-medium text-muted-foreground">
+                              transitive
+                            </span>
+                          ) : null}
+                        </div>
+                      </TableCell>
+                      <TableCell className="font-mono text-[10px] text-faint">
+                        {entry.source}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+            {resolved.length > 200 ? (
+              <p className="border-t border-line px-3 py-2 text-[10px] text-faint">
+                Showing the first 200 of {resolved.length} resolved entries.
+              </p>
+            ) : null}
+          </>
+        )}
+      </Panel>
+
       <Panel title="Inventory boundary" flush>
         <p className="p-3 text-[10.5px] leading-relaxed text-muted-foreground">
-          This inventory lists direct declarations from supported manifests at
-          the project root. It does not resolve transitive packages, installed
-          versions, registry metadata, advisories, or outdated releases.
+          This inventory lists direct declarations from supported manifests and
+          resolved versions from root-level package-lock.json and Cargo.lock.
+          It does not verify installed packages, contact registries, check
+          advisories, or detect outdated releases. Other lockfile formats are
+          not parsed. Cargo.lock packages without a registry source, such as
+          workspace members and path dependencies, are marked local.
           {inventory?.truncated
-            ? " The inventory reached its 5,000 dependency display limit."
+            ? " The inventory reached a safety limit; entries may be incomplete."
             : ""}
         </p>
       </Panel>

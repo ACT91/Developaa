@@ -8,9 +8,9 @@ no code path that uploads workspace data. Its implemented data paths are:
    contents.
 2. **Local repository and process inspection.** Git state is collected by
    running the developer's installed git executable in a registered project
-   root. Dependency inventory reads supported manifests at that root. Listening
-   port inspection reads the operating system's TCP listener and process
-   tables. None of these paths contacts a remote service.
+   root. Dependency inventory reads supported manifests and lockfiles at that
+   root. Listening port inspection reads the operating system's TCP listener
+   and process tables. None of these paths contacts a remote service.
 3. **Desktop source viewing.** The read-only Monaco viewer reads one local source
    file on demand. The file must be inside a registered project root, and its
    contents are never persisted or uploaded.
@@ -123,13 +123,18 @@ Probe results are held in the desktop session and are not persisted.
 
 ### Dependency inventory
 
-The desktop reads only the supported dependency manifests at the registered
-project root: `package.json`, `Cargo.toml`, `pyproject.toml`,
-`requirements.txt`, `Pipfile`, `go.mod`, and `composer.json`. It returns direct
-declarations, the declared requirement, scope, and source manifest. It does not
-read installed package directories, resolve transitive dependencies, query a
-registry, or check advisories. The inventory is computed on request and is not
-persisted.
+The desktop reads only the supported dependency manifests and recognized
+lockfiles at the registered project root: `package.json`, `Cargo.toml`,
+`pyproject.toml`, `requirements.txt`, `Pipfile`, `go.mod`, `composer.json`,
+`package-lock.json`, and `Cargo.lock`. It returns direct declarations with
+their declared requirement, scope, and source manifest, plus resolved versions
+from the supported lockfiles with a direct, local, or transitive marker. Local
+means a Cargo.lock package without a registry source, such as a workspace member
+or path dependency. Other lockfile formats are reported by name without being
+parsed. It does not read installed
+package directories, query a registry, or check advisories. Lockfile reads are
+bounded by file size and entry count. The inventory is computed on request and
+is not persisted.
 
 ### Git collection
 
@@ -341,8 +346,8 @@ The desktop command surface is deliberately bounded:
 - `read_project_source` — one scoped, read-only file for the viewer;
 - `inspect_environment` — version probes and manifest metadata for a registered
   workspace;
-- `inspect_dependencies` — direct declarations from supported manifests in a
-  registered workspace;
+- `inspect_dependencies` — direct declarations from supported manifests plus
+  resolved versions from root-level lockfiles in a registered workspace;
 - `start_project_script`, `stop_project_script`, `list_managed_services` — npm
   script lifecycle and metadata;
 - `list_listening_ports` — local TCP listeners with exact-PID managed-service

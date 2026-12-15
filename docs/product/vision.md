@@ -111,12 +111,15 @@ not touched.
 The desktop probes installed Git, Node.js, npm, Python, Rust, and Docker versions
 for a selected workspace. It lists manifests at the project root and scripts
 declared in `package.json`. A dependency inventory reads direct declarations
-from supported manifests and shows package, requirement, scope, and source file.
+from supported manifests and resolved versions from root-level
+`package-lock.json` and `Cargo.lock`, and shows package, requirement, scope,
+resolved version, and source file.
 
-**Current:** inspection and dependency inventory are available. The inventory
-does not resolve transitive packages, installed versions, advisories, or
-outdated releases. Runtime installation, version switching, and environment
-profiles are planned.
+**Current:** environment profiles compare declared requirements with versions
+on `PATH`, and dependency inventory links direct declarations with resolved
+versions. Installed-package verification, registry metadata, advisories,
+outdated releases, runtime installation, and version switching are not
+implemented.
 
 ### Step 3 — Run and monitor services
 
@@ -170,8 +173,8 @@ generation, and package reachability analysis are planned.
 | Area | Status | Current scope |
 | --- | --- | --- |
 | Project Intelligence | Available | Dashboard, diagnostics, engine-collected git state, activity, health score, project views |
-| Environment Inspector | Available | Six toolchain probes, manifests, npm scripts per workspace |
-| Dependency Inventory | Available | Direct declarations from seven manifest formats; no transitive or advisory data |
+| Environment Inspector | Available | Toolchain probes with declared-requirement comparison, manifests, npm scripts per workspace; no install or switch |
+| Dependency Inventory | Available | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`; direct, local, and transitive markers; no installed-state, registry, or advisory data |
 | Services & Process Output | Available | Declared npm scripts, process metadata, stdout/stderr, process stop |
 | Local Ports | Available | TCP listeners with process metadata and exact-PID managed-service correlation |
 | API Inspector | Available | HTTP/HTTPS requests, headers, body, response, timing |
@@ -199,14 +202,16 @@ the evidence behind a summary, not a score in isolation.
 The environment surface answers a narrow, concrete question: what does this
 workspace expect, and what is actually installed?
 
-It reports fixed tool probes, manifests, and declared scripts. It does not
-install, switch, or pin runtimes. Environment profiles and toolchain management
-are planned and should be introduced only with clear versioning and rollback.
+It reports fixed tool probes, manifests, and declared scripts, and compares
+declared requirements with versions on `PATH`. It does not install, switch, or
+pin runtimes. Runtime installation and version switching remain future work and
+should be introduced only with clear versioning and rollback.
 
-The dependency inventory is a declaration view, not a package manager. It reads
-direct declarations from supported manifests and labels their scope. Transitive
-resolution, installed versions, registry lookups, advisories, and outdated
-checks remain future work.
+The dependency inventory is a declaration and lockfile view, not a package
+manager. It reads direct declarations from supported manifests, labels their
+scope, and links them to resolved versions from `package-lock.json` and
+`Cargo.lock`. Installed-package verification, other lockfile formats, registry
+lookups, advisories, outdated checks, and SBOM export remain future work.
 
 ### 5.3 Services and logs
 

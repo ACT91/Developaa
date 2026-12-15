@@ -1,8 +1,11 @@
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+
+use crate::lockfile::{self, LockedDependency, LockfileSummary};
 
 const MAX_MANIFEST_BYTES: u64 = 512 * 1024;
 const MAX_DEPENDENCIES: usize = 5_000;
@@ -33,8 +36,9 @@ impl DependencyKind {
 
 /// A dependency declared directly in a supported project manifest.
 ///
-/// `requirement` is the constraint exactly as declared. Developaa does not
-/// resolve transitive packages, installed versions, or registries here.
+/// `requirement` is the constraint exactly as declared. The declaration list
+/// does not resolve transitive packages, installed versions, or registries;
+/// resolved lockfile entries are reported separately.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Dependency {
@@ -48,16 +52,24 @@ pub struct Dependency {
 #[serde(rename_all = "camelCase")]
 pub struct DependencyInventory {
     pub dependencies: Vec<Dependency>,
+    /// Resolved versions found in supported root-level lockfiles.
+    pub locked: Vec<LockedDependency>,
+    /// Every recognized lockfile at the project root, including unsupported
+    /// formats reported with a note.
+    pub lockfiles: Vec<LockfileSummary>,
     /// Manifests that contributed at least one dependency.
     pub manifests: Vec<String>,
-    /// True when the inventory reached its safety limit.
+    /// True when a safety limit was reached. Applies to declarations and
+    /// resolved entries.
     pub truncated: bool,
 }
 
-/// Read the small, declared dependency inventory for a project root.
+/// Read the direct dependency declarations and resolved versions for a
+/// project root.
 ///
-/// The collector only inspects manifest files at the project root. It never
-/// reads lockfiles, source files, environment files, or dependency directories.
+/// The collector inspects manifest files and recognized lockfiles at the
+/// project root. It never reads source files, environment files, dependency
+/// directories such as `node_modules`, or registry metadata.
 pub fn dependency_inventory(root: &Path) -> DependencyInventory {
     let mut builder = Builder::default();
     let mut manifests = Vec::new();
@@ -107,10 +119,27 @@ pub fn dependency_inventory(root: &Path) -> DependencyInventory {
             && left.requirement == right.requirement
     });
 
+    let npm_direct: BTreeSet<String> = builder
+        .dependencies
+        .iter()
+        .filter(|dependency| dependency.manifest == "package.json")
+        .map(|dependency| dependency.name.clone())
+        .collect();
+    let cargo_direct: BTreeSet<String> = builder
+        .dependencies
+        .iter()
+        .filter(|dependency| dependency.manifest == "Cargo.toml")
+        .map(|dependency| dependency.name.clone())
+        .collect();
+    let scan = lockfile::scan(root, &npm_direct, &cargo_direct);
+    let truncated = builder.truncated || scan.lockfiles.iter().any(|item| item.truncated);
+
     DependencyInventory {
         dependencies: builder.dependencies,
+        locked: scan.locked,
+        lockfiles: scan.lockfiles,
         manifests,
-        truncated: builder.truncated,
+        truncated,
     }
 }
 
@@ -761,5 +790,54 @@ mkdocs = "^1.6"
         let inventory = dependency_inventory(directory.path());
         assert!(inventory.dependencies.is_empty());
         assert!(inventory.manifests.is_empty());
+    }
+
+    #[test]
+    fn links_lockfile_versions_to_direct_declarations() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            directory.path().join("package.json"),
+            r#"{"dependencies":{"react":"^18.3.0"}}"#,
+        )
+        .expect("package.json");
+        std::fs::write(
+            directory.path().join("package-lock.json"),
+            r#"{
+                "name": "demo",
+                "lockfileVersion": 3,
+                "packages": {
+                    "": {"name": "demo"},
+                    "node_modules/react": {"version": "18.3.1"},
+                    "node_modules/loose-envify": {"version": "1.4.0"}
+                }
+            }"#,
+        )
+        .expect("package-lock.json");
+        std::fs::write(directory.path().join("yarn.lock"), "").expect("yarn.lock");
+
+        let inventory = dependency_inventory(directory.path());
+        assert_eq!(inventory.lockfiles.len(), 2);
+
+        let react = inventory
+            .locked
+            .iter()
+            .find(|entry| entry.name == "react")
+            .expect("react resolved");
+        assert!(react.direct);
+        assert_eq!(react.version, "18.3.1");
+
+        let transitive = inventory
+            .locked
+            .iter()
+            .find(|entry| entry.name == "loose-envify")
+            .expect("transitive resolved");
+        assert!(!transitive.direct);
+
+        let yarn = inventory
+            .lockfiles
+            .iter()
+            .find(|entry| entry.path == "yarn.lock")
+            .expect("yarn reported");
+        assert!(yarn.note.as_deref().unwrap_or("").contains("not read"));
     }
 }
