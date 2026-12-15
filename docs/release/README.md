@@ -11,17 +11,19 @@ package builds and clean-install smoke jobs pass in hosted CI on Windows, macOS,
 and Linux (run
 [49257883415](https://github.com/ACT91/Developaa/actions/runs/49257883415)).
 Stable tags are configured to create a draft release that must be verified and
-published manually once signing credentials are available. Windows signing is
-planned through the free SignPath Foundation OSS program, pending acceptance.
-macOS signing and notarization require the paid Apple Developer Program and are
-deferred. The manual preview workflow can prepare later Windows/Linux previews
-while those credentials are unavailable.
+published manually once signing credentials are available. The free SignPath
+Foundation program declined Windows signing on 2026-12-14 for insufficient
+public visibility and invited a reapplication; the record is in
+[signpath-application.md](signpath-application.md). macOS signing and
+notarization require the paid Apple Developer Program and are deferred. The
+manual preview workflow can prepare later Windows/Linux previews while those
+credentials are unavailable.
 
 ## Supported platforms
 
 | Platform | Artifact | Status | Requirements and limits |
 | --- | --- | --- | --- |
-| Windows 10/11 x86_64 | MSI and NSIS `.exe` | MSI install-smoke tested in hosted CI; NSIS built; unsigned preview published | Microsoft WebView2 Runtime. The installers are configured to install it when missing. SignPath Foundation signing is pending acceptance. |
+| Windows 10/11 x86_64 | MSI and NSIS `.exe` | MSI install-smoke tested in hosted CI; NSIS built; unsigned preview published | Microsoft WebView2 Runtime. The installers are configured to install it when missing. SignPath Foundation signing was declined on 2026-12-14 for insufficient public visibility; the application record is in [signpath-application.md](signpath-application.md). |
 | macOS 11+ Apple Silicon | DMG containing the `.app` | Built and install-smoke tested in hosted CI; unsigned and excluded from the published preview | Built on the `macos-latest` arm64 runner. Trusted distribution requires the paid Apple Developer Program; no Intel or universal artifact is produced yet. |
 | Linux x86_64 | Debian `.deb` | Built and install-smoke tested in hosted CI; unsigned preview published | Built on Ubuntu 24.04. Requires WebKitGTK 4.1 and the package dependencies declared by the DEB, so Ubuntu 24.04+ or a distribution with an equivalent glibc baseline. Integrity comes from `SHA256SUMS` and GitHub attestations. No RPM, AppImage, or ARM64 artifact is produced yet. |
 
@@ -143,8 +145,13 @@ through SignPath.io and is not configured until the project is accepted.
 
 - Application: <https://signpath.org/apply>
 - Policy: [code-signing-policy.md](code-signing-policy.md)
-- Current status: not yet applied; the published unsigned preview satisfies the
-  existing-release requirement.
+- Eligibility assessment and ready-to-send text:
+  [signpath-application.md](signpath-application.md)
+- Current status: applied 2026-12-14 and declined the same day for insufficient
+  public visibility. SignPath encouraged reapplication once the project has
+  broader recognition. The unsigned preview stays unsigned; a paid subscription
+  is out of budget. The terms' "no hacking tools" clause remains an open
+  question for a reapplication.
 
 [Certum's Open Source Code Signing](https://shop.certum.eu/open-source-code-signing-on-simplysign.html)
 is a low-cost fallback (from €49/year at the time of writing) if the free
@@ -253,8 +260,9 @@ implemented.
 
 ## Known release gaps
 
-- Windows signing is pending acceptance into the free SignPath Foundation
-  program; no signed Windows release has been produced.
+- Windows signing was declined by the free SignPath Foundation program on
+  2026-12-14 for insufficient public visibility; no signed Windows release has
+  been produced, and reapplication is welcome as adoption grows.
 - The only public release is the unsigned Windows/Linux `v0.1.0-preview.1`
   preview.
 - macOS signing and notarization require the paid Apple Developer Program and
