@@ -26,9 +26,12 @@ gate.
 5. A threat model. Developaa keeps it at
    [docs/security/external-review/threat-model.md](threat-model.md); the project
    entry points at that path.
-6. A signed Contributor License Agreement. The scanner repository's bot posts
+6. Optional but recommended: report and patch guidelines in
+   `.oss-scanner/report_guidelines.md` and `.oss-scanner/patch_guidelines.md`.
+   Both are plain text and must stay under 16 KiB.
+7. A signed Contributor License Agreement. The scanner repository's bot posts
    instructions on the first pull request.
-7. Optional: private vulnerability reporting and `oss-scanner` as a trusted
+8. Optional: private vulnerability reporting and `oss-scanner` as a trusted
    reporter, if GitHub advisory output is enabled.
 
 ## Project entry
@@ -41,6 +44,8 @@ primary_contact: SECURITY_CONTACT_EMAIL
 homepage: https://github.com/ACT91/Developaa
 dockerfile: .oss-scanner/Dockerfile
 threat_model: docs/security/external-review/threat-model.md
+report_guidelines: .oss-scanner/report_guidelines.md
+patch_guidelines: .oss-scanner/patch_guidelines.md
 
 output_format:
   email:

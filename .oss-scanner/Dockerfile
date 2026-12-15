@@ -6,13 +6,14 @@
 FROM rust:1-trixie
 
 ENV DEBIAN_FRONTEND=noninteractive \
+    CI=true \
     CARGO_BUILD_JOBS=4 \
     RUSTFLAGS="-C force-frame-pointers=yes"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential ca-certificates curl wget file git pkg-config libssl-dev \
       libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
-      librsvg2-dev libxdo-dev patchelf nodejs npm \
+      librsvg2-dev libxdo-dev patchelf nodejs npm iproute2 lsof \
     && rm -rf /var/lib/apt/lists/*
 
 COPY . /src

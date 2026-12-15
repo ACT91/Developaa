@@ -9,8 +9,10 @@ that page.
 
 - Prepared: 2026-12-14
 - Submitted: no
-- Blocker: the request needs the maintainer's name, email, and confirmation that
-  the project may be discussed with the vendor.
+- Requester: Stanley Gersom, Maintainer
+- Blocker: the maintainer's public contact email is still needed. The vendor
+  form also asks for a name and work email, so the request must be sent from an
+  address the maintainer can use for the engagement.
 
 ## Request text
 
@@ -53,11 +55,20 @@ Could you confirm whether Developaa fits the programme and what the next step
 would be?
 
 Thank you,
-NAME
-ROLE
+Stanley Gersom
+Maintainer
 EMAIL
 GITHUB: https://github.com/ACT91
 ```
+
+## How to send
+
+Use the open-source audit form at <https://striga.ai/contact/open-source> or
+email <info@striga.ai>. The form asks for a name, work email, optional company,
+and the project/message text. Paste the request above into the message field and
+replace `EMAIL` with the maintainer's address. The request must come from that
+address because the vendor replies to it; do not send it from an address the
+maintainer does not monitor.
 
 ## What to attach or link
 
