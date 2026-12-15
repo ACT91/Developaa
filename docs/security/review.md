@@ -6,7 +6,7 @@
 | Review date | 2026-12-13 |
 | Readiness update | 2026-12-15 |
 | Review type | Maintainer self-review of code, tests, and configuration |
-| Independent review | Not performed; reviewer packet prepared and OSS Scanner enrollment submitted, no reviewer engaged |
+| Independent review | Not performed; reviewer packet prepared, OSS Scanner enrollment and Striga audit request submitted, no reviewer engaged |
 | Automated scanning | CodeQL for Actions, JavaScript/TypeScript, and Rust; Dependabot security updates; secret scanning with push protection |
 | Clean-install validation | Passed on Windows, macOS, and Linux in hosted [run 49257883415](https://github.com/ACT91/Developaa/actions/runs/49257883415) |
 | Status | Baseline recorded; release signing and independent external review remain outstanding |
@@ -34,9 +34,9 @@ conclusion that no independent review has been completed:
   [anthropics/oss-scanner#1757](https://github.com/anthropics/oss-scanner/pull/1757).
   The CLA is pending and acceptance is discretionary. It is automated external
   scanning, not an independent human review.
-- A [Striga open-source audit request](external-review/striga-request.md) is
-  prepared but not sent. The maintainer must send it from the published contact
-  address; automated form submission was rejected by the site.
+- A [Striga open-source audit request](external-review/striga-request.md) was
+  submitted on 2026-12-15 by email from the published contact address. No
+  response yet; acceptance is discretionary.
 - GitHub private vulnerability reporting, CodeQL, Dependabot security updates,
   and secret scanning with push protection are enabled on the public repository.
   The additional secret-scanning modes that require a paid plan are not
