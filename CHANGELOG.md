@@ -62,12 +62,15 @@ stable release exists yet.
   verified and published manually; prerelease tags are ignored.
 - Manual unsigned preview workflow that builds Windows MSI/NSIS and Linux DEB
   packages, generates `SHA256SUMS`, attests the artifacts, and creates a draft
-  prerelease. It is the free path while Windows signing is pending.
+  prerelease. It is the free path while Windows signing is unavailable.
 - Published the unsigned `v0.1.0-preview.1` Windows/Linux preview with
   `SHA256SUMS` and GitHub attestations. The preview does not include macOS and
   is not a substitute for a signed release.
 - Published code signing policy for the free SignPath Foundation OSS program,
-  including roles, build controls, scope, and privacy references.
+  including roles, build controls, scope, and privacy references. SignPath
+  declined the application on 2026-12-14 for insufficient public visibility and
+  invited a reapplication as the project grows; Windows packages remain
+  unsigned.
 - Version-alignment gate across the Cargo workspace, desktop crate, Tauri
   bundle, frontend and lockfile, and VS Code extension and lockfile.
 - Generated third-party notices from the Rust and npm lockfiles, bundled with

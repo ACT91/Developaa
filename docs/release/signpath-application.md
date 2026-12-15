@@ -7,44 +7,53 @@ Developaa.
 
 ## Status
 
-- Assessment prepared: 2026-12-15
-- Application submitted: no
-- Decision: clarify eligibility and build reputation evidence before applying
+- Submitted: 2026-12-14
+- Decision: **declined** on 2026-12-14 by SignPath Foundation (Phillip Deng,
+  OSS support)
+- Reason: the project does not yet show enough public trust and visibility
+- Next step: reapply once the project has broader recognition; Windows
+  installers stay unsigned until then
+- Paid SignPath subscription: available, but out of budget
 
-## Why the application is held
+SignPath's decision:
 
-Two conditions in the [Foundation terms](https://signpath.org/terms) are not
-clearly met yet.
+> The Foundation program is designed for projects that have already established
+> a certain level of public trust and visibility, so when evaluating
+> applications we look for external signals such as community adoption (GitHub
+> stars, forks, contributors), external articles, independent references or
+> discussions (Reddit, Stack Overflow, YouTube, etc.) or institutional backing,
+> and evidence of sustained activity and engagement.
+>
+> At the moment your project doesn't yet show enough of these signals for us to
+> issue a Foundation certificate in our name.
 
-### 1. Verifiable reputation
+SignPath encouraged reapplication once the project gains broader recognition.
 
-The terms say SignPath "cannot sign binaries based on source code that nobody
-knows" and requires "a certain verifiable reputation" for executable programs.
-Public write-ups of 2026 applications report rejection when the only evidence
-was the repository itself; reviewers asked for independent reviews, articles,
-community discussion, or other proof that people outside the project use it.
+## Why the application was declined
 
-Current public signals are weak:
+The public signals at the time were thin:
 
 - repository created 2026-12-08;
 - 0 stars, 0 forks, 1 watcher;
 - 1 contributor;
 - OpenSSF criticality score 0.08;
 - no package dependents;
-- the first preview was published 2026-12-13.
+- the first preview was published 2026-12-13;
+- no independent articles, reviews, or community discussion.
 
-The Anthropic OSS Scanner triage reached the same conclusion on 2026-12-15
-("under 6 months old", "little sign that others use it").
+The Anthropic OSS Scanner triage reached the same reading on 2026-12-15
+("under 6 months old", "little sign that others use it"). The rejection is about
+visibility, not code quality or licensing.
 
-### 2. The "no hacking tools" clause
+## Open question for a reapplication
 
-The terms exclude:
+The Foundation terms exclude:
 
 > security diagnosis tools that actively scan for and highlight exploitable
 > vulnerabilities, e.g. by identifying unprotected network ports, missing
 > password protection etc.
 
-Developaa includes two features that a reviewer could place in that category:
+Developaa includes two features a reviewer could place in that category:
 
 - **Listening-port inspection.** It reads the operating system's TCP listeners
   and shows address, port, process name, and PID. It is read-only, local-only,
@@ -53,11 +62,13 @@ Developaa includes two features that a reviewer could place in that category:
   registered workspace and reports likely secrets and disabled TLS verification
   so the developer can fix them. It does not probe systems or exploit anything.
 
+SignPath did not cite this clause in the decision, so it is unresolved rather
+than a confirmed blocker. Before reapplying, ask whether these read-only
+developer diagnostics fall inside the exclusion. A wrong assumption here could
+lead to a revoked certificate, not just a rejection.
+
 [The code signing policy](code-signing-policy.md#security-features) explains why
-these are developer diagnostics rather than exploitation tools. The clause names
-port identification explicitly, though, so the project should not apply while
-assuming the reviewer will agree. A wrong assumption here could lead to a
-revoked certificate, not just a rejection.
+these are developer diagnostics rather than exploitation tools.
 
 ## Conditions already met
 
@@ -72,9 +83,22 @@ revoked certificate, not just a rejection.
 - GitHub Actions builds with locked dependencies, `SHA256SUMS`, and artifact
   attestations.
 
+## Reapplication readiness
+
+Apply again at <https://signpath.org/apply> once there is evidence outside the
+repository that people use and evaluate the project:
+
+- independent articles, reviews, videos, or community discussions;
+- stars, forks, contributors, and dependent projects;
+- sustained release and issue activity;
+- ideally an independent security review, which also serves the M2 gate.
+
+Before submitting, send the clarification email below and update this record
+with the answer. Do not apply while assuming the diagnostics are out of scope.
+
 ## Application fields
 
-Ready to paste once the two concerns are resolved:
+Ready to reuse for a reapplication:
 
 | Field | Value |
 | --- | --- |
@@ -91,18 +115,17 @@ Ready to paste once the two concerns are resolved:
 
 ## Clarification email
 
-Send from `mwactac@gmail.com` to <support@signpath.io> before applying:
+Send from `mwactac@gmail.com` to <support@signpath.io> before reapplying:
 
 ```text
-Subject: Eligibility question before applying: developer diagnostics and the
-"no hacking tools" clause
+Subject: Reapplication question: developer diagnostics and the "no hacking
+tools" clause
 
 Hello SignPath team,
 
-I maintain Developaa, an MIT-licensed, local-first desktop workspace for
-software developers (https://github.com/ACT91/Developaa). I am preparing an
-application for the Foundation program and want to check one point in the
-terms before submitting.
+I applied for the Foundation program in December 2026 and was encouraged to
+reapply once Developaa (https://github.com/ACT91/Developaa) has broader
+recognition. Before I do, I want to check one point in the terms.
 
 Developaa includes a read-only diagnostics view that lists the user's own
 listening TCP ports (address, port, process name, PID) and a pattern-based scan
@@ -114,12 +137,7 @@ developer's machine so the developer can fix it.
 The terms exclude "security diagnosis tools that actively scan for and highlight
 exploitable vulnerabilities, e.g. by identifying unprotected network ports". Do
 these read-only developer diagnostics fall inside that exclusion, or may the
-project still apply for a Foundation certificate?
-
-I also understand the program expects verifiable reputation. The project is new
-(the first preview was published in December 2026), so I would appreciate
-guidance on whether to apply now or wait until there is independent usage
-evidence.
+project apply for a Foundation certificate?
 
 Thank you,
 Stanley Gersom
@@ -127,9 +145,15 @@ Maintainer
 mwactac@gmail.com
 ```
 
-## If SignPath declines
+## Alternatives
 
-The project stays on the unsigned Windows preview, with `SHA256SUMS` and GitHub
-attestations, until a free or sponsored signing route is found. Paid
-Authenticode certificates and the Apple Developer Program remain out of budget.
-Record the outcome here and in [the security review](../security/review.md).
+- **Paid SignPath subscription:** available, but out of budget.
+- **Certum Open Source Code Signing:** low-cost, but out of budget.
+- **Unsigned Windows preview:** current state; integrity comes from
+  `SHA256SUMS` and GitHub artifact attestations, and users see an unsigned
+  installer warning.
+- **macOS:** requires the paid Apple Developer Program and remains deferred.
+
+The project stays on the unsigned Windows preview until a free or sponsored
+signing route is available. Record any new application and its outcome here and
+in [the security review](../security/review.md).

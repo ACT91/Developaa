@@ -124,9 +124,11 @@ draft release for manual verification. The first public build is the unsigned
 [`v0.1.0-preview.1`](https://github.com/ACT91/Developaa/releases/tag/v0.1.0-preview.1)
 Windows/Linux preview. No signed release has been published, no paid signing
 credentials are configured, and the signing path has not been validated.
-Windows signing is planned through the free SignPath Foundation OSS program,
-pending acceptance; macOS signing requires the paid Apple Developer Program and
-is deferred. The manual workflow can prepare later unsigned previews. Windows
+Windows signing is blocked: the free SignPath Foundation program declined the
+application on 2026-12-14 for insufficient public visibility and invited a
+reapplication as the project grows; macOS signing requires the paid Apple
+Developer Program and is deferred. The manual workflow can prepare later
+unsigned previews. Windows
 x86_64, Apple Silicon macOS, and Ubuntu 24.04+ x86_64 are the currently built
 targets; Intel macOS, Linux ARM64, RPM, and AppImage are not produced.
 
