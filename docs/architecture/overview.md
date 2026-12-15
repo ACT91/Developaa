@@ -62,7 +62,8 @@ The core is a library, not an HTTP service. It owns:
   (`developaa-projects`);
 - normalized diagnostics (`developaa-diagnostics`);
 - git status snapshots (`developaa-git`), collected by the engine with the
-  installed git executable and optionally refreshed by connector publications;
+  installed git executable, including file-level state codes and a bounded
+  recent-commit sample, and optionally refreshed by connector publications;
 - direct dependency inventory parsing (`developaa-projects`);
 - editor activity;
 - analysis summaries and the dashboard (`developaa-analysis`);
@@ -77,6 +78,13 @@ the supported manifests at a registered project root when dependency inventory
 is requested, and runs `git status` in that root when git state is refreshed or
 a project is registered. Its other input is metadata pushed by connectors; its
 output is normalized state, analysis, and events.
+
+Git support is read-only. The engine runs `git status --porcelain=v2` and a
+bounded `git log` sample; it never stages, commits, checks out branches, or
+rewrites history. Staging and committing remain IDE or terminal
+responsibilities. When a connector publishes counts without file detail or
+commit history, the engine keeps its own previously collected read-only fields
+until the next explicit refresh.
 
 ### IPC (`crates/developaa-ipc`)
 

@@ -14,6 +14,9 @@ stable release exists yet.
   folder, and shows the optional VS Code connector command. It can be reopened
   from the command palette, and empty project states point to adding a folder.
 - Dashboard with project health, diagnostics, Git state, and editor activity.
+- Git view with branch synchronization, file-level staged and worktree states,
+  and a bounded recent-commit sample. Git remains read-only; staging and
+  committing stay in the IDE or terminal.
 - IDE diagnostics through the authenticated VS Code connector, normalized and
   grouped by project, severity, file, and rule.
 - Environment, dependency, npm script, service, listening-port, HTTP, and

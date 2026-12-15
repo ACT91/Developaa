@@ -106,6 +106,9 @@ export function GitView({ query, onOpenProject }: GitViewProps) {
                 <TableRow className="hover:bg-transparent">
                   <TableHead scope="col">Project</TableHead>
                   <TableHead scope="col">Branch</TableHead>
+                  <TableHead scope="col" className="max-[1450px]:hidden">
+                    Latest commit
+                  </TableHead>
                   <TableHead scope="col" className="num text-right">
                     Ahead
                   </TableHead>
@@ -187,6 +190,28 @@ export function GitView({ query, onOpenProject }: GitViewProps) {
                         <div className="branch-upstream max-w-[200px] truncate text-[9.5px] text-faint">
                           {git.upstream ?? "no upstream"}
                         </div>
+                      </TableCell>
+                      <TableCell className="max-[1450px]:hidden">
+                        {git.recentCommits[0] ? (
+                          <div className="max-w-[280px]">
+                            <div
+                              className="truncate text-[10.5px] text-muted-foreground"
+                              title={git.recentCommits[0].summary}
+                            >
+                              {git.recentCommits[0].summary || "(no subject)"}
+                            </div>
+                            <div className="mt-0.5 font-mono text-[9.5px] text-faint">
+                              {git.recentCommits[0].shortHash} ·{" "}
+                              {relativeTime(
+                                git.recentCommits[0].authoredAt
+                              )}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-[10px] text-faint">
+                            No commit history
+                          </span>
+                        )}
                       </TableCell>
                       <TableCell
                         className={cn(

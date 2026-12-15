@@ -143,12 +143,33 @@ normalizes absolute paths that fall inside the project root. Severity is one of
   "deleted": 0,
   "renamed": 1,
   "changedFiles": ["src/app/page.tsx"],
+  "changedFileDetails": [
+    {
+      "path": "src/app/page.tsx",
+      "indexStatus": "M",
+      "worktreeStatus": ".",
+      "untracked": false,
+      "conflicted": false
+    }
+  ],
+  "recentCommits": [
+    {
+      "hash": "9e01e936be3e6ed9115b6a259265bc2378a1e823",
+      "shortHash": "9e01e93",
+      "author": "Stanley Gersom",
+      "authoredAt": "2026-12-15T09:50:35+02:00",
+      "summary": "Merge pull request #13"
+    }
+  ],
   "collectedAt": "2026-12-07T18:24:02.000Z"
 }
 ```
 
-Values come from `git status --porcelain=v2 --branch`. Connectors must not send
-file contents or diffs.
+Values come from `git status --porcelain=v2 --branch` and a bounded `git log`
+sample. The engine is read-only: it never stages, commits, checks out branches,
+or rewrites history. Connectors must not send file contents or diffs, and may
+publish counts without the file detail or commit sample; the engine keeps its
+last read-only sample in that case.
 
 ## Notifications from the core
 

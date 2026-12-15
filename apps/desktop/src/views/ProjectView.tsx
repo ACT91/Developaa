@@ -33,6 +33,11 @@ import {
   relativeTime,
   shortPath,
 } from "../lib/format";
+import {
+  changedFileBadges,
+  changedFileDetails,
+  changedFileTitle,
+} from "../lib/git";
 import type {
   DependencyInventory,
   DependencyKind,
@@ -474,6 +479,7 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
   const changes = git
     ? git.staged + git.modified + git.untracked + git.deleted + git.renamed
     : 0;
+  const changedFiles = git ? changedFileDetails(git) : [];
   const maxFileCount = analysis.topFiles[0]?.count ?? 1;
   const maxRuleCount = analysis.topRules[0]?.count ?? 1;
 
@@ -904,26 +910,26 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                       </div>
                     ))}
                   </div>
-                  {git.changedFiles.length > 0 ? (
+                  {changedFiles.length > 0 ? (
                     <div className="changed-list mt-3 flex flex-col gap-0.5">
-                      {git.changedFiles.slice(0, 4).map((file) => (
+                      {changedFiles.slice(0, 4).map((file) => (
                         <button
                           type="button"
                           className="changed-row flex h-6 items-center gap-1.5 rounded-[3px] px-1.5 text-left font-mono text-[10px] text-muted-foreground hover:bg-raised hover:text-foreground"
-                          key={file}
-                          title={`Preview ${file}`}
-                          onClick={() => setPreviewPath(file)}
+                          key={file.path}
+                          title={changedFileTitle(file)}
+                          onClick={() => setPreviewPath(file.path)}
                         >
                           <FileCode2 size={11} className="shrink-0 text-faint" />
                           <span className="min-w-0 flex-1 truncate">
-                            {shortPath(file, 3)}
+                            {shortPath(file.path, 3)}
                           </span>
                           <Eye size={11} className="shrink-0 text-faint" />
                         </button>
                       ))}
-                      {git.changedFiles.length > 4 ? (
+                      {changedFiles.length > 4 ? (
                         <div className="changed-more px-1.5 text-[10px] text-faint">
-                          +{git.changedFiles.length - 4} more
+                          +{changedFiles.length - 4} more
                         </div>
                       ) : null}
                     </div>
@@ -1161,14 +1167,18 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                     Collected {relativeTime(git.collectedAt)} from the
                     workspace's git binary.
                   </p>
+                  <p className={cn(panelNote, "mt-1")}>
+                    Read-only: staging and committing stay in your IDE or
+                    terminal.
+                  </p>
                 </Panel>
 
                 <Panel
                   title="Changed paths"
-                  meta={`${git.changedFiles.length}`}
+                  meta={`${changedFiles.length}`}
                   flush
                 >
-                  {git.changedFiles.length === 0 ? (
+                  {changedFiles.length === 0 ? (
                     <div className="table-empty px-3 py-[22px] text-[11.5px] text-faint">
                       The working tree is clean.
                     </div>
@@ -1178,6 +1188,7 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                         <TableHeader>
                           <TableRow className="hover:bg-transparent">
                             <TableHead scope="col">File</TableHead>
+                            <TableHead scope="col">State</TableHead>
                             <TableHead
                               scope="col"
                               className="w-[84px] text-right"
@@ -1187,28 +1198,45 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                           </TableRow>
                         </TableHeader>
                         <TableBody>
-                          {git.changedFiles.map((file) => (
+                          {changedFiles.map((file) => (
                             <TableRow
-                              key={file}
+                              key={file.path}
                               className="row-clickable cursor-pointer"
                               tabIndex={0}
-                              onClick={() => setPreviewPath(file)}
+                              title={changedFileTitle(file)}
+                              onClick={() => setPreviewPath(file.path)}
                               onKeyDown={(event) => {
                                 if (
                                   event.key === "Enter" ||
                                   event.key === " "
                                 ) {
                                   event.preventDefault();
-                                  setPreviewPath(file);
+                                  setPreviewPath(file.path);
                                 }
                               }}
                             >
                               <TableCell>
                                 <span
                                   className="path-cell block max-w-[360px] truncate font-mono text-[10.5px] text-muted-foreground"
-                                  title={file}
+                                  title={file.path}
                                 >
-                                  {file}
+                                  {file.path}
+                                </span>
+                              </TableCell>
+                              <TableCell>
+                                <span className="flex flex-wrap items-center gap-1">
+                                  {changedFileBadges(file).map((badge) => (
+                                    <span
+                                      key={badge.label}
+                                      className={cn(
+                                        "inline-flex items-center rounded-[3px] border px-1 py-0.5 text-[9px] font-medium",
+                                        badge.tone
+                                      )}
+                                      title={badge.title}
+                                    >
+                                      {badge.label}
+                                    </span>
+                                  ))}
                                 </span>
                               </TableCell>
                               <TableCell className="text-right">
@@ -1225,6 +1253,43 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                   )}
                 </Panel>
               </div>
+
+              <Panel
+                title="Recent commits"
+                meta={`${git.recentCommits.length}`}
+                flush
+              >
+                {git.recentCommits.length === 0 ? (
+                  <div className="table-empty px-3 py-[22px] text-[11.5px] text-faint">
+                    No commit history was collected. An empty repository shows
+                    no commits until the first one is created.
+                  </div>
+                ) : (
+                  <ul className="divide-y divide-line">
+                    {git.recentCommits.map((commit) => (
+                      <li
+                        key={commit.hash}
+                        className="flex items-start gap-3 px-4 py-2"
+                      >
+                        <code className="mt-0.5 shrink-0 font-mono text-[10px] text-info">
+                          {commit.shortHash}
+                        </code>
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className="truncate text-[11px] text-foreground"
+                            title={commit.summary}
+                          >
+                            {commit.summary || "(no subject)"}
+                          </p>
+                          <p className="mt-0.5 truncate text-[10px] text-faint">
+                            {commit.author} · {relativeTime(commit.authoredAt)}
+                          </p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Panel>
             </>
           ) : git ? (
             <Panel>
