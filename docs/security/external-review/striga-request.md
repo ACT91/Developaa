@@ -10,9 +10,9 @@ that page.
 - Prepared: 2026-12-14
 - Submitted: no
 - Requester: Stanley Gersom, Maintainer
-- Blocker: the maintainer's public contact email is still needed. The vendor
-  form also asks for a name and work email, so the request must be sent from an
-  address the maintainer can use for the engagement.
+- Contact: `mwactac@gmail.com` (confirmed by the maintainer on 2026-12-15)
+- Blocker: none before sending. The request has to be sent from that address so
+  the vendor's reply reaches the maintainer.
 
 ## Request text
 
@@ -57,7 +57,7 @@ would be?
 Thank you,
 Stanley Gersom
 Maintainer
-EMAIL
+mwactac@gmail.com
 GITHUB: https://github.com/ACT91
 ```
 
@@ -66,7 +66,7 @@ GITHUB: https://github.com/ACT91
 Use the open-source audit form at <https://striga.ai/contact/open-source> or
 email <info@striga.ai>. The form asks for a name, work email, optional company,
 and the project/message text. Paste the request above into the message field and
-replace `EMAIL` with the maintainer's address. The request must come from that
+use `mwactac@gmail.com` as the work email. The request must come from that
 address because the vendor replies to it; do not send it from an address the
 maintainer does not monitor.
 

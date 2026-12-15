@@ -11,8 +11,10 @@ gate.
 
 - Prepared: 2026-12-14
 - Submitted: no
-- Blocker: the `primary_contact` email address is published in the scanner
-  repository, and the maintainer has not chosen a public security address.
+- `primary_contact`: `mwactac@gmail.com` (confirmed by the maintainer on
+  2026-12-15; already public in the repository's commit history)
+- Blocker: none before opening the pull request; the CLA still has to be signed
+  after the pull request is opened.
 
 ## What the scanner needs
 
@@ -40,7 +42,7 @@ Create `projects/developaa/project.yaml` in the scanner repository:
 
 ```yaml
 repo: https://github.com/ACT91/Developaa#main
-primary_contact: SECURITY_CONTACT_EMAIL
+primary_contact: mwactac@gmail.com
 homepage: https://github.com/ACT91/Developaa
 dockerfile: .oss-scanner/Dockerfile
 threat_model: docs/security/external-review/threat-model.md
