@@ -33,8 +33,11 @@ projects and does not include sample workspaces or fabricated results.
 
 ## Developer tools
 
-- Inspect installed Git, Node.js, npm, Python, Rust, and Docker versions,
-  project manifests, and declared npm scripts.
+- Inspect installed Git, Node.js, npm, Python, Rust, and Docker versions, plus
+  pnpm/Yarn/Bun/Go when a project declares them; compare declared requirements
+  in package.json, version files, and project manifests; and list project
+  manifests and declared npm scripts. Comparison is advisory: Developaa never
+  installs, upgrades, or switches tools.
 - Start and stop project-declared npm scripts. View process IDs and live output;
   output remains in memory for the current session.
 - Inspect local TCP listeners and correlate services by exact process ID.

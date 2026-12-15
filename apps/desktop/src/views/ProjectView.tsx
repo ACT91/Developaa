@@ -34,6 +34,10 @@ import {
   shortPath,
 } from "../lib/format";
 import {
+  requirementLabel,
+  requirementTone,
+} from "../lib/environment";
+import {
   changedFileBadges,
   changedFileDetails,
   changedFileTitle,
@@ -480,6 +484,10 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
     ? git.staged + git.modified + git.untracked + git.deleted + git.renamed
     : 0;
   const changedFiles = git ? changedFileDetails(git) : [];
+  const environmentRequirements = environment?.requirements ?? [];
+  const metRequirements = environmentRequirements.filter(
+    (requirement) => requirement.status === "satisfied"
+  ).length;
   const maxFileCount = analysis.topFiles[0]?.count ?? 1;
   const maxRuleCount = analysis.topRules[0]?.count ?? 1;
 
@@ -1009,10 +1017,109 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
 
       {tab === "environment" ? (
         <div className="tab-body flex flex-col gap-3">
-          <Panel title="Installed developer tools" meta={`${environment?.tools.filter((tool) => tool.available).length ?? 0} detected`} flush>
-            <div className="grid grid-cols-2 gap-px bg-line sm:grid-cols-3">
-              {(environment?.tools ?? []).map((tool) => <div key={tool.name} className="bg-surface px-3 py-2.5"><div className="text-[11px] font-medium">{tool.name}</div><div className="mt-1 text-[10px] text-muted-foreground">{tool.available ? tool.version : "Not found on PATH"}</div></div>)}
-            </div>
+          <Panel
+            title="Runtime requirements"
+            meta={
+              environmentRequirements.length === 0
+                ? "None declared"
+                : `${metRequirements}/${environmentRequirements.length} met`
+            }
+            flush
+          >
+            {!environment ? (
+              <div className="px-4 py-5 text-[11.5px] text-faint">
+                The environment check did not return data.
+              </div>
+            ) : environmentRequirements.length === 0 ? (
+              <div className="px-4 py-5 text-[11.5px] text-faint">
+                No version requirements were found in package.json engines,
+                packageManager, .nvmrc, .node-version, Cargo.toml rust-version,
+                rust-toolchain.toml, pyproject.toml, go.mod, or .tool-versions.
+              </div>
+            ) : (
+              <ul className="divide-y divide-line">
+                {environmentRequirements.map((requirement) => (
+                  <li
+                    key={`${requirement.tool}:${requirement.expected}:${requirement.source}`}
+                    className="px-4 py-2.5"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <strong className="text-[11.5px] font-medium">
+                        {requirement.tool}
+                      </strong>
+                      <span
+                        className={cn(
+                          "inline-flex items-center rounded-[3px] border px-1.5 py-0.5 text-[9px] font-medium",
+                          requirementTone(requirement.status)
+                        )}
+                      >
+                        {requirementLabel(requirement.status)}
+                      </span>
+                      <span className="ml-auto font-mono text-[10px] text-muted-foreground">
+                        expected {requirement.expected}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[10px] text-faint">
+                      <span>
+                        {requirement.actual
+                          ? `found ${requirement.actual}`
+                          : "not found on PATH"}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <code className="font-mono">{requirement.source}</code>
+                    </div>
+                    {requirement.guidance ? (
+                      <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
+                        {requirement.guidance}
+                      </p>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="border-t border-line px-4 py-2 text-[10px] text-faint">
+              Local probes use the tool versions on PATH; shell or
+              version-manager overrides are not activated. Developaa does not
+              install, upgrade, or switch tools.
+            </p>
+          </Panel>
+          <Panel
+            title="Installed developer tools"
+            meta={`${environment?.tools.filter((tool) => tool.available).length ?? 0} detected`}
+            flush
+          >
+            {environment?.tools.length ? (
+              <div className="grid grid-cols-2 gap-px bg-line sm:grid-cols-3">
+                {environment.tools.map((tool) => (
+                  <div key={tool.name} className="bg-surface px-3 py-2.5">
+                    <div className="text-[11px] font-medium">{tool.name}</div>
+                    <div
+                      className={cn(
+                        "mt-1 flex items-center gap-1.5 text-[10px]",
+                        tool.available
+                          ? "text-muted-foreground"
+                          : "text-warning"
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "size-1.5 shrink-0 rounded-full",
+                          tool.available ? "bg-success" : "bg-warning"
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">
+                        {tool.available ? tool.version : "Not found on PATH"}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="px-3 py-4 text-[11px] text-muted-foreground">
+                The environment check did not return tool data.
+              </div>
+            )}
           </Panel>
           <Panel title="Project scripts" meta={`${environment?.scripts.length ?? 0}`} flush>
             {environment?.scripts.length ? <div className="divide-y divide-line">{environment.scripts.map((script) => <div key={script.name} className="flex gap-3 px-3 py-2 text-[11px]"><span className="w-24 shrink-0 font-medium">{script.name}</span><code className="min-w-0 truncate font-mono text-muted-foreground">{script.command}</code></div>)}</div> : <div className="px-3 py-4 text-[11px] text-muted-foreground">No package scripts detected in this project.</div>}

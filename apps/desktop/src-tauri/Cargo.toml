@@ -37,3 +37,7 @@ developaa-core = { path = "../../../crates/developaa-core" }
 developaa-ipc = { path = "../../../crates/developaa-ipc" }
 developaa-protocol = { path = "../../../crates/developaa-protocol" }
 developaa-plugins = { path = "../../../crates/developaa-plugins" }
+toml = "0.8"
+
+[dev-dependencies]
+tempfile = "3"

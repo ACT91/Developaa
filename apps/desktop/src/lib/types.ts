@@ -126,8 +126,24 @@ export interface EnvironmentScript {
   command: string;
 }
 
+export type EnvironmentRequirementStatus =
+  | "satisfied"
+  | "missing"
+  | "mismatch"
+  | "unknown";
+
+export interface EnvironmentRequirement {
+  tool: string;
+  expected: string;
+  source: string;
+  actual?: string;
+  status: EnvironmentRequirementStatus;
+  guidance: string;
+}
+
 export interface EnvironmentSnapshot {
   tools: EnvironmentTool[];
+  requirements: EnvironmentRequirement[];
   scripts: EnvironmentScript[];
   manifests: string[];
 }

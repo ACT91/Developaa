@@ -24,6 +24,9 @@ gate.
 - Inclusion criterion: the "established project that users depend on" checkbox
   is deliberately left unticked. The repository is days old and has no external
   users. The submission explains this and asks the maintainers to judge.
+- Checklist correction: 2026-12-15 — the pull request body had kept that box
+  ticked while its own note said it was not claimed. The box was unticked to
+  match the record. No acceptance or review outcome is implied.
 - CLA: signed by the maintainer on 2026-12-15; `CLAAssistant` passes.
 - Open items: `Claude Approvals` is blocked until someone with write access to
   `anthropics/oss-scanner` starts the classifiers on commit `6daabce`, and the
