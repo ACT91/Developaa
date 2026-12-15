@@ -16,10 +16,14 @@ gate.
 - `primary_contact`: `mwactac@gmail.com` (confirmed by the maintainer on
   2026-12-15; already public in the repository's commit history)
 - Validation: `python tools/validate.py` passes. The repository `check` and
-  `terms-accepted` checks pass on the pull request. `tools/check developaa` was
-  not run locally because Docker is unavailable in the maintainer environment;
-  that checklist box is left unticked and the reason is stated in the pull
-  request.
+  `terms-accepted` checks pass on the pull request. The pull request's
+  `project-builds` job runs `tools/check --no-shell developaa`; it passed on
+  commit `6daabce` in 14m48s, so the Dockerfile build and test suites are
+  verified on the scanner's runner. Docker is unavailable in the maintainer
+  environment, so the command was not also run locally.
+- Inclusion criterion: the "established project that users depend on" checkbox
+  is deliberately left unticked. The repository is days old and has no external
+  users. The submission explains this and asks the maintainers to judge.
 - Open items: the CLA has not been signed yet, so `CLAAssistant` fails until the
   maintainer posts the signing comment. The `Claude Approvals` check is blocked
   until someone with write access to `anthropics/oss-scanner` starts the
@@ -100,11 +104,12 @@ Docker if a dry-run workflow is needed.
 - [x] `dockerfile` points at `.oss-scanner/Dockerfile`.
 - [x] `threat_model` points at the reviewer threat model.
 - [x] `python tools/validate.py` passes.
-- [ ] `tools/check developaa` builds and tests successfully. Not run: Docker is
-  unavailable in the maintainer environment. The hosted CI matrix builds and
-  tests the same workspaces on Windows, macOS, and Ubuntu.
+- [x] `tools/check developaa` builds and tests successfully. Verified by the
+  pull request's `project-builds` job (14m48s, commit `6daabce`), not locally.
 - [ ] The CLA bot's instruction has been followed. Pending the maintainer's
   signing comment.
+- [ ] The project is established and users depend on it. Not claimed: the
+  repository is new and has no external users yet.
 - [ ] If GitHub advisories are enabled, `oss-scanner` is a trusted reporter.
   Advisories are disabled (`min_severity: none`) for now.
 
