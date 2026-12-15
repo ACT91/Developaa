@@ -21,7 +21,7 @@ while those credentials are unavailable.
 
 | Platform | Artifact | Status | Requirements and limits |
 | --- | --- | --- | --- |
-| Windows 10/11 x86_64 | MSI and NSIS `.exe` | MSI install-smoke tested in hosted CI; NSIS built; unsigned preview published | Microsoft WebView2 Runtime. The installers are configured to install it when missing. SignPath Foundation signing is pending acceptance. |
+| Windows 10/11 x86_64 | MSI and NSIS `.exe` | MSI install-smoke tested in hosted CI; NSIS built; unsigned preview published | Microsoft WebView2 Runtime. The installers are configured to install it when missing. SignPath Foundation signing is prepared but not applied; eligibility is documented in [the application assessment](signpath-application.md). |
 | macOS 11+ Apple Silicon | DMG containing the `.app` | Built and install-smoke tested in hosted CI; unsigned and excluded from the published preview | Built on the `macos-latest` arm64 runner. Trusted distribution requires the paid Apple Developer Program; no Intel or universal artifact is produced yet. |
 | Linux x86_64 | Debian `.deb` | Built and install-smoke tested in hosted CI; unsigned preview published | Built on Ubuntu 24.04. Requires WebKitGTK 4.1 and the package dependencies declared by the DEB, so Ubuntu 24.04+ or a distribution with an equivalent glibc baseline. Integrity comes from `SHA256SUMS` and GitHub attestations. No RPM, AppImage, or ARM64 artifact is produced yet. |
 
@@ -143,8 +143,12 @@ through SignPath.io and is not configured until the project is accepted.
 
 - Application: <https://signpath.org/apply>
 - Policy: [code-signing-policy.md](code-signing-policy.md)
-- Current status: not yet applied; the published unsigned preview satisfies the
-  existing-release requirement.
+- Eligibility assessment and ready-to-send text:
+  [signpath-application.md](signpath-application.md)
+- Current status: not yet applied. The published unsigned preview satisfies the
+  existing-release requirement, but verifiable third-party reputation is still
+  thin, and the terms' "no hacking tools" clause needs clarification because the
+  app includes read-only local port inspection and a project-file secret scan.
 
 [Certum's Open Source Code Signing](https://shop.certum.eu/open-source-code-signing-on-simplysign.html)
 is a low-cost fallback (from €49/year at the time of writing) if the free

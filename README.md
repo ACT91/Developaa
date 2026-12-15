@@ -61,9 +61,10 @@ preview for Windows and Linux. No signed installer has been published yet.
 Hosted CI builds Windows MSI/NSIS, macOS DMG, and Linux DEB packages and passes
 clean-install smoke on all three platforms. Stable tags are configured to
 produce a draft release with checksums and provenance once signing credentials
-are available. Windows signing is planned through the free
-SignPath Foundation program, pending acceptance; macOS signing and notarization
-require the paid Apple Developer Program and are deferred. Supported
+are available. Windows signing is planned through the free SignPath Foundation
+program but is not yet applied for; see the
+[eligibility assessment](docs/release/signpath-application.md). macOS signing
+and notarization require the paid Apple Developer Program and are deferred. Supported
 targets, version alignment, the release checklist, and upgrade and rollback
 behavior are in [docs/release/README.md](docs/release/README.md). The update
 design is documented in
@@ -83,7 +84,10 @@ but no independent security review has been completed yet.
 ## Code signing policy
 
 Windows release packages are intended to be signed through the free SignPath
-Foundation program once the project is accepted. Until then, they are unsigned.
+Foundation program if the project is accepted. The application has not been
+submitted yet; the reputation and eligibility questions are documented in
+[docs/release/signpath-application.md](docs/release/signpath-application.md).
+Until then, they are unsigned.
 The signing scope, roles, build process, and privacy and uninstallation
 references are in
 [docs/release/code-signing-policy.md](docs/release/code-signing-policy.md).
