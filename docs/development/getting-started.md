@@ -7,7 +7,7 @@ the embedded Rust core, and the VS Code connector.
 
 | Tool | Minimum | Tested |
 | --- | --- | --- |
-| Rust (cargo) | 1.92 | 1.100.1 |
+| Rust (cargo) | 1.94 | 1.100.1 |
 | Node.js | 20 | 26.14.0 |
 | npm | 10 | 11.21.3 |
 | VS Code | 1.85 | 1.96.x |
@@ -16,8 +16,9 @@ the embedded Rust core, and the VS Code connector.
 Platform notes:
 
 - **Rust version:** the Tauri 2 desktop shell in `apps/desktop/src-tauri` sets the
-  Rust minimum (Tauri 2.13 requires 1.92). The core crates and daemon build with
-  older toolchains, but the full repository uses the higher minimum.
+  Rust minimum (SQLx 0.9 requires 1.94; Tauri 2.13 requires 1.92). The core
+  crates and daemon build with older toolchains, but the full repository uses
+  the higher minimum.
 - **Windows:** WebView2 is required by Tauri. It ships with current Windows 10
   and 11. Tauri also needs the MSVC build tools.
 - **Linux:** install WebKitGTK and the usual Tauri system packages for your

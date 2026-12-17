@@ -1884,7 +1884,11 @@ async fn inspect_postgres(connection_url: String, query: Option<String>) -> Resu
         }
         use futures_util::{StreamExt, TryStreamExt};
         let rows = tokio::time::timeout(std::time::Duration::from_secs(15), async {
-            sqlx::query(&statement).fetch(&mut connection).take(501).try_collect::<Vec<_>>().await
+            // The developer supplies the complete statement from the database
+            // inspector. It has already been restricted to SELECT/WITH/EXPLAIN
+            // and runs inside a READ ONLY transaction; no values are
+            // interpolated into it by Developaa.
+            sqlx::query(sqlx::AssertSqlSafe(statement)).fetch(&mut connection).take(501).try_collect::<Vec<_>>().await
         }).await.map_err(|_| "Query timed out after 15 seconds.".to_string())?
             .map_err(|error| format!("Query failed: {error}"))?;
         let columns = rows.first().map(|row| row.columns().iter().map(|column| column.name().to_string()).collect()).unwrap_or_default();

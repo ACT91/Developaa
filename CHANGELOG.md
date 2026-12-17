@@ -114,7 +114,10 @@ stable release exists yet.
   bundle, frontend and lockfile, and VS Code extension and lockfile.
 - Generated third-party notices from the Rust and npm lockfiles, bundled with
   the application alongside the MIT license.
-- RustSec and npm dependency audits.
+- RustSec and npm dependency audits. The desktop shell uses SQLx 0.9.1, which
+  keeps the MySQL driver's RSA dependency behind an opt-in feature; the desktop
+  lockfile no longer contains `rsa` 0.9.10 (`RUSTSEC-2023-0071`). The remaining
+  RustSec exception is limited to SQLx's disabled optional SQLite driver.
 
 ### Security baseline
 

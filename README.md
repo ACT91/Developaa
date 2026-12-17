@@ -9,7 +9,7 @@ results, accounts, telemetry endpoints, or background uploads.
 
 ## Start the desktop
 
-Requirements: Rust 1.92+, Node.js 20+, npm 10+, and the platform prerequisites
+Requirements: Rust 1.94+, Node.js 20+, npm 10+, and the platform prerequisites
 for Tauri.
 
 ```sh
