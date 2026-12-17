@@ -47,10 +47,19 @@ stable release exists yet.
   existing file. Sensitive raw headers and embedded URL credentials are
   rejected, and history records only redacted URLs and errors, never headers or
   bodies. Every request remains an explicit action.
+- Save workspace-scoped PostgreSQL connection profiles with passwords stored
+  only in the operating system credential store. Inspect a bounded schema tree,
+  browse bounded local query history with redacted errors, and run explicit
+  read-only `SELECT`, `WITH`, and `EXPLAIN` queries in a `READ ONLY`
+  transaction with timeouts and row/cell limits. Saved profile URLs reject
+  embedded passwords, fragments, and likely credential parameters. Result
+  snapshots can be exported as CSV or versioned `developaa.database.result` v1
+  JSON to a new file without connection or query metadata. Query cancellation,
+  additional drivers, writes, and migrations are not implemented.
 - IDE diagnostics through the authenticated VS Code connector, normalized and
   grouped by project, severity, file, and rule.
-- Environment, dependency, npm script, service, listening-port, HTTP, and
-  read-only PostgreSQL inspection.
+- Environment, dependency, npm script, service, listening-port, and HTTP
+  inspection.
 - Read-only source preview scoped to registered project roots, with a sensitive
   and build-output deny list.
 - Bounded local security scan for private keys, likely credentials, cloud
@@ -69,9 +78,10 @@ stable release exists yet.
 - Single-instance desktop launch focuses the existing window.
 - Managed service process-tree shutdown, orphan reporting, and session-only
   output.
-- Log, plugin-audit, dependency-SBOM, and API exports share one new-file writer
-  that creates exclusively, syncs before success, and closes partial output
-  before removing it so failed writes do not leave a locked file on Windows.
+- Log, plugin-audit, dependency-SBOM, API, and database-result exports share one
+  new-file writer that creates exclusively, syncs before success, and closes
+  partial output before removing it so failed writes do not leave a locked file
+  on Windows.
 - Enforced startup, dashboard, diagnostics, and memory budgets in hosted CI.
 
 ### Plugin platform (local preview)

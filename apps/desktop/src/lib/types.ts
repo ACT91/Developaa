@@ -356,10 +356,78 @@ export interface SecurityFinding {
   message: string;
 }
 
-export interface DatabaseResultSnapshot {
+export interface DatabaseConnectionProfile {
+  id: string;
+  name: string;
+  driver: "postgresql";
+  url: string;
+}
+
+export interface DatabaseSecretStatus {
+  profileId: string;
+  present: boolean;
+}
+
+export interface DatabaseHistoryEntry {
+  id: string;
+  profileId?: string;
+  profileName: string;
+  driver: "postgresql";
+  query: string;
+  status: "succeeded" | "failed";
+  durationMs?: number;
+  rowCount?: number;
+  error?: string;
+  recordedAt: string;
+}
+
+export interface DatabaseWorkspaceState {
+  profiles: DatabaseConnectionProfile[];
+  history: DatabaseHistoryEntry[];
+}
+
+export interface DatabaseQueryResult {
   columns: string[];
   rows: string[][];
   durationMs: number;
+  truncated: boolean;
+}
+
+export interface DatabaseSchemaColumn {
+  name: string;
+  dataType: string;
+  nullable: boolean;
+}
+
+export interface DatabaseSchemaTable {
+  name: string;
+  kind: string;
+  columns: DatabaseSchemaColumn[];
+}
+
+export interface DatabaseSchemaNamespace {
+  name: string;
+  tables: DatabaseSchemaTable[];
+}
+
+export interface DatabaseSchemaSnapshot {
+  fetchedAt: string;
+  durationMs: number;
+  namespaces: DatabaseSchemaNamespace[];
+  truncated: boolean;
+}
+
+export interface DatabaseQueryOutcome {
+  result: DatabaseQueryResult | null;
+  error: string | null;
+  state: DatabaseWorkspaceState;
+}
+
+export interface DatabaseExportSummary {
+  format: string;
+  rows: number;
+  columns: number;
+  bytes: number;
 }
 
 export interface PriorityIssue {

@@ -139,16 +139,18 @@ listen under a different PID are not attributed.
 Send GET, POST, PUT, PATCH, DELETE, and HEAD requests with headers and a body.
 Inspect status, headers, response body, and elapsed time.
 
-**Current:** available. Saved collections, environment profiles, authentication
-helpers, and request history are planned.
+**Current:** available. Saved collections, folders, requests, environment
+profiles, authentication helpers, redacted request history, keyring secrets, and
+local metadata import/export are implemented.
 
 ### Step 5 — Inspect a database
 
 Connect to PostgreSQL, read schema metadata, and execute read-only `SELECT`,
 `WITH`, and `EXPLAIN` statements with bounded results and timeouts.
 
-**Current:** PostgreSQL only. A richer schema browser, connection profiles, and
-additional drivers are planned.
+**Current:** PostgreSQL only. Saved profiles, a schema tree, bounded query
+history, read-only queries, and CSV/JSON result export are implemented. Query
+cancellation and additional drivers are planned.
 
 ### Step 6 — Monitor code and development activity
 
@@ -181,7 +183,7 @@ advisory intelligence are planned.
 | Services & Process Output | Available | Declared npm scripts, process metadata, stdout/stderr, process stop |
 | Local Ports | Available | TCP listeners with process metadata and exact-PID managed-service correlation |
 | API Inspector | Available | HTTP/HTTPS requests, collections, environments, keyring secrets, redacted history, import/export |
-| PostgreSQL Inspector | Available | Schema metadata and read-only queries |
+| PostgreSQL Inspector | Available | Keyring-backed profiles, schema tree, bounded history, read-only queries, CSV/JSON result export |
 | Git Workspace | Partial | Branch, upstream, file states, and a bounded commit sample; staging, committing, and branch switching remain in the IDE |
 | Security Inspection | Partial | Local pattern scan only; advisory lookup is a separate dependency action; broader advisory intelligence is planned |
 | Extension Platform | Planned | Plugin host, SDK, permissions, signing, sandbox, marketplace |
@@ -254,12 +256,16 @@ authentication schemes are not implemented.
 
 ### 5.5 PostgreSQL inspector
 
-The database surface is read-only by design. It opens a read-only transaction,
-accepts only `SELECT`, `WITH`, and `EXPLAIN`, enforces a statement timeout, and
-bounds returned rows.
+The database surface is read-only by design. Workspace-scoped connection
+profiles keep URLs free of embedded passwords and store passwords only in the
+operating system credential store. Schema inspection reads a bounded
+`information_schema` tree, explicit queries run in a read-only transaction,
+accept only `SELECT`, `WITH`, and `EXPLAIN`, enforce timeouts, and bound returned
+rows, columns, and cell size. Local query history is bounded and clearable, with
+redacted errors; result snapshots can be exported as CSV or versioned JSON.
 
-Connection profiles, a schema tree, query history, and additional drivers are
-planned. Writes and migrations are outside the current boundary.
+Query cancellation and additional drivers are planned. Writes and migrations are
+outside the current boundary.
 
 ### 5.6 Security inspection
 
@@ -351,8 +357,10 @@ adapters are explicit local actions and are not exposed to connectors.
   never persisted.
 - API requests and database connections are explicit developer actions. They are
   made directly from the local machine without a proxy.
-- Service output and database credentials are session-scoped and are not written
-  to the engine store.
+- Service output is session-scoped and not written to the engine store. Database
+  profile passwords live in the operating system credential store; profile
+  metadata and bounded query history are local engine data, while schema
+  snapshots and query result rows are session-scoped.
 - Security findings never include the matched secret value.
 - Sled data is not encrypted at rest. Rely on OS full-disk encryption for
   physical threat models. Developaa is not a sandbox.
@@ -371,8 +379,9 @@ No dates or delivery commitments are implied.
    limits, packaging, accessibility, and documentation accuracy.
 3. **Reach.** Task-oriented CLI, additional IDE connectors, and environment
    profiles.
-4. **Data and services.** Saved API collections, database profiles and schema
-   browsing, service history, and container integration.
+4. **Data and services.** Service history, container integration, database query
+   cancellation and additional drivers, and remaining cross-tool depth; saved
+   API collections and database profiles/schema/history are implemented.
 5. **Extension platform.** Plugin host, SDK, signed local installation, and a
    reviewed marketplace.
 6. **Deeper intelligence.** Dependency advisory context, trend history, and

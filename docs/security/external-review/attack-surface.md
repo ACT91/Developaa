@@ -40,7 +40,15 @@ model.
 | `export_logs` | destination, snapshot ID | Requires the preview snapshot; writes only a new file outside the log directory; never overwrites; saves exactly the reviewed bytes. | `log_export_tests` |
 | `discard_log_export_preview` | snapshot ID | Clears the one-time preview. | `log_export_tests` |
 | `scan_project_security` | `workspace_id` | Reads bounded text files under the root; skips symlinks and build/dependency directories; returns rule, file, line, message, never the matched value; caps findings. | `source_tests`; scan tests |
-| `inspect_postgres` | URL, optional query | Requires `postgres://` or `postgresql://`; 10 s connect timeout; `BEGIN READ ONLY`; allows statements beginning with `SELECT`, `WITH`, or `EXPLAIN`; 15 s query timeout; caps rows at 501 fetched/500 returned; rolls back. The DB user's grants are the real write boundary. | `postgres_adapter_reads_metadata_and_rows_without_writes` |
+| `get_database_workspace` | `workspace_id` | Reads stored PostgreSQL connection profiles (URLs without passwords) and bounded query history for a registered workspace. Never returns password values. | core database tests; desktop `database` tests |
+| `save_database_workspace` | `workspace_id`, profiles | Validates profile IDs, count, names, and URLs: requires `postgres://`/`postgresql://`, a host or host query parameter, no embedded password, no fragment, and no likely credential query parameter; bounds the persisted state to 8 MB; preserves history and removes stale credential-store entries for deleted profiles. | core `persists_bounded_database_profiles_and_history`; `developaa-database` tests; desktop `stores_profile_passwords_only_in_the_credential_store_and_cleans_up` |
+| `set_database_secret` | `workspace_id`, `profile_id`, value | Requires the profile to exist in saved workspace metadata and validates password size and NUL bytes; writes only to the OS credential store under the `developaa.database` service and `workspace:profile` account. Never writes passwords to Sled or returns them. | desktop `database` tests |
+| `clear_database_secret` | `workspace_id`, `profile_id` | Requires a saved profile and removes that credential-store entry. | desktop `database` tests |
+| `get_database_secret_status` | `workspace_id` | Returns only `present` booleans for saved profiles; never returns passwords. | desktop `database` tests |
+| `clear_database_history` | `workspace_id` | Clears the workspace's local query history while preserving connection profiles. | core database tests |
+| `inspect_database_schema` | `workspace_id`, `profile_id` | Loads a saved profile and optional keyring password in memory; 10 s connect timeout; opens `BEGIN READ ONLY`; reads `information_schema` tables and columns with 301/2001 fetch limits, caps at 300 tables and 2,000 columns, and marks truncation; rolls back. Errors redact stored passwords and embedded URLs. | `developaa-database` tests; desktop `postgres_adapter_reads_metadata_and_rows_without_writes` |
+| `run_database_query` | `workspace_id`, `profile_id`, query | Loads a saved profile and optional keyring password in memory; validates a bounded query (16,384 chars) whose first word after leading SQL comments is `SELECT`, `WITH`, or `EXPLAIN`; opens `BEGIN READ ONLY`; 10 s connect timeout and 15 s query timeout; fetches 501/returns 500 rows, rejects results over 256 columns, and bounds cells to 32K characters plus a truncation marker; rolls back. Records bounded local history with the SQL text, metadata, and redacted error; result stays in memory. The DB user's grants are the real write boundary. | `developaa-database` tests; desktop `postgres_adapter_reads_metadata_and_rows_without_writes` |
+| `export_database_result` | destination, format, result snapshot | Accepts only `csv` or `json`; validates result row/column bounds and serializes CSV or versioned `developaa.database.result` v1 JSON capped at 32 MB. Excludes connection details and query text, and writes only to a new file outside application data using the shared exclusive create/sync/remove-partial writer. | desktop `prepares_bounded_result_exports_without_connection_metadata`; export writer tests |
 | `get_runtime_status` | none | Returns endpoint, versions, data directory, connection counts. The IPC token is not included. | desktop tests |
 | `inspect_plugin_package` | package path | Validates manifest, hashes, and signature status; does not install. | plugin validation tests |
 | `list_installed_plugins` | none | Lists local plugin versions and grants. | plugin tests |
@@ -63,17 +71,23 @@ model.
 - Several commands accept file paths (`register_project`,
   `inspect_plugin_package`, `install_plugin_package`, `export_logs`,
   `export_plugin_audit`, `export_dependency_sbom`, `import_api_workspace`,
-  `export_api_workspace`). The UI obtains them from native dialogs, but the Rust
-  commands do not prove the path came from a dialog. Check whether a compromised
-  webview can exploit this beyond the documented UI action.
-- `send_api_request` and `inspect_postgres` are intentionally able to reach
-  arbitrary local/private targets. Check whether their validation and limits can
-  be bypassed, not whether SSRF is possible by design.
-- A compromised webview can call the API secret commands directly. They are
-  scoped to secret variables declared in saved workspace metadata, but the
-  webview could overwrite or delete stored values, or send requests that resolve
-  them to arbitrary targets. Check account scoping, stale cleanup, and that
-  secret values never enter Sled, history, exports, errors, or logs.
+  `export_api_workspace`, `export_database_result`). The UI obtains them from
+  native dialogs, but the Rust commands do not prove the path came from a dialog.
+  Check whether a compromised webview can exploit this beyond the documented UI
+  action.
+- `send_api_request`, `inspect_database_schema`, and `run_database_query` are
+  intentionally able to reach arbitrary local/private targets. Check whether
+  their validation and limits can be bypassed, not whether SSRF is possible by
+  design. For database access, trace the keyword gate, READ ONLY transaction,
+  timeouts, row/column/cell caps, and error redaction.
+- A compromised webview can call the API and database secret commands directly.
+  API secrets are scoped to secret variables declared in saved workspace
+  metadata, and database passwords are scoped to saved connection profiles; the
+  webview could overwrite or delete stored values, or send requests/queries that
+  resolve them to arbitrary targets. Check account scoping, stale cleanup, and
+  that secret values never enter Sled, history, exports, errors, or logs. The
+  database query history deliberately stores local SQL text and may contain
+  literal values the developer typed; check bounds, redaction, and cleanup.
 - `check_dependency_advisories` accepts no URL and sends only bounded package
   identities to fixed OSV.dev endpoints, but a compromised webview can invoke it
   without the UI confirmation step. Check whether the endpoint, query shape, and
@@ -141,14 +155,21 @@ Tests: `crates/developaa-plugins` unit tests, `tests/plugin-schema-smoke.mjs`,
 ## Storage
 
 - Sled database: `crates/developaa-storage/src/storage.rs`. Workspace `api`
-  records hold collections, environment metadata, and redacted history only.
+  records hold collections, environment metadata, and redacted history only;
+  workspace `database` records hold connection profile metadata without
+  passwords and bounded query history.
 - Migrations and backup: `crates/developaa-storage/src/migration.rs`.
 - API secrets: OS credential store via the `keyring` crate, service
   `developaa.api`; account scope is workspace, environment, and variable.
+- Database passwords: OS credential store via the `keyring` crate, service
+  `developaa.database`; account scope is workspace and profile. Stale entries
+  are removed when profiles or workspaces disappear.
 - Data location: platform data directory; logs are under `logs/`, plugins under
   `plugins/`.
 - The database is not encrypted at rest (accepted risk). API exports contain
-  collections and environment metadata only, no secret values or history.
+  collections and environment metadata only, and database result exports contain
+  only columns, rows, and the truncation flag; neither includes secret values or
+  history/connection metadata.
 
 Tests: `crates/developaa-storage` migration and preservation tests.
 
@@ -169,7 +190,9 @@ Tests: `crates/developaa-storage` migration and preservation tests.
 
 - HTTP inspector: `send_api_request` in the desktop crate (workspace-scoped API
   collections, environments, and keyring secrets).
-- PostgreSQL inspector: `inspect_postgres` in the desktop crate.
+- PostgreSQL inspector: `inspect_database_schema`, `run_database_query`, and
+  `export_database_result` in the desktop crate (workspace-scoped profiles and
+  keyring passwords).
 - No telemetry endpoint, account system, or upload path.
 - The desktop loads local bundled assets only; the development server is
   confined to `devCsp`.

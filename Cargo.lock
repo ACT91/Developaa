@@ -538,6 +538,7 @@ dependencies = [
  "developaa-analysis",
  "developaa-api",
  "developaa-common",
+ "developaa-database",
  "developaa-diagnostics",
  "developaa-git",
  "developaa-projects",
@@ -567,6 +568,15 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "developaa-database"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
 ]
 
 [[package]]

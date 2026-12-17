@@ -8,6 +8,11 @@ use developaa_api::{
     push_history, validate_workspace_state, validate_workspace_state_size, ApiCollection,
     ApiEnvironment, ApiExportDocument, ApiHistoryEntry, ApiImportSummary, ApiWorkspaceState,
 };
+use developaa_database::{
+    push_history as push_database_history, validate_workspace_state as validate_database_state,
+    validate_workspace_state_size as validate_database_state_size, DatabaseConnectionProfile,
+    DatabaseHistoryEntry, DatabaseWorkspaceState,
+};
 use developaa_diagnostics::DiagnosticsManager;
 use developaa_git::GitManager;
 use developaa_projects::ProjectManager;
@@ -31,6 +36,7 @@ pub struct Core {
     git: RwLock<GitManager>,
     activity: RwLock<ActivityManager>,
     api_states: RwLock<HashMap<WorkspaceId, ApiWorkspaceState>>,
+    database_states: RwLock<HashMap<WorkspaceId, DatabaseWorkspaceState>>,
     storage: Storage,
     events: broadcast::Sender<CoreEvent>,
     started_at: Instant,
@@ -45,6 +51,7 @@ impl Core {
         let mut git = GitManager::new();
         let mut activity = ActivityManager::new();
         let mut api_states = HashMap::new();
+        let mut database_states = HashMap::new();
 
         for id in storage.workspace_ids()? {
             if let Some(project) = storage.get_workspace_data::<ProjectInfo>(&id, "project")? {
@@ -73,6 +80,15 @@ impl Core {
                     api_states.insert(id.clone(), api_state);
                 }
             }
+            if let Some(database_state) =
+                storage.get_workspace_data::<DatabaseWorkspaceState>(&id, "database")?
+            {
+                if validate_database_state(&database_state).is_ok()
+                    && validate_database_state_size(&database_state).is_ok()
+                {
+                    database_states.insert(id.clone(), database_state);
+                }
+            }
         }
 
         let (events, _) = broadcast::channel(256);
@@ -83,6 +99,7 @@ impl Core {
             git: RwLock::new(git),
             activity: RwLock::new(activity),
             api_states: RwLock::new(api_states),
+            database_states: RwLock::new(database_states),
             storage,
             events,
             started_at: Instant::now(),
@@ -142,6 +159,10 @@ impl Core {
         {
             let mut api_states = self.api_states.write().await;
             api_states.remove(workspace_id);
+        }
+        {
+            let mut database_states = self.database_states.write().await;
+            database_states.remove(workspace_id);
         }
 
         self.storage.delete_workspace(workspace_id)?;
@@ -340,6 +361,68 @@ impl Core {
             .set_workspace_data(workspace_id, "api", &state)?;
         states.insert(workspace_id.clone(), state.clone());
         Ok((state, summary))
+    }
+
+    pub async fn database_state(
+        &self,
+        workspace_id: &WorkspaceId,
+    ) -> Result<DatabaseWorkspaceState> {
+        self.project(workspace_id).await?;
+        let state = self.database_states.read().await;
+        Ok(state.get(workspace_id).cloned().unwrap_or_default())
+    }
+
+    /// Persist saved connection profiles while preserving query history.
+    /// Passwords live in the OS credential store owned by the desktop shell,
+    /// never in this state record.
+    pub async fn save_database_workspace(
+        &self,
+        workspace_id: &WorkspaceId,
+        profiles: Vec<DatabaseConnectionProfile>,
+    ) -> Result<DatabaseWorkspaceState> {
+        self.project(workspace_id).await?;
+        let mut states = self.database_states.write().await;
+        let previous = states.get(workspace_id).cloned().unwrap_or_default();
+        let state = DatabaseWorkspaceState {
+            profiles,
+            history: previous.history,
+        };
+        validate_database_state(&state).map_err(Error::InvalidRequest)?;
+        validate_database_state_size(&state).map_err(Error::InvalidRequest)?;
+        self.storage
+            .set_workspace_data(workspace_id, "database", &state)?;
+        states.insert(workspace_id.clone(), state.clone());
+        Ok(state)
+    }
+
+    pub async fn record_database_history(
+        &self,
+        workspace_id: &WorkspaceId,
+        entry: DatabaseHistoryEntry,
+    ) -> Result<DatabaseWorkspaceState> {
+        self.project(workspace_id).await?;
+        let mut states = self.database_states.write().await;
+        let mut state = states.get(workspace_id).cloned().unwrap_or_default();
+        push_database_history(&mut state, entry).map_err(Error::InvalidRequest)?;
+        validate_database_state_size(&state).map_err(Error::InvalidRequest)?;
+        self.storage
+            .set_workspace_data(workspace_id, "database", &state)?;
+        states.insert(workspace_id.clone(), state.clone());
+        Ok(state)
+    }
+
+    pub async fn clear_database_history(
+        &self,
+        workspace_id: &WorkspaceId,
+    ) -> Result<DatabaseWorkspaceState> {
+        self.project(workspace_id).await?;
+        let mut states = self.database_states.write().await;
+        let mut state = states.get(workspace_id).cloned().unwrap_or_default();
+        developaa_database::clear_history(&mut state);
+        self.storage
+            .set_workspace_data(workspace_id, "database", &state)?;
+        states.insert(workspace_id.clone(), state.clone());
+        Ok(state)
     }
 
     pub async fn snapshot(&self, workspace_id: &WorkspaceId) -> Result<ProjectSnapshot> {
@@ -857,6 +940,95 @@ mod tests {
             .storage
             .get_workspace_data(&id, "api")
             .expect("read deleted API key");
+        assert!(stored.is_none());
+    }
+
+    /// Persist a bounded database profile and history state across restarts
+    /// and clear it when a workspace is removed.
+    #[tokio::test]
+    async fn persists_bounded_database_profiles_and_history() {
+        use developaa_database::{DatabaseDriver, DatabaseHistoryStatus, DatabaseWorkspaceState};
+
+        let directory = tempfile::tempdir().expect("temp dir");
+        let data_dir = directory.path().join("data");
+        let project_dir = directory.path().join("demo-app");
+        std::fs::create_dir_all(&project_dir).expect("project dir");
+        let profile = DatabaseConnectionProfile {
+            id: "profile_1".to_string(),
+            name: "Local development".to_string(),
+            driver: DatabaseDriver::PostgreSql,
+            url: "postgresql://dev@localhost:5432/app".to_string(),
+        };
+        let history = DatabaseHistoryEntry {
+            id: "hist_1".to_string(),
+            profile_id: Some("profile_1".to_string()),
+            profile_name: "Local development".to_string(),
+            driver: DatabaseDriver::PostgreSql,
+            query: "SELECT 1".to_string(),
+            status: DatabaseHistoryStatus::Succeeded,
+            duration_ms: Some(4),
+            row_count: Some(1),
+            error: None,
+            recorded_at: "2026-12-17T00:00:00Z".to_string(),
+        };
+
+        let id = {
+            let core = Core::open(&data_dir).expect("core");
+            let project = core
+                .register_workspace(WorkspaceRegisterParams {
+                    workspace_id: WorkspaceId::new(),
+                    path: project_dir.to_string_lossy().to_string(),
+                    ide: None,
+                    language: None,
+                    framework: None,
+                })
+                .await
+                .expect("register");
+            core.save_database_workspace(&project.id, vec![profile.clone()])
+                .await
+                .expect("save database workspace");
+            core.record_database_history(&project.id, history.clone())
+                .await
+                .expect("record database history");
+            let mut invalid = profile.clone();
+            invalid.url = "postgresql://dev:inline@localhost:5432/app".to_string();
+            assert!(core
+                .save_database_workspace(&project.id, vec![invalid])
+                .await
+                .expect_err("embedded password must fail")
+                .to_string()
+                .contains("embedded passwords"));
+            project.id
+        };
+
+        {
+            let core = Core::open(&data_dir).expect("reopen");
+            let restored = core
+                .database_state(&id)
+                .await
+                .expect("restored database state");
+            assert_eq!(restored.profiles, vec![profile.clone()]);
+            assert_eq!(restored.history, vec![history]);
+            let updated = core
+                .save_database_workspace(&id, vec![profile])
+                .await
+                .expect("save profiles again");
+            assert_eq!(updated.history.len(), 1);
+            let cleared = core
+                .clear_database_history(&id)
+                .await
+                .expect("clear database history");
+            assert!(cleared.history.is_empty());
+        }
+
+        let core = Core::open(&data_dir).expect("reopen after clear");
+        let state = core.database_state(&id).await.expect("state");
+        assert!(state.history.is_empty());
+        core.unregister_workspace(&id).await.expect("unregister");
+        let stored: Option<DatabaseWorkspaceState> = core
+            .storage
+            .get_workspace_data(&id, "database")
+            .expect("read deleted database key");
         assert!(stored.is_none());
     }
 

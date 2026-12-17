@@ -137,8 +137,13 @@ runtime. They are not available in the browser preview.
   explicitly send a request. Import/export exchanges collection and environment
   metadata without secret values or history, and exports never overwrite
   existing files.
-- **PostgreSQL inspector** opens a read-only transaction. Use a development
-  connection string and keep it out of source control.
+- **PostgreSQL inspector** saves workspace-scoped connection profiles with
+  passwords in the operating system credential store, loads a bounded schema
+  tree, keeps bounded local query history, and runs explicit read-only queries
+  in a read-only transaction. The SQL text in history is local, clearable, and
+  may contain literal values you typed. Result exports write CSV or versioned
+  JSON to a new file without connection details or query text. Query
+  cancellation and additional drivers are not implemented.
 - **Security inspection** reads bounded files only when a scan is started and
   never displays the matched value.
 

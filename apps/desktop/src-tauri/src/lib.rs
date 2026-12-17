@@ -11,6 +11,9 @@ use developaa_api::{
     ApiCollection, ApiEnvironment, ApiHistoryEntry, ApiRequestSpec, ApiWorkspaceState,
     MAX_API_DOCUMENT_BYTES, MAX_NAME_CHARS,
 };
+use developaa_database::{
+    DatabaseConnectionProfile, DatabaseQueryResult, DatabaseSecretStatus, DatabaseWorkspaceState,
+};
 use developaa_core::advisory::{self, AdvisoryDetail, AdvisoryReport};
 use developaa_core::{open_core, Core, DependencyInventory};
 use developaa_ipc::{IpcListener, IpcServer, IpcServerConfig};
@@ -31,6 +34,7 @@ use std::time::Instant;
 use tokio::sync::watch;
 
 mod api;
+mod database;
 mod environment;
 
 struct DesktopState {
@@ -45,6 +49,8 @@ struct DesktopState {
     plugin_store: PathBuf,
     api_secrets: Arc<dyn api::SecretStore>,
     api_ops: tokio::sync::Mutex<()>,
+    database_secrets: Arc<dyn api::SecretStore>,
+    database_ops: tokio::sync::Mutex<()>,
     log_export_snapshot: Mutex<Option<(String, String)>>,
     _log_guard: tracing_appender::non_blocking::WorkerGuard,
 }
@@ -203,14 +209,6 @@ struct SecurityFinding {
     rule: String,
     severity: String,
     message: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DatabaseResult {
-    columns: Vec<String>,
-    rows: Vec<Vec<String>>,
-    duration_ms: u128,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -415,6 +413,8 @@ async fn remove_project(
 
     let _api_guard = state.api_ops.lock().await;
     api::remove_workspace_secrets(&state.core, &state.api_secrets, &id).await?;
+    let _database_guard = state.database_ops.lock().await;
+    database::remove_workspace_secrets(&state.core, &state.database_secrets, &id).await?;
     state
         .core
         .unregister_workspace(&id)
@@ -1865,60 +1865,114 @@ async fn scan_project_security(state: State<'_, DesktopState>, workspace_id: Str
 }
 
 #[tauri::command]
-async fn inspect_postgres(connection_url: String, query: Option<String>) -> Result<DatabaseResult, String> {
-    use sqlx::{Column, Connection, Row, TypeInfo};
-    if connection_url.len() > 4096 || !(connection_url.starts_with("postgres://") || connection_url.starts_with("postgresql://")) {
-        return Err("Enter a valid PostgreSQL connection URL.".into());
-    }
-    let mut connection = tokio::time::timeout(std::time::Duration::from_secs(10), sqlx::PgConnection::connect(&connection_url))
-        .await.map_err(|_| "PostgreSQL connection timed out after 10 seconds.".to_string())?
-        .map_err(|error| format!("PostgreSQL connection failed: {error}"))?;
-    sqlx::query("BEGIN READ ONLY").execute(&mut connection).await.map_err(|error| error.to_string())?;
-    let started = Instant::now();
-    let (columns, rows) = if let Some(statement) = query.filter(|value| !value.trim().is_empty()) {
-        let trimmed = statement.trim_start();
-        let upper = trimmed.to_ascii_uppercase();
-        if !(upper.starts_with("SELECT ") || upper.starts_with("SELECT\n") || upper.starts_with("WITH ") || upper.starts_with("WITH\n") || upper.starts_with("EXPLAIN ")) {
-            let _ = sqlx::query("ROLLBACK").execute(&mut connection).await;
-            return Err("Only SELECT, WITH, and EXPLAIN queries are allowed.".into());
-        }
-        use futures_util::{StreamExt, TryStreamExt};
-        let rows = tokio::time::timeout(std::time::Duration::from_secs(15), async {
-            // The developer supplies the complete statement from the database
-            // inspector. It has already been restricted to SELECT/WITH/EXPLAIN
-            // and runs inside a READ ONLY transaction; no values are
-            // interpolated into it by Developaa.
-            sqlx::query(sqlx::AssertSqlSafe(statement)).fetch(&mut connection).take(501).try_collect::<Vec<_>>().await
-        }).await.map_err(|_| "Query timed out after 15 seconds.".to_string())?
-            .map_err(|error| format!("Query failed: {error}"))?;
-        let columns = rows.first().map(|row| row.columns().iter().map(|column| column.name().to_string()).collect()).unwrap_or_default();
-        let values = rows.iter().take(500).map(|row| row.columns().iter().enumerate().map(|(index, column)| {
-            let value = match column.type_info().name() {
-                "BOOL" => row.try_get::<Option<bool>, _>(index).map(|value| value.map(|item| item.to_string())),
-                "INT2" => row.try_get::<Option<i16>, _>(index).map(|value| value.map(|item| item.to_string())),
-                "INT4" => row.try_get::<Option<i32>, _>(index).map(|value| value.map(|item| item.to_string())),
-                "INT8" => row.try_get::<Option<i64>, _>(index).map(|value| value.map(|item| item.to_string())),
-                "FLOAT4" => row.try_get::<Option<f32>, _>(index).map(|value| value.map(|item| item.to_string())),
-                "FLOAT8" => row.try_get::<Option<f64>, _>(index).map(|value| value.map(|item| item.to_string())),
-                "JSON" | "JSONB" => row.try_get::<Option<serde_json::Value>, _>(index).map(|value| value.map(|item| item.to_string())),
-                _ => row.try_get::<Option<String>, _>(index),
-            };
-            value.map(|item| item.unwrap_or_else(|| "NULL".to_string())).unwrap_or_else(|_| "[unsupported type]".to_string())
-        }).collect()).collect();
-        (columns, values)
-    } else {
-        let rows = sqlx::query("SELECT table_schema, table_name, column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY table_schema, table_name, ordinal_position LIMIT 500")
-            .fetch_all(&mut connection).await.map_err(|error| error.to_string())?;
-        let columns = vec!["schema".into(), "table".into(), "column".into(), "type".into(), "nullable".into()];
-        let values = rows.iter().map(|row| vec![
-            row.try_get::<String, _>(0).unwrap_or_default(), row.try_get::<String, _>(1).unwrap_or_default(),
-            row.try_get::<String, _>(2).unwrap_or_default(), row.try_get::<String, _>(3).unwrap_or_default(),
-            row.try_get::<String, _>(4).unwrap_or_default(),
-        ]).collect();
-        (columns, values)
-    };
-    let _ = sqlx::query("ROLLBACK").execute(&mut connection).await;
-    Ok(DatabaseResult { columns, rows, duration_ms: started.elapsed().as_millis() })
+async fn get_database_workspace(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+) -> Result<DatabaseWorkspaceState, String> {
+    let id = WorkspaceId::from_string(workspace_id);
+    state
+        .core
+        .database_state(&id)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn save_database_workspace(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+    profiles: Vec<DatabaseConnectionProfile>,
+) -> Result<DatabaseWorkspaceState, String> {
+    let _guard = state.database_ops.lock().await;
+    let id = WorkspaceId::from_string(workspace_id);
+    database::save_workspace(&state.core, &state.database_secrets, &id, profiles).await
+}
+
+#[tauri::command]
+async fn set_database_secret(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+    profile_id: String,
+    value: String,
+) -> Result<(), String> {
+    let _guard = state.database_ops.lock().await;
+    let id = WorkspaceId::from_string(workspace_id);
+    database::set_profile_secret(&state.core, &state.database_secrets, &id, &profile_id, &value)
+        .await
+}
+
+#[tauri::command]
+async fn clear_database_secret(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+    profile_id: String,
+) -> Result<(), String> {
+    let _guard = state.database_ops.lock().await;
+    let id = WorkspaceId::from_string(workspace_id);
+    database::clear_profile_secret(&state.core, &state.database_secrets, &id, &profile_id).await
+}
+
+#[tauri::command]
+async fn get_database_secret_status(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+) -> Result<Vec<DatabaseSecretStatus>, String> {
+    let id = WorkspaceId::from_string(workspace_id);
+    database::secret_statuses(&state.core, &state.database_secrets, &id).await
+}
+
+#[tauri::command]
+async fn clear_database_history(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+) -> Result<DatabaseWorkspaceState, String> {
+    let _guard = state.database_ops.lock().await;
+    let id = WorkspaceId::from_string(workspace_id);
+    state
+        .core
+        .clear_database_history(&id)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn inspect_database_schema(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+    profile_id: String,
+) -> Result<developaa_database::DatabaseSchemaSnapshot, String> {
+    let _guard = state.database_ops.lock().await;
+    let id = WorkspaceId::from_string(workspace_id);
+    database::inspect_schema(&state.core, &state.database_secrets, &id, &profile_id).await
+}
+
+#[tauri::command]
+async fn run_database_query(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+    profile_id: String,
+    query: String,
+) -> Result<database::DatabaseQueryOutcome, String> {
+    let _guard = state.database_ops.lock().await;
+    let id = WorkspaceId::from_string(workspace_id);
+    database::run_query(&state.core, &state.database_secrets, &id, &profile_id, &query).await
+}
+
+#[tauri::command]
+async fn export_database_result(
+    state: State<'_, DesktopState>,
+    format: String,
+    result: DatabaseQueryResult,
+    destination: String,
+) -> Result<database::DatabaseExportSummary, String> {
+    let (content, summary) = database::prepare_result_export(&format, &result)?;
+    let target = validate_new_export_destination(
+        state.core.data_dir(),
+        Path::new(&destination),
+        "application data",
+    )?;
+    write_new_export(&target, &content, "database result")?;
+    Ok(summary)
 }
 
 fn collect_scan_files(root: &Path, directory: &Path, depth: usize, files: &mut Vec<PathBuf>) {
@@ -2362,7 +2416,15 @@ pub fn run() {
             export_logs,
             discard_log_export_preview,
             scan_project_security,
-            inspect_postgres,
+            get_database_workspace,
+            save_database_workspace,
+            set_database_secret,
+            clear_database_secret,
+            get_database_secret_status,
+            clear_database_history,
+            inspect_database_schema,
+            run_database_query,
+            export_database_result,
             get_runtime_status,
             inspect_plugin_package,
             list_installed_plugins,
@@ -2465,6 +2527,10 @@ pub fn run() {
                 plugin_store,
                 api_secrets: Arc::new(api::KeyringSecretStore::new()),
                 api_ops: tokio::sync::Mutex::new(()),
+                database_secrets: Arc::new(api::KeyringSecretStore::with_service(
+                    developaa_database::SECRET_SERVICE_NAME,
+                )),
+                database_ops: tokio::sync::Mutex::new(()),
                 log_export_snapshot: Mutex::new(None),
                 _log_guard: log_guard,
             });
@@ -3261,6 +3327,24 @@ mod adapter_e2e_tests {
         use sqlx::{Connection, Executor};
 
         let connection_url = std::env::var("DATABASE_URL").expect("CI PostgreSQL URL");
+        let (scheme, rest) = connection_url.split_once("://").expect("scheme in CI URL");
+        let (authority, database_path) = rest
+            .split_once('/')
+            .map(|(authority, path)| (authority, format!("/{path}")))
+            .expect("database path in CI URL");
+        let (userinfo, host) = authority
+            .rsplit_once('@')
+            .expect("credentials in CI URL");
+        let (username, password) = userinfo.split_once(':').expect("password in CI URL");
+        let profile = developaa_database::DatabaseConnectionProfile {
+            id: "ci_profile".to_string(),
+            name: "CI PostgreSQL".to_string(),
+            driver: developaa_database::DatabaseDriver::PostgreSql,
+            url: format!("{scheme}://{username}@{host}{database_path}"),
+        };
+        developaa_database::validate_profile(&profile).expect("passwordless profile is valid");
+        let resolved_url = developaa_database::resolve_connection_url(&profile, Some(password))
+            .expect("credential-store password resolves into the connection URL");
         let mut setup = sqlx::PgConnection::connect(&connection_url)
             .await
             .expect("connect to fixture PostgreSQL");
@@ -3277,31 +3361,43 @@ mod adapter_e2e_tests {
             .await
             .expect("seed fixture table");
 
-        let schema = inspect_postgres(connection_url.clone(), None)
+        let schema = super::database::fetch_schema(&resolved_url)
             .await
             .expect("inspect fixture schema");
-        assert!(schema.columns.contains(&"schema".to_string()));
-        assert!(schema.rows.iter().any(|row| {
-            row.get(1)
-                .is_some_and(|table| table == "developaa_m2_fixture")
-        }));
+        let fixture_table = schema
+            .namespaces
+            .iter()
+            .flat_map(|namespace| namespace.tables.iter())
+            .find(|table| table.name == "developaa_m2_fixture")
+            .expect("fixture table in schema snapshot");
+        assert_eq!(fixture_table.kind, "table");
+        assert!(fixture_table
+            .columns
+            .iter()
+            .any(|column| column.name == "value" && column.data_type == "integer"));
 
-        let result = inspect_postgres(
-            connection_url.clone(),
-            Some("SELECT value FROM developaa_m2_fixture ORDER BY value".into()),
+        let result = super::database::execute_postgres_query(
+            &resolved_url,
+            "SELECT value FROM developaa_m2_fixture ORDER BY value",
         )
         .await
         .expect("read fixture rows through adapter");
         assert_eq!(result.columns, vec!["value".to_string()]);
         assert_eq!(result.rows, [vec!["7".to_string()], vec!["11".to_string()]]);
+        assert!(!result.truncated);
 
-        let write_error = inspect_postgres(
-            connection_url.clone(),
-            Some("DELETE FROM developaa_m2_fixture".into()),
+        let write_error = developaa_database::validate_read_only_query(
+            "DELETE FROM developaa_m2_fixture",
+        )
+        .expect_err("write statement must be rejected by the keyword gate");
+        assert!(write_error.contains("Only SELECT, WITH, and EXPLAIN"));
+        let transaction_error = super::database::execute_postgres_query(
+            &resolved_url,
+            "DELETE FROM developaa_m2_fixture",
         )
         .await
-        .expect_err("write statement must be rejected");
-        assert!(write_error.contains("Only SELECT, WITH, and EXPLAIN"));
+        .expect_err("read-only transaction must reject writes");
+        assert!(transaction_error.contains("read-only") || transaction_error.contains("DELETE"));
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM developaa_m2_fixture")
             .fetch_one(&mut setup)
             .await

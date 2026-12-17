@@ -15,9 +15,10 @@ no background upload of workspace data. Its implemented data paths are:
    file on demand. The file must be inside a registered project root, and its
    contents are never persisted or uploaded.
 4. **Desktop tool actions.** Environment probes, npm script launch, HTTP
-   requests, PostgreSQL queries, and the pattern-based security scan run only
-   when the developer explicitly invokes them. Their results are session-scoped,
-   with the exceptions described below.
+   requests, PostgreSQL schema inspection and queries, and the pattern-based
+   security scan run only when the developer explicitly invokes them. Their
+   results are session-scoped except for the saved profile, history, and
+   workspace records described below.
 5. **Explicit OSV.dev advisory check.** After a confirmation step in the
    desktop, package names, versions, and ecosystems of registry-identified
    lockfile entries are sent to the fixed `api.osv.dev` endpoint described
@@ -242,11 +243,30 @@ as other exports. Neither operation uploads anything.
 
 ### PostgreSQL inspector
 
-The developer supplies a connection URL. It is kept in the desktop view for the
-current session and is not persisted by Developaa. The connection is opened in a
-read-only transaction; queries are limited to `SELECT`, `WITH`, and `EXPLAIN`,
-with a statement timeout and bounded rows. Result data is displayed in memory
-and is not written to the engine store. PostgreSQL is the only supported driver.
+Connection profiles (name, driver, and URL without a password) and a bounded
+query history are stored per workspace in Sled. Saved profile URLs must use
+`postgres://` or `postgresql://`, include a host or host query parameter, and
+reject embedded passwords, fragments, and likely credential query parameters.
+Passwords are stored only in the operating system credential store under the
+`developaa.database` service with the account `{workspace_id}:{profile_id}`;
+they are inserted into the connection URL only in memory at connection time and
+are never written to Sled, history, result exports, or logs. Query history is
+local, capped at 50 entries, and clearable; it records the profile ID and name,
+driver, SQL text, status, duration, row count, timestamp, and a redacted error,
+but never result rows or connection URLs. The SQL text is the statement the
+developer typed and can contain literal values.
+
+Schema inspection and queries open a read-only transaction. Schema inspection
+reads `information_schema` metadata, capped at 300 tables and 2,000 columns,
+and marks truncation; queries are limited to `SELECT`, `WITH`, and `EXPLAIN`
+after leading SQL comments, with a 16,384-character query limit, 10 second
+connect timeout, 15 second query timeout, 500 displayed rows, rejection of
+results over 256 columns, and cells bounded to 32K characters plus a truncation
+marker. Schema snapshots and query results stay in memory and
+are not written to the engine store. Exporting a result snapshot writes CSV or
+`developaa.database.result` v1 JSON only to a new local file chosen by the
+developer, excluding connection details and query text. PostgreSQL is the only
+supported driver; query cancellation and additional drivers are planned.
 
 ### Security inspection
 
@@ -329,7 +349,7 @@ defend a machine against a compromised local account.
 The desktop tools add explicit local surfaces: file reads (source viewer and
 security scan), process execution (npm scripts), and outbound connections (API,
 PostgreSQL, and the confirmed OSV.dev advisory check). Their containment,
-read-only, script allowlist, and session-scoped storage rules are the relevant
+read-only, script allowlist, credential-store, and storage rules are the relevant
 controls. A compromised desktop webview could invoke the registered Tauri
 commands, so validation must be enforced in Rust rather than relying on the
 React UI. The CSP limits remote content but is not a substitute for
@@ -339,9 +359,10 @@ Starting a project script is equivalent to running that project's code. The
 developer should treat the project as trusted before launching a service. The
 API inspector can address any HTTP target reachable from the machine, including
 private network services; this is intentional for local development and is not
-an SSRF protection layer. API secret values depend on the operating system
-credential store and are not encrypted by Developaa; a process running as the
-same user may be able to read them, just as it can read the Sled database.
+an SSRF protection layer. API secret values and database profile passwords
+depend on the operating system credential store and are not encrypted by
+Developaa; a process running as the same user may be able to read them, just as
+it can read the Sled database.
 
 There is no encryption at rest and no process sandbox. See the limitations
 below.
@@ -354,11 +375,12 @@ below.
   evolution, not a current dependency.
 - Contents: project metadata, normalized diagnostics, last git status, last
   activity, API collections and environment metadata with redacted request
+  history, database connection profiles (URLs without passwords) and query
   history, the runtime handshake while the core is running, installed plugin
   files and grants, a store-level active-version marker, and the local plugin
-  audit log. API secret variable values are not in Sled; they are stored only in
-  the operating system credential store. Availability checks read only whether
-  the registered root directory exists.
+  audit log. API secret variable values and database profile passwords are not
+  in Sled; they are stored only in the operating system credential store.
+  Availability checks read only whether the registered root directory exists.
 - The plugin audit log records plugin ID, version, publisher string, action,
   outcome, timestamp, and a bounded error detail. It does not record capability
   payloads, source contents, or credentials. It is local, mutable, rotates at
@@ -366,16 +388,19 @@ below.
 - Developer signing keys created by `plugin keygen` are unencrypted files at the
   path the developer chose. Private key bytes are never copied into `.dap`
   packages or the plugin store.
-- Source-viewer contents, dependency inventory results, advisory results, and
-  listening-port results are not stored in the database or in Developaa logs.
-  API request and response headers, bodies, and secret values are not stored in
-  Sled or in Developaa logs; saved API exports exclude secrets and history.
+- Source-viewer contents, dependency inventory results, advisory results,
+  listening-port results, database schema snapshots, and database query result
+  snapshots are not stored in the database or in Developaa logs. API request and
+  response headers, bodies, and secret values are not stored in Sled or in
+  Developaa logs; saved API exports exclude secrets and history. Database query
+  history stores the developer's SQL text and redacted errors locally; literal
+  values typed into SQL are the developer's responsibility and can be cleared.
 - Workspace removal deletes all records for that workspace and removes its API
-  credentials from the operating system credential store. Desktop removal stops
-  managed processes started from that project first, and never deletes project
-  files. Uninstalling the app does not automatically delete the data directory
-  or operating system credential-store entries; remove them manually to erase
-  history.
+  and database credentials from the operating system credential store. Desktop
+  removal stops managed processes started from that project first, and never
+  deletes project files. Uninstalling the app does not automatically delete the
+  data directory or operating system credential-store entries; remove them
+  manually to erase history.
 - No encryption at rest. Rely on OS full-disk encryption for physical threat
   models.
 - The local token and local transport do not provide confidentiality against a
@@ -441,7 +466,19 @@ The desktop command surface is deliberately bounded:
 - `import_api_workspace`, `export_api_workspace` — explicit bounded local import
   (atomic merge without overwrites) and new-file-only export of collections and
   environment metadata without secrets or history;
-- `inspect_postgres` — one read-only PostgreSQL query;
+- `get_database_workspace`, `save_database_workspace`, `clear_database_history`
+  — read and persist workspace-scoped PostgreSQL connection profiles and
+  bounded query history; saves validate profile URLs and bounds, preserve
+  history, and remove stale credentials for deleted profiles;
+- `set_database_secret`, `clear_database_secret`, `get_database_secret_status`
+  — operating system credential-store writes, removals, and presence checks for
+  saved connection profiles; passwords are never returned;
+- `inspect_database_schema` — one explicit read-only schema inspection using a
+  saved profile and optional keyring password;
+- `run_database_query` — one explicit read-only PostgreSQL query with bounded
+  results, redacted error history, and locally stored SQL text;
+- `export_database_result` — CSV or versioned JSON export of the displayed
+  query result snapshot to a new local file outside application data;
 - `scan_project_security` — bounded local pattern scan;
 - `preview_logs`, `export_logs`, `discard_log_export_preview` — sanitized log
   review and explicit save;

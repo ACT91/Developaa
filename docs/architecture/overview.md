@@ -29,7 +29,12 @@ pipeline.
   - network and data tools: `get_api_workspace`, `save_api_workspace`,
     `send_api_request`, `set_api_secret`, `clear_api_secret`,
     `get_api_secret_status`, `clear_api_history`, `import_api_workspace`,
-    `export_api_workspace`, `inspect_postgres`;
+    `export_api_workspace`;
+  - database tools: `get_database_workspace`, `save_database_workspace`,
+    `set_database_secret`, `clear_database_secret`,
+    `get_database_secret_status`, `clear_database_history`,
+    `inspect_database_schema`, `run_database_query`,
+    `export_database_result`;
   - local inspection: `scan_project_security`;
   - local diagnostics: `preview_logs`, `export_logs`,
     `discard_log_export_preview`.
@@ -50,16 +55,17 @@ version commands; dependency inventory reads supported manifests and lockfiles;
 service launch executes a declared npm script; port inspection reads the
 operating system's listener table; the API inspector opens an HTTP connection
 using workspace-scoped collections, environment metadata, and secrets resolved
-from the operating system credential store; the database inspector opens a
-read-only PostgreSQL connection; the security scan reads bounded text files under
-a registered root; dependency SBOM and API exports write new local files chosen
-by the developer; the OSV.dev advisory check sends only registry-identified
-package names, versions, and ecosystems to fixed endpoints after UI
-confirmation; and project removal stops managed processes before unregistering
-metadata. None of them runs from an IDE event. Apart from explicit network
-actions the developer initiates (API requests, database queries, and the
-confirmed advisory check), nothing uploads data. See
-[security/privacy.md](../security/privacy.md).
+from the operating system credential store; the database inspector uses saved
+workspace-scoped PostgreSQL profiles and a credential-store password to open a
+read-only connection for schema inspection or a query; the security scan reads
+bounded text files under a registered root; dependency SBOM, API metadata, and
+database result exports write new local files chosen by the developer; the
+OSV.dev advisory check sends only registry-identified package names, versions,
+and ecosystems to fixed endpoints after UI confirmation; and project removal
+stops managed processes before unregistering metadata. None of them runs from an
+IDE event. Apart from explicit network actions the developer initiates (API
+requests, database connections and queries, and the confirmed advisory check),
+nothing uploads data. See [security/privacy.md](../security/privacy.md).
 
 The desktop presentation layer has no CDN dependency: fonts, icons, and Monaco
 are bundled by Vite. The React UI presents results; it does not reimplement
@@ -82,6 +88,10 @@ The core is a library, not an HTTP service. It owns:
   authentication-helper resolution, and import/export validation (`developaa-api`
   pure crate and core workspace data; no credential-store or network access in
   the pure crate);
+- database profile validation, password-aware URL resolution and redaction,
+  read-only query gating, bounded history, and result export validation
+  (`developaa-database` pure crate and core workspace data; no network,
+  credential-store, or file access in the pure crate);
 - editor activity;
 - analysis summaries and the dashboard (`developaa-analysis`);
 - Sled persistence (`developaa-storage`);
@@ -146,7 +156,8 @@ collection:
 - npm script launch with stdout/stderr capture and process-tree stop;
 - local TCP listener inspection with exact-PID managed-service correlation;
 - HTTP requests through the local engine;
-- read-only PostgreSQL schema and query access;
+- read-only PostgreSQL profile management, schema inspection, queries, bounded
+  history, and CSV/JSON result export;
 - local pattern-based security scanning;
 - scoped source viewing; and
 - project removal, which stops managed processes for that project before
@@ -212,18 +223,20 @@ These workflows bypass the connector protocol and are owned by the desktop:
 
 1. React invokes a specific Tauri command from an explicit user action.
 2. The shell resolves the registered project root or validates the submitted
-   connection details or API workspace metadata.
+   connection details, API workspace metadata, or database profile metadata.
 3. The adapter performs one bounded operation: probe a toolchain, read direct
    dependency declarations, spawn a declared script, list local TCP listeners,
-   send one HTTP request, run one read-only query, scan bounded files, or read
-   one source file. API secrets are read from the operating system credential
-   store only when a request is prepared.
+   send one HTTP request, inspect a read-only schema, run one read-only query,
+   scan bounded files, or read one source file. API secrets and database
+   passwords are read from the operating system credential store only when a
+   request or connection is prepared.
 4. The result returns to the webview for display. Service output continues over
    `developaa://service` until the process exits or is stopped.
-5. Nothing is uploaded. Saved API collections, environment metadata, and redacted
-   request history are the tool records persisted in the engine, and API secret
-   values stay in the operating system credential store; other tool results are
-   not persisted.
+5. Nothing is uploaded. Saved API collections, environment metadata, redacted
+   request history, database profile metadata, and bounded query history are
+   the tool records persisted in the engine; API secret values and database
+   passwords stay in the operating system credential store. Database schema
+   snapshots and query results, and other tool results, are not persisted.
 
 ## Analysis
 
@@ -246,7 +259,7 @@ knows better.
 ## Persistence
 
 Sled stores one record per workspace and data kind (`project`, `diagnostics`,
-`git`, `activity`, `api`) under the platform data directory:
+`git`, `activity`, `api`, `database`) under the platform data directory:
 
 - Windows: `%LOCALAPPDATA%\Developaa`
 - Unix: `$XDG_DATA_HOME/developaa` or `~/.local/share/developaa`
@@ -262,8 +275,12 @@ Sled is the only current persistence engine. SQLite is a planned evolution for
 future capability needs; it is not a dependency, not a second store, and not a
 migration that exists today. Source-viewer contents are never written to Sled.
 The `api` record contains collections, environment metadata (secret variables
-keep only their name and flag), and redacted history; secret values are stored
-only in the operating system credential store.
+keep only their name and flag), and redacted history; API secret values are
+stored only in the operating system credential store. The `database` record
+contains PostgreSQL profile metadata with URLs that cannot embed passwords and
+bounded query history (SQL text, profile names, status, timing, and redacted
+errors); database passwords are stored only in the operating system credential
+store, and schema snapshots and query result rows are not persisted.
 
 ## Current vs planned modules
 
@@ -281,7 +298,7 @@ only in the operating system credential store.
 | Service manager | Current | Declared npm scripts, process metadata, stdout/stderr, process-tree stop |
 | Local port inspection | Current | TCP listeners with process metadata; exact-PID correlation to managed services |
 | API inspector | Current | HTTP/HTTPS requests, headers, bodies, response inspection, timing, collections, environments, redacted history, keyring secrets, and local import/export |
-| PostgreSQL inspector | Current | Schema metadata and read-only SELECT, WITH, EXPLAIN |
+| PostgreSQL inspector | Current | Workspace-scoped profiles with keyring passwords, schema tree, bounded history, read-only SELECT/WITH/EXPLAIN, and CSV/JSON result export; no cancellation or additional drivers |
 | Security inspection | Current | Local pattern scan only; advisory lookup is a separate dependency action |
 | Headless daemon | Current | Same core and IPC server as the desktop |
 | Plugin development CLI | Current | Scaffold, build, pack, validate, install, list, run, enable, disable, uninstall |
@@ -329,15 +346,19 @@ only in the operating system credential store.
   responses, and time.
 - The security scan reads bounded text files only when the developer starts a
   scan, and never returns matched values.
-- API and database adapters open connections only for a submitted request or
-  query, and the advisory adapter connects only after UI confirmation. They are
-  not background network activity. Saved API collections, environment metadata,
-  and redacted request history are workspace-scoped engine data; secret values
-  live in the operating system credential store and are resolved only on send.
-  History excludes headers, bodies, and secret values, and API exports exclude
-  secrets and history and never overwrite existing files.
-- Service output and database credentials are session-scoped and are not written
-  to Sled.
+- API and database adapters open connections only for a submitted request,
+  schema inspection, or query, and the advisory adapter connects only after UI
+  confirmation. They are not background network activity. Saved API
+  collections, environment metadata, redacted request history, database profile
+  metadata, and bounded database query history are workspace-scoped engine data;
+  API secret values and database passwords live in the operating system
+  credential store and are resolved only on send or connection. History excludes
+  HTTP headers, bodies, and secret values, and API exports exclude secrets and
+  history and never overwrite existing files. Database result exports exclude
+  connection and query metadata and never overwrite existing files.
+- Service output is session-scoped and is not written to Sled. Database schema
+  snapshots and result rows are session-scoped; database query history stores
+  local SQL text and redacted errors until cleared.
 - Cross-platform paths and transports are isolated behind
   `developaa-common::paths` and `developaa-ipc::transport`.
 - New connectors implement the same JSON-RPC surface; no core changes should be

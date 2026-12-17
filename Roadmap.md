@@ -90,7 +90,7 @@ offline without an account.
 | Services | Declared npm scripts, in-memory output, process-tree stop |
 | Ports | Local TCP listeners with process metadata and exact-PID service correlation |
 | API inspector | HTTP/HTTPS requests, collections, environments, redacted history, keyring secrets, import/export |
-| PostgreSQL | Read-only schema and query inspection |
+| PostgreSQL | Keyring-backed read-only profiles, schema tree, bounded history, and CSV/JSON result export |
 | Security | Bounded local pattern scan |
 | Source | Read-only Monaco viewer scoped to registered project roots |
 | IDE integration | VS Code metadata connector |
@@ -111,8 +111,10 @@ These are not hidden defects; they are the remaining scope.
   the OS credential store. Import/export covers collections and environment
   metadata without secrets or history, and there is no cross-device or cloud
   sync.
-- PostgreSQL has no saved profiles, schema tree, query history, or additional
-  drivers.
+- PostgreSQL profiles, schema tree, bounded query history, and CSV/JSON result
+  export are implemented. Query cancellation and additional drivers remain
+  planned. Passwords live only in the OS credential store, query history stays
+  local and clearable, and writes or migrations are not supported.
 - Service output is session-only; there is no history, health check, restart
   policy, or container integration.
 - Environment inspection does not install, switch, or pin runtimes.
@@ -141,7 +143,7 @@ These are not hidden defects; they are the remaining scope.
 | Data safety | Additional ordered migrations; broader corruption recovery | M1 |
 | Runtime reliability | Cross-platform process-tree verification, performance budgets | M1 |
 | Release engineering | Hosted CI and clean-install smoke confirmed; publish signed packages; updater; independent security review | M2 |
-| Daily workflows | API collections and environments, database profiles and schema browsing, service history, runtime profiles, dependency intelligence, search; first-run onboarding is complete | M3 |
+| Daily workflows | Database cancellation and additional drivers, service history, runtime profiles, remaining dependency intelligence, and search; first-run onboarding, API persistence, and database profiles/schema/history/export are complete | M3 |
 | Reach | Task-oriented CLI, JetBrains and Neovim connectors, connector protocol hardening | M4 |
 | Plugin contracts | ADRs and v1 manifest/capability schemas exist; external threat-model review remains | M5 |
 | Plugin runtime | WASM host, capability router, package validation, resource limits, guest wall-clock timeout, local lifecycle, permission UI, local signatures, audit log, update/rollback, and in-process adversarial runtime fixtures; trusted publisher keys, process-level isolation, host-handler deadlines, and external review remain | M6 |
@@ -350,7 +352,7 @@ security mistake.
 
 ### Milestone 3 — Daily-driver completeness
 
-**Status:** In progress — slices 1–3 and 5 complete; slice 4 partially complete; slices 6–8 planned
+**Status:** In progress — slices 1–3 and 5 complete; slices 4 and 6 partially complete; slices 7–8 planned
 **Relative size:** XL, split into smaller releases
 **Depends on:** M1 and M2 for safe storage and releases
 **Why it matters:** Plugins should extend a complete product, not compensate for
@@ -369,7 +371,7 @@ surfaces land before credential-backed persistence and new network actions.
 | 3 | Environment profiles: expected runtime compared with what is installed, with actionable guidance and no silent installation | 4 | Complete |
 | 4 | Dependency intelligence: declared, installed, and resolved state; explicit advisory check; SBOM export | 5 | In progress — resolved versions, CycloneDX 1.5 SBOM export, and the explicit OSV.dev advisory check are complete; outdated declarations and installed-state verification remain |
 | 5 | API inspector persistence: collections, environments, history, keyring secrets, import/export, and redaction | 1 | Complete |
-| 6 | Database inspector depth: keyring profiles, schema tree, history, cancellation, result export, and additional drivers | 2 | Planned |
+| 6 | Database inspector depth: keyring profiles, schema tree, history, cancellation, result export, and additional drivers | 2 | In progress — keyring profiles, schema tree, bounded history, and CSV/JSON result export are complete; query cancellation and additional drivers remain |
 | 7 | Services reliability: opt-in persisted logs with retention, restart, health checks, and bounded container integration | 3 | Planned |
 | 8 | Cross-project search and commands over metadata, diagnostics, dependencies, ports, and actions; source indexing stays out of scope | 8 | Planned |
 
@@ -385,7 +387,11 @@ surfaces land before credential-backed persistence and new network actions.
    Add saved connection profiles backed by the OS credential store, a schema
    tree, query history, query cancellation, result export, and additional
    drivers. Keep read-only defaults prominent. Writes and migrations require a
-   separate, explicit boundary if they are ever added.
+   separate, explicit boundary if they are ever added. Implemented:
+   workspace-scoped PostgreSQL profiles with keyring passwords, a bounded schema
+   tree, query history with redacted errors, explicit read-only queries, and CSV
+   or versioned JSON result export. Query cancellation and additional drivers
+   remain open.
 
 3. **Services: history, restart, health, and containers.**
    Add opt-in persisted logs with retention, restart controls, basic health
