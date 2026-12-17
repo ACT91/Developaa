@@ -3718,12 +3718,15 @@ mod adapter_e2e_tests {
             .await
             .expect("save cancellation profile");
         let cancellation = database::QueryCancellation::new();
+        // MySQL returns a normal row `1` when KILL QUERY interrupts a bare
+        // `SELECT SLEEP(n)`; a second expression makes it surface error 1317
+        // so the adapter's cancellation classification is exercised.
         let query_future = database::run_query(
             &core,
             &secrets,
             &workspace.id,
             &profile.id,
-            "SELECT SLEEP(10)",
+            "SELECT SLEEP(10), 1",
             &cancellation,
         );
         let cancel_future = async {
@@ -3764,7 +3767,12 @@ mod adapter_e2e_tests {
         .expect("cancelled MySQL query returns promptly");
         assert!(cancel_outcome.expect("cancel command succeeds").requested);
         let outcome = outcome.expect("cancelled query returns an outcome");
-        assert!(outcome.cancelled);
+        assert!(
+            outcome.cancelled,
+            "expected a cancelled outcome, got result={}, error={:?}",
+            outcome.result.is_some(),
+            outcome.error
+        );
         assert!(outcome.result.is_none());
         assert!(outcome.error.is_none());
         assert_eq!(outcome.state.history.len(), 1);
