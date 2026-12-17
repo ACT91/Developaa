@@ -52,10 +52,13 @@ stable release exists yet.
   browse bounded local query history with redacted errors, and run explicit
   read-only `SELECT`, `WITH`, and `EXPLAIN` queries in a `READ ONLY`
   transaction with timeouts and row/cell limits. Saved profile URLs reject
-  embedded passwords, fragments, and likely credential parameters. Result
+  embedded passwords, fragments, and likely credential parameters. An explicit
+  Cancel action while a query is running requests PostgreSQL cancellation for
+  that active backend and records a `cancelled` history entry without rows or
+  error text; existing read-only limits and timeouts are unchanged. Result
   snapshots can be exported as CSV or versioned `developaa.database.result` v1
-  JSON to a new file without connection or query metadata. Query cancellation,
-  additional drivers, writes, and migrations are not implemented.
+  JSON to a new file without connection or query metadata. Additional drivers,
+  writes, and migrations are not implemented.
 - IDE diagnostics through the authenticated VS Code connector, normalized and
   grouped by project, severity, file, and rule.
 - Environment, dependency, npm script, service, listening-port, and HTTP

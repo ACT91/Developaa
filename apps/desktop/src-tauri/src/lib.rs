@@ -51,6 +51,7 @@ struct DesktopState {
     api_ops: tokio::sync::Mutex<()>,
     database_secrets: Arc<dyn api::SecretStore>,
     database_ops: tokio::sync::Mutex<()>,
+    database_cancellation: database::QueryCancellation,
     log_export_snapshot: Mutex<Option<(String, String)>>,
     _log_guard: tracing_appender::non_blocking::WorkerGuard,
 }
@@ -1955,7 +1956,32 @@ async fn run_database_query(
 ) -> Result<database::DatabaseQueryOutcome, String> {
     let _guard = state.database_ops.lock().await;
     let id = WorkspaceId::from_string(workspace_id);
-    database::run_query(&state.core, &state.database_secrets, &id, &profile_id, &query).await
+    database::run_query(
+        &state.core,
+        &state.database_secrets,
+        &id,
+        &profile_id,
+        &query,
+        &state.database_cancellation,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn cancel_database_query(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+    profile_id: String,
+) -> Result<database::DatabaseCancelOutcome, String> {
+    let id = WorkspaceId::from_string(workspace_id);
+    database::cancel_query(
+        &state.core,
+        &state.database_secrets,
+        &id,
+        &profile_id,
+        &state.database_cancellation,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -2424,6 +2450,7 @@ pub fn run() {
             clear_database_history,
             inspect_database_schema,
             run_database_query,
+            cancel_database_query,
             export_database_result,
             get_runtime_status,
             inspect_plugin_package,
@@ -2531,6 +2558,7 @@ pub fn run() {
                     developaa_database::SECRET_SERVICE_NAME,
                 )),
                 database_ops: tokio::sync::Mutex::new(()),
+                database_cancellation: database::QueryCancellation::new(),
                 log_export_snapshot: Mutex::new(None),
                 _log_guard: log_guard,
             });
@@ -3403,6 +3431,95 @@ mod adapter_e2e_tests {
             .await
             .expect("verify fixture remains unchanged");
         assert_eq!(count, 2);
+
+        struct FixedSecretStore(String);
+        impl api::SecretStore for FixedSecretStore {
+            fn set(&self, _account: &str, _value: &str) -> Result<(), String> {
+                Ok(())
+            }
+            fn get(&self, _account: &str) -> Result<Option<String>, String> {
+                Ok(Some(self.0.clone()))
+            }
+            fn delete(&self, _account: &str) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let cancel_dir = tempfile::tempdir().expect("cancellation temp dir");
+        let cancel_project = cancel_dir.path().join("cancel-app");
+        std::fs::create_dir_all(&cancel_project).expect("cancel project dir");
+        let core = Core::open(cancel_dir.path().join("data")).expect("cancellation core");
+        let workspace = core
+            .register_workspace(developaa_protocol::methods::WorkspaceRegisterParams {
+                workspace_id: WorkspaceId::new(),
+                path: cancel_project.to_string_lossy().to_string(),
+                ide: None,
+                language: None,
+                framework: None,
+            })
+            .await
+            .expect("register cancellation workspace");
+        let secrets: Arc<dyn api::SecretStore> = Arc::new(FixedSecretStore(password.to_string()));
+        database::save_workspace(&core, &secrets, &workspace.id, vec![profile.clone()])
+            .await
+            .expect("save cancellation profile");
+        let cancellation = database::QueryCancellation::new();
+        let query_future = database::run_query(
+            &core,
+            &secrets,
+            &workspace.id,
+            &profile.id,
+            "SELECT pg_sleep(10)",
+            &cancellation,
+        );
+        let cancel_future = async {
+            let pid = loop {
+                if let Some(pid) =
+                    cancellation.active_backend_pid(workspace.id.as_str(), &profile.id)
+                {
+                    break pid;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            };
+            let wait_active = async {
+                loop {
+                    let active: bool = sqlx::query_scalar(
+                        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND state = 'active' AND query LIKE '%pg_sleep%')",
+                    )
+                    .bind(pid)
+                    .fetch_one(&mut setup)
+                    .await
+                    .expect("check active query");
+                    if active {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            };
+            tokio::time::timeout(std::time::Duration::from_secs(5), wait_active)
+                .await
+                .expect("sleeping query becomes active");
+            database::cancel_query(&core, &secrets, &workspace.id, &profile.id, &cancellation).await
+        };
+        let (outcome, cancel_outcome) = tokio::time::timeout(
+            std::time::Duration::from_secs(8),
+            async { tokio::join!(query_future, cancel_future) },
+        )
+        .await
+        .expect("cancelled query returns promptly");
+        assert!(cancel_outcome.expect("cancel command succeeds").requested);
+        let outcome = outcome.expect("cancelled query returns an outcome");
+        assert!(outcome.cancelled);
+        assert!(outcome.result.is_none());
+        assert!(outcome.error.is_none());
+        assert_eq!(outcome.state.history.len(), 1);
+        assert_eq!(
+            outcome.state.history[0].status,
+            developaa_database::DatabaseHistoryStatus::Cancelled
+        );
+        assert!(outcome.state.history[0].error.is_none());
+        assert!(outcome.state.history[0].row_count.is_none());
+
         setup
             .execute("DROP TABLE developaa_m2_fixture")
             .await

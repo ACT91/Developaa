@@ -374,7 +374,7 @@ export interface DatabaseHistoryEntry {
   profileName: string;
   driver: "postgresql";
   query: string;
-  status: "succeeded" | "failed";
+  status: "succeeded" | "failed" | "cancelled";
   durationMs?: number;
   rowCount?: number;
   error?: string;
@@ -420,7 +420,12 @@ export interface DatabaseSchemaSnapshot {
 export interface DatabaseQueryOutcome {
   result: DatabaseQueryResult | null;
   error: string | null;
+  cancelled: boolean;
   state: DatabaseWorkspaceState;
+}
+
+export interface DatabaseCancelOutcome {
+  requested: boolean;
 }
 
 export interface DatabaseExportSummary {

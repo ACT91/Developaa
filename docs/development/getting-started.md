@@ -141,9 +141,12 @@ runtime. They are not available in the browser preview.
   passwords in the operating system credential store, loads a bounded schema
   tree, keeps bounded local query history, and runs explicit read-only queries
   in a read-only transaction. The SQL text in history is local, clearable, and
-  may contain literal values you typed. Result exports write CSV or versioned
-  JSON to a new file without connection details or query text. Query
-  cancellation and additional drivers are not implemented.
+  may contain literal values you typed. An explicit Cancel button while a query
+  is running requests PostgreSQL cancellation for that active backend and
+  records a cancelled history entry without rows or error text; existing
+  read-only limits and timeouts are unchanged. Result exports write CSV or
+  versioned JSON to a new file without connection details or query text.
+  Additional drivers are not implemented.
 - **Security inspection** reads bounded files only when a scan is started and
   never displays the matched value.
 
