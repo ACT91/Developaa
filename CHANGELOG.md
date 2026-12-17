@@ -47,18 +47,24 @@ stable release exists yet.
   existing file. Sensitive raw headers and embedded URL credentials are
   rejected, and history records only redacted URLs and errors, never headers or
   bodies. Every request remains an explicit action.
-- Save workspace-scoped PostgreSQL connection profiles with passwords stored
-  only in the operating system credential store. Inspect a bounded schema tree,
-  browse bounded local query history with redacted errors, and run explicit
-  read-only `SELECT`, `WITH`, and `EXPLAIN` queries in a `READ ONLY`
-  transaction with timeouts and row/cell limits. Saved profile URLs reject
-  embedded passwords, fragments, and likely credential parameters. An explicit
-  Cancel action while a query is running requests PostgreSQL cancellation for
-  that active backend and records a `cancelled` history entry without rows or
-  error text; existing read-only limits and timeouts are unchanged. Result
-  snapshots can be exported as CSV or versioned `developaa.database.result` v1
-  JSON to a new file without connection or query metadata. Additional drivers,
-  writes, and migrations are not implemented.
+- Save workspace-scoped PostgreSQL, MySQL, and SQLite connection profiles.
+  PostgreSQL and MySQL passwords are stored only in the operating system
+  credential store and inserted into the connection URL in memory; SQLite
+  profiles require an absolute file path, reject credentials, and are opened
+  read-only. Inspect a bounded schema tree, browse bounded local query history
+  with redacted errors, and run explicit read-only `SELECT`, `WITH`, and
+  `EXPLAIN` queries in a read-only transaction or read-only SQLite connection
+  with timeouts, row/cell limits, and a dialect-aware single-statement gate.
+  Saved profile URLs reject embedded passwords, fragments, and unsafe options;
+  MySQL accepts only documented connection parameters and SQLite only
+  `mode=ro`, `immutable`, and `cache`. An explicit Cancel action while a query
+  is running stops only the active query for the selected workspace and profile
+  (PostgreSQL `pg_cancel_backend`, MySQL `KILL QUERY`, or a local SQLite
+  progress-handler interrupt) and records a `cancelled` history entry without
+  rows or error text; existing read-only limits and timeouts are unchanged.
+  Result snapshots can be exported as CSV or versioned
+  `developaa.database.result` v1 JSON to a new file without connection or query
+  metadata. Writes and migrations are not implemented.
 - IDE diagnostics through the authenticated VS Code connector, normalized and
   grouped by project, severity, file, and rule.
 - Environment, dependency, npm script, service, listening-port, and HTTP
@@ -127,10 +133,12 @@ stable release exists yet.
   bundle, frontend and lockfile, and VS Code extension and lockfile.
 - Generated third-party notices from the Rust and npm lockfiles, bundled with
   the application alongside the MIT license.
-- RustSec and npm dependency audits. The desktop shell uses SQLx 0.9.1, which
-  keeps the MySQL driver's RSA dependency behind an opt-in feature; the desktop
-  lockfile no longer contains `rsa` 0.9.10 (`RUSTSEC-2023-0071`). The remaining
-  RustSec exception is limited to SQLx's disabled optional SQLite driver.
+- RustSec and npm dependency audits. The desktop shell uses SQLx 0.9.1 with
+  `runtime-tokio`, `tls-rustls-ring`, `postgres`, `mysql`, `sqlite-bundled`,
+  and `json`; the MySQL RSA feature is not enabled, so the desktop lockfile
+  contains no `rsa` crate (`RUSTSEC-2023-0071`). Bundled `libsqlite3-sys` is
+  0.40.0 within SQLx's `<0.41.0` constraint, and `.cargo/audit.toml` has no
+  advisory ignore entries.
 
 ### Security baseline
 
@@ -138,7 +146,8 @@ stable release exists yet.
   connection limits, and owner-only runtime credentials.
 - Tauri command surface restricted to the local webview, with a production CSP
   that does not allow development-server connections.
-- Read-only PostgreSQL transactions and bounded HTTP request/response handling.
+- Read-only PostgreSQL, MySQL, and SQLite database access and bounded HTTP
+  request/response handling.
 - No telemetry, accounts, background uploads, or silent network activity.
 - Plugin-audit exports now reject destinations inside application data, refuse
   existing files, create the target exclusively, and remove partial output on

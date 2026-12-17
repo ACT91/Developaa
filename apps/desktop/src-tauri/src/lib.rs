@@ -3389,9 +3389,12 @@ mod adapter_e2e_tests {
             .await
             .expect("seed fixture table");
 
-        let schema = super::database::fetch_schema(&resolved_url)
-            .await
-            .expect("inspect fixture schema");
+        let schema = super::database::fetch_schema(
+            &resolved_url,
+            developaa_database::DatabaseDriver::PostgreSql,
+        )
+        .await
+        .expect("inspect fixture schema");
         let fixture_table = schema
             .namespaces
             .iter()
@@ -3419,6 +3422,12 @@ mod adapter_e2e_tests {
         )
         .expect_err("write statement must be rejected by the keyword gate");
         assert!(write_error.contains("Only SELECT, WITH, and EXPLAIN"));
+        let multi_error = developaa_database::validate_single_statement(
+            "SELECT 1; DELETE FROM developaa_m2_fixture",
+            developaa_database::DatabaseDriver::PostgreSql,
+        )
+        .expect_err("multiple statements must be rejected");
+        assert!(multi_error.contains("one SQL statement"));
         let transaction_error = super::database::execute_postgres_query(
             &resolved_url,
             "DELETE FROM developaa_m2_fixture",
@@ -3510,6 +3519,260 @@ mod adapter_e2e_tests {
         assert!(cancel_outcome.expect("cancel command succeeds").requested);
         let outcome = outcome.expect("cancelled query returns an outcome");
         assert!(outcome.cancelled);
+        assert!(outcome.result.is_none());
+        assert!(outcome.error.is_none());
+        assert_eq!(outcome.state.history.len(), 1);
+        assert_eq!(
+            outcome.state.history[0].status,
+            developaa_database::DatabaseHistoryStatus::Cancelled
+        );
+        assert!(outcome.state.history[0].error.is_none());
+        assert!(outcome.state.history[0].row_count.is_none());
+
+        setup
+            .execute("DROP TABLE developaa_m2_fixture")
+            .await
+            .expect("remove fixture table");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "runs against the disposable MySQL service in CI"]
+    async fn mysql_adapter_reads_metadata_rows_and_cancels_without_writes() {
+        use sqlx::{Connection, Executor};
+
+        let connection_url = std::env::var("MYSQL_DATABASE_URL").expect("CI MySQL URL");
+        let (scheme, rest) = connection_url.split_once("://").expect("scheme in CI URL");
+        let (authority, database_path) = rest
+            .split_once('/')
+            .map(|(authority, path)| (authority, format!("/{path}")))
+            .expect("database path in CI URL");
+        let (userinfo, host) = authority
+            .rsplit_once('@')
+            .expect("credentials in CI URL");
+        let (username, password) = userinfo.split_once(':').expect("password in CI URL");
+        let profile = developaa_database::DatabaseConnectionProfile {
+            id: "ci_mysql_profile".to_string(),
+            name: "CI MySQL".to_string(),
+            driver: developaa_database::DatabaseDriver::MySql,
+            url: format!("{scheme}://{username}@{host}{database_path}"),
+        };
+        developaa_database::validate_profile(&profile).expect("passwordless profile is valid");
+        let resolved_url = developaa_database::resolve_connection_url(&profile, Some(password))
+            .expect("credential-store password resolves into the connection URL");
+        let mut setup = sqlx::MySqlConnection::connect(&connection_url)
+            .await
+            .expect("connect to fixture MySQL");
+        setup
+            .execute("DROP TABLE IF EXISTS developaa_m2_fixture")
+            .await
+            .expect("remove stale fixture table");
+        setup
+            .execute(
+                "CREATE TABLE developaa_m2_fixture (id INT NOT NULL, payload VARBINARY(8) NOT NULL, label VARCHAR(32) NULL)",
+            )
+            .await
+            .expect("create fixture table");
+        setup
+            .execute(
+                "INSERT INTO developaa_m2_fixture (id, payload, label) VALUES (1, X'00FF', 'first'), (2, X'616263', NULL)",
+            )
+            .await
+            .expect("seed fixture table");
+
+        let schema = super::database::fetch_schema(
+            &resolved_url,
+            developaa_database::DatabaseDriver::MySql,
+        )
+        .await
+        .expect("inspect fixture MySQL schema");
+        let fixture_table = schema
+            .namespaces
+            .iter()
+            .flat_map(|namespace| namespace.tables.iter())
+            .find(|table| table.name == "developaa_m2_fixture")
+            .expect("fixture table in schema snapshot");
+        assert_eq!(fixture_table.kind, "table");
+        assert!(fixture_table
+            .columns
+            .iter()
+            .any(|column| column.name == "id"
+                && column.data_type.to_ascii_lowercase().contains("int")));
+        assert!(fixture_table.columns.iter().any(|column| {
+            column.name == "payload"
+                && column
+                    .data_type
+                    .to_ascii_lowercase()
+                    .contains("varbinary")
+        }));
+
+        let result = super::database::execute_mysql_query(
+            &resolved_url,
+            "SELECT id, payload, label FROM developaa_m2_fixture ORDER BY id",
+        )
+        .await
+        .expect("read fixture rows through MySQL adapter");
+        assert_eq!(
+            result.columns,
+            vec![
+                "id".to_string(),
+                "payload".to_string(),
+                "label".to_string()
+            ]
+        );
+        assert_eq!(
+            result.rows,
+            [
+                vec![
+                    "1".to_string(),
+                    "0x00ff".to_string(),
+                    "first".to_string()
+                ],
+                vec!["2".to_string(), "0x616263".to_string(), "NULL".to_string()],
+            ]
+        );
+        assert!(!result.truncated);
+
+        let write_error = developaa_database::validate_read_only_query(
+            "DELETE FROM developaa_m2_fixture",
+        )
+        .expect_err("write statement must be rejected by the keyword gate");
+        assert!(write_error.contains("Only SELECT, WITH, and EXPLAIN"));
+        let multi_error = developaa_database::validate_single_statement(
+            "SELECT 1; DELETE FROM developaa_m2_fixture",
+            developaa_database::DatabaseDriver::MySql,
+        )
+        .expect_err("multiple statements must be rejected");
+        assert!(multi_error.contains("one SQL statement"));
+        let outfile_error = developaa_database::validate_single_statement(
+            "SELECT * FROM developaa_m2_fixture INTO OUTFILE '/tmp/developaa-fixture'",
+            developaa_database::DatabaseDriver::MySql,
+        )
+        .expect_err("SELECT INTO OUTFILE must be rejected");
+        assert!(outfile_error.contains("INTO OUTFILE"));
+
+        sqlx::raw_sql("START TRANSACTION READ ONLY")
+            .execute(&mut setup)
+            .await
+            .expect("read-only transaction starts");
+        let transaction_error = sqlx::raw_sql(
+            "INSERT INTO developaa_m2_fixture (id, payload) VALUES (3, X'00')",
+        )
+        .execute(&mut setup)
+        .await
+        .expect_err("read-only transaction must reject writes");
+        let transaction_message = transaction_error.to_string().to_ascii_lowercase();
+        assert!(
+            transaction_message.contains("read-only") || transaction_message.contains("read only"),
+            "unexpected read-only transaction error: {transaction_error}"
+        );
+        sqlx::raw_sql("ROLLBACK")
+            .execute(&mut setup)
+            .await
+            .expect("read-only transaction rolls back");
+        let query_error = super::database::execute_mysql_query(
+            &resolved_url,
+            "DELETE FROM developaa_m2_fixture",
+        )
+        .await
+        .expect_err("the adapter's read-only transaction rejects writes");
+        let query_message = query_error.to_ascii_lowercase();
+        assert!(
+            query_message.contains("read-only") || query_message.contains("read only"),
+            "unexpected adapter write error: {query_error}"
+        );
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM developaa_m2_fixture")
+            .fetch_one(&mut setup)
+            .await
+            .expect("verify fixture remains unchanged");
+        assert_eq!(count, 2);
+
+        struct FixedSecretStore(String);
+        impl api::SecretStore for FixedSecretStore {
+            fn set(&self, _account: &str, _value: &str) -> Result<(), String> {
+                Ok(())
+            }
+            fn get(&self, _account: &str) -> Result<Option<String>, String> {
+                Ok(Some(self.0.clone()))
+            }
+            fn delete(&self, _account: &str) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let cancel_dir = tempfile::tempdir().expect("cancellation temp dir");
+        let cancel_project = cancel_dir.path().join("cancel-app");
+        std::fs::create_dir_all(&cancel_project).expect("cancel project dir");
+        let core = Core::open(cancel_dir.path().join("data")).expect("cancellation core");
+        let workspace = core
+            .register_workspace(developaa_protocol::methods::WorkspaceRegisterParams {
+                workspace_id: WorkspaceId::new(),
+                path: cancel_project.to_string_lossy().to_string(),
+                ide: None,
+                language: None,
+                framework: None,
+            })
+            .await
+            .expect("register cancellation workspace");
+        let secrets: Arc<dyn api::SecretStore> = Arc::new(FixedSecretStore(password.to_string()));
+        database::save_workspace(&core, &secrets, &workspace.id, vec![profile.clone()])
+            .await
+            .expect("save cancellation profile");
+        let cancellation = database::QueryCancellation::new();
+        // MySQL returns a normal row `1` when KILL QUERY interrupts a query
+        // that only sleeps; embedding SLEEP in a table query makes it surface
+        // error 1317 so the adapter's cancellation classification is exercised.
+        let query_future = database::run_query(
+            &core,
+            &secrets,
+            &workspace.id,
+            &profile.id,
+            "SELECT 1 FROM developaa_m2_fixture WHERE SLEEP(10) = 0",
+            &cancellation,
+        );
+        let cancel_future = async {
+            let connection_id = loop {
+                if let Some(connection_id) =
+                    cancellation.active_mysql_connection_id(workspace.id.as_str(), &profile.id)
+                {
+                    break connection_id;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            };
+            let connection_id = i64::try_from(connection_id).expect("connection id fits in i64");
+            let wait_active = async {
+                loop {
+                    let active: i64 = sqlx::query_scalar(
+                        "SELECT COUNT(*) FROM information_schema.processlist WHERE id = ? AND UPPER(COALESCE(info, '')) LIKE '%SLEEP%'",
+                    )
+                    .bind(connection_id)
+                    .fetch_one(&mut setup)
+                    .await
+                    .expect("check active MySQL query");
+                    if active > 0 {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            };
+            tokio::time::timeout(std::time::Duration::from_secs(5), wait_active)
+                .await
+                .expect("sleeping MySQL query becomes active");
+            database::cancel_query(&core, &secrets, &workspace.id, &profile.id, &cancellation).await
+        };
+        let (outcome, cancel_outcome) = tokio::time::timeout(
+            std::time::Duration::from_secs(8),
+            async { tokio::join!(query_future, cancel_future) },
+        )
+        .await
+        .expect("cancelled MySQL query returns promptly");
+        assert!(cancel_outcome.expect("cancel command succeeds").requested);
+        let outcome = outcome.expect("cancelled query returns an outcome");
+        assert!(
+            outcome.cancelled,
+            "expected a cancelled outcome, got result={}, error={:?}",
+            outcome.result.is_some(),
+            outcome.error
+        );
         assert!(outcome.result.is_none());
         assert!(outcome.error.is_none());
         assert_eq!(outcome.state.history.len(), 1);

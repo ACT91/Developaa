@@ -56,12 +56,15 @@ service launch executes a declared npm script; port inspection reads the
 operating system's listener table; the API inspector opens an HTTP connection
 using workspace-scoped collections, environment metadata, and secrets resolved
 from the operating system credential store; the database inspector uses saved
-workspace-scoped PostgreSQL profiles and a credential-store password to open a
-read-only connection for schema inspection or a query. An explicit cancel action
-targets only the one active query for its workspace and profile, sending
-PostgreSQL's cancel request over a separate same-profile connection and
-recording a `cancelled` history entry; the query operation itself is not
-serialized behind the mutation lock. The security scan reads
+workspace-scoped PostgreSQL, MySQL, or SQLite profiles. PostgreSQL and MySQL
+use a credential-store password (never embedded in the saved URL) to open a
+read-only connection for schema inspection or a query; SQLite opens the
+validated absolute file path read-only with no password. An explicit cancel
+action targets only the one active query for its workspace and profile, sending
+PostgreSQL's cancel request or MySQL `KILL QUERY` over a separate same-profile
+connection, or interrupting SQLite with a local progress handler, and recording
+a `cancelled` history entry; the query operation itself is not serialized
+behind the mutation lock. The security scan reads
 bounded text files under a registered root; dependency SBOM, API metadata, and
 database result exports write new local files chosen by the developer; the
 OSV.dev advisory check sends only registry-identified package names, versions,
@@ -160,8 +163,9 @@ collection:
 - npm script launch with stdout/stderr capture and process-tree stop;
 - local TCP listener inspection with exact-PID managed-service correlation;
 - HTTP requests through the local engine;
-- read-only PostgreSQL profile management, schema inspection, queries, explicit
-  cancellation of the active query, bounded history, and CSV/JSON result export;
+- read-only PostgreSQL, MySQL, and SQLite profile management, schema
+  inspection, queries, explicit cancellation of the active query, bounded
+  history, and CSV/JSON result export;
 - local pattern-based security scanning;
 - scoped source viewing; and
 - project removal, which stops managed processes for that project before
@@ -275,17 +279,17 @@ Removing a workspace through `workspace/unregister` or the desktop
 `remove_project` command deletes its records. Desktop removal first stops
 managed processes started from that project; it does not delete project files.
 
-Sled is the only current persistence engine. SQLite is a planned evolution for
-future capability needs; it is not a dependency, not a second store, and not a
-migration that exists today. Source-viewer contents are never written to Sled.
-The `api` record contains collections, environment metadata (secret variables
-keep only their name and flag), and redacted history; API secret values are
-stored only in the operating system credential store. The `database` record
-contains PostgreSQL profile metadata with URLs that cannot embed passwords and
-bounded query history (SQL text, profile names, status including cancelled,
-timing, and redacted errors); database passwords are stored only in the
-operating system credential store, and schema snapshots and query result rows
-are not persisted.
+Sled is the only current persistence engine. Bundled SQLite is used only by the
+read-only database driver and is not a second store or an engine migration.
+Source-viewer contents are never written to Sled. The `api` record contains
+collections, environment metadata (secret variables keep only their name and
+flag), and redacted history; API secret values are stored only in the operating
+system credential store. The `database` record contains PostgreSQL, MySQL, and
+SQLite profile metadata (URLs cannot embed passwords; SQLite URLs are local file
+paths) and bounded query history (SQL text, profile names, status including
+cancelled, timing, and redacted errors). PostgreSQL and MySQL passwords are
+stored only in the operating system credential store; SQLite profiles have no
+password. Schema snapshots and query result rows are not persisted.
 
 ## Current vs planned modules
 
@@ -303,18 +307,17 @@ are not persisted.
 | Service manager | Current | Declared npm scripts, process metadata, stdout/stderr, process-tree stop |
 | Local port inspection | Current | TCP listeners with process metadata; exact-PID correlation to managed services |
 | API inspector | Current | HTTP/HTTPS requests, headers, bodies, response inspection, timing, collections, environments, redacted history, keyring secrets, and local import/export |
-| PostgreSQL inspector | Current | Workspace-scoped profiles with keyring passwords, schema tree, bounded history, read-only SELECT/WITH/EXPLAIN with explicit cancellation, and CSV/JSON result export |
+| Database inspector | Current | Workspace-scoped PostgreSQL and MySQL profiles with keyring passwords plus read-only SQLite file profiles, schema tree, bounded history, read-only SELECT/WITH/EXPLAIN through a single-statement gate with explicit cancellation, and CSV/JSON result export |
 | Security inspection | Current | Local pattern scan only; advisory lookup is a separate dependency action |
 | Headless daemon | Current | Same core and IPC server as the desktop |
 | Plugin development CLI | Current | Scaffold, build, pack, validate, install, list, run, enable, disable, uninstall |
 | Plugin host and Rust SDK | Current | Local Wasmtime host and minimal workspace SDK; unsigned packages and public SDK release remain |
 | Extension marketplace | Planned | No registry, publisher verification, reviews, downloads, or update service |
 | Runtime switching and environment installation | Planned | Profiles compare declarations with installed versions; no install or switch workflow |
-| Additional database drivers | Planned | PostgreSQL is the only driver |
 | Dependency advisory intelligence | Partial | Explicit OSV.dev lookup for registry-identified resolved versions; no installed-state, outdated, reachability, or automatic advisory feed |
 | AI development assistant integration | Planned | No AI provider or context assembly |
 | JetBrains and Neovim connectors | Planned | No connector code |
-| SQLite storage | Planned | Not used anywhere in the current tree |
+| SQLite engine storage | Planned | Engine persistence remains Sled only; the read-only SQLite driver opens user database files and does not store application data |
 | Release automation | Partial | Cross-platform CI and a Windows signed-release workflow are configured; no signed release has been published |
 
 ## Process model

@@ -111,7 +111,7 @@ Ready to reuse for a reapplication:
 | Code signing policy | <https://github.com/ACT91/Developaa/blob/main/docs/release/code-signing-policy.md> |
 | Privacy policy | <https://github.com/ACT91/Developaa/blob/main/docs/security/privacy.md> |
 | Contact | `mwactac@gmail.com` |
-| Project description | Developaa is a local-first desktop workspace for software developers: project registration, service management, local port and dependency inspection, HTTP and PostgreSQL inspectors, a source viewer, a bounded security scan, and a local WebAssembly plugin host. It has no accounts, telemetry, or upload path for workspace data. Windows installers are built by public GitHub Actions workflows from tagged commits. |
+| Project description | Developaa is a local-first desktop workspace for software developers: project registration, service management, local port and dependency inspection, HTTP and PostgreSQL/MySQL/SQLite database inspectors, a source viewer, a bounded security scan, and a local WebAssembly plugin host. It has no accounts, telemetry, or upload path for workspace data. Windows installers are built by public GitHub Actions workflows from tagged commits. |
 
 ## Clarification email
 

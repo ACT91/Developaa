@@ -255,9 +255,10 @@ implemented.
   GitHub attestation, which binds the artifact to the workflow, commit, and
   repository.
 - Rust dependencies are checked by RustSec, and npm dependencies by `npm audit`
-  in CI. The accepted RustSec exception is limited to one advisory reachable
-  only through SQLx's optional SQLite driver, which is not enabled; see
-  `.cargo/audit.toml`.
+  in CI. SQLx 0.9.1 desktop features exclude `mysql-rsa`, so the desktop
+  lockfile contains no `rsa` crate, and bundled `libsqlite3-sys` is 0.40.0
+  within SQLx's `<0.41.0` constraint; `.cargo/audit.toml` currently has no
+  advisory ignore entries.
 
 ## Known release gaps
 

@@ -15,10 +15,10 @@ no background upload of workspace data. Its implemented data paths are:
    file on demand. The file must be inside a registered project root, and its
    contents are never persisted or uploaded.
 4. **Desktop tool actions.** Environment probes, npm script launch, HTTP
-   requests, PostgreSQL schema inspection and queries, and the pattern-based
-   security scan run only when the developer explicitly invokes them. Their
-   results are session-scoped except for the saved profile, history, and
-   workspace records described below.
+   requests, PostgreSQL, MySQL, and SQLite schema inspection and queries, and the
+   pattern-based security scan run only when the developer explicitly invokes
+   them. Their results are session-scoped except for the saved profile, history,
+   and workspace records described below.
 5. **Explicit OSV.dev advisory check.** After a confirmation step in the
    desktop, package names, versions, and ecosystems of registry-identified
    lockfile entries are sent to the fixed `api.osv.dev` endpoint described
@@ -241,42 +241,65 @@ merge atomically without overwriting existing items and reject duplicate IDs;
 exports exclude secret values and history and use the same new-file-only writer
 as other exports. Neither operation uploads anything.
 
-### PostgreSQL inspector
+### Database inspector
 
 Connection profiles (name, driver, and URL without a password) and a bounded
-query history are stored per workspace in Sled. Saved profile URLs must use
-`postgres://` or `postgresql://`, include a host or host query parameter, and
-reject embedded passwords, fragments, and likely credential query parameters.
-Passwords are stored only in the operating system credential store under the
-`developaa.database` service with the account `{workspace_id}:{profile_id}`;
-they are inserted into the connection URL only in memory at connection time and
-are never written to Sled, history, result exports, or logs. Query history is
-local, capped at 50 entries, and clearable; it records the profile ID and name,
-driver, SQL text, status, duration, row count, timestamp, and a redacted error,
-but never result rows or connection URLs. The SQL text is the statement the
-developer typed and can contain literal values.
+query history are stored per workspace in Sled. PostgreSQL profiles require
+`postgres://` or `postgresql://` with a host or host query parameter. MySQL
+profiles require `mysql://` with a host and accept only documented connection
+parameters (`sslmode`/`ssl-mode`, `charset`, `collation`, `timezone`/`time-zone`,
+`statement-cache-capacity`, and `tls-sni-servername`). Both reject embedded
+passwords, fragments, and likely credential parameters. SQLite profiles require
+an absolute `sqlite://` path and reject credentials, hosts, ports, fragments,
+`:memory:`, relative paths, `file:` URIs, percent-encoded path separators or
+query/fragment delimiters, and NUL bytes; only `mode=ro`, `immutable`, and
+`cache` options are accepted. PostgreSQL and MySQL passwords are stored only in
+the operating system credential store under the `developaa.database` service
+with the account `{workspace_id}:{profile_id}`; they are inserted into the
+connection URL only in memory at connection time and are never written to Sled,
+history, result exports, or logs. SQLite profiles have no password and do not
+touch the credential store; stale credentials are removed when profiles or
+workspaces disappear or when a profile changes to SQLite.
 
-Schema inspection and queries open a read-only transaction. Schema inspection
-reads `information_schema` metadata, capped at 300 tables and 2,000 columns,
-and marks truncation; queries are limited to `SELECT`, `WITH`, and `EXPLAIN`
-after leading SQL comments, with a 16,384-character query limit, 10 second
-connect timeout, 15 second query timeout, 500 displayed rows, rejection of
-results over 256 columns, and cells bounded to 32K characters plus a truncation
-marker. Developaa reads the query connection's `pg_backend_pid()` before
-starting the read-only transaction so an explicit cancel action can target that
-backend. Cancellation targets only the active query for the selected workspace
-and profile: it records cancellation intent immediately, aborts the query
-before submission when no backend PID is known yet, and otherwise opens a
-separate short-lived connection using the same saved profile (10 second
-connect timeout, 5 second cancel timeout) to run `SELECT pg_cancel_backend($1)`
-with the recorded PID. A query cancelled by explicit user action is recorded
-in local history as `cancelled` with no row count or error message. Cancellation
-does not change the read-only transaction, limits, or timeouts. Schema snapshots
-and query results stay in memory and are not written to the engine store.
-Exporting a result snapshot writes CSV or `developaa.database.result` v1 JSON
-only to a new local file chosen by the developer, excluding connection details
-and query text. PostgreSQL is the only supported driver; additional drivers are
-planned.
+Query history is local, capped at 50 entries, and clearable; it records the
+profile ID and name, driver, SQL text, status, duration, row count, timestamp,
+and a redacted error, but never result rows or connection URLs. The SQL text is
+the statement the developer typed and can contain literal values.
+
+Schema inspection reads `information_schema` metadata for PostgreSQL and MySQL
+and `sqlite_schema`/`pragma_table_info` for SQLite, capped at 300 tables and
+2,000 columns, and marks truncation. Schema inspection and queries open a
+read-only transaction for PostgreSQL (`BEGIN READ ONLY`) and MySQL
+(`START TRANSACTION READ ONLY`), or open the SQLite file read-only with
+`SQLITE_OPEN_READONLY` semantics and without URL-parsing fallback. Queries are
+limited to `SELECT`, `WITH`, and `EXPLAIN` after leading SQL comments, must pass
+a dialect-aware single-statement check (rejecting multiple statements,
+unterminated literals/comments, MySQL executable comments, and MySQL
+`SELECT ... INTO OUTFILE`/`DUMPFILE`), and enforce a 16,384-character query
+limit, 10 second connect timeout, 15 second query timeout, 500 displayed rows,
+rejection of results over 256 columns, and cells bounded to 32K characters plus
+a truncation marker. MySQL user queries use the text protocol, and binary or
+blob columns are rendered as hex based on the returned column type.
+
+Cancellation targets only the active query for the selected workspace and
+profile and bypasses the database mutation lock. It records cancellation
+intent immediately and aborts the query before submission when no server target
+is known yet. For PostgreSQL, Developaa reads `pg_backend_pid()` before starting
+the read-only transaction and opens a separate short-lived connection using the
+same saved profile (10 second connect timeout, 5 second cancel timeout) to run
+bound `SELECT pg_cancel_backend($1)` with the recorded PID. For MySQL, it reads
+`CONNECTION_ID()` and opens a separate same-profile connection to run
+`KILL QUERY` for that numeric connection ID; the account needs the same-user
+privilege to stop its own query. For SQLite, a local progress handler checks
+shared atomic cancel and timeout flags and is removed after the query. A query
+cancelled by explicit user action is recorded in local history as `cancelled`
+with no row count or error message. Cancellation does not change the read-only
+transaction, limits, or timeouts. Schema snapshots and query results stay in
+memory and are not written to the engine store. Exporting a result snapshot
+writes CSV or `developaa.database.result` v1 JSON only to a new local file chosen
+by the developer, excluding connection details and query text. PostgreSQL, MySQL,
+and SQLite are the supported read-only drivers; writes and migrations are not
+implemented.
 
 ### Security inspection
 
@@ -358,7 +381,8 @@ defend a machine against a compromised local account.
 
 The desktop tools add explicit local surfaces: file reads (source viewer and
 security scan), process execution (npm scripts), and outbound connections (API,
-PostgreSQL, and the confirmed OSV.dev advisory check). Their containment,
+PostgreSQL, MySQL, and the confirmed OSV.dev advisory check) as well as local
+SQLite file reads. Their containment,
 read-only, script allowlist, credential-store, and storage rules are the relevant
 controls. A compromised desktop webview could invoke the registered Tauri
 commands, so validation must be enforced in Rust rather than relying on the
@@ -381,15 +405,17 @@ below.
 
 - Location: `%LOCALAPPDATA%\Developaa` (Windows) or
   `$XDG_DATA_HOME/developaa` / `~/.local/share/developaa` (Unix).
-- Store: Sled, keyed by workspace ID and record kind. SQLite is a planned
-  evolution, not a current dependency.
+- Store: Sled, keyed by workspace ID and record kind. Bundled SQLite is linked
+  only for the read-only SQLite database driver; it is not the engine store or
+  a migration path.
 - Contents: project metadata, normalized diagnostics, last git status, last
   activity, API collections and environment metadata with redacted request
   history, database connection profiles (URLs without passwords) and query
   history, the runtime handshake while the core is running, installed plugin
   files and grants, a store-level active-version marker, and the local plugin
-  audit log. API secret variable values and database profile passwords are not
-  in Sled; they are stored only in the operating system credential store.
+  audit log. API secret variable values and PostgreSQL/MySQL profile passwords
+  are not in Sled; they are stored only in the operating system credential
+  store. SQLite profiles have no stored password.
   Availability checks read only whether the registered root directory exists.
 - The plugin audit log records plugin ID, version, publisher string, action,
   outcome, timestamp, and a bounded error detail. It does not record capability
@@ -477,20 +503,24 @@ The desktop command surface is deliberately bounded:
   (atomic merge without overwrites) and new-file-only export of collections and
   environment metadata without secrets or history;
 - `get_database_workspace`, `save_database_workspace`, `clear_database_history`
-  — read and persist workspace-scoped PostgreSQL connection profiles and
-  bounded query history; saves validate profile URLs and bounds, preserve
-  history, and remove stale credentials for deleted profiles;
+  — read and persist workspace-scoped PostgreSQL, MySQL, and SQLite connection
+  profiles and bounded query history; saves validate profile URLs and bounds,
+  preserve history, and remove stale credentials for deleted profiles or
+  profiles that no longer use passwords;
 - `set_database_secret`, `clear_database_secret`, `get_database_secret_status`
   — operating system credential-store writes, removals, and presence checks for
-  saved connection profiles; passwords are never returned;
+  saved PostgreSQL/MySQL connection profiles; passwords are never returned and
+  SQLite profiles do not access the credential store;
 - `inspect_database_schema` — one explicit read-only schema inspection using a
-  saved profile and optional keyring password;
-- `run_database_query` — one explicit read-only PostgreSQL query with bounded
-  results, redacted error history, and locally stored SQL text;
+  saved profile (and keyring password for PostgreSQL/MySQL);
+- `run_database_query` — one explicit read-only PostgreSQL, MySQL, or SQLite
+  query with bounded results, redacted error history, and locally stored SQL
+  text;
 - `cancel_database_query` — explicit cancellation of the active query for the
-  selected workspace and profile; sends PostgreSQL `pg_cancel_backend` for the
-  recorded backend PID over a separate same-profile connection or aborts before
-  the query is submitted, and records a cancelled history entry;
+  selected workspace and profile; sends PostgreSQL `pg_cancel_backend` or MySQL
+  `KILL QUERY` over a separate same-profile connection, interrupts SQLite
+  locally, or aborts before submission when no server target exists, and records
+  a cancelled history entry;
 - `export_database_result` — CSV or versioned JSON export of the displayed
   query result snapshot to a new local file outside application data;
 - `scan_project_security` — bounded local pattern scan;

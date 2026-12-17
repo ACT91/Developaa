@@ -137,16 +137,19 @@ runtime. They are not available in the browser preview.
   explicitly send a request. Import/export exchanges collection and environment
   metadata without secret values or history, and exports never overwrite
   existing files.
-- **PostgreSQL inspector** saves workspace-scoped connection profiles with
-  passwords in the operating system credential store, loads a bounded schema
-  tree, keeps bounded local query history, and runs explicit read-only queries
-  in a read-only transaction. The SQL text in history is local, clearable, and
-  may contain literal values you typed. An explicit Cancel button while a query
-  is running requests PostgreSQL cancellation for that active backend and
-  records a cancelled history entry without rows or error text; existing
-  read-only limits and timeouts are unchanged. Result exports write CSV or
-  versioned JSON to a new file without connection details or query text.
-  Additional drivers are not implemented.
+- **Database inspector** saves workspace-scoped PostgreSQL, MySQL, and SQLite
+  connection profiles. PostgreSQL and MySQL passwords live in the operating
+  system credential store; SQLite profiles are absolute local paths opened
+  read-only without a password. It loads a bounded schema tree, keeps bounded
+  local query history, and runs explicit read-only queries through a
+  single-statement gate in a read-only transaction or read-only SQLite
+  connection. The SQL text in history is local, clearable, and may contain
+  literal values you typed. An explicit Cancel button while a query is running
+  stops only that active query (PostgreSQL `pg_cancel_backend`, MySQL
+  `KILL QUERY`, or SQLite local interrupt) and records a cancelled history entry
+  without rows or error text; existing read-only limits and timeouts are
+  unchanged. Result exports write CSV or versioned JSON to a new file without
+  connection details or query text. Writes and migrations are not implemented.
 - **Security inspection** reads bounded files only when a scan is started and
   never displays the matched value.
 
@@ -220,8 +223,9 @@ task-oriented CLI.
 | Runtime handshake | `%LOCALAPPDATA%\Developaa\runtime.json` | `$XDG_RUNTIME_DIR/developaa/runtime.json` or the data dir |
 | IPC endpoint | `\\.\pipe\developaa` | `<runtime dir>/developaa.sock` |
 
-The current store is Sled. SQLite is a planned evolution, not a current
-dependency or migration path.
+The current engine store is Sled. Bundled SQLite is linked only for the
+read-only SQLite database driver; it is not the engine store or a migration
+path.
 
 ## Troubleshooting
 

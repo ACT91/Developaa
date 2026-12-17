@@ -21,6 +21,7 @@ import { Button } from "../components/ui/button";
 import { relativeTime } from "../lib/format";
 import type {
   DatabaseConnectionProfile,
+  DatabaseDriver,
   DatabaseHistoryEntry,
   DatabaseQueryResult,
   DatabaseSchemaSnapshot,
@@ -35,8 +36,36 @@ const field =
 const iconButton =
   "grid size-5 shrink-0 place-items-center rounded text-muted-foreground hover:bg-overlay hover:text-foreground disabled:pointer-events-none disabled:opacity-40";
 
-const DEFAULT_QUERY =
-  "SELECT table_schema, table_name\nFROM information_schema.tables\nWHERE table_schema NOT IN ('pg_catalog', 'information_schema')\nORDER BY table_schema, table_name\nLIMIT 100;";
+const DRIVER_ORDER: DatabaseDriver[] = ["postgresql", "mysql", "sqlite"];
+
+const DRIVER_LABELS: Record<DatabaseDriver, string> = {
+  postgresql: "PostgreSQL",
+  mysql: "MySQL",
+  sqlite: "SQLite",
+};
+
+const DRIVER_DEFAULT_URLS: Record<DatabaseDriver, string> = {
+  postgresql: "postgresql://postgres@localhost:5432/postgres",
+  mysql: "mysql://root@localhost:3306/app",
+  sqlite: "",
+};
+
+const DRIVER_URL_PLACEHOLDERS: Record<DatabaseDriver, string> = {
+  postgresql: "postgresql://user@localhost:5432/database",
+  mysql: "mysql://user@localhost:3306/database",
+  sqlite: "sqlite:///home/me/app.db or sqlite:///C:/data/app.db",
+};
+
+const DEFAULT_QUERIES: Record<DatabaseDriver, string> = {
+  postgresql:
+    "SELECT table_schema, table_name\nFROM information_schema.tables\nWHERE table_schema NOT IN ('pg_catalog', 'information_schema')\nORDER BY table_schema, table_name\nLIMIT 100;",
+  mysql:
+    "SELECT table_schema, table_name\nFROM information_schema.tables\nWHERE table_schema = DATABASE()\nORDER BY table_name\nLIMIT 100;",
+  sqlite:
+    "SELECT name, type\nFROM sqlite_schema\nWHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'\nORDER BY name\nLIMIT 100;",
+};
+
+const DEFAULT_QUERY_VALUES = new Set(Object.values(DEFAULT_QUERIES));
 
 let idCounter = 0;
 
@@ -51,13 +80,29 @@ function messageOf(caught: unknown): string {
   return caught instanceof Error ? caught.message : String(caught);
 }
 
-function quoteIdentifier(value: string): string {
+function driverLabel(driver: DatabaseDriver): string {
+  return DRIVER_LABELS[driver];
+}
+
+function isDefaultQuery(value: string): boolean {
+  return value.trim().length === 0 || DEFAULT_QUERY_VALUES.has(value);
+}
+
+function quoteIdentifier(value: string, driver: DatabaseDriver): string {
+  if (driver === "mysql") {
+    return `\`${value.replaceAll("`", "``")}\``;
+  }
   return `"${value.replaceAll('"', '""')}"`;
 }
 
-function tableQuery(namespace: string, table: string): string {
-  return `SELECT *\nFROM ${quoteIdentifier(namespace)}.${quoteIdentifier(
-    table
+function tableQuery(
+  namespace: string,
+  table: string,
+  driver: DatabaseDriver
+): string {
+  return `SELECT *\nFROM ${quoteIdentifier(namespace, driver)}.${quoteIdentifier(
+    table,
+    driver
   )}\nLIMIT 100;`;
 }
 
@@ -90,9 +135,15 @@ export function DatabaseView() {
   const [busy, setBusy] = useState<string | null>(null);
   const [cancelPending, setCancelPending] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
-  const [query, setQuery] = useState(DEFAULT_QUERY);
+  const [query, setQuery] = useState(DEFAULT_QUERIES.postgresql);
   const [result, setResult] = useState<DatabaseQueryResult | null>(null);
   const [schema, setSchema] = useState<DatabaseSchemaSnapshot | null>(null);
+
+  const syncQueryToDriver = useCallback((driver: DatabaseDriver) => {
+    setQuery((current) =>
+      isDefaultQuery(current) ? DEFAULT_QUERIES[driver] : current
+    );
+  }, []);
 
   const selected = useMemo(
     () =>
@@ -129,7 +180,7 @@ export function DatabaseView() {
     setDirty(false);
     setSecretStatuses([]);
     setSecretInput("");
-    setQuery(DEFAULT_QUERY);
+    setQuery(DEFAULT_QUERIES.postgresql);
     setResult(null);
     setSchema(null);
     setError(null);
@@ -154,6 +205,7 @@ export function DatabaseView() {
         setProfiles(state.profiles);
         setHistory(state.history);
         setActiveProfileId(state.profiles[0]?.id ?? null);
+        syncQueryToDriver(state.profiles[0]?.driver ?? "postgresql");
         setLoaded(true);
         try {
           await refreshSecretStatuses(selectedWorkspaceId);
@@ -179,7 +231,13 @@ export function DatabaseView() {
     return () => {
       cancelled = true;
     };
-  }, [api, selectedWorkspaceId, reloadToken, refreshSecretStatuses]);
+  }, [
+    api,
+    selectedWorkspaceId,
+    reloadToken,
+    refreshSecretStatuses,
+    syncQueryToDriver,
+  ]);
 
   const editProfiles = useCallback(
     (updater: (current: DatabaseConnectionProfile[]) => DatabaseConnectionProfile[]) => {
@@ -211,11 +269,12 @@ export function DatabaseView() {
       id: newProfileId(),
       name: `Connection ${profiles.length + 1}`,
       driver: "postgresql",
-      url: "postgresql://postgres@localhost:5432/postgres",
+      url: DRIVER_DEFAULT_URLS.postgresql,
     };
     editProfiles((current) => [...current, profile]);
     setActiveProfileId(profile.id);
     setSecretInput("");
+    syncQueryToDriver(profile.driver);
   };
 
   const removeProfile = (profileId: string) => {
@@ -246,8 +305,20 @@ export function DatabaseView() {
     setSecretInput("");
   };
 
+  const changeDriver = (profileId: string, driver: DatabaseDriver) => {
+    updateProfile(profileId, {
+      driver,
+      url: DRIVER_DEFAULT_URLS[driver],
+    });
+    syncQueryToDriver(driver);
+  };
+
   const selectProfile = (profileId: string) => {
+    const profile = profiles.find((item) => item.id === profileId);
     setActiveProfileId(profileId);
+    if (profile) {
+      syncQueryToDriver(profile.driver);
+    }
     setSecretInput("");
     setResult(null);
     setSchema(null);
@@ -287,7 +358,7 @@ export function DatabaseView() {
         return;
       }
       setNotice(
-        "Saved connection profiles. Passwords remain in the operating system credential store."
+        "Saved connection profiles. PostgreSQL and MySQL passwords stay in the operating system credential store."
       );
     } catch (caught) {
       setError(messageOf(caught));
@@ -307,12 +378,14 @@ export function DatabaseView() {
       const state = await api.getDatabaseWorkspace(selected.id);
       setProfiles(state.profiles);
       setHistory(state.history);
-      setActiveProfileId(
-        (current) =>
-          state.profiles.find((profile) => profile.id === current)?.id ??
-          state.profiles[0]?.id ??
-          null
-      );
+      const reloaded =
+        state.profiles.find((profile) => profile.id === activeProfileId) ??
+        state.profiles[0] ??
+        null;
+      setActiveProfileId(reloaded?.id ?? null);
+      if (reloaded) {
+        syncQueryToDriver(reloaded.driver);
+      }
       setDirty(false);
       setSecretInput("");
       setResult(null);
@@ -456,7 +529,7 @@ export function DatabaseView() {
       } else {
         setCancelPending(false);
         setNotice(
-          "The query finished before the cancellation request reached PostgreSQL."
+          "The query finished before the cancellation request was applied."
         );
       }
     } catch (caught) {
@@ -566,9 +639,9 @@ export function DatabaseView() {
             Database inspector
           </h1>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
-            Read-only PostgreSQL queries. Profiles and history stay in the
-            local engine; passwords live in the operating system credential
-            store.
+            Read-only PostgreSQL, MySQL, and SQLite queries. Profiles and history
+            stay in the local engine; PostgreSQL and MySQL passwords live in the
+            operating system credential store.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -735,7 +808,7 @@ export function DatabaseView() {
                               {profile.name || "Untitled connection"}
                             </span>
                             <span className="flex items-center gap-1 text-[9px] text-muted-foreground">
-                              PostgreSQL
+                              {driverLabel(profile.driver)}
                               {stored ? (
                                 <>
                                   <KeyRound size={8} /> stored
@@ -760,13 +833,16 @@ export function DatabaseView() {
                 </div>
               )}
               <p className="mt-2 text-[9.5px] leading-relaxed text-muted-foreground">
-                Removing a profile deletes its stored password when you save
-                the connection list.
+                Removing a profile, or switching it to SQLite, deletes its
+                stored password when you save the connection list.
               </p>
             </Panel>
 
             {activeProfile ? (
-              <Panel title="Connection details" meta="PostgreSQL">
+              <Panel
+                title="Connection details"
+                meta={driverLabel(activeProfile.driver)}
+              >
                 <div className="flex flex-col gap-2">
                   <label className="flex flex-col gap-1 text-[10px] text-muted-foreground">
                     Name
@@ -783,6 +859,27 @@ export function DatabaseView() {
                     />
                   </label>
                   <label className="flex flex-col gap-1 text-[10px] text-muted-foreground">
+                    Driver
+                    <select
+                      className={field}
+                      value={activeProfile.driver}
+                      onChange={(event) =>
+                        changeDriver(
+                          activeProfile.id,
+                          event.target.value as DatabaseDriver
+                        )
+                      }
+                      disabled={controlsDisabled}
+                      aria-label="Database driver"
+                    >
+                      {DRIVER_ORDER.map((driver) => (
+                        <option key={driver} value={driver}>
+                          {driverLabel(driver)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1 text-[10px] text-muted-foreground">
                     Connection URL
                     <input
                       className={`${field} font-mono`}
@@ -794,68 +891,84 @@ export function DatabaseView() {
                         })
                       }
                       disabled={controlsDisabled}
-                      placeholder="postgresql://user@localhost:5432/database"
-                      aria-label="PostgreSQL connection URL"
+                      placeholder={
+                        DRIVER_URL_PLACEHOLDERS[activeProfile.driver]
+                      }
+                      aria-label={`${driverLabel(
+                        activeProfile.driver
+                      )} connection URL`}
                     />
                   </label>
                   <p className="text-[9.5px] leading-relaxed text-muted-foreground">
-                    Do not include a password in the URL. Passwords are stored
-                    separately in the operating system credential store and are
-                    only added in memory when connecting.
+                    {activeProfile.driver === "sqlite"
+                      ? "Enter an absolute local file path. The file is opened read-only. SQLite profiles cannot include credentials or use a stored password. Supported options: mode=ro, immutable, and cache."
+                      : activeProfile.driver === "mysql"
+                        ? "Do not include a password in the URL. Passwords are stored separately in the operating system credential store and only added in memory when connecting. Supported options: sslmode, charset, collation, timezone, statement-cache-capacity, and tls-sni-servername."
+                        : "Do not include a password in the URL. Passwords are stored separately in the operating system credential store and are only added in memory when connecting."}
                   </p>
-                  <div className="mt-1 flex items-center justify-between gap-2 border-t border-line pt-2">
-                    <span className="text-[10px] text-muted-foreground">
-                      Password
-                    </span>
-                    <Badge variant={activeSecretStored ? "success" : "outline"}>
-                      {activeSecretStored ? "Stored" : "Not stored"}
-                    </Badge>
-                  </div>
-                  <input
-                    type="password"
-                    className={field}
-                    value={secretInput}
-                    autoComplete="new-password"
-                    onChange={(event) => setSecretInput(event.target.value)}
-                    disabled={!canManageSecret}
-                    placeholder={
-                      dirty
-                        ? "Save profile changes first"
-                        : "Password for this connection"
-                    }
-                    aria-label="Database password"
-                  />
-                  <div className="flex flex-wrap gap-1.5">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => void storePassword()}
-                      disabled={
-                        !canManageSecret ||
-                        busy !== null ||
-                        secretInput.length === 0
-                      }
-                    >
-                      <KeyRound size={11} /> Store password
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => void removePassword()}
-                      disabled={
-                        !canManageSecret || busy !== null || !activeSecretStored
-                      }
-                    >
-                      Remove stored password
-                    </Button>
-                  </div>
-                  {dirty ? (
-                    <p className="text-[9.5px] text-warning">
-                      Save or discard profile changes before storing or
-                      removing a password.
-                    </p>
+                  {activeProfile.driver !== "sqlite" ? (
+                    <>
+                      <div className="mt-1 flex items-center justify-between gap-2 border-t border-line pt-2">
+                        <span className="text-[10px] text-muted-foreground">
+                          Password
+                        </span>
+                        <Badge
+                          variant={activeSecretStored ? "success" : "outline"}
+                        >
+                          {activeSecretStored ? "Stored" : "Not stored"}
+                        </Badge>
+                      </div>
+                      <input
+                        type="password"
+                        className={field}
+                        value={secretInput}
+                        autoComplete="new-password"
+                        onChange={(event) =>
+                          setSecretInput(event.target.value)
+                        }
+                        disabled={!canManageSecret}
+                        placeholder={
+                          dirty
+                            ? "Save profile changes first"
+                            : "Password for this connection"
+                        }
+                        aria-label="Database password"
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => void storePassword()}
+                          disabled={
+                            !canManageSecret ||
+                            busy !== null ||
+                            secretInput.length === 0
+                          }
+                        >
+                          <KeyRound size={11} /> Store password
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => void removePassword()}
+                          disabled={
+                            !canManageSecret ||
+                            busy !== null ||
+                            !activeSecretStored
+                          }
+                        >
+                          Remove stored password
+                        </Button>
+                      </div>
+                      {dirty ? (
+                        <p className="text-[9.5px] text-warning">
+                          Save or discard profile changes before storing or
+                          removing a password.
+                        </p>
+                      ) : null}
+                    </>
                   ) : null}
                 </div>
               </Panel>
@@ -944,7 +1057,11 @@ export function DatabaseView() {
                                 className="mb-1 text-[9.5px] text-info hover:underline"
                                 onClick={() => {
                                   setQuery(
-                                    tableQuery(namespace.name, table.name)
+                                    tableQuery(
+                                      namespace.name,
+                                      table.name,
+                                      activeProfile?.driver ?? "postgresql"
+                                    )
                                   );
                                   setResult(null);
                                   setError(null);
@@ -1029,10 +1146,10 @@ export function DatabaseView() {
               />
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3 py-2">
                 <p className="text-[9.5px] text-muted-foreground">
-                  Runs in a READ ONLY transaction with a 15 second timeout and a
+                  Runs one read-only statement with a 15 second timeout and a
                   500 row display cap. Writes and migrations are not supported.
-                  Cancel explicitly stops the active query with PostgreSQL&apos;s
-                  cancel request.
+                  Cancel explicitly stops the active query (PostgreSQL
+                  pg_cancel_backend, MySQL KILL QUERY, SQLite local interrupt).
                 </p>
                 {dirty ? (
                   <Badge variant="warning">Save profiles to run</Badge>
@@ -1198,7 +1315,7 @@ export function DatabaseView() {
                         {entry.status}
                       </Badge>
                       <span className="min-w-0 flex-1 truncate text-[9.5px] text-muted-foreground">
-                        {entry.profileName}
+                        {entry.profileName} · {driverLabel(entry.driver)}
                       </span>
                       <span
                         className="shrink-0 text-[9px] text-faint"

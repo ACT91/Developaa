@@ -47,7 +47,8 @@ In scope:
 - local IPC authentication, framing, and transport permissions;
 - Tauri command validation, CSP, and webview capabilities;
 - source-viewer path containment and sensitive-file handling;
-- HTTP and PostgreSQL inspectors;
+- HTTP inspector and read-only PostgreSQL, MySQL, and SQLite database
+  inspectors;
 - the OSV.dev advisory lookup and its package-identity data boundary;
 - project-script launch and managed-service lifecycle;
 - application-log and plugin-audit export;

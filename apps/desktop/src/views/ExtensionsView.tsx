@@ -94,13 +94,13 @@ const CAPABILITIES: Capability[] = [
   },
   {
     id: "database",
-    name: "PostgreSQL inspector",
+    name: "Database inspector",
     summary:
-      "Browse schema metadata and run read-only SELECT, WITH, and EXPLAIN statements with bounds.",
+      "Browse PostgreSQL, MySQL, and SQLite schema metadata and run read-only SELECT, WITH, and EXPLAIN statements with bounds.",
     icon: Database,
     action: { name: "database" },
     actionLabel: "Open database inspector",
-    keywords: "sql postgres schema query",
+    keywords: "sql postgresql mysql sqlite schema query",
   },
   {
     id: "security",
