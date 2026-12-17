@@ -40,15 +40,15 @@ model.
 | `export_logs` | destination, snapshot ID | Requires the preview snapshot; writes only a new file outside the log directory; never overwrites; saves exactly the reviewed bytes. | `log_export_tests` |
 | `discard_log_export_preview` | snapshot ID | Clears the one-time preview. | `log_export_tests` |
 | `scan_project_security` | `workspace_id` | Reads bounded text files under the root; skips symlinks and build/dependency directories; returns rule, file, line, message, never the matched value; caps findings. | `source_tests`; scan tests |
-| `get_database_workspace` | `workspace_id` | Reads stored PostgreSQL connection profiles (URLs without passwords) and bounded query history for a registered workspace. Never returns password values. | core database tests; desktop `database` tests |
-| `save_database_workspace` | `workspace_id`, profiles | Validates profile IDs, count, names, and URLs: requires `postgres://`/`postgresql://`, a host or host query parameter, no embedded password, no fragment, and no likely credential query parameter; bounds the persisted state to 8 MB; preserves history and removes stale credential-store entries for deleted profiles. | core `persists_bounded_database_profiles_and_history`; `developaa-database` tests; desktop `stores_profile_passwords_only_in_the_credential_store_and_cleans_up` |
-| `set_database_secret` | `workspace_id`, `profile_id`, value | Requires the profile to exist in saved workspace metadata and validates password size and NUL bytes; writes only to the OS credential store under the `developaa.database` service and `workspace:profile` account. Never writes passwords to Sled or returns them. | desktop `database` tests |
-| `clear_database_secret` | `workspace_id`, `profile_id` | Requires a saved profile and removes that credential-store entry. | desktop `database` tests |
-| `get_database_secret_status` | `workspace_id` | Returns only `present` booleans for saved profiles; never returns passwords. | desktop `database` tests |
+| `get_database_workspace` | `workspace_id` | Reads stored PostgreSQL, MySQL, and SQLite connection profiles (URLs without passwords; SQLite local paths) and bounded query history for a registered workspace. Never returns password values. | core database tests; desktop `database` tests |
+| `save_database_workspace` | `workspace_id`, profiles | Validates profile IDs, count, names, and URLs: PostgreSQL requires `postgres://`/`postgresql://` with a host or host query parameter; MySQL requires `mysql://` with a host and only documented parameters (`sslmode`/`ssl-mode`, `charset`, `collation`, `timezone`/`time-zone`, `statement-cache-capacity`, `tls-sni-servername`); SQLite requires an absolute `sqlite://` path and only `mode=ro`, `immutable`, and `cache`. All reject embedded passwords, fragments, unsafe parameters, and duplicate canonical option aliases; bounds the persisted state to 8 MB; preserves history and removes stale credential-store entries for deleted profiles or profiles that no longer support passwords. | core `persists_bounded_database_profiles_and_history`; `developaa-database` tests; desktop `stores_profile_passwords_only_in_the_credential_store_and_cleans_up` |
+| `set_database_secret` | `workspace_id`, `profile_id`, value | Requires the profile to exist in saved workspace metadata, rejects SQLite profiles, and validates password size and NUL bytes; writes only to the OS credential store under the `developaa.database` service and `workspace:profile` account. Never writes passwords to Sled or returns them. | desktop `database` tests |
+| `clear_database_secret` | `workspace_id`, `profile_id` | Requires a saved password-supporting profile and removes that credential-store entry; SQLite profiles are rejected without keyring access. | desktop `database` tests |
+| `get_database_secret_status` | `workspace_id` | Returns only `present` booleans for saved password-supporting profiles and `false` for SQLite without accessing the credential store; never returns passwords. | desktop `database` tests |
 | `clear_database_history` | `workspace_id` | Clears the workspace's local query history while preserving connection profiles. | core database tests |
-| `inspect_database_schema` | `workspace_id`, `profile_id` | Loads a saved profile and optional keyring password in memory; 10 s connect timeout; opens `BEGIN READ ONLY`; reads `information_schema` tables and columns with 301/2001 fetch limits, caps at 300 tables and 2,000 columns, and marks truncation; rolls back. Errors redact stored passwords and embedded URLs. | `developaa-database` tests; desktop `postgres_adapter_reads_metadata_and_rows_without_writes` |
-| `run_database_query` | `workspace_id`, `profile_id`, query | Loads a saved profile and optional keyring password in memory; validates a bounded query (16,384 chars) whose first word after leading SQL comments is `SELECT`, `WITH`, or `EXPLAIN`; reads `pg_backend_pid()` on the connection before `BEGIN READ ONLY`; 10 s connect timeout and 15 s query timeout; fetches 501/returns 500 rows, rejects results over 256 columns, and bounds cells to 32K characters plus a truncation marker; rolls back. Records bounded local history with the SQL text, metadata, status, and redacted error or cancellation; result stays in memory. The DB user's grants are the real write boundary. | `developaa-database` tests; desktop `postgres_adapter_reads_metadata_and_rows_without_writes` |
-| `cancel_database_query` | `workspace_id`, `profile_id` | Targets only the active read-only query matching the workspace and profile; records cancellation intent immediately, aborts before query submission when no backend PID is known, and otherwise opens a separate short-lived same-profile connection (10 s connect timeout, 5 s cancel timeout), re-checks that the query is still active after connecting, then runs bound `SELECT pg_cancel_backend($1)` with that recorded PID; errors redact stored passwords and embedded URLs. Does not wait on the query mutex and cannot target schema inspection, another workspace/profile, or an arbitrary PID. User-cancelled attempts are recorded as `cancelled` history entries with no row count or error. | desktop cancellation tests; hosted PostgreSQL e2e cancellation of `pg_sleep` in `postgres_adapter_reads_metadata_and_rows_without_writes` |
+| `inspect_database_schema` | `workspace_id`, `profile_id` | Loads a saved profile and optional keyring password in memory; 10 s connect timeout; opens `BEGIN READ ONLY` for PostgreSQL, `START TRANSACTION READ ONLY` for MySQL, or a read-only bundled SQLite connection for SQLite; reads `information_schema` or `sqlite_schema`/`pragma_table_info` with 301/2001 fetch limits, caps at 300 tables and 2,000 columns, and marks truncation; rolls back or closes. Errors redact stored passwords and embedded URLs. | `developaa-database` tests; desktop `postgres_adapter_reads_metadata_and_rows_without_writes`, `mysql_adapter_reads_metadata_rows_and_cancels_without_writes`, and SQLite tests |
+| `run_database_query` | `workspace_id`, `profile_id`, query | Loads a saved profile and optional keyring password in memory; validates a bounded query (16,384 chars) whose first word after leading SQL comments is `SELECT`, `WITH`, or `EXPLAIN`, then applies a dialect-aware single-statement check that rejects multiple statements, unterminated literals/comments, MySQL executable comments, and MySQL `SELECT ... INTO OUTFILE`/`DUMPFILE`. PostgreSQL reads `pg_backend_pid()` and MySQL reads `CONNECTION_ID()` before the read-only transaction; SQLite opens the validated absolute path read-only with `SQLITE_OPEN_READONLY` semantics and no URL-parsing fallback. 10 s connect timeout and 15 s query timeout; fetches 501/returns 500 rows, rejects results over 256 columns, and bounds cells to 32K characters plus a truncation marker; fails closed on timeout. MySQL user queries use the text protocol (`raw_sql`), and binary/blob columns are rendered as hex by column type. Records bounded local history with the SQL text, metadata, status, and redacted error or cancellation; result stays in memory. The DB user's grants or SQLite file permissions are the real write boundary. | `developaa-database` tests; desktop `postgres_adapter_reads_metadata_and_rows_without_writes`, `mysql_adapter_reads_metadata_rows_and_cancels_without_writes`, and SQLite tests |
+| `cancel_database_query` | `workspace_id`, `profile_id` | Targets only the active read-only query matching the workspace and profile; records cancellation intent immediately, returns `requested: false` when no matching query is active, and aborts before query submission when no server target is known. PostgreSQL and MySQL open a separate short-lived same-profile connection (10 s connect timeout, 5 s cancel timeout), re-check that the query is still active after connecting, then run bound `SELECT pg_cancel_backend($1)` with the recorded backend PID or numeric `KILL QUERY {connection_id}`; SQLite sets a shared atomic flag watched by its progress handler. Errors redact stored passwords and embedded URLs. Does not wait on the query mutex and cannot target schema inspection, another workspace/profile, or an arbitrary PID/connection ID. User-cancelled attempts are recorded as `cancelled` history entries with no row count or error. | desktop cancellation and SQLite tests; hosted PostgreSQL and MySQL e2e cancellation in `postgres_adapter_reads_metadata_and_rows_without_writes` and `mysql_adapter_reads_metadata_rows_and_cancels_without_writes` |
 | `export_database_result` | destination, format, result snapshot | Accepts only `csv` or `json`; validates result row/column bounds and serializes CSV or versioned `developaa.database.result` v1 JSON capped at 32 MB. Excludes connection details and query text, and writes only to a new file outside application data using the shared exclusive create/sync/remove-partial writer. | desktop `prepares_bounded_result_exports_without_connection_metadata`; export writer tests |
 | `get_runtime_status` | none | Returns endpoint, versions, data directory, connection counts. The IPC token is not included. | desktop tests |
 | `inspect_plugin_package` | package path | Validates manifest, hashes, and signature status; does not install. | plugin validation tests |
@@ -80,9 +80,12 @@ model.
   `cancel_database_query` are intentionally able to reach arbitrary
   local/private targets. Check whether their validation and limits can be
   bypassed, not whether SSRF is possible by design. For database access, trace
-  the keyword gate, READ ONLY transaction, timeouts, row/column/cell caps, and
-  error redaction, and verify cancellation is scoped to the active
-  workspace/profile's recorded backend PID rather than arbitrary PIDs.
+  profile validation (PostgreSQL/MySQL URL schemes and parameters, SQLite
+  absolute path-only read-only opens), the keyword gate, dialect-aware
+  single-statement check, READ ONLY transactions or read-only SQLite opens,
+  timeouts, row/column/cell caps, and error redaction, and verify cancellation
+  is scoped to the active workspace/profile's recorded backend PID or connection
+  ID rather than arbitrary targets.
 - A compromised webview can call the API and database secret commands directly.
   API secrets are scoped to secret variables declared in saved workspace
   metadata, and database passwords are scoped to saved connection profiles; the
@@ -160,13 +163,15 @@ Tests: `crates/developaa-plugins` unit tests, `tests/plugin-schema-smoke.mjs`,
 - Sled database: `crates/developaa-storage/src/storage.rs`. Workspace `api`
   records hold collections, environment metadata, and redacted history only;
   workspace `database` records hold connection profile metadata without
-  passwords and bounded query history.
+  passwords (including SQLite local file paths) and bounded query history.
 - Migrations and backup: `crates/developaa-storage/src/migration.rs`.
 - API secrets: OS credential store via the `keyring` crate, service
   `developaa.api`; account scope is workspace, environment, and variable.
-- Database passwords: OS credential store via the `keyring` crate, service
-  `developaa.database`; account scope is workspace and profile. Stale entries
-  are removed when profiles or workspaces disappear.
+- Database profiles: OS credential store via the `keyring` crate, service
+  `developaa.database`; account scope is workspace and profile for PostgreSQL
+  and MySQL. SQLite profiles have no password and never access the credential
+  store. Stale entries are removed when profiles or workspaces disappear or a
+  profile switches to SQLite.
 - Data location: platform data directory; logs are under `logs/`, plugins under
   `plugins/`.
 - The database is not encrypted at rest (accepted risk). API exports contain
@@ -193,9 +198,10 @@ Tests: `crates/developaa-storage` migration and preservation tests.
 
 - HTTP inspector: `send_api_request` in the desktop crate (workspace-scoped API
   collections, environments, and keyring secrets).
-- PostgreSQL inspector: `inspect_database_schema`, `run_database_query`,
+- Database inspector: `inspect_database_schema`, `run_database_query`,
   `cancel_database_query`, and `export_database_result` in the desktop crate
-  (workspace-scoped profiles and keyring passwords).
+  (workspace-scoped PostgreSQL/MySQL profiles with keyring passwords, and local
+  read-only SQLite files).
 - No telemetry endpoint, account system, or upload path.
 - The desktop loads local bundled assets only; the development server is
   confined to `devCsp`.

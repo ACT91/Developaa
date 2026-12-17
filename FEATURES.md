@@ -63,16 +63,23 @@ projects and does not include sample workspaces or fabricated results.
 - Send explicit HTTP/HTTPS API requests with headers and bodies; inspect status,
   response headers/body, and elapsed time. Marked sensitive headers must use
   variable placeholders, and saved or resolved URLs reject embedded credentials.
-- Save workspace-scoped PostgreSQL connection profiles backed by the operating
-  system credential store, inspect a bounded schema tree, browse bounded local
-  query history, and run explicit read-only `SELECT`, `WITH`, and `EXPLAIN`
-  queries in a `READ ONLY` transaction with timeouts and row/cell limits.
-  Passwords never appear in saved profile URLs or the engine database. An
-  explicit Cancel button while a query is running requests PostgreSQL's cancel
-  for that active backend and records a `cancelled` history entry; existing
-  read-only limits and timeouts are unchanged. Query result snapshots can be
-  exported as CSV or versioned JSON to a new file without connection metadata.
-  Additional drivers are not implemented; writes and migrations are outside the
+- Save workspace-scoped PostgreSQL, MySQL, and SQLite connection profiles,
+  inspect a bounded schema tree, browse bounded local query history, and run
+  explicit read-only `SELECT`, `WITH`, and `EXPLAIN` queries with timeouts and
+  row/cell limits. PostgreSQL and MySQL profiles keep passwords only in the
+  operating system credential store and use `READ ONLY` transactions; SQLite
+  profiles point to an absolute local file opened read-only with
+  `SQLITE_OPEN_READONLY` semantics and never store a password. A dialect-aware
+  single-statement check rejects multiple statements, unterminated strings or
+  comments, MySQL executable comments, and MySQL `SELECT ... INTO OUTFILE` or
+  `DUMPFILE`. Saved URLs reject embedded passwords, fragments, and unsafe
+  options, and passwords never appear in saved profile URLs or the engine
+  database. An explicit Cancel button while a query is running stops the active
+  query (PostgreSQL `pg_cancel_backend`, MySQL `KILL QUERY` over a separate
+  same-profile connection, or SQLite's local interrupt handler) and records a
+  `cancelled` history entry; existing read-only limits and timeouts are
+  unchanged. Query result snapshots can be exported as CSV or versioned JSON to
+  a new file without connection metadata. Writes and migrations are outside the
   boundary.
 - Run a local pattern scan for likely credentials, private key blocks, and
   disabled TLS verification. Findings identify locations without displaying

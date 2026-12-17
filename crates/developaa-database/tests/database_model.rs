@@ -9,6 +9,37 @@ fn profile() -> DatabaseConnectionProfile {
     }
 }
 
+fn mysql_profile() -> DatabaseConnectionProfile {
+    DatabaseConnectionProfile {
+        id: "profile_mysql".to_string(),
+        name: "MySQL development".to_string(),
+        driver: DatabaseDriver::MySql,
+        url: "mysql://dev@localhost:3306/app?sslmode=required&charset=utf8mb4".to_string(),
+    }
+}
+
+fn sqlite_profile(url: &str) -> DatabaseConnectionProfile {
+    DatabaseConnectionProfile {
+        id: "profile_sqlite".to_string(),
+        name: "SQLite development".to_string(),
+        driver: DatabaseDriver::Sqlite,
+        url: url.to_string(),
+    }
+}
+
+fn sample_sqlite_url(query: &str) -> String {
+    let base = if cfg!(windows) {
+        "sqlite:///C:/data/app.db"
+    } else {
+        "sqlite:///home/me/app.db"
+    };
+    if query.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}?{query}")
+    }
+}
+
 fn result_snapshot() -> DatabaseQueryResult {
     DatabaseQueryResult {
         columns: vec!["id".to_string(), "name".to_string()],
@@ -70,6 +101,328 @@ fn validates_profiles_without_accepting_embedded_credentials() {
     assert!(validate_profile(&bad_id)
         .expect_err("invalid id")
         .contains("Connection profile ID"));
+}
+
+#[test]
+fn validates_mysql_profiles_and_query_options() {
+    validate_profile(&mysql_profile()).expect("valid mysql profile");
+    validate_profiles(&[profile(), mysql_profile()]).expect("valid mixed profiles");
+
+    let mut alias = mysql_profile();
+    alias.url = "mysql://dev@localhost:3306/app?ssl-mode=verify_ca&timezone=Europe/Berlin&statement-cache-capacity=1000&tls-sni-servername=db.example.com".to_string();
+    validate_profile(&alias).expect("valid alias and supported options");
+
+    let mut zero_capacity = mysql_profile();
+    zero_capacity.url =
+        "mysql://dev@localhost:3306/app?statement-cache-capacity=0&encoding=utf8".to_string();
+    assert!(validate_profile(&zero_capacity)
+        .expect_err("unknown encoding parameter")
+        .contains("Unsupported MySQL connection parameter"));
+
+    let mut duplicated = mysql_profile();
+    duplicated.url =
+        "mysql://dev@localhost:3306/app?sslmode=required&ssl-mode=required".to_string();
+    assert!(validate_profile(&duplicated)
+        .expect_err("duplicate canonical parameter")
+        .contains("may only appear once"));
+
+    for url in [
+        "mysql://dev@localhost:3306/app?sslmode=require",
+        "mysql://dev@localhost:3306/app?sslmode=verify_identity_extra",
+        "mysql://dev@localhost:3306/app?charset=utf8mb4%3BDROP",
+        "mysql://dev@localhost:3306/app?collation=utf8mb4-bin",
+        "mysql://dev@localhost:3306/app?timezone=UTC%27",
+        "mysql://dev@localhost:3306/app?statement-cache-capacity=1001",
+        "mysql://dev@localhost:3306/app?statement-cache-capacity=many",
+        "mysql://dev@localhost:3306/app?tls-sni-servername=bad_host",
+        "mysql://dev@localhost:3306/app?socket=%2Ftmp%2Fmysql.sock",
+        "mysql://dev@localhost:3306/app?sslca=%2Fetc%2Fca.pem",
+        "mysql://dev@localhost:3306/app?ssl-ca=%2Fetc%2Fca.pem",
+        "mysql://dev@localhost:3306/app?sslcert=cert.pem",
+        "mysql://dev@localhost:3306/app?ssl-cert=cert.pem",
+        "mysql://dev@localhost:3306/app?sslkey=key.pem",
+        "mysql://dev@localhost:3306/app?ssl-key=key.pem",
+        "mysql://dev@localhost:3306/app?unknown=value",
+        "mysql://dev@localhost:3306/app?password=secret",
+        "mysql://dev@localhost:3306/app#fragment",
+    ] {
+        let mut invalid = mysql_profile();
+        invalid.url = url.to_string();
+        assert!(
+            validate_profile(&invalid).is_err(),
+            "expected rejection for {url}"
+        );
+    }
+
+    let mut no_host = mysql_profile();
+    no_host.url = "mysql:///app".to_string();
+    assert!(validate_profile(&no_host)
+        .expect_err("missing host")
+        .contains("host"));
+
+    let mut wrong_scheme = mysql_profile();
+    wrong_scheme.url = "postgresql://dev@localhost:5432/app".to_string();
+    assert!(validate_profile(&wrong_scheme)
+        .expect_err("wrong scheme")
+        .contains("mysql://"));
+
+    let mut embedded = mysql_profile();
+    embedded.url = "mysql://dev:secret@localhost:3306/app".to_string();
+    assert!(validate_profile(&embedded)
+        .expect_err("embedded password")
+        .contains("embedded passwords"));
+}
+
+#[test]
+fn validates_sqlite_profiles_and_rejects_unsafe_locations() {
+    validate_profile(&sqlite_profile(&sample_sqlite_url(
+        "mode=ro&immutable=true&cache=shared",
+    )))
+    .expect("valid sqlite profile");
+    validate_profile(&sqlite_profile(&sample_sqlite_url(
+        "immutable=0&cache=private",
+    )))
+    .expect("valid false options");
+    validate_profiles(&[
+        profile(),
+        mysql_profile(),
+        sqlite_profile(&sample_sqlite_url("")),
+    ])
+    .expect("valid mixed drivers");
+
+    for url in [
+        "sqlite::memory:",
+        "sqlite:relative.db",
+        "sqlite://relative.db/app.db",
+        "sqlite://user@localhost/app.db",
+        "sqlite://dev:secret@localhost/app.db",
+        "sqlite://localhost:1234/app.db",
+        "sqlite:///C:/data/app.db#fragment",
+        "sqlite:file:/tmp/app.db",
+        "sqlite:///home/me/app%2fdb",
+        "sqlite:///home/me/app%5cdb",
+        "sqlite:///home/me/app%3fdb",
+        "sqlite:///home/me/app%23db",
+        "sqlite:///home/me/app%00db",
+        "sqlite:///home/me/app%zz.db",
+        "sqlite:///home/me/app.db?mode=rw",
+        "sqlite:///home/me/app.db?mode=ro&mode=ro",
+        "sqlite:///home/me/app.db?immutable=maybe",
+        "sqlite:///home/me/app.db?cache=global",
+        "sqlite:///home/me/app.db?vfs=unix-dotfile",
+        "sqlite:///home/me/app.db?unknown=value",
+        "sqlite:///home/me/app.db?password=secret",
+        "postgresql://dev@localhost:5432/app",
+    ] {
+        assert!(
+            resolve_sqlite_location(url).is_err(),
+            "expected SQLite rejection for {url}"
+        );
+    }
+    assert!(resolve_sqlite_location("sqlite:///home/me/app.db?mode=RO").is_err()); // only valid when the path is absolute on this platform
+    assert!(validate_profile(&sqlite_profile("sqlite::memory:"))
+        .expect_err("in-memory database")
+        .contains("in-memory"));
+
+    let mut sqlite_with_secret = sqlite_profile(&sample_sqlite_url(""));
+    sqlite_with_secret.url = sample_sqlite_url("");
+    let error = resolve_connection_url(&sqlite_with_secret, Some("secret"))
+        .expect_err("sqlite profile cannot use a stored password");
+    assert!(error.contains("do not use stored passwords"));
+    assert_eq!(
+        resolve_connection_url(&sqlite_with_secret, None).expect("sqlite resolves without secret"),
+        sqlite_with_secret.url
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn resolves_unix_sqlite_paths_and_read_only_options() {
+    let location =
+        resolve_sqlite_location("sqlite:///home/me/app.db?mode=ro&immutable=true&cache=shared")
+            .expect("valid unix sqlite URL");
+    assert_eq!(location.path, std::path::PathBuf::from("/home/me/app.db"));
+    assert!(location.immutable);
+    assert!(location.shared_cache);
+
+    let location = resolve_sqlite_location("sqlite:///home/me/app%20db.sqlite?mode=RO")
+        .expect("percent-decoded and case-insensitive mode");
+    assert_eq!(
+        location.path,
+        std::path::PathBuf::from("/home/me/app db.sqlite")
+    );
+    assert!(!location.immutable);
+    assert!(!location.shared_cache);
+
+    assert!(resolve_sqlite_location("sqlite:///:memory:").is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn resolves_windows_sqlite_paths_and_normalizes_drive_paths() {
+    let location =
+        resolve_sqlite_location("sqlite:///C:/data/app.db?mode=ro&immutable=true&cache=shared")
+            .expect("valid windows sqlite URL");
+    assert_eq!(
+        location.path.to_string_lossy().replace('\\', "/"),
+        "C:/data/app.db"
+    );
+    assert!(location.path.is_absolute());
+    assert!(location.immutable);
+    assert!(location.shared_cache);
+
+    let location = resolve_sqlite_location("sqlite:///D:/My%20Data/app.sqlite")
+        .expect("percent-decoded windows path");
+    assert_eq!(
+        location.path.to_string_lossy().replace('\\', "/"),
+        "D:/My Data/app.sqlite"
+    );
+    assert!(!location.immutable);
+    assert!(!location.shared_cache);
+
+    assert!(resolve_sqlite_location("sqlite:///tmp/app.db").is_err());
+    assert!(resolve_sqlite_location("sqlite:///:memory:").is_err());
+}
+
+#[test]
+fn validates_single_statements_with_driver_dialects() {
+    for driver in [
+        DatabaseDriver::PostgreSql,
+        DatabaseDriver::MySql,
+        DatabaseDriver::Sqlite,
+    ] {
+        validate_single_statement("SELECT 1", driver).expect("plain select");
+        validate_single_statement("SELECT 1;", driver).expect("trailing semicolon");
+        validate_single_statement("SELECT 1; -- trailing comment", driver)
+            .expect("trailing comment");
+        validate_single_statement("/* leading */ SELECT 'a;b'", driver)
+            .expect("semicolon in string literal");
+        assert!(validate_single_statement("SELECT 1; SELECT 2", driver)
+            .expect_err("multiple statements")
+            .contains("one SQL statement"));
+        assert!(validate_single_statement("SELECT 1; DELETE FROM items", driver).is_err());
+        assert!(validate_single_statement("; SELECT 1", driver).is_err());
+        assert!(validate_single_statement("", driver).is_err());
+        assert!(validate_single_statement("   -- just a comment", driver).is_err());
+        assert!(validate_single_statement("/* only comment */", driver).is_err());
+        assert!(validate_single_statement("SELECT 'unterminated", driver).is_err());
+        assert!(validate_single_statement("SELECT /* unterminated", driver).is_err());
+    }
+
+    validate_single_statement("SELECT $tag$a;b$tag$", DatabaseDriver::PostgreSql)
+        .expect("dollar-quoted semicolon");
+    validate_single_statement("SELECT $$a;b$$", DatabaseDriver::PostgreSql)
+        .expect("anonymous dollar quote");
+    validate_single_statement("SELECT E'it\\'s; fine'", DatabaseDriver::PostgreSql)
+        .expect("postgres escape string");
+    validate_single_statement(
+        "SELECT /* outer /* inner */ tail */ 1",
+        DatabaseDriver::PostgreSql,
+    )
+    .expect("nested postgres comments");
+    assert!(
+        validate_single_statement("SELECT E'it\\'; DELETE FROM t", DatabaseDriver::PostgreSql)
+            .is_err()
+    );
+    assert!(
+        validate_single_statement("SELECT $$unterminated", DatabaseDriver::PostgreSql).is_err()
+    );
+    assert!(
+        validate_single_statement("SELECT 1--x; DELETE FROM t", DatabaseDriver::PostgreSql).is_ok()
+    );
+
+    validate_single_statement("SELECT 'a\\';b'", DatabaseDriver::MySql)
+        .expect("mysql backslash escape keeps the semicolon in the string");
+    validate_single_statement("SELECT \"a;b\"", DatabaseDriver::MySql)
+        .expect("mysql double-quoted string");
+    validate_single_statement("SELECT `a;b`", DatabaseDriver::MySql)
+        .expect("mysql backtick identifier");
+    validate_single_statement("SELECT 1 # ; DELETE FROM t\n", DatabaseDriver::MySql)
+        .expect("mysql hash comment");
+    validate_single_statement("SELECT 1--2", DatabaseDriver::MySql)
+        .expect("mysql double dash without whitespace is not a comment");
+    assert!(
+        validate_single_statement("SELECT 1--x; DELETE FROM t", DatabaseDriver::MySql).is_err()
+    );
+    assert!(validate_single_statement(
+        "SELECT 1 # comment\n; DELETE FROM t",
+        DatabaseDriver::MySql
+    )
+    .is_err());
+    assert!(
+        validate_single_statement("SELECT /*! 1 */", DatabaseDriver::MySql)
+            .expect_err("mysql executable comment")
+            .contains("executable comments")
+    );
+    assert!(validate_single_statement(
+        "SELECT * FROM items INTO OUTFILE '/tmp/out'",
+        DatabaseDriver::MySql
+    )
+    .expect_err("outfile write")
+    .contains("INTO OUTFILE"));
+    assert!(validate_single_statement(
+        "SELECT * FROM items INTO /* gap */ DUMPFILE '/tmp/out'",
+        DatabaseDriver::MySql
+    )
+    .expect_err("dumpfile write")
+    .contains("INTO DUMPFILE"));
+    validate_single_statement("SELECT 'INTO OUTFILE' AS label", DatabaseDriver::MySql)
+        .expect("string literal mentioning outfile is not a write");
+
+    validate_single_statement("SELECT \"a;b\"", DatabaseDriver::Sqlite)
+        .expect("sqlite double-quoted identifier");
+    validate_single_statement("SELECT `a;b`", DatabaseDriver::Sqlite)
+        .expect("sqlite backtick identifier");
+    validate_single_statement("SELECT [a;b]", DatabaseDriver::Sqlite)
+        .expect("sqlite bracket identifier");
+    validate_single_statement("SELECT 'a'';b'", DatabaseDriver::Sqlite)
+        .expect("sqlite doubled quote");
+    validate_single_statement("SELECT 1 -- ; DELETE FROM t", DatabaseDriver::Sqlite)
+        .expect("sqlite line comment consumes the semicolon");
+    assert!(validate_single_statement("SELECT [unterminated", DatabaseDriver::Sqlite).is_err());
+}
+
+#[test]
+fn redacts_mysql_and_sqlite_connection_urls_from_errors() {
+    let message = "connect mysql://dev:inline@localhost:3306/app?password=inline&sslmode=required failed for secret-value";
+    let redacted = redact_database_error(message, &["secret-value".to_string()]);
+    assert!(!redacted.contains("inline"));
+    assert!(!redacted.contains("secret-value"));
+    assert!(redacted.contains("mysql://[REDACTED]@localhost:3306/app"));
+    assert!(redacted.contains("password=[REDACTED]"));
+    assert!(redacted.contains("sslmode=required"));
+
+    assert_eq!(
+        redact_connection_url("sqlite:///C:/data/app.db?password=inline&mode=ro", &[]),
+        "sqlite:///C:/data/app.db?password=[REDACTED]&mode=ro"
+    );
+    assert_eq!(
+        redact_connection_url(
+            "mysql://dev:inline@localhost:3306/app?ssl-mode=required",
+            &[]
+        ),
+        "mysql://[REDACTED]@localhost:3306/app?ssl-mode=required"
+    );
+}
+
+#[test]
+fn serializes_driver_metadata_honestly() {
+    assert_eq!(DatabaseDriver::PostgreSql.as_str(), "postgresql");
+    assert_eq!(DatabaseDriver::MySql.as_str(), "mysql");
+    assert_eq!(DatabaseDriver::Sqlite.as_str(), "sqlite");
+    assert_eq!(DatabaseDriver::MySql.display_name(), "MySQL");
+    assert!(DatabaseDriver::PostgreSql.supports_password());
+    assert!(DatabaseDriver::MySql.supports_password());
+    assert!(!DatabaseDriver::Sqlite.supports_password());
+    assert_eq!(
+        serde_json::to_value(sqlite_profile("sqlite:///home/me/app.db")).expect("serialize")
+            ["driver"],
+        "sqlite"
+    );
+    assert_eq!(
+        serde_json::to_value(mysql_profile()).expect("serialize")["driver"],
+        "mysql"
+    );
 }
 
 #[test]

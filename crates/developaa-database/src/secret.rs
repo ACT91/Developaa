@@ -1,7 +1,8 @@
 use url::Url;
 
 use crate::model::{
-    validate_id, validate_profile, DatabaseConnectionProfile, MAX_CELL_CHARS, MAX_SECRET_BYTES,
+    validate_id, validate_profile, DatabaseConnectionProfile, DatabaseDriver, MAX_CELL_CHARS,
+    MAX_SECRET_BYTES,
 };
 
 pub const REDACTED: &str = "[REDACTED]";
@@ -49,6 +50,13 @@ pub fn resolve_connection_url(
     secret: Option<&str>,
 ) -> Result<String, String> {
     validate_profile(profile)?;
+    if profile.driver == DatabaseDriver::Sqlite {
+        return if secret.is_some() {
+            Err("SQLite connection profiles do not use stored passwords.".to_string())
+        } else {
+            Ok(profile.url.clone())
+        };
+    }
     let Some(secret) = secret else {
         return Ok(profile.url.clone());
     };
@@ -201,10 +209,19 @@ fn redact_embedded_urls(input: &str, secrets: &[String]) -> String {
     let mut output = String::with_capacity(input.len());
     let mut rest = input;
     loop {
-        let next = ["postgres://", "postgresql://", "http://", "https://"]
-            .iter()
-            .filter_map(|scheme| rest.find(scheme))
-            .min();
+        let next = [
+            "postgres://",
+            "postgresql://",
+            "mysql://",
+            "mariadb://",
+            "sqlite://",
+            "sqlite:",
+            "http://",
+            "https://",
+        ]
+        .iter()
+        .filter_map(|scheme| rest.find(scheme))
+        .min();
         let Some(start) = next else {
             output.push_str(&redact_secret_values(rest, secrets));
             break;

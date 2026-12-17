@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -31,20 +32,43 @@ const SENSITIVE_QUERY_MARKERS: &[&str] = &[
 #[serde(rename_all = "lowercase")]
 pub enum DatabaseDriver {
     PostgreSql,
+    MySql,
+    Sqlite,
 }
 
 impl DatabaseDriver {
     pub fn as_str(self) -> &'static str {
         match self {
             DatabaseDriver::PostgreSql => "postgresql",
+            DatabaseDriver::MySql => "mysql",
+            DatabaseDriver::Sqlite => "sqlite",
         }
     }
 
     pub fn display_name(self) -> &'static str {
         match self {
             DatabaseDriver::PostgreSql => "PostgreSQL",
+            DatabaseDriver::MySql => "MySQL",
+            DatabaseDriver::Sqlite => "SQLite",
         }
     }
+
+    /// SQLite files are local and opened without credentials; only networked
+    /// drivers use the operating system credential store for passwords.
+    pub fn supports_password(self) -> bool {
+        !matches!(self, DatabaseDriver::Sqlite)
+    }
+}
+
+/// Validated locations and read-only options for a SQLite connection profile.
+/// SQLite URLs are resolved into an explicit local file path before SQLx sees
+/// them so URI query parameters, relative paths, and in-memory databases cannot
+/// bypass the read-only, single-file boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SqliteLocation {
+    pub path: PathBuf,
+    pub immutable: bool,
+    pub shared_cache: bool,
 }
 
 /// Saved connection metadata. Passwords are never stored here; when a profile
@@ -181,6 +205,313 @@ fn looks_sensitive_query_parameter(name: &str) -> bool {
         .any(|marker| lower.contains(marker))
 }
 
+fn validate_mysql_identifier_parameter(name: &str, value: &str) -> Result<(), String> {
+    if value.is_empty()
+        || value.len() > 64
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return Err(format!(
+            "MySQL {name} must be 1 to 64 letters, digits, or underscores."
+        ));
+    }
+    Ok(())
+}
+
+fn validate_mysql_timezone(value: &str) -> Result<(), String> {
+    if value.is_empty()
+        || value.len() > 64
+        || !value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b':' | b'/' | b'_' | b'.')
+        })
+    {
+        return Err(
+            "MySQL timezone must be 1 to 64 letters, digits, or + - : / _ . characters."
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+fn validate_mysql_tls_sni(value: &str) -> Result<(), String> {
+    if value.is_empty()
+        || value.len() > 253
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.'))
+    {
+        return Err(
+            "MySQL tls-sni-servername must be 1 to 253 letters, digits, hyphens, or dots."
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+fn validate_mysql_query_parameters<'a>(
+    pairs: impl Iterator<Item = (std::borrow::Cow<'a, str>, std::borrow::Cow<'a, str>)>,
+) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    for (name, value) in pairs {
+        let name = name.as_ref();
+        let value = value.as_ref();
+        let canonical = match name {
+            "sslmode" | "ssl-mode" => {
+                let normalized = value.to_ascii_lowercase();
+                if !matches!(
+                    normalized.as_str(),
+                    "disabled" | "preferred" | "required" | "verify_ca" | "verify_identity"
+                ) {
+                    return Err(
+                        "MySQL sslmode must be disabled, preferred, required, verify_ca, or verify_identity."
+                            .to_string(),
+                    );
+                }
+                "sslmode"
+            }
+            "charset" => {
+                validate_mysql_identifier_parameter("charset", value)?;
+                "charset"
+            }
+            "collation" => {
+                validate_mysql_identifier_parameter("collation", value)?;
+                "collation"
+            }
+            "timezone" | "time-zone" => {
+                validate_mysql_timezone(value)?;
+                "timezone"
+            }
+            "statement-cache-capacity" => {
+                let capacity = value.parse::<usize>().map_err(|_| {
+                    "MySQL statement-cache-capacity must be a whole number between 0 and 1000."
+                        .to_string()
+                })?;
+                if capacity > 1000 {
+                    return Err(
+                        "MySQL statement-cache-capacity must be between 0 and 1000.".to_string()
+                    );
+                }
+                "statement-cache-capacity"
+            }
+            "tls-sni-servername" => {
+                validate_mysql_tls_sni(value)?;
+                "tls-sni-servername"
+            }
+            "socket" | "sslca" | "ssl-ca" | "sslcert" | "ssl-cert" | "sslkey" | "ssl-key" => {
+                return Err(format!(
+                    "MySQL connection parameter {name} is not supported in saved profiles."
+                ));
+            }
+            _ => {
+                return Err(format!(
+                    "Unsupported MySQL connection parameter: {name}. Supported parameters are sslmode, charset, collation, timezone, statement-cache-capacity, and tls-sni-servername."
+                ));
+            }
+        };
+        if !seen.insert(canonical) {
+            return Err(format!(
+                "MySQL connection parameter {name} may only appear once (parameter aliases count as the same option)."
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn percent_decode_path(input: &str) -> Result<String, String> {
+    fn hex_digit(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    }
+    let bytes = input.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            if index + 2 >= bytes.len() {
+                return Err(
+                    "SQLite paths contain an invalid percent-encoded character.".to_string()
+                );
+            }
+            let (Some(high), Some(low)) =
+                (hex_digit(bytes[index + 1]), hex_digit(bytes[index + 2]))
+            else {
+                return Err(
+                    "SQLite paths contain an invalid percent-encoded character.".to_string()
+                );
+            };
+            decoded.push(high * 16 + low);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(decoded).map_err(|_| "SQLite paths must decode to valid UTF-8.".to_string())
+}
+
+#[cfg(windows)]
+fn normalize_sqlite_path(decoded: String) -> String {
+    let bytes = decoded.as_bytes();
+    if decoded.starts_with('/')
+        && bytes.len() >= 3
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2] == b':'
+    {
+        return decoded[1..].to_string();
+    }
+    decoded
+}
+
+#[cfg(not(windows))]
+fn normalize_sqlite_path(decoded: String) -> String {
+    decoded
+}
+
+/// Parse and validate a SQLite profile URL into an explicit absolute local path
+/// plus the limited supported read-only options.
+pub fn resolve_sqlite_location(url: &str) -> Result<SqliteLocation, String> {
+    if url.is_empty() {
+        return Err("Connection URL cannot be empty.".to_string());
+    }
+    if url != url.trim() {
+        return Err("Connection URLs cannot have leading or trailing whitespace.".to_string());
+    }
+    if url.chars().count() > MAX_URL_CHARS {
+        return Err(format!(
+            "Connection URLs cannot exceed {MAX_URL_CHARS} characters."
+        ));
+    }
+    if url
+        .chars()
+        .any(|character| character.is_control() || character.is_whitespace())
+    {
+        return Err("Connection URLs cannot contain whitespace or control characters.".to_string());
+    }
+    let parsed = Url::parse(url).map_err(|_| "Enter a valid SQLite connection URL.".to_string())?;
+    if parsed.scheme() != "sqlite" {
+        return Err("SQLite profiles require a sqlite:// URL.".to_string());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(
+            "SQLite connection URLs cannot include a username or password; SQLite profiles use an absolute local file path without credentials."
+                .to_string(),
+        );
+    }
+    if parsed.fragment().is_some() {
+        return Err("Connection URLs cannot include a fragment.".to_string());
+    }
+    if parsed.host_str().is_some_and(|host| !host.is_empty()) || parsed.port().is_some() {
+        return Err(
+            "SQLite connection URLs must point to an absolute local file path without a host or port."
+                .to_string(),
+        );
+    }
+    let mut immutable = false;
+    let mut shared_cache = false;
+    let mut seen = BTreeSet::new();
+    for (name, value) in parsed.query_pairs() {
+        let name = name.as_ref();
+        let value = value.as_ref();
+        if looks_sensitive_query_parameter(name) {
+            return Err(format!(
+                "Connection URLs cannot include a likely credential parameter ({name}); store the password in the operating system credential store instead."
+            ));
+        }
+        let canonical = match name {
+            "mode" => {
+                if !value.eq_ignore_ascii_case("ro") {
+                    return Err(
+                        "SQLite profiles are read-only; the mode parameter may only be mode=ro."
+                            .to_string(),
+                    );
+                }
+                "mode"
+            }
+            "immutable" => {
+                if value.eq_ignore_ascii_case("true") || value == "1" {
+                    immutable = true;
+                } else if value.eq_ignore_ascii_case("false") || value == "0" {
+                    immutable = false;
+                } else {
+                    return Err("SQLite immutable must be true, false, 1, or 0.".to_string());
+                }
+                "immutable"
+            }
+            "cache" => {
+                if value.eq_ignore_ascii_case("shared") {
+                    shared_cache = true;
+                } else if value.eq_ignore_ascii_case("private") {
+                    shared_cache = false;
+                } else {
+                    return Err("SQLite cache must be private or shared.".to_string());
+                }
+                "cache"
+            }
+            "vfs" => {
+                return Err(
+                    "SQLite vfs parameters are not supported in saved profiles.".to_string()
+                );
+            }
+            _ => {
+                return Err(format!(
+                    "Unsupported SQLite connection parameter: {name}. Supported parameters are mode=ro, immutable, and cache."
+                ));
+            }
+        };
+        if !seen.insert(canonical) {
+            return Err(format!(
+                "SQLite connection parameter {name} may only appear once."
+            ));
+        }
+    }
+    let raw_path = parsed.path();
+    if raw_path.is_empty() {
+        return Err("SQLite connection URLs must include an absolute file path.".to_string());
+    }
+    let lowercase_path = raw_path.to_ascii_lowercase();
+    if ["%2f", "%5c", "%3f", "%23", "%00"]
+        .iter()
+        .any(|marker| lowercase_path.contains(marker))
+    {
+        return Err(
+            "SQLite paths cannot contain percent-encoded path separators, query markers, or NUL bytes."
+                .to_string(),
+        );
+    }
+    let decoded = normalize_sqlite_path(percent_decode_path(raw_path)?);
+    if decoded.contains('\0') {
+        return Err("SQLite paths cannot contain NUL characters.".to_string());
+    }
+    let lower_decoded = decoded.to_ascii_lowercase();
+    if lower_decoded.starts_with("file:") {
+        return Err(
+            "SQLite paths cannot use a file: URI; enter an absolute local file path.".to_string(),
+        );
+    }
+    if lower_decoded == ":memory:" {
+        return Err(
+            "SQLite profiles must point to a database file, not an in-memory database.".to_string(),
+        );
+    }
+    let path = PathBuf::from(&decoded);
+    if !path.is_absolute() {
+        return Err(
+            "SQLite connection URLs must point to an absolute local file path (for example sqlite:///home/me/app.db or sqlite:///C:/data/app.db)."
+                .to_string(),
+        );
+    }
+    Ok(SqliteLocation {
+        path,
+        immutable,
+        shared_cache,
+    })
+}
+
 pub fn validate_profile(profile: &DatabaseConnectionProfile) -> Result<(), String> {
     validate_id(&profile.id, "Connection profile ID")?;
     validate_name(&profile.name, "Connection profile name")?;
@@ -208,15 +539,6 @@ pub fn validate_profile(profile: &DatabaseConnectionProfile) -> Result<(), Strin
             profile.driver.display_name()
         )
     })?;
-    match profile.driver {
-        DatabaseDriver::PostgreSql => {
-            if !matches!(parsed.scheme(), "postgres" | "postgresql") {
-                return Err(
-                    "PostgreSQL profiles require a postgres:// or postgresql:// URL.".to_string(),
-                );
-            }
-        }
-    }
     if parsed.password().is_some() {
         return Err(
             "Saved connection profiles cannot include embedded passwords; store the password in the operating system credential store instead."
@@ -233,11 +555,34 @@ pub fn validate_profile(profile: &DatabaseConnectionProfile) -> Result<(), Strin
             ));
         }
     }
-    let has_host_query = parsed
-        .query_pairs()
-        .any(|(name, value)| name.eq_ignore_ascii_case("host") && !value.is_empty());
-    if parsed.host_str().is_none() && !has_host_query {
-        return Err("Connection URLs must include a host or a host query parameter.".to_string());
+    match profile.driver {
+        DatabaseDriver::PostgreSql => {
+            if !matches!(parsed.scheme(), "postgres" | "postgresql") {
+                return Err(
+                    "PostgreSQL profiles require a postgres:// or postgresql:// URL.".to_string(),
+                );
+            }
+            let has_host_query = parsed
+                .query_pairs()
+                .any(|(name, value)| name.eq_ignore_ascii_case("host") && !value.is_empty());
+            if parsed.host_str().is_none() && !has_host_query {
+                return Err(
+                    "Connection URLs must include a host or a host query parameter.".to_string(),
+                );
+            }
+        }
+        DatabaseDriver::MySql => {
+            if parsed.scheme() != "mysql" {
+                return Err("MySQL profiles require a mysql:// URL.".to_string());
+            }
+            validate_mysql_query_parameters(parsed.query_pairs())?;
+            if parsed.host_str().is_none_or(str::is_empty) {
+                return Err("MySQL connection URLs must include a host.".to_string());
+            }
+        }
+        DatabaseDriver::Sqlite => {
+            resolve_sqlite_location(&profile.url)?;
+        }
     }
     Ok(())
 }

@@ -9,7 +9,7 @@ same host boundary used by the desktop app. The commands use the locally built
 
 | Tool | Requirement |
 | --- | --- |
-| Rust | 1.92 or newer |
+| Rust | 1.94 or newer |
 | Cargo target | `wasm32-wasip2` |
 | Developaa CLI | Built from this repository |
 

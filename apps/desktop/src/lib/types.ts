@@ -356,10 +356,12 @@ export interface SecurityFinding {
   message: string;
 }
 
+export type DatabaseDriver = "postgresql" | "mysql" | "sqlite";
+
 export interface DatabaseConnectionProfile {
   id: string;
   name: string;
-  driver: "postgresql";
+  driver: DatabaseDriver;
   url: string;
 }
 
@@ -372,7 +374,7 @@ export interface DatabaseHistoryEntry {
   id: string;
   profileId?: string;
   profileName: string;
-  driver: "postgresql";
+  driver: DatabaseDriver;
   query: string;
   status: "succeeded" | "failed" | "cancelled";
   durationMs?: number;

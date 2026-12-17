@@ -217,7 +217,7 @@ export function TopNav({
       {
         id: "database",
         label: "Database Inspector",
-        detail: "PostgreSQL schema and read-only queries",
+        detail: "PostgreSQL, MySQL, and SQLite read-only queries",
         icon: Database,
         run: () => onNavigate({ name: "database" }),
       },

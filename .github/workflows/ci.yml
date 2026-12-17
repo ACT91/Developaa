@@ -78,7 +78,7 @@ jobs:
       - run: node tests/plugin-schema-smoke.mjs
 
   desktop-adapter-e2e:
-    name: Desktop adapters · PostgreSQL
+    name: Desktop adapters · PostgreSQL and MySQL
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -94,6 +94,20 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: developaa-root
+          MYSQL_DATABASE: developaa
+          MYSQL_USER: developaa
+          MYSQL_PASSWORD: developaa
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -u developaa -pdevelopaa"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -106,6 +120,10 @@ jobs:
         env:
           DATABASE_URL: postgres://developaa:developaa@localhost:5432/developaa
         run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked postgres_adapter_reads_metadata_and_rows_without_writes -- --ignored --nocapture
+      - name: Exercise the MySQL adapter against a disposable database
+        env:
+          MYSQL_DATABASE_URL: mysql://developaa:developaa@127.0.0.1:3306/developaa
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked mysql_adapter_reads_metadata_rows_and_cancels_without_writes -- --ignored --nocapture
 
   desktop-packaging:
     name: Desktop package · ${{ matrix.os }}

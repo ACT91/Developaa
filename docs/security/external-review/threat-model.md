@@ -10,10 +10,11 @@ every control is perfect.
 Developaa is a local-first desktop workspace built with Rust, Tauri 2, React,
 and a local WebAssembly plugin host. It inspects registered project folders,
 displays IDE diagnostics and Git state, runs declared npm scripts, saves API
-collections and environments and PostgreSQL connection profiles, sends HTTP
-requests using OS credential-store secrets, queries saved PostgreSQL profiles in
-a read-only transaction, scans project text for credential patterns, previews
-source files, and runs local `.dap` plugins.
+collections and environments and database connection profiles, sends HTTP
+requests using OS credential-store secrets, queries saved PostgreSQL and MySQL
+profiles in read-only transactions or local SQLite files read-only, scans
+project text for credential patterns, previews source files, and runs local
+`.dap` plugins.
 
 The review covers the repository at `0.1.0`, including:
 
@@ -30,8 +31,9 @@ The review covers the repository at `0.1.0`, including:
 - source code and project files that the developer opens;
 - project names, paths, Git state, diagnostics, and activity metadata;
 - the local IPC token and runtime handshake file;
-- saved PostgreSQL profile metadata, database passwords in the OS credential
-  store, local query history, schema snapshots, and query results;
+- saved database profile metadata with local file paths for SQLite,
+  PostgreSQL/MySQL passwords in the OS credential store, local query history,
+  schema snapshots, and query results;
 - HTTP request and response data, API collections and environment metadata,
   redacted request history, and API secret values in the OS credential store;
 - local export files, including API metadata and database result exports;
@@ -60,9 +62,10 @@ any registered Tauri command. Therefore:
   plugin packages, API workspace metadata, database profiles and secrets,
   import/export destinations, and secret variable/profile declarations;
 - a compromised webview can overwrite or delete credential-store entries for
-  variables declared as secret in saved API metadata or profiles declared in
-  saved database metadata, just as it can send requests that resolve API secrets
-  or run queries that resolve database passwords;
+  variables declared as secret in saved API metadata or password-bearing
+  PostgreSQL/MySQL profiles declared in saved database metadata, just as it can
+  send requests that resolve API secrets or run queries that resolve database
+  passwords or read a saved SQLite file;
 - the webview must not be the only enforcement point for a boundary;
 - the CSP is defense in depth, not an authorization system.
 
@@ -128,31 +131,49 @@ secrets or history and only write new files outside application data. Redirects
 follow the HTTP client defaults. The inspector is not an SSRF protection layer;
 reaching local services is intentional for a developer tool.
 
-The PostgreSQL inspector uses saved workspace-scoped profiles. Saved URLs accept
-only `postgres://` or `postgresql://` with a host (or host query parameter) and
-reject embedded passwords, fragments, and likely credential query parameters;
-passwords live only in the OS credential store under the `developaa.database`
-service and are inserted into the URL in memory at connection time. Stale
-credentials are removed when profiles or workspaces disappear. Schema inspection
-and queries open a read-only transaction and connect with a 10 second timeout;
-queries are restricted to `SELECT`, `WITH`, or `EXPLAIN` after leading SQL
-comments, have a 15 second timeout, fetch at most 501 rows, display at most 500
-rows, reject results over 256 columns, and bound cells to 32K characters plus a
-truncation marker. The database user's grants are the real
-write boundary. Read-only enforcement is defense in depth, not a sandbox for
-database functions with side effects. Query history is local, bounded to 50
-entries, stores SQL text and redacted errors, and can be cleared; SQL text may
-contain literal values the developer typed. Schema snapshots and result rows
-stay in memory, and result exports write only new files outside application data
-without connection metadata or SQL text. An explicit cancel action is scoped to
-the active query for the selected workspace and profile: it records cancellation
-intent, aborts before query submission when no backend PID is known, and
-otherwise opens a separate short-lived same-profile connection (10 second
-connect timeout, 5 second cancel timeout) to call `pg_cancel_backend` for the
-recorded backend PID. A user-cancelled attempt is recorded in history as
+The database inspector uses saved workspace-scoped profiles for PostgreSQL,
+MySQL, and SQLite. PostgreSQL URLs accept only `postgres://` or
+`postgresql://` with a host (or host query parameter); MySQL URLs require
+`mysql://` with a host and accept only documented connection parameters
+(`sslmode`/`ssl-mode`, `charset`, `collation`, `timezone`/`time-zone`,
+`statement-cache-capacity`, and `tls-sni-servername`). Both reject embedded
+passwords, fragments, and likely credential query parameters; passwords live
+only in the OS credential store under the `developaa.database` service and are
+inserted into the URL in memory at connection time. SQLite profiles require an
+absolute `sqlite://` path, reject credentials, hosts, ports, fragments,
+`:memory:`, relative paths, `file:` URIs, percent-encoded separators or
+delimiters, and NUL bytes, and allow only `mode=ro`, `immutable`, and `cache`
+options; they have no password and are opened read-only with bundled SQLite
+without URL-parsing fallback. Stale credentials are removed when profiles or
+workspaces disappear or a profile switches to SQLite. Schema inspection and
+queries use a read-only transaction for PostgreSQL (`BEGIN READ ONLY`) and
+MySQL (`START TRANSACTION READ ONLY`) and a read-only connection for SQLite,
+with a 10 second connect timeout; schema inspection reads `information_schema`
+or `sqlite_schema`/`pragma_table_info`, caps at 300 tables and 2,000 columns,
+and marks truncation. Queries are restricted to `SELECT`, `WITH`, or `EXPLAIN`
+after leading SQL comments, must pass a dialect-aware single-statement check
+that rejects multiple statements, unterminated literals/comments, MySQL
+executable comments, and MySQL `SELECT ... INTO OUTFILE`/`DUMPFILE`, have a 15
+second timeout, fetch at most 501 rows, display at most 500 rows, reject results
+over 256 columns, and bound cells to 32K characters plus a truncation marker.
+The database user's grants (PostgreSQL/MySQL) or local file permissions (SQLite)
+are the real write boundary. Read-only enforcement and statement gates are
+defense in depth, not a sandbox for database functions with side effects. Query
+history is local, bounded to 50 entries, stores SQL text and redacted errors,
+and can be cleared; SQL text may contain literal values the developer typed.
+Schema snapshots and result rows stay in memory, and result exports write only
+new files outside application data without connection metadata or SQL text. An
+explicit cancel action is scoped to the active query for the selected workspace
+and profile: it records cancellation intent, aborts before query submission
+when no server target is known, and otherwise opens a separate short-lived
+same-profile connection (10 second connect timeout, 5 second cancel timeout) to
+call `pg_cancel_backend` for the recorded PostgreSQL backend PID or `KILL QUERY`
+for the recorded MySQL connection ID (MySQL requires privileges over that
+connection). SQLite cancellation interrupts the local query with a progress
+handler reading atomic flags. A user-cancelled attempt is recorded in history as
 `cancelled` without a row count or error; cancellation leaves the read-only
-transaction, query limits, and 15 second timeout unchanged. Additional database
-drivers remain planned.
+transaction, query limits, and 15 second timeout unchanged. Writes and
+migrations remain unimplemented.
 
 The OSV.dev advisory check sends a fixed-schema query to `api.osv.dev` only
 after a confirmation step in the desktop UI. It sends the names, versions, and
@@ -177,7 +198,7 @@ commit SHA, which is a supply-chain hardening opportunity.
 | A2 | Malicious plugin | Controls a `.dap` package the developer installs | host escape, capability bypass, resource exhaustion, audit tampering |
 | A3 | Compromised webview | Runs script in the webview through a dependency or content bug | invoking commands with arbitrary paths, URLs, queries, or export destinations |
 | A4 | Same-user process | Runs as the developer on the same machine | reading the IPC token, database, logs, and project files; calling IPC methods |
-| A5 | Malicious network peer | Controls an HTTP or PostgreSQL endpoint or OSV.dev response the developer contacts | response parsing, resource exhaustion, error leakage, query side effects, untrusted advisory text |
+| A5 | Malicious network peer | Controls an HTTP, PostgreSQL, or MySQL endpoint or OSV.dev response the developer contacts | response parsing, resource exhaustion, error leakage, query side effects, untrusted advisory text |
 | A6 | Compromised dependency or build | Controls a crate, npm package, action, or build step | code execution in the app or release artifact |
 | A7 | Release attacker | Can alter artifacts, tags, or release metadata | unsigned or substituted installers, checksum mismatch, provenance mismatch |
 
@@ -193,9 +214,10 @@ commit SHA, which is a supply-chain hardening opportunity.
    existing files.
 4. Only declared project scripts can be launched, and they run in the project
    root with explicit user action.
-5. The HTTP and PostgreSQL inspectors enforce their documented methods, limits,
-   timeouts, and read-only transaction, and secret values remain in the OS
-   credential store.
+5. The HTTP and database inspectors enforce their documented methods, schemes,
+   limits, timeouts, read-only transactions or read-only SQLite opens, and
+   credential-store boundaries, and secret values remain in the OS credential
+   store.
 6. The IPC token is not exposed to the webview or plugin guests, and handshake
    ordering and framing are enforced.
 7. Plugin guests cannot reach ambient filesystem, network, environment, or
@@ -242,12 +264,14 @@ unless the reviewer can show a higher-impact consequence:
 
 - same-user processes can read the runtime token and Sled data;
 - Sled data is not encrypted at rest; stored API metadata, non-secret
-  variables, database profile URLs without passwords, and local query history
-  (including typed SQL text) are readable there, while API secret values and
-  database passwords are kept in the OS credential store;
-- API secret and database password protection depends on the operating system
-  credential store, and a compromised webview can invoke the secret commands
-  for declared API variables or saved database profiles;
+  variables, database profile metadata (URLs without passwords and SQLite local
+  file paths), and local query history (including typed SQL text) are readable
+  there, while API secret values and PostgreSQL/MySQL passwords are kept in the
+  OS credential store;
+- API secret and PostgreSQL/MySQL password protection depends on the operating
+  system credential store, and a compromised webview can invoke the secret
+  commands for declared API variables or saved password-bearing database
+  profiles;
 - the HTTP inspector can reach localhost and private networks;
 - project scripts run with the developer's privileges and are not sandboxed;
 - `style-src 'unsafe-inline'` remains in the CSP;
@@ -266,11 +290,12 @@ unless the reviewer can show a higher-impact consequence:
 4. Can the HTTP inspector or API secret handling be made to leak data, bypass
    its limits, resolve unexpected variables, or follow a redirect into an
    unintended scheme or credential scope?
-5. Can the PostgreSQL inspector escape the read-only transaction, execute
-   multiple statements, bypass profile URL validation, leak connection
-   credentials or stored passwords in errors/history/exports, cancel another
-   workspace/profile's query or an arbitrary backend, or exceed schema, result,
-   history, or export bounds?
+5. Can the PostgreSQL, MySQL, or SQLite inspector escape read-only enforcement,
+   execute multiple statements or MySQL file-output clauses, bypass profile URL
+   validation, leak connection credentials or stored passwords in
+   errors/history/exports, read or write an unintended SQLite path, cancel
+   another workspace/profile's query or an arbitrary backend, or exceed schema,
+   result, history, or export bounds?
 6. Can an IPC peer bypass the handshake, replay a token, exceed framing or
    connection limits, or reach an unintended method?
 7. Can a malicious plugin package pass validation with a manifest/hash mismatch,

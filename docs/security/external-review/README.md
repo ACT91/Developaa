@@ -19,13 +19,14 @@ satisfy the independent-review gate. Those activities are recorded separately.
 
 ## Why this review is needed
 
-Milestone 2 of the [roadmap](../../../Roadmap.md) requires an independent
-security review before Developaa can call its release baseline complete. The
-current [review record](../review.md) is a maintainer self-review. The project
-is a local-first desktop application that reads project files, runs project
-scripts, opens local network connections, inspects PostgreSQL, and hosts local
-WebAssembly plugins, so the review should focus on boundary crossings rather
-than generic web-application checklists.
+The hardening roadmap in the [product direction](../../product/vision.md)
+requires an independent security review before Developaa can call its release
+baseline complete. The current [review record](../review.md) is a maintainer
+self-review. The project is a local-first desktop application that reads project
+files, runs project scripts, opens local network connections, inspects
+PostgreSQL, MySQL, and SQLite databases, and hosts local WebAssembly plugins, so
+the review should focus on boundary crossings rather than generic web-application
+checklists.
 
 ## Scope
 
@@ -35,11 +36,12 @@ In scope:
 - the embedded Rust engine, local storage, and local IPC server;
 - the VS Code connector and its JSON-RPC client;
 - the source viewer, security scanner, dependency inventory, environment probes,
-  port inspection, HTTP inspector, API collections/environments/history and
-  API and database OS credential-store secret handling, PostgreSQL inspector,
-  and import/export boundaries;
+  port inspection, HTTP inspector, API collections/environments/history and API
+  and database OS credential-store secret handling, the read-only PostgreSQL,
+  MySQL, and SQLite database inspector, and import/export boundaries;
 - managed project-script launch and process-tree termination;
-- application-log, plugin-audit, dependency-SBOM, and API metadata export;
+- application-log, plugin-audit, dependency-SBOM, API metadata, and database
+  result export;
 - local plugin package validation, signing, capability grants, and the Wasmtime
   host;
 - the release workflows, checksum generation, artifact flattening, and build
@@ -93,8 +95,9 @@ Developaa has five trust zones:
    scripts, and `.dap` plugin packages. Project content is untrusted until the
    developer acts on it; project scripts are explicitly trusted when launched.
    Plugin guests are untrusted WASM.
-5. **Network peers.** HTTP servers and PostgreSQL servers. Responses, rows, and
-   errors are untrusted input.
+5. **Network peers.** HTTP servers and PostgreSQL and MySQL servers. Responses,
+   rows, and errors are untrusted input. Local SQLite database files are
+   untrusted local input opened read-only.
 
 The detailed threat model is in [threat-model.md](threat-model.md). The
 entry-point inventory is in [attack-surface.md](attack-surface.md).
@@ -159,13 +162,15 @@ Ranked by expected risk:
 3. **Command and process execution.** `start_project_script` accepts only a
    script declared in the project's `package.json`; check argument injection,
    shell behavior on Windows, process-tree termination, and output handling.
-4. **HTTP, API secrets, PostgreSQL, and advisory lookups.** Check URL and header
+4. **HTTP, API secrets, database, and advisory lookups.** Check URL and header
    validation, type restriction, redirects, response limits, template and
    authentication-helper handling, header and URL redaction, history and export
    boundaries, API and database credential-store account scoping and cleanup,
-   profile URL validation, import bounds and merge behavior, read-only
-   enforcement, statement restrictions, timeouts, explicit cancellation scope
-   and permissions, and error leakage. SSRF is an
+   profile URL validation across PostgreSQL, MySQL, and SQLite (including SQLite
+   path and read-only opening rules), import bounds and merge behavior, read-only
+   enforcement, keyword and single-statement gates, timeouts, explicit
+   cancellation scope and permissions for `pg_cancel_backend`, `KILL QUERY`,
+   and SQLite interrupts, and error leakage. SSRF is an
    accepted local-tool behavior, but a bypass of the documented limits is not.
    For the OSV.dev advisory check, check the fixed endpoints, query and detail
    caps, and that no paths or file contents leave the machine; the UI

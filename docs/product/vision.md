@@ -4,7 +4,7 @@
 
 > **Document status:** Product direction and current scope. The application has a
 > working local foundation: project intelligence, environment inspection, npm
-> service management, HTTP and PostgreSQL inspectors, a local security scan, a
+> service management, HTTP and database inspectors, a local security scan, a
 > read-only source viewer, and a VS Code metadata connector. Items marked
 > **planned** are not implemented. No dates, delivery commitments, benchmarks,
 > screenshots, or demo data are implied.
@@ -145,12 +145,14 @@ local metadata import/export are implemented.
 
 ### Step 5 — Inspect a database
 
-Connect to PostgreSQL, read schema metadata, and execute read-only `SELECT`,
-`WITH`, and `EXPLAIN` statements with bounded results and timeouts.
+Connect to PostgreSQL, MySQL, or SQLite, read schema metadata, and execute
+read-only `SELECT`, `WITH`, and `EXPLAIN` statements with bounded results and
+timeouts.
 
-**Current:** PostgreSQL only. Saved profiles, a schema tree, bounded query
-history, read-only queries, explicit cancellation of the running query, and
-CSV/JSON result export are implemented. Additional drivers are planned.
+**Current:** PostgreSQL, MySQL, and SQLite are supported read-only drivers.
+Saved profiles, a schema tree, bounded query history, read-only queries,
+explicit cancellation of the running query, and CSV/JSON result export are
+implemented. Writes and migrations are not implemented.
 
 ### Step 6 — Monitor code and development activity
 
@@ -183,7 +185,7 @@ advisory intelligence are planned.
 | Services & Process Output | Available | Declared npm scripts, process metadata, stdout/stderr, process stop |
 | Local Ports | Available | TCP listeners with process metadata and exact-PID managed-service correlation |
 | API Inspector | Available | HTTP/HTTPS requests, collections, environments, keyring secrets, redacted history, import/export |
-| PostgreSQL Inspector | Available | Keyring-backed profiles, schema tree, bounded history, read-only queries with explicit cancellation, CSV/JSON result export |
+| Database Inspector | Available | Keyring-backed PostgreSQL and MySQL profiles, path-based read-only SQLite profiles, schema tree, bounded history, read-only queries with explicit cancellation, CSV/JSON result export |
 | Git Workspace | Partial | Branch, upstream, file states, and a bounded commit sample; staging, committing, and branch switching remain in the IDE |
 | Security Inspection | Partial | Local pattern scan only; advisory lookup is a separate dependency action; broader advisory intelligence is planned |
 | Extension Platform | Planned | Plugin host, SDK, permissions, signing, sandbox, marketplace |
@@ -254,21 +256,27 @@ store, history excludes headers and bodies, and import/export excludes secret
 values and history. Cross-device sync, collection scripts, and arbitrary
 authentication schemes are not implemented.
 
-### 5.5 PostgreSQL inspector
+### 5.5 Database inspector
 
 The database surface is read-only by design. Workspace-scoped connection
-profiles keep URLs free of embedded passwords and store passwords only in the
-operating system credential store. Schema inspection reads a bounded
-`information_schema` tree, explicit queries run in a read-only transaction,
-accept only `SELECT`, `WITH`, and `EXPLAIN`, enforce timeouts, and bound returned
-rows, columns, and cell size. An explicit Cancel action while a query runs sends
-PostgreSQL's cancel request for that active backend and records a `cancelled`
-history entry without rows or error text; existing read-only limits and timeouts
-are unchanged. Local query history is bounded and clearable, with redacted
-errors; result snapshots can be exported as CSV or versioned JSON.
+profiles support PostgreSQL, MySQL, and SQLite. PostgreSQL and MySQL profile
+URLs keep passwords out of saved metadata and store passwords only in the
+operating system credential store; SQLite profiles point to an absolute local
+file opened read-only and do not store passwords. Schema inspection reads a
+bounded catalog (`information_schema` for PostgreSQL and MySQL, `sqlite_schema`
+and `pragma_table_info` for SQLite) and marks truncation. Explicit queries
+accept only `SELECT`, `WITH`, and `EXPLAIN`, must pass a dialect-aware
+single-statement gate, run in a read-only transaction (PostgreSQL and MySQL) or
+on a read-only SQLite connection, enforce timeouts, and bound returned rows,
+columns, and cell size. An explicit Cancel action while a query runs stops only
+that active query: PostgreSQL uses `pg_cancel_backend`, MySQL uses `KILL QUERY`
+over a separate same-profile connection, and SQLite interrupts locally with a
+progress handler. Cancelled attempts are recorded as `cancelled` history
+entries without rows or error text; existing read-only limits and timeouts are
+unchanged. Local query history is bounded and clearable, with redacted errors;
+result snapshots can be exported as CSV or versioned JSON.
 
-Additional drivers are planned. Writes and migrations are outside the current
-boundary.
+Writes and migrations are outside the current boundary.
 
 ### 5.6 Security inspection
 
@@ -326,7 +334,7 @@ Interface           Tauri command surface · authenticated local JSON-RPC
                     │
 Intelligence        Rust engine: registry · diagnostics · git · activity · analysis
                     │
-Tool adapters       Environment · dependencies · services · ports · HTTP · PostgreSQL · security · source preview
+Tool adapters       Environment · dependencies · services · ports · HTTP · database · security · source preview
                     │
 Platform            Tokio · Sled · local runtime handshake · Tauri packaging
 ```
@@ -358,8 +366,8 @@ adapters are explicit local actions and are not exposed to connectors.
 - The source viewer reads one file on demand inside a registered project root,
   with containment, deny-list, encoding, binary, and size checks. Contents are
   never persisted.
-- API requests and database connections are explicit developer actions. They are
-  made directly from the local machine without a proxy.
+- API requests and database connections or file opens are explicit developer
+  actions. They are made directly from the local machine without a proxy.
 - Service output is session-scoped and not written to the engine store. Database
   profile passwords live in the operating system credential store; profile
   metadata and bounded query history are local engine data, while schema
@@ -376,16 +384,17 @@ No dates or delivery commitments are implied.
 
 1. **Foundation — current.** Project intelligence, VS Code connector, environment
    and dependency inspection, npm service management, local port inspection, API
-   and PostgreSQL inspectors, local security scan, source preview, and headless
+   and database inspectors, local security scan, source preview, and headless
    engine.
 2. **Hardening — in progress.** Process lifecycle tests, network and database
    limits, packaging, accessibility, and documentation accuracy.
 3. **Reach.** Task-oriented CLI, additional IDE connectors, and environment
    profiles.
-4. **Data and services.** Service history, container integration, additional
-   database drivers, and remaining cross-tool depth; saved API collections and
-   database profiles/schema/history and explicit query cancellation are
-   implemented.
+4. **Data and services.** Service history, container integration, and remaining
+   cross-tool depth; saved API collections, read-only database
+   profiles/schema/history for PostgreSQL, MySQL, and SQLite, and explicit query
+   cancellation are implemented. Additional database features are not
+   committed.
 5. **Extension platform.** Plugin host, SDK, signed local installation, and a
    reviewed marketplace.
 6. **Deeper intelligence.** Dependency advisory context, trend history, and
