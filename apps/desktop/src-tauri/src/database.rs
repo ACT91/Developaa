@@ -7,7 +7,8 @@
 //! accepted by the keyword gate.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use developaa_core::Core;
@@ -28,13 +29,173 @@ use crate::api::SecretStore;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const QUERY_TIMEOUT: Duration = Duration::from_secs(15);
+const CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DatabaseQueryOutcome {
     pub result: Option<DatabaseQueryResult>,
     pub error: Option<String>,
+    pub cancelled: bool,
     pub state: DatabaseWorkspaceState,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseCancelOutcome {
+    pub requested: bool,
+}
+
+struct ActiveQuery {
+    token: u64,
+    workspace_id: String,
+    profile_id: String,
+    backend_pid: Option<i32>,
+    cancel_sender: tokio::sync::watch::Sender<bool>,
+}
+
+#[derive(Clone, Copy)]
+struct CancelTarget {
+    token: u64,
+    backend_pid: Option<i32>,
+}
+
+/// Tracks the one active read-only query so an explicit cancel action can
+/// target its PostgreSQL backend without waiting behind the query operation.
+pub struct QueryCancellation {
+    next_token: AtomicU64,
+    active: Mutex<Option<ActiveQuery>>,
+}
+
+impl Default for QueryCancellation {
+    fn default() -> Self {
+        Self {
+            next_token: AtomicU64::new(1),
+            active: Mutex::new(None),
+        }
+    }
+}
+
+impl QueryCancellation {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn lock_active(&self) -> std::sync::MutexGuard<'_, Option<ActiveQuery>> {
+        self.active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn begin(&self, workspace_id: &str, profile_id: &str) -> Result<QueryRunGuard<'_>, String> {
+        let mut active = self.lock_active();
+        if active.is_some() {
+            return Err("Another read-only query is already running.".to_string());
+        }
+        let token = self.next_token.fetch_add(1, Ordering::Relaxed);
+        let (cancel_sender, cancel_receiver) = tokio::sync::watch::channel(false);
+        *active = Some(ActiveQuery {
+            token,
+            workspace_id: workspace_id.to_string(),
+            profile_id: profile_id.to_string(),
+            backend_pid: None,
+            cancel_sender,
+        });
+        Ok(QueryRunGuard {
+            cancellation: self,
+            token,
+            cancel_receiver,
+        })
+    }
+
+    fn request_cancel(&self, workspace_id: &str, profile_id: &str) -> Option<CancelTarget> {
+        let mut active = self.lock_active();
+        let active = active.as_mut()?;
+        if active.workspace_id != workspace_id || active.profile_id != profile_id {
+            return None;
+        }
+        active.cancel_sender.send_replace(true);
+        Some(CancelTarget {
+            token: active.token,
+            backend_pid: active.backend_pid,
+        })
+    }
+
+    fn matches_active(&self, token: u64, backend_pid: i32) -> bool {
+        let active = self.lock_active();
+        matches!(
+            active.as_ref(),
+            Some(entry) if entry.token == token && entry.backend_pid == Some(backend_pid)
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_backend_pid(&self, workspace_id: &str, profile_id: &str) -> Option<i32> {
+        let active = self.lock_active();
+        active
+            .as_ref()
+            .filter(|entry| entry.workspace_id == workspace_id && entry.profile_id == profile_id)
+            .and_then(|entry| entry.backend_pid)
+    }
+
+    fn clear(&self, token: u64) {
+        let mut active = self.lock_active();
+        if active.as_ref().is_some_and(|entry| entry.token == token) {
+            *active = None;
+        }
+    }
+}
+
+struct QueryRunGuard<'a> {
+    cancellation: &'a QueryCancellation,
+    token: u64,
+    cancel_receiver: tokio::sync::watch::Receiver<bool>,
+}
+
+impl QueryRunGuard<'_> {
+    fn set_backend_pid(&self, backend_pid: i32) {
+        let mut active = self.cancellation.lock_active();
+        if let Some(entry) = active.as_mut() {
+            if entry.token == self.token {
+                entry.backend_pid = Some(backend_pid);
+            }
+        }
+    }
+
+    fn is_cancel_requested(&self) -> bool {
+        *self.cancel_receiver.borrow()
+    }
+}
+
+impl Drop for QueryRunGuard<'_> {
+    fn drop(&mut self) {
+        self.cancellation.clear(self.token);
+    }
+}
+
+enum QueryRunError {
+    Cancelled,
+    Failed(String),
+}
+
+async fn wait_for_cancel(receiver: &mut tokio::sync::watch::Receiver<bool>) {
+    loop {
+        let already_requested = *receiver.borrow();
+        if already_requested {
+            return;
+        }
+        if receiver.changed().await.is_err() {
+            std::future::pending::<()>().await;
+            return;
+        }
+    }
+}
+
+fn is_postgres_cancel_error(error: &sqlx::Error) -> bool {
+    match error {
+        sqlx::Error::Database(database) => database.code().as_deref() == Some("57014"),
+        _ => false,
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -269,21 +430,63 @@ fn display_cell(
     bound_cell(value)
 }
 
-pub(crate) async fn execute_postgres_query(
+async fn execute_postgres_query_controlled(
     connection_url: &str,
     query: &str,
-) -> Result<DatabaseQueryResult, String> {
-    let mut connection =
-        tokio::time::timeout(CONNECT_TIMEOUT, sqlx::PgConnection::connect(connection_url))
-            .await
-            .map_err(|_| "PostgreSQL connection timed out after 10 seconds.".to_string())?
-            .map_err(|error| format!("PostgreSQL connection failed: {error}"))?;
+    mut run: Option<&mut QueryRunGuard<'_>>,
+) -> Result<DatabaseQueryResult, QueryRunError> {
+    if run
+        .as_ref()
+        .is_some_and(|guard| guard.is_cancel_requested())
+    {
+        return Err(QueryRunError::Cancelled);
+    }
+    let connect =
+        tokio::time::timeout(CONNECT_TIMEOUT, sqlx::PgConnection::connect(connection_url));
+    let connect_result = match run.as_deref_mut() {
+        Some(guard) => {
+            tokio::select! {
+                biased;
+                _ = wait_for_cancel(&mut guard.cancel_receiver) => {
+                    return Err(QueryRunError::Cancelled);
+                }
+                result = connect => result,
+            }
+        }
+        None => connect.await,
+    };
+    let mut connection = connect_result
+        .map_err(|_| {
+            QueryRunError::Failed("PostgreSQL connection timed out after 10 seconds.".to_string())
+        })?
+        .map_err(|error| QueryRunError::Failed(format!("PostgreSQL connection failed: {error}")))?;
+
+    let backend_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut connection)
+        .await
+        .map_err(|error| QueryRunError::Failed(format!("PostgreSQL connection failed: {error}")))?;
+    if let Some(guard) = run.as_deref() {
+        guard.set_backend_pid(backend_pid);
+        if guard.is_cancel_requested() {
+            return Err(QueryRunError::Cancelled);
+        }
+    }
+
     sqlx::query("BEGIN READ ONLY")
         .execute(&mut connection)
         .await
-        .map_err(|error| format!("Could not start a read-only transaction: {error}"))?;
+        .map_err(|error| {
+            QueryRunError::Failed(format!("Could not start a read-only transaction: {error}"))
+        })?;
+    if let Some(guard) = run.as_deref() {
+        if guard.is_cancel_requested() {
+            let _ = sqlx::query("ROLLBACK").execute(&mut connection).await;
+            return Err(QueryRunError::Cancelled);
+        }
+    }
+
     let started = Instant::now();
-    let rows = tokio::time::timeout(QUERY_TIMEOUT, async {
+    let query_result = tokio::time::timeout(QUERY_TIMEOUT, async {
         use futures_util::{StreamExt, TryStreamExt};
         // The developer supplies the complete statement. It has already been
         // restricted to SELECT/WITH/EXPLAIN and runs inside a READ ONLY
@@ -294,9 +497,26 @@ pub(crate) async fn execute_postgres_query(
             .try_collect::<Vec<sqlx::postgres::PgRow>>()
             .await
     })
-    .await
-    .map_err(|_| "Query timed out after 15 seconds.".to_string())?
-    .map_err(|error| format!("Query failed: {error}"))?;
+    .await;
+    let rows = match query_result {
+        Err(_) => {
+            return Err(QueryRunError::Failed(
+                "Query timed out after 15 seconds.".to_string(),
+            ));
+        }
+        Ok(Err(error)) => {
+            let _ = sqlx::query("ROLLBACK").execute(&mut connection).await;
+            let cancelled = run
+                .as_deref()
+                .is_some_and(|guard| guard.is_cancel_requested())
+                && is_postgres_cancel_error(&error);
+            if cancelled {
+                return Err(QueryRunError::Cancelled);
+            }
+            return Err(QueryRunError::Failed(format!("Query failed: {error}")));
+        }
+        Ok(Ok(rows)) => rows,
+    };
     let _ = sqlx::query("ROLLBACK").execute(&mut connection).await;
 
     let truncated = rows.len() > MAX_RESULT_ROWS;
@@ -311,10 +531,10 @@ pub(crate) async fn execute_postgres_query(
         })
         .unwrap_or_default();
     if columns.len() > MAX_RESULT_COLUMNS {
-        return Err(format!(
+        return Err(QueryRunError::Failed(format!(
             "Query returned {} columns; the display limit is {MAX_RESULT_COLUMNS} columns. Narrow the SELECT list.",
             columns.len()
-        ));
+        )));
     }
     let values = rows
         .iter()
@@ -332,8 +552,47 @@ pub(crate) async fn execute_postgres_query(
         duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         truncated,
     };
-    validate_query_result(&result)?;
+    validate_query_result(&result).map_err(QueryRunError::Failed)?;
     Ok(result)
+}
+
+#[cfg(test)]
+pub(crate) async fn execute_postgres_query(
+    connection_url: &str,
+    query: &str,
+) -> Result<DatabaseQueryResult, String> {
+    match execute_postgres_query_controlled(connection_url, query, None).await {
+        Ok(result) => Ok(result),
+        Err(QueryRunError::Failed(error)) => Err(error),
+        Err(QueryRunError::Cancelled) => Err("Query cancelled.".to_string()),
+    }
+}
+
+async fn cancel_postgres_backend(
+    connection_url: &str,
+    backend_pid: i32,
+    cancellation: &QueryCancellation,
+    target: CancelTarget,
+) -> Result<bool, String> {
+    let mut connection =
+        tokio::time::timeout(CONNECT_TIMEOUT, sqlx::PgConnection::connect(connection_url))
+            .await
+            .map_err(|_| "PostgreSQL cancel connection timed out after 10 seconds.".to_string())?
+            .map_err(|error| format!("PostgreSQL cancel connection failed: {error}"))?;
+    // Re-check after connecting so a query that finished while the cancel
+    // connection was opening cannot target a backend PID that has moved on.
+    if !cancellation.matches_active(target.token, backend_pid) {
+        return Ok(false);
+    }
+    tokio::time::timeout(
+        CANCEL_TIMEOUT,
+        sqlx::query_scalar("SELECT pg_cancel_backend($1)")
+            .bind(backend_pid)
+            .fetch_one(&mut connection),
+    )
+    .await
+    .map_err(|_| "PostgreSQL cancel request timed out after 5 seconds.".to_string())?
+    .map_err(|error| format!("PostgreSQL cancel request failed: {error}"))
 }
 
 fn table_kind(raw: &str) -> String {
@@ -463,18 +722,26 @@ pub async fn inspect_schema(
 
 /// Run one read-only statement, record redacted history, and return the
 /// snapshot plus updated workspace state. Validation failures return an error
-/// without touching history; connection or query failures are recorded.
+/// without touching history; connection, query, and cancelled attempts are
+/// recorded. Cancellation is an explicit action that targets only the active
+/// query for the selected workspace and profile.
 pub async fn run_query(
     core: &Core,
     secrets: &Arc<dyn SecretStore>,
     workspace_id: &WorkspaceId,
     profile_id: &str,
     query: &str,
+    cancellation: &QueryCancellation,
 ) -> Result<DatabaseQueryOutcome, String> {
     validate_read_only_query(query)?;
     let prepared = prepare_profile(core, secrets, workspace_id, profile_id).await?;
-    let outcome = execute_postgres_query(&prepared.connection_url, query).await;
-    let (entry, result, error) = match outcome {
+    let mut run = cancellation.begin(workspace_id.as_str(), &prepared.profile.id)?;
+    let started = Instant::now();
+    let outcome =
+        execute_postgres_query_controlled(&prepared.connection_url, query, Some(&mut run)).await;
+    drop(run);
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let (entry, result, error, cancelled) = match outcome {
         Ok(result) => {
             let entry = DatabaseHistoryEntry {
                 id: format!("hist_{}", uuid::Uuid::new_v4().simple()),
@@ -488,9 +755,24 @@ pub async fn run_query(
                 error: None,
                 recorded_at: now(),
             };
-            (entry, Some(result), None)
+            (entry, Some(result), None, false)
         }
-        Err(error) => {
+        Err(QueryRunError::Cancelled) => {
+            let entry = DatabaseHistoryEntry {
+                id: format!("hist_{}", uuid::Uuid::new_v4().simple()),
+                profile_id: Some(prepared.profile.id.clone()),
+                profile_name: prepared.profile.name.clone(),
+                driver: prepared.profile.driver,
+                query: query.to_string(),
+                status: DatabaseHistoryStatus::Cancelled,
+                duration_ms: Some(elapsed_ms),
+                row_count: None,
+                error: None,
+                recorded_at: now(),
+            };
+            (entry, None, None, true)
+        }
+        Err(QueryRunError::Failed(error)) => {
             let redacted = redact_database_error(&error, &prepared.secret_values);
             let entry = DatabaseHistoryEntry {
                 id: format!("hist_{}", uuid::Uuid::new_v4().simple()),
@@ -504,7 +786,7 @@ pub async fn run_query(
                 error: Some(redacted.clone()),
                 recorded_at: now(),
             };
-            (entry, None, Some(redacted))
+            (entry, None, Some(redacted), false)
         }
     };
     let state = core
@@ -516,8 +798,33 @@ pub async fn run_query(
     Ok(DatabaseQueryOutcome {
         result,
         error,
+        cancelled,
         state,
     })
+}
+
+pub async fn cancel_query(
+    core: &Core,
+    secrets: &Arc<dyn SecretStore>,
+    workspace_id: &WorkspaceId,
+    profile_id: &str,
+    cancellation: &QueryCancellation,
+) -> Result<DatabaseCancelOutcome, String> {
+    let Some(target) = cancellation.request_cancel(workspace_id.as_str(), profile_id) else {
+        return Ok(DatabaseCancelOutcome { requested: false });
+    };
+    let Some(backend_pid) = target.backend_pid else {
+        return Ok(DatabaseCancelOutcome { requested: true });
+    };
+    let prepared = prepare_profile(core, secrets, workspace_id, profile_id).await?;
+    if !cancellation.matches_active(target.token, backend_pid) {
+        return Ok(DatabaseCancelOutcome { requested: false });
+    }
+    let requested =
+        cancel_postgres_backend(&prepared.connection_url, backend_pid, cancellation, target)
+            .await
+            .map_err(|error| redact_database_error(&error, &prepared.secret_values))?;
+    Ok(DatabaseCancelOutcome { requested })
 }
 
 pub fn prepare_result_export(
@@ -679,6 +986,71 @@ mod tests {
             .await
             .expect_err("missing profile");
         assert!(error.contains("not found"));
+    }
+
+    #[test]
+    fn cancellation_tracks_only_the_active_workspace_and_profile_query() {
+        let cancellation = QueryCancellation::new();
+        let run = cancellation
+            .begin("ws_1", "profile_1")
+            .expect("begin active query");
+        assert!(cancellation.begin("ws_1", "profile_1").is_err());
+        assert!(cancellation.request_cancel("ws_2", "profile_1").is_none());
+        assert!(cancellation.request_cancel("ws_1", "profile_2").is_none());
+        assert!(!run.is_cancel_requested());
+
+        run.set_backend_pid(4242);
+        let target = cancellation
+            .request_cancel("ws_1", "profile_1")
+            .expect("matching active query");
+        assert_eq!(target.backend_pid, Some(4242));
+        assert!(run.is_cancel_requested());
+        assert!(cancellation.matches_active(target.token, 4242));
+        assert!(!cancellation.matches_active(target.token + 1, 4242));
+
+        drop(run);
+        assert!(!cancellation.matches_active(target.token, 4242));
+        assert!(cancellation.request_cancel("ws_1", "profile_1").is_none());
+    }
+
+    #[tokio::test]
+    async fn cancelled_query_stops_before_connecting() {
+        let cancellation = QueryCancellation::new();
+        let mut run = cancellation
+            .begin("ws_1", "profile_1")
+            .expect("begin active query");
+        cancellation
+            .request_cancel("ws_1", "profile_1")
+            .expect("request cancellation");
+        let outcome = execute_postgres_query_controlled(
+            "postgresql://dev@127.0.0.1:1/app",
+            "SELECT 1",
+            Some(&mut run),
+        )
+        .await;
+        assert!(matches!(outcome, Err(QueryRunError::Cancelled)));
+    }
+
+    #[tokio::test]
+    async fn cancel_before_backend_pid_marks_the_active_query_without_connecting() {
+        let (_directory, core, id) = setup().await;
+        let store = Arc::new(MemorySecretStore::default());
+        let secrets: Arc<dyn SecretStore> = store;
+        let cancellation = QueryCancellation::new();
+
+        let idle = cancel_query(&core, &secrets, &id, "profile_1", &cancellation)
+            .await
+            .expect("cancel with no active query");
+        assert!(!idle.requested);
+
+        let run = cancellation
+            .begin(id.as_str(), "profile_1")
+            .expect("begin active query");
+        let requested = cancel_query(&core, &secrets, &id, "profile_1", &cancellation)
+            .await
+            .expect("cancel active query before pid is known");
+        assert!(requested.requested);
+        assert!(run.is_cancel_requested());
     }
 
     #[test]

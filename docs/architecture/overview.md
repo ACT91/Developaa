@@ -33,7 +33,7 @@ pipeline.
   - database tools: `get_database_workspace`, `save_database_workspace`,
     `set_database_secret`, `clear_database_secret`,
     `get_database_secret_status`, `clear_database_history`,
-    `inspect_database_schema`, `run_database_query`,
+    `inspect_database_schema`, `run_database_query`, `cancel_database_query`,
     `export_database_result`;
   - local inspection: `scan_project_security`;
   - local diagnostics: `preview_logs`, `export_logs`,
@@ -57,7 +57,11 @@ operating system's listener table; the API inspector opens an HTTP connection
 using workspace-scoped collections, environment metadata, and secrets resolved
 from the operating system credential store; the database inspector uses saved
 workspace-scoped PostgreSQL profiles and a credential-store password to open a
-read-only connection for schema inspection or a query; the security scan reads
+read-only connection for schema inspection or a query. An explicit cancel action
+targets only the one active query for its workspace and profile, sending
+PostgreSQL's cancel request over a separate same-profile connection and
+recording a `cancelled` history entry; the query operation itself is not
+serialized behind the mutation lock. The security scan reads
 bounded text files under a registered root; dependency SBOM, API metadata, and
 database result exports write new local files chosen by the developer; the
 OSV.dev advisory check sends only registry-identified package names, versions,
@@ -156,8 +160,8 @@ collection:
 - npm script launch with stdout/stderr capture and process-tree stop;
 - local TCP listener inspection with exact-PID managed-service correlation;
 - HTTP requests through the local engine;
-- read-only PostgreSQL profile management, schema inspection, queries, bounded
-  history, and CSV/JSON result export;
+- read-only PostgreSQL profile management, schema inspection, queries, explicit
+  cancellation of the active query, bounded history, and CSV/JSON result export;
 - local pattern-based security scanning;
 - scoped source viewing; and
 - project removal, which stops managed processes for that project before
@@ -278,9 +282,10 @@ The `api` record contains collections, environment metadata (secret variables
 keep only their name and flag), and redacted history; API secret values are
 stored only in the operating system credential store. The `database` record
 contains PostgreSQL profile metadata with URLs that cannot embed passwords and
-bounded query history (SQL text, profile names, status, timing, and redacted
-errors); database passwords are stored only in the operating system credential
-store, and schema snapshots and query result rows are not persisted.
+bounded query history (SQL text, profile names, status including cancelled,
+timing, and redacted errors); database passwords are stored only in the
+operating system credential store, and schema snapshots and query result rows
+are not persisted.
 
 ## Current vs planned modules
 
@@ -298,7 +303,7 @@ store, and schema snapshots and query result rows are not persisted.
 | Service manager | Current | Declared npm scripts, process metadata, stdout/stderr, process-tree stop |
 | Local port inspection | Current | TCP listeners with process metadata; exact-PID correlation to managed services |
 | API inspector | Current | HTTP/HTTPS requests, headers, bodies, response inspection, timing, collections, environments, redacted history, keyring secrets, and local import/export |
-| PostgreSQL inspector | Current | Workspace-scoped profiles with keyring passwords, schema tree, bounded history, read-only SELECT/WITH/EXPLAIN, and CSV/JSON result export; no cancellation or additional drivers |
+| PostgreSQL inspector | Current | Workspace-scoped profiles with keyring passwords, schema tree, bounded history, read-only SELECT/WITH/EXPLAIN with explicit cancellation, and CSV/JSON result export |
 | Security inspection | Current | Local pattern scan only; advisory lookup is a separate dependency action |
 | Headless daemon | Current | Same core and IPC server as the desktop |
 | Plugin development CLI | Current | Scaffold, build, pack, validate, install, list, run, enable, disable, uninstall |

@@ -149,8 +149,8 @@ Connect to PostgreSQL, read schema metadata, and execute read-only `SELECT`,
 `WITH`, and `EXPLAIN` statements with bounded results and timeouts.
 
 **Current:** PostgreSQL only. Saved profiles, a schema tree, bounded query
-history, read-only queries, and CSV/JSON result export are implemented. Query
-cancellation and additional drivers are planned.
+history, read-only queries, explicit cancellation of the running query, and
+CSV/JSON result export are implemented. Additional drivers are planned.
 
 ### Step 6 — Monitor code and development activity
 
@@ -183,7 +183,7 @@ advisory intelligence are planned.
 | Services & Process Output | Available | Declared npm scripts, process metadata, stdout/stderr, process stop |
 | Local Ports | Available | TCP listeners with process metadata and exact-PID managed-service correlation |
 | API Inspector | Available | HTTP/HTTPS requests, collections, environments, keyring secrets, redacted history, import/export |
-| PostgreSQL Inspector | Available | Keyring-backed profiles, schema tree, bounded history, read-only queries, CSV/JSON result export |
+| PostgreSQL Inspector | Available | Keyring-backed profiles, schema tree, bounded history, read-only queries with explicit cancellation, CSV/JSON result export |
 | Git Workspace | Partial | Branch, upstream, file states, and a bounded commit sample; staging, committing, and branch switching remain in the IDE |
 | Security Inspection | Partial | Local pattern scan only; advisory lookup is a separate dependency action; broader advisory intelligence is planned |
 | Extension Platform | Planned | Plugin host, SDK, permissions, signing, sandbox, marketplace |
@@ -261,11 +261,14 @@ profiles keep URLs free of embedded passwords and store passwords only in the
 operating system credential store. Schema inspection reads a bounded
 `information_schema` tree, explicit queries run in a read-only transaction,
 accept only `SELECT`, `WITH`, and `EXPLAIN`, enforce timeouts, and bound returned
-rows, columns, and cell size. Local query history is bounded and clearable, with
-redacted errors; result snapshots can be exported as CSV or versioned JSON.
+rows, columns, and cell size. An explicit Cancel action while a query runs sends
+PostgreSQL's cancel request for that active backend and records a `cancelled`
+history entry without rows or error text; existing read-only limits and timeouts
+are unchanged. Local query history is bounded and clearable, with redacted
+errors; result snapshots can be exported as CSV or versioned JSON.
 
-Query cancellation and additional drivers are planned. Writes and migrations are
-outside the current boundary.
+Additional drivers are planned. Writes and migrations are outside the current
+boundary.
 
 ### 5.6 Security inspection
 
@@ -379,9 +382,10 @@ No dates or delivery commitments are implied.
    limits, packaging, accessibility, and documentation accuracy.
 3. **Reach.** Task-oriented CLI, additional IDE connectors, and environment
    profiles.
-4. **Data and services.** Service history, container integration, database query
-   cancellation and additional drivers, and remaining cross-tool depth; saved
-   API collections and database profiles/schema/history are implemented.
+4. **Data and services.** Service history, container integration, additional
+   database drivers, and remaining cross-tool depth; saved API collections and
+   database profiles/schema/history and explicit query cancellation are
+   implemented.
 5. **Extension platform.** Plugin host, SDK, signed local installation, and a
    reviewed marketplace.
 6. **Deeper intelligence.** Dependency advisory context, trend history, and

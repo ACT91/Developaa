@@ -47,7 +47,8 @@ model.
 | `get_database_secret_status` | `workspace_id` | Returns only `present` booleans for saved profiles; never returns passwords. | desktop `database` tests |
 | `clear_database_history` | `workspace_id` | Clears the workspace's local query history while preserving connection profiles. | core database tests |
 | `inspect_database_schema` | `workspace_id`, `profile_id` | Loads a saved profile and optional keyring password in memory; 10 s connect timeout; opens `BEGIN READ ONLY`; reads `information_schema` tables and columns with 301/2001 fetch limits, caps at 300 tables and 2,000 columns, and marks truncation; rolls back. Errors redact stored passwords and embedded URLs. | `developaa-database` tests; desktop `postgres_adapter_reads_metadata_and_rows_without_writes` |
-| `run_database_query` | `workspace_id`, `profile_id`, query | Loads a saved profile and optional keyring password in memory; validates a bounded query (16,384 chars) whose first word after leading SQL comments is `SELECT`, `WITH`, or `EXPLAIN`; opens `BEGIN READ ONLY`; 10 s connect timeout and 15 s query timeout; fetches 501/returns 500 rows, rejects results over 256 columns, and bounds cells to 32K characters plus a truncation marker; rolls back. Records bounded local history with the SQL text, metadata, and redacted error; result stays in memory. The DB user's grants are the real write boundary. | `developaa-database` tests; desktop `postgres_adapter_reads_metadata_and_rows_without_writes` |
+| `run_database_query` | `workspace_id`, `profile_id`, query | Loads a saved profile and optional keyring password in memory; validates a bounded query (16,384 chars) whose first word after leading SQL comments is `SELECT`, `WITH`, or `EXPLAIN`; reads `pg_backend_pid()` on the connection before `BEGIN READ ONLY`; 10 s connect timeout and 15 s query timeout; fetches 501/returns 500 rows, rejects results over 256 columns, and bounds cells to 32K characters plus a truncation marker; rolls back. Records bounded local history with the SQL text, metadata, status, and redacted error or cancellation; result stays in memory. The DB user's grants are the real write boundary. | `developaa-database` tests; desktop `postgres_adapter_reads_metadata_and_rows_without_writes` |
+| `cancel_database_query` | `workspace_id`, `profile_id` | Targets only the active read-only query matching the workspace and profile; records cancellation intent immediately, aborts before query submission when no backend PID is known, and otherwise opens a separate short-lived same-profile connection (10 s connect timeout, 5 s cancel timeout), re-checks that the query is still active after connecting, then runs bound `SELECT pg_cancel_backend($1)` with that recorded PID; errors redact stored passwords and embedded URLs. Does not wait on the query mutex and cannot target schema inspection, another workspace/profile, or an arbitrary PID. User-cancelled attempts are recorded as `cancelled` history entries with no row count or error. | desktop cancellation tests; hosted PostgreSQL e2e cancellation of `pg_sleep` in `postgres_adapter_reads_metadata_and_rows_without_writes` |
 | `export_database_result` | destination, format, result snapshot | Accepts only `csv` or `json`; validates result row/column bounds and serializes CSV or versioned `developaa.database.result` v1 JSON capped at 32 MB. Excludes connection details and query text, and writes only to a new file outside application data using the shared exclusive create/sync/remove-partial writer. | desktop `prepares_bounded_result_exports_without_connection_metadata`; export writer tests |
 | `get_runtime_status` | none | Returns endpoint, versions, data directory, connection counts. The IPC token is not included. | desktop tests |
 | `inspect_plugin_package` | package path | Validates manifest, hashes, and signature status; does not install. | plugin validation tests |
@@ -75,11 +76,13 @@ model.
   native dialogs, but the Rust commands do not prove the path came from a dialog.
   Check whether a compromised webview can exploit this beyond the documented UI
   action.
-- `send_api_request`, `inspect_database_schema`, and `run_database_query` are
-  intentionally able to reach arbitrary local/private targets. Check whether
-  their validation and limits can be bypassed, not whether SSRF is possible by
-  design. For database access, trace the keyword gate, READ ONLY transaction,
-  timeouts, row/column/cell caps, and error redaction.
+- `send_api_request`, `inspect_database_schema`, `run_database_query`, and
+  `cancel_database_query` are intentionally able to reach arbitrary
+  local/private targets. Check whether their validation and limits can be
+  bypassed, not whether SSRF is possible by design. For database access, trace
+  the keyword gate, READ ONLY transaction, timeouts, row/column/cell caps, and
+  error redaction, and verify cancellation is scoped to the active
+  workspace/profile's recorded backend PID rather than arbitrary PIDs.
 - A compromised webview can call the API and database secret commands directly.
   API secrets are scoped to secret variables declared in saved workspace
   metadata, and database passwords are scoped to saved connection profiles; the
@@ -190,9 +193,9 @@ Tests: `crates/developaa-storage` migration and preservation tests.
 
 - HTTP inspector: `send_api_request` in the desktop crate (workspace-scoped API
   collections, environments, and keyring secrets).
-- PostgreSQL inspector: `inspect_database_schema`, `run_database_query`, and
-  `export_database_result` in the desktop crate (workspace-scoped profiles and
-  keyring passwords).
+- PostgreSQL inspector: `inspect_database_schema`, `run_database_query`,
+  `cancel_database_query`, and `export_database_result` in the desktop crate
+  (workspace-scoped profiles and keyring passwords).
 - No telemetry endpoint, account system, or upload path.
 - The desktop loads local bundled assets only; the development server is
   confined to `devCsp`.

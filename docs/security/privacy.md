@@ -262,11 +262,21 @@ and marks truncation; queries are limited to `SELECT`, `WITH`, and `EXPLAIN`
 after leading SQL comments, with a 16,384-character query limit, 10 second
 connect timeout, 15 second query timeout, 500 displayed rows, rejection of
 results over 256 columns, and cells bounded to 32K characters plus a truncation
-marker. Schema snapshots and query results stay in memory and
-are not written to the engine store. Exporting a result snapshot writes CSV or
-`developaa.database.result` v1 JSON only to a new local file chosen by the
-developer, excluding connection details and query text. PostgreSQL is the only
-supported driver; query cancellation and additional drivers are planned.
+marker. Developaa reads the query connection's `pg_backend_pid()` before
+starting the read-only transaction so an explicit cancel action can target that
+backend. Cancellation targets only the active query for the selected workspace
+and profile: it records cancellation intent immediately, aborts the query
+before submission when no backend PID is known yet, and otherwise opens a
+separate short-lived connection using the same saved profile (10 second
+connect timeout, 5 second cancel timeout) to run `SELECT pg_cancel_backend($1)`
+with the recorded PID. A query cancelled by explicit user action is recorded
+in local history as `cancelled` with no row count or error message. Cancellation
+does not change the read-only transaction, limits, or timeouts. Schema snapshots
+and query results stay in memory and are not written to the engine store.
+Exporting a result snapshot writes CSV or `developaa.database.result` v1 JSON
+only to a new local file chosen by the developer, excluding connection details
+and query text. PostgreSQL is the only supported driver; additional drivers are
+planned.
 
 ### Security inspection
 
@@ -477,6 +487,10 @@ The desktop command surface is deliberately bounded:
   saved profile and optional keyring password;
 - `run_database_query` — one explicit read-only PostgreSQL query with bounded
   results, redacted error history, and locally stored SQL text;
+- `cancel_database_query` — explicit cancellation of the active query for the
+  selected workspace and profile; sends PostgreSQL `pg_cancel_backend` for the
+  recorded backend PID over a separate same-profile connection or aborts before
+  the query is submitted, and records a cancelled history entry;
 - `export_database_result` — CSV or versioned JSON export of the displayed
   query result snapshot to a new local file outside application data;
 - `scan_project_security` — bounded local pattern scan;

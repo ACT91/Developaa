@@ -70,6 +70,7 @@ pub struct DatabaseSecretStatus {
 pub enum DatabaseHistoryStatus {
     Succeeded,
     Failed,
+    Cancelled,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -284,6 +285,9 @@ pub fn validate_history_entry(entry: &DatabaseHistoryEntry) -> Result<(), String
         if row_count > MAX_RESULT_ROWS {
             return Err("History entry row count is not valid.".to_string());
         }
+        if entry.status == DatabaseHistoryStatus::Cancelled {
+            return Err("A cancelled history entry cannot include a row count.".to_string());
+        }
     }
     match (&entry.status, &entry.error) {
         (DatabaseHistoryStatus::Succeeded, Some(_)) => {
@@ -300,7 +304,10 @@ pub fn validate_history_entry(entry: &DatabaseHistoryEntry) -> Result<(), String
                 return Err("History error message cannot contain control characters.".to_string());
             }
         }
-        (DatabaseHistoryStatus::Succeeded, None) => {}
+        (DatabaseHistoryStatus::Cancelled, Some(_)) => {
+            return Err("A cancelled history entry cannot include an error.".to_string());
+        }
+        (DatabaseHistoryStatus::Succeeded | DatabaseHistoryStatus::Cancelled, None) => {}
     }
     Ok(())
 }

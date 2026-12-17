@@ -189,6 +189,39 @@ fn pushes_bounded_history_and_validates_status_fields() {
     push_history(&mut state, failed).expect("push failed");
     assert_eq!(state.history[0].status, DatabaseHistoryStatus::Failed);
 
+    let cancelled = DatabaseHistoryEntry {
+        id: "hist_cancelled".to_string(),
+        profile_id: Some("profile_1".to_string()),
+        profile_name: "Local development".to_string(),
+        driver: DatabaseDriver::PostgreSql,
+        query: "SELECT pg_sleep(10)".to_string(),
+        status: DatabaseHistoryStatus::Cancelled,
+        duration_ms: None,
+        row_count: None,
+        error: None,
+        recorded_at: "2026-12-17T10:01:30Z".to_string(),
+    };
+    push_history(&mut state, cancelled.clone()).expect("push cancelled");
+    assert_eq!(state.history[0].status, DatabaseHistoryStatus::Cancelled);
+    assert_eq!(
+        serde_json::to_value(&cancelled).expect("serialize cancelled")["status"],
+        "cancelled"
+    );
+
+    let mut invalid_cancelled = cancelled.clone();
+    invalid_cancelled.id = "hist_bad_cancelled".to_string();
+    invalid_cancelled.error = Some("cancelled".to_string());
+    assert!(validate_history_entry(&invalid_cancelled)
+        .expect_err("cancelled with error")
+        .contains("cannot include an error"));
+
+    let mut invalid_cancelled_rows = cancelled;
+    invalid_cancelled_rows.id = "hist_bad_cancelled_rows".to_string();
+    invalid_cancelled_rows.row_count = Some(1);
+    assert!(validate_history_entry(&invalid_cancelled_rows)
+        .expect_err("cancelled with row count")
+        .contains("cannot include a row count"));
+
     let mut invalid_failed = entry.clone();
     invalid_failed.id = "hist_bad".to_string();
     invalid_failed.status = DatabaseHistoryStatus::Failed;

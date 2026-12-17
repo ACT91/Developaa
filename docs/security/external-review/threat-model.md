@@ -144,7 +144,15 @@ database functions with side effects. Query history is local, bounded to 50
 entries, stores SQL text and redacted errors, and can be cleared; SQL text may
 contain literal values the developer typed. Schema snapshots and result rows
 stay in memory, and result exports write only new files outside application data
-without connection metadata or SQL text.
+without connection metadata or SQL text. An explicit cancel action is scoped to
+the active query for the selected workspace and profile: it records cancellation
+intent, aborts before query submission when no backend PID is known, and
+otherwise opens a separate short-lived same-profile connection (10 second
+connect timeout, 5 second cancel timeout) to call `pg_cancel_backend` for the
+recorded backend PID. A user-cancelled attempt is recorded in history as
+`cancelled` without a row count or error; cancellation leaves the read-only
+transaction, query limits, and 15 second timeout unchanged. Additional database
+drivers remain planned.
 
 The OSV.dev advisory check sends a fixed-schema query to `api.osv.dev` only
 after a confirmation step in the desktop UI. It sends the names, versions, and
@@ -260,8 +268,9 @@ unless the reviewer can show a higher-impact consequence:
    unintended scheme or credential scope?
 5. Can the PostgreSQL inspector escape the read-only transaction, execute
    multiple statements, bypass profile URL validation, leak connection
-   credentials or stored passwords in errors/history/exports, or exceed schema,
-   result, history, or export bounds?
+   credentials or stored passwords in errors/history/exports, cancel another
+   workspace/profile's query or an arbitrary backend, or exceed schema, result,
+   history, or export bounds?
 6. Can an IPC peer bypass the handshake, replay a token, exceed framing or
    connection limits, or reach an unintended method?
 7. Can a malicious plugin package pass validation with a manifest/hash mismatch,

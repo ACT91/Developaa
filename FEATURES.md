@@ -67,10 +67,13 @@ projects and does not include sample workspaces or fabricated results.
   system credential store, inspect a bounded schema tree, browse bounded local
   query history, and run explicit read-only `SELECT`, `WITH`, and `EXPLAIN`
   queries in a `READ ONLY` transaction with timeouts and row/cell limits.
-  Passwords never appear in saved profile URLs or the engine database. Query
-  result snapshots can be exported as CSV or versioned JSON to a new file
-  without connection metadata. Query cancellation and additional drivers are
-  not implemented; writes and migrations are outside the boundary.
+  Passwords never appear in saved profile URLs or the engine database. An
+  explicit Cancel button while a query is running requests PostgreSQL's cancel
+  for that active backend and records a `cancelled` history entry; existing
+  read-only limits and timeouts are unchanged. Query result snapshots can be
+  exported as CSV or versioned JSON to a new file without connection metadata.
+  Additional drivers are not implemented; writes and migrations are outside the
+  boundary.
 - Run a local pattern scan for likely credentials, private key blocks, and
   disabled TLS verification. Findings identify locations without displaying
   matched credential values.

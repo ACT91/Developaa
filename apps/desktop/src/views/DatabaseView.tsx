@@ -1,4 +1,5 @@
 import {
+  CircleStop,
   Clock3,
   Database,
   Download,
@@ -87,6 +88,7 @@ export function DatabaseView() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [cancelPending, setCancelPending] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
   const [query, setQuery] = useState(DEFAULT_QUERY);
   const [result, setResult] = useState<DatabaseQueryResult | null>(null);
@@ -134,6 +136,7 @@ export function DatabaseView() {
     setNotice(null);
     setLoadError(null);
     setBusy(null);
+    setCancelPending(false);
     if (!api || !selectedWorkspaceId) {
       setLoading(false);
       setLoaded(false);
@@ -399,6 +402,7 @@ export function DatabaseView() {
       return;
     }
     setBusy("query");
+    setCancelPending(false);
     setError(null);
     setNotice(null);
     setResult(null);
@@ -410,13 +414,54 @@ export function DatabaseView() {
       );
       setHistory(outcome.state.history);
       setResult(outcome.result);
-      if (outcome.error) {
+      if (outcome.cancelled) {
+        setError(null);
+        setNotice(
+          "Query cancelled before completion. The cancelled attempt is recorded in local history."
+        );
+      } else if (outcome.error) {
+        setNotice(null);
         setError(outcome.error);
+      } else {
+        setNotice(null);
       }
     } catch (caught) {
       setError(messageOf(caught));
     } finally {
       setBusy(null);
+      setCancelPending(false);
+    }
+  };
+
+  const cancelQuery = async () => {
+    if (
+      !api ||
+      !selected ||
+      !activeProfile ||
+      busy !== "query" ||
+      cancelPending
+    ) {
+      return;
+    }
+    setCancelPending(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const outcome = await api.cancelDatabaseQuery(
+        selected.id,
+        activeProfile.id
+      );
+      if (outcome.requested) {
+        setNotice("Cancellation requested for the running query.");
+      } else {
+        setCancelPending(false);
+        setNotice(
+          "The query finished before the cancellation request reached PostgreSQL."
+        );
+      }
+    } catch (caught) {
+      setCancelPending(false);
+      setError(`Could not cancel the running query: ${messageOf(caught)}`);
     }
   };
 
@@ -947,14 +992,30 @@ export function DatabaseView() {
               title="Read-only query"
               meta="SELECT · WITH · EXPLAIN"
               action={
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => void runQuery()}
-                  disabled={queryDisabled || query.trim().length === 0}
-                >
-                  <Play size={11} /> {busy === "query" ? "Running…" : "Run"}
-                </Button>
+                <div className="flex items-center gap-1.5">
+                  {busy === "query" ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void cancelQuery()}
+                      disabled={cancelPending}
+                      title="Cancel the running query"
+                    >
+                      <CircleStop size={11} />{" "}
+                      {cancelPending ? "Cancelling…" : "Cancel"}
+                    </Button>
+                  ) : null}
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => void runQuery()}
+                    disabled={queryDisabled || query.trim().length === 0}
+                  >
+                    <Play size={11} />{" "}
+                    {busy === "query" ? "Running…" : "Run"}
+                  </Button>
+                </div>
               }
               flush
             >
@@ -970,6 +1031,8 @@ export function DatabaseView() {
                 <p className="text-[9.5px] text-muted-foreground">
                   Runs in a READ ONLY transaction with a 15 second timeout and a
                   500 row display cap. Writes and migrations are not supported.
+                  Cancel explicitly stops the active query with PostgreSQL&apos;s
+                  cancel request.
                 </p>
                 {dirty ? (
                   <Badge variant="warning">Save profiles to run</Badge>
@@ -1127,7 +1190,9 @@ export function DatabaseView() {
                         variant={
                           entry.status === "succeeded"
                             ? "success"
-                            : "destructive"
+                            : entry.status === "cancelled"
+                              ? "warning"
+                              : "destructive"
                         }
                       >
                         {entry.status}
@@ -1152,6 +1217,13 @@ export function DatabaseView() {
                           <span>·</span>
                           <span>{entry.durationMs ?? 0} ms</span>
                         </>
+                      ) : entry.status === "cancelled" ? (
+                        <span className="text-warning">
+                          Cancelled
+                          {entry.durationMs !== undefined
+                            ? ` after ${entry.durationMs} ms`
+                            : ""}
+                        </span>
                       ) : (
                         <span className="line-clamp-2 break-words text-destructive">
                           {entry.error}

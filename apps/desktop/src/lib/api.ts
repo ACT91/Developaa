@@ -14,6 +14,7 @@ import type {
   EnvironmentSnapshot,
   ListeningPort,
   SecurityFinding,
+  DatabaseCancelOutcome,
   DatabaseConnectionProfile,
   DatabaseExportSummary,
   DatabaseQueryOutcome,
@@ -78,6 +79,7 @@ export interface ApiClient {
   clearDatabaseHistory(workspaceId: string): Promise<DatabaseWorkspaceState>;
   inspectDatabaseSchema(workspaceId: string, profileId: string): Promise<DatabaseSchemaSnapshot>;
   runDatabaseQuery(workspaceId: string, profileId: string, query: string): Promise<DatabaseQueryOutcome>;
+  cancelDatabaseQuery(workspaceId: string, profileId: string): Promise<DatabaseCancelOutcome>;
   exportDatabaseResult(destination: string, format: string, result: DatabaseQueryResult): Promise<DatabaseExportSummary>;
   previewLogs(): Promise<LogExportPreview>;
   exportLogs(destination: string, snapshotId: string): Promise<void>;
@@ -142,6 +144,7 @@ class BrowserApi implements ApiClient {
   async clearDatabaseHistory(): Promise<DatabaseWorkspaceState> { throw new Error("Database inspection requires the desktop application."); }
   async inspectDatabaseSchema(): Promise<DatabaseSchemaSnapshot> { throw new Error("Database inspection requires the desktop application."); }
   async runDatabaseQuery(): Promise<DatabaseQueryOutcome> { throw new Error("Database inspection requires the desktop application."); }
+  async cancelDatabaseQuery(): Promise<DatabaseCancelOutcome> { throw new Error("Database inspection requires the desktop application."); }
   async exportDatabaseResult(): Promise<DatabaseExportSummary> { throw new Error("Database result export requires the desktop application."); }
   async previewLogs(): Promise<LogExportPreview> { throw new Error("Log export requires the desktop application."); }
   async exportLogs(): Promise<void> { throw new Error("Log export requires the desktop application."); }
@@ -458,6 +461,17 @@ class TauriApi implements ApiClient {
       workspaceId,
       profileId,
       query,
+    });
+  }
+
+  async cancelDatabaseQuery(
+    workspaceId: string,
+    profileId: string
+  ): Promise<DatabaseCancelOutcome> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<DatabaseCancelOutcome>("cancel_database_query", {
+      workspaceId,
+      profileId,
     });
   }
 
