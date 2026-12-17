@@ -3718,15 +3718,15 @@ mod adapter_e2e_tests {
             .await
             .expect("save cancellation profile");
         let cancellation = database::QueryCancellation::new();
-        // MySQL returns a normal row `1` when KILL QUERY interrupts a bare
-        // `SELECT SLEEP(n)`; a second expression makes it surface error 1317
-        // so the adapter's cancellation classification is exercised.
+        // MySQL returns a normal row `1` when KILL QUERY interrupts a query
+        // that only sleeps; embedding SLEEP in a table query makes it surface
+        // error 1317 so the adapter's cancellation classification is exercised.
         let query_future = database::run_query(
             &core,
             &secrets,
             &workspace.id,
             &profile.id,
-            "SELECT SLEEP(10), 1",
+            "SELECT 1 FROM developaa_m2_fixture WHERE SLEEP(10) = 0",
             &cancellation,
         );
         let cancel_future = async {
