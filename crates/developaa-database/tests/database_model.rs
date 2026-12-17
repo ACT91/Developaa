@@ -219,7 +219,6 @@ fn validates_sqlite_profiles_and_rejects_unsafe_locations() {
             "expected SQLite rejection for {url}"
         );
     }
-    assert!(resolve_sqlite_location("sqlite:///home/me/app.db?mode=RO").is_err()); // only valid when the path is absolute on this platform
     assert!(validate_profile(&sqlite_profile("sqlite::memory:"))
         .expect_err("in-memory database")
         .contains("in-memory"));

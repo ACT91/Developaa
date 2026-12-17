@@ -493,12 +493,15 @@ pub fn resolve_sqlite_location(url: &str) -> Result<SqliteLocation, String> {
             "SQLite paths cannot use a file: URI; enter an absolute local file path.".to_string(),
         );
     }
-    if lower_decoded == ":memory:" {
+    let path = PathBuf::from(&decoded);
+    if path
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(":memory:"))
+    {
         return Err(
             "SQLite profiles must point to a database file, not an in-memory database.".to_string(),
         );
     }
-    let path = PathBuf::from(&decoded);
     if !path.is_absolute() {
         return Err(
             "SQLite connection URLs must point to an absolute local file path (for example sqlite:///home/me/app.db or sqlite:///C:/data/app.db)."

@@ -3674,8 +3674,12 @@ mod adapter_e2e_tests {
             "DELETE FROM developaa_m2_fixture",
         )
         .await
-        .expect_err("adapter rejects writes before execution");
-        assert!(query_error.contains("Only SELECT, WITH, and EXPLAIN"));
+        .expect_err("the adapter's read-only transaction rejects writes");
+        let query_message = query_error.to_ascii_lowercase();
+        assert!(
+            query_message.contains("read-only") || query_message.contains("read only"),
+            "unexpected adapter write error: {query_error}"
+        );
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM developaa_m2_fixture")
             .fetch_one(&mut setup)
             .await
