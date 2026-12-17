@@ -258,6 +258,96 @@ export interface HttpResponseSnapshot {
   body: string;
 }
 
+export interface ApiHeader {
+  name: string;
+  value: string;
+}
+
+export type ApiAuth =
+  | { type: "none" }
+  | { type: "bearer"; variable: string }
+  | { type: "basic"; username: string; passwordVariable: string }
+  | { type: "apiKey"; header: string; variable: string };
+
+export interface ApiRequestSpec {
+  method: string;
+  url: string;
+  headers: ApiHeader[];
+  body?: string;
+  auth: ApiAuth;
+}
+
+export interface SavedApiRequest extends ApiRequestSpec {
+  id: string;
+  name: string;
+}
+
+export interface ApiFolder {
+  id: string;
+  name: string;
+  requests: SavedApiRequest[];
+}
+
+export interface ApiCollection {
+  id: string;
+  name: string;
+  folders: ApiFolder[];
+}
+
+export interface ApiEnvironmentVariable {
+  name: string;
+  value?: string;
+  secret: boolean;
+}
+
+export interface ApiEnvironment {
+  id: string;
+  name: string;
+  variables: ApiEnvironmentVariable[];
+}
+
+export interface ApiHistoryEntry {
+  id: string;
+  method: string;
+  url: string;
+  requestName?: string;
+  environmentName?: string;
+  status?: number;
+  statusText?: string;
+  durationMs?: number;
+  error?: string;
+  recordedAt: string;
+}
+
+export interface ApiWorkspaceState {
+  collections: ApiCollection[];
+  environments: ApiEnvironment[];
+  history: ApiHistoryEntry[];
+}
+
+export interface ApiSecretStatus {
+  environmentId: string;
+  name: string;
+  present: boolean;
+}
+
+export interface ApiSendResult {
+  response: HttpResponseSnapshot | null;
+  error: string | null;
+  state: ApiWorkspaceState;
+}
+
+export interface ApiImportResult {
+  state: ApiWorkspaceState;
+  collections: number;
+  environments: number;
+}
+
+export interface ApiExportSummary {
+  collections: number;
+  environments: number;
+}
+
 export interface SecurityFinding {
   file: string;
   line: number;

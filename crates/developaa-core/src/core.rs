@@ -1,8 +1,13 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
 use developaa_analysis::Analyzer;
+use developaa_api::{
+    push_history, validate_workspace_state, validate_workspace_state_size, ApiCollection,
+    ApiEnvironment, ApiExportDocument, ApiHistoryEntry, ApiImportSummary, ApiWorkspaceState,
+};
 use developaa_diagnostics::DiagnosticsManager;
 use developaa_git::GitManager;
 use developaa_projects::ProjectManager;
@@ -25,6 +30,7 @@ pub struct Core {
     diagnostics: RwLock<DiagnosticsManager>,
     git: RwLock<GitManager>,
     activity: RwLock<ActivityManager>,
+    api_states: RwLock<HashMap<WorkspaceId, ApiWorkspaceState>>,
     storage: Storage,
     events: broadcast::Sender<CoreEvent>,
     started_at: Instant,
@@ -38,6 +44,7 @@ impl Core {
         let mut diagnostics = DiagnosticsManager::new();
         let mut git = GitManager::new();
         let mut activity = ActivityManager::new();
+        let mut api_states = HashMap::new();
 
         for id in storage.workspace_ids()? {
             if let Some(project) = storage.get_workspace_data::<ProjectInfo>(&id, "project")? {
@@ -56,6 +63,16 @@ impl Core {
             {
                 activity.restore([(id.clone(), activity_entry)]);
             }
+            if let Some(api_state) = storage.get_workspace_data::<ApiWorkspaceState>(&id, "api")? {
+                // Only restore API state that satisfies current validation and
+                // size bounds so corrupt records cannot bypass persistence
+                // invariants. Invalid records are ignored until overwritten.
+                if validate_workspace_state(&api_state).is_ok()
+                    && validate_workspace_state_size(&api_state).is_ok()
+                {
+                    api_states.insert(id.clone(), api_state);
+                }
+            }
         }
 
         let (events, _) = broadcast::channel(256);
@@ -65,6 +82,7 @@ impl Core {
             diagnostics: RwLock::new(diagnostics),
             git: RwLock::new(git),
             activity: RwLock::new(activity),
+            api_states: RwLock::new(api_states),
             storage,
             events,
             started_at: Instant::now(),
@@ -120,6 +138,10 @@ impl Core {
         {
             let mut activity = self.activity.write().await;
             activity.remove(workspace_id);
+        }
+        {
+            let mut api_states = self.api_states.write().await;
+            api_states.remove(workspace_id);
         }
 
         self.storage.delete_workspace(workspace_id)?;
@@ -242,6 +264,82 @@ impl Core {
         let snapshot = self.snapshot(workspace_id).await?;
         self.emit(CoreEvent::ProjectUpdated(Box::new(snapshot.clone())));
         Ok(snapshot)
+    }
+
+    pub async fn api_state(&self, workspace_id: &WorkspaceId) -> Result<ApiWorkspaceState> {
+        self.project(workspace_id).await?;
+        let state = self.api_states.read().await;
+        Ok(state.get(workspace_id).cloned().unwrap_or_default())
+    }
+
+    /// Persist collections and environments while preserving request history.
+    /// Secret values live in the OS credential store owned by the desktop
+    /// shell, never in this state record.
+    pub async fn save_api_workspace(
+        &self,
+        workspace_id: &WorkspaceId,
+        collections: Vec<ApiCollection>,
+        environments: Vec<ApiEnvironment>,
+    ) -> Result<ApiWorkspaceState> {
+        self.project(workspace_id).await?;
+        let mut states = self.api_states.write().await;
+        let previous = states.get(workspace_id).cloned().unwrap_or_default();
+        let state = ApiWorkspaceState {
+            collections,
+            environments,
+            history: previous.history,
+        };
+        validate_workspace_state(&state).map_err(Error::InvalidRequest)?;
+        validate_workspace_state_size(&state).map_err(Error::InvalidRequest)?;
+        self.storage
+            .set_workspace_data(workspace_id, "api", &state)?;
+        states.insert(workspace_id.clone(), state.clone());
+        Ok(state)
+    }
+
+    pub async fn record_api_history(
+        &self,
+        workspace_id: &WorkspaceId,
+        entry: ApiHistoryEntry,
+    ) -> Result<ApiWorkspaceState> {
+        self.project(workspace_id).await?;
+        let mut states = self.api_states.write().await;
+        let mut state = states.get(workspace_id).cloned().unwrap_or_default();
+        push_history(&mut state, entry).map_err(Error::InvalidRequest)?;
+        validate_workspace_state_size(&state).map_err(Error::InvalidRequest)?;
+        self.storage
+            .set_workspace_data(workspace_id, "api", &state)?;
+        states.insert(workspace_id.clone(), state.clone());
+        Ok(state)
+    }
+
+    pub async fn clear_api_history(&self, workspace_id: &WorkspaceId) -> Result<ApiWorkspaceState> {
+        self.project(workspace_id).await?;
+        let mut states = self.api_states.write().await;
+        let mut state = states.get(workspace_id).cloned().unwrap_or_default();
+        developaa_api::clear_history(&mut state);
+        self.storage
+            .set_workspace_data(workspace_id, "api", &state)?;
+        states.insert(workspace_id.clone(), state.clone());
+        Ok(state)
+    }
+
+    /// Merge a validated import document into the workspace without
+    /// overwriting existing collections or environments.
+    pub async fn import_api_workspace(
+        &self,
+        workspace_id: &WorkspaceId,
+        document: &ApiExportDocument,
+    ) -> Result<(ApiWorkspaceState, ApiImportSummary)> {
+        self.project(workspace_id).await?;
+        let mut states = self.api_states.write().await;
+        let mut state = states.get(workspace_id).cloned().unwrap_or_default();
+        let summary =
+            developaa_api::merge_import(&mut state, document).map_err(Error::InvalidRequest)?;
+        self.storage
+            .set_workspace_data(workspace_id, "api", &state)?;
+        states.insert(workspace_id.clone(), state.clone());
+        Ok((state, summary))
     }
 
     pub async fn snapshot(&self, workspace_id: &WorkspaceId) -> Result<ProjectSnapshot> {
@@ -645,6 +743,226 @@ mod tests {
             .await
             .expect("remove workspace");
         assert!(core.list_projects().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn persists_api_collections_environments_and_history_across_restarts() {
+        use developaa_api::{
+            ApiAuth, ApiEnvironmentVariable, ApiFolder, ApiHeader, ApiRequestSpec, SavedApiRequest,
+        };
+
+        let directory = tempfile::tempdir().expect("temp dir");
+        let project_dir = directory.path().join("demo-app");
+        std::fs::create_dir_all(&project_dir).expect("project dir");
+        let data_dir = directory.path().join("data");
+        let id;
+        let state = ApiWorkspaceState {
+            collections: vec![ApiCollection {
+                id: "col_1".to_string(),
+                name: "Users".to_string(),
+                folders: vec![ApiFolder {
+                    id: "folder_1".to_string(),
+                    name: "Read".to_string(),
+                    requests: vec![SavedApiRequest {
+                        id: "req_1".to_string(),
+                        name: "List users".to_string(),
+                        request: ApiRequestSpec {
+                            method: "GET".to_string(),
+                            url: "https://api.example.com/users/{{USER_ID}}".to_string(),
+                            headers: vec![ApiHeader {
+                                name: "Accept".to_string(),
+                                value: "application/json".to_string(),
+                            }],
+                            body: None,
+                            auth: ApiAuth::Bearer {
+                                variable: "TOKEN".to_string(),
+                            },
+                        },
+                    }],
+                }],
+            }],
+            environments: vec![ApiEnvironment {
+                id: "env_1".to_string(),
+                name: "Development".to_string(),
+                variables: vec![
+                    ApiEnvironmentVariable {
+                        name: "USER_ID".to_string(),
+                        value: Some("42".to_string()),
+                        secret: false,
+                    },
+                    ApiEnvironmentVariable {
+                        name: "TOKEN".to_string(),
+                        value: None,
+                        secret: true,
+                    },
+                ],
+            }],
+            history: Vec::new(),
+        };
+
+        {
+            let core = Core::open(&data_dir).expect("core");
+            let project = core
+                .register_workspace(WorkspaceRegisterParams {
+                    workspace_id: WorkspaceId::new(),
+                    path: project_dir.to_string_lossy().to_string(),
+                    ide: None,
+                    language: None,
+                    framework: None,
+                })
+                .await
+                .expect("register");
+            id = project.id.clone();
+            core.save_api_workspace(&id, state.collections.clone(), state.environments.clone())
+                .await
+                .expect("save API workspace");
+            core.record_api_history(
+                &id,
+                ApiHistoryEntry {
+                    id: "hist_1".to_string(),
+                    method: "GET".to_string(),
+                    url: "https://api.example.com/users/42".to_string(),
+                    request_name: Some("List users".to_string()),
+                    environment_name: Some("Development".to_string()),
+                    status: Some(200),
+                    status_text: Some("OK".to_string()),
+                    duration_ms: Some(10),
+                    error: None,
+                    recorded_at: "2026-12-17T00:00:00Z".to_string(),
+                },
+            )
+            .await
+            .expect("record history");
+        }
+
+        {
+            let core = Core::open(&data_dir).expect("reopen");
+            let restored = core.api_state(&id).await.expect("restored API state");
+            assert_eq!(restored.collections, state.collections);
+            assert_eq!(restored.environments, state.environments);
+            assert_eq!(restored.history.len(), 1);
+            let updated = core
+                .save_api_workspace(&id, state.collections.clone(), state.environments.clone())
+                .await
+                .expect("save again");
+            assert_eq!(updated.history.len(), 1);
+            let cleared = core.clear_api_history(&id).await.expect("clear history");
+            assert!(cleared.history.is_empty());
+        }
+
+        let core = Core::open(&data_dir).expect("reopen after clear");
+        assert!(core.api_state(&id).await.expect("state").history.is_empty());
+        core.unregister_workspace(&id).await.expect("unregister");
+        let stored: Option<ApiWorkspaceState> = core
+            .storage
+            .get_workspace_data(&id, "api")
+            .expect("read deleted API key");
+        assert!(stored.is_none());
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_api_state_and_merges_imports_without_overwrites() {
+        use developaa_api::{
+            export_document, parse_import, ApiAuth, ApiFolder, ApiRequestSpec, SavedApiRequest,
+        };
+
+        let directory = tempfile::tempdir().expect("temp dir");
+        let project_dir = directory.path().join("demo-app");
+        std::fs::create_dir_all(&project_dir).expect("project dir");
+        let core = Core::open(directory.path().join("data")).expect("core");
+        let project = core
+            .register_workspace(WorkspaceRegisterParams {
+                workspace_id: WorkspaceId::new(),
+                path: project_dir.to_string_lossy().to_string(),
+                ide: None,
+                language: None,
+                framework: None,
+            })
+            .await
+            .expect("register");
+        let id = project.id.clone();
+
+        let invalid = ApiCollection {
+            id: "col_1".to_string(),
+            name: "Users".to_string(),
+            folders: vec![ApiFolder {
+                id: "folder_1".to_string(),
+                name: "Read".to_string(),
+                requests: vec![
+                    SavedApiRequest {
+                        id: "req_1".to_string(),
+                        name: "One".to_string(),
+                        request: ApiRequestSpec {
+                            method: "GET".to_string(),
+                            url: "https://api.example.com".to_string(),
+                            headers: vec![],
+                            body: None,
+                            auth: ApiAuth::None,
+                        },
+                    },
+                    SavedApiRequest {
+                        id: "req_1".to_string(),
+                        name: "Two".to_string(),
+                        request: ApiRequestSpec {
+                            method: "GET".to_string(),
+                            url: "https://api.example.com".to_string(),
+                            headers: vec![],
+                            body: None,
+                            auth: ApiAuth::None,
+                        },
+                    },
+                ],
+            }],
+        };
+        assert!(core
+            .save_api_workspace(&id, vec![invalid], vec![])
+            .await
+            .expect_err("duplicate request ID must fail")
+            .to_string()
+            .contains("Duplicate saved request ID"));
+
+        let valid_collection = ApiCollection {
+            id: "col_1".to_string(),
+            name: "Users".to_string(),
+            folders: vec![],
+        };
+        core.save_api_workspace(&id, vec![valid_collection.clone()], vec![])
+            .await
+            .expect("save valid collection");
+        let source = ApiWorkspaceState {
+            collections: vec![valid_collection.clone()],
+            environments: vec![],
+            history: vec![],
+        };
+        let exported = export_document(&source, "2026-12-17T00:00:00Z").expect("export");
+        let document = parse_import(exported.as_bytes()).expect("parse import");
+        let error = core
+            .import_api_workspace(&id, &document)
+            .await
+            .expect_err("existing collection ID must not be overwritten");
+        assert!(error.to_string().contains("already exists"));
+        assert_eq!(
+            core.api_state(&id).await.expect("state").collections.len(),
+            1
+        );
+
+        let source = ApiWorkspaceState {
+            collections: vec![ApiCollection {
+                id: "col_2".to_string(),
+                name: "Orders".to_string(),
+                folders: vec![],
+            }],
+            environments: vec![],
+            history: vec![],
+        };
+        let exported = export_document(&source, "2026-12-17T00:00:00Z").expect("export");
+        let document = parse_import(exported.as_bytes()).expect("parse import");
+        let (merged, summary) = core
+            .import_api_workspace(&id, &document)
+            .await
+            .expect("merge import");
+        assert_eq!(summary.collections, 1);
+        assert_eq!(merged.collections.len(), 2);
     }
 
     #[test]

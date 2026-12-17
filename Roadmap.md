@@ -89,7 +89,7 @@ offline without an account.
 | Dependencies | Direct declarations from seven manifest formats; resolved versions from `package-lock.json` and `Cargo.lock`; CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup |
 | Services | Declared npm scripts, in-memory output, process-tree stop |
 | Ports | Local TCP listeners with process metadata and exact-PID service correlation |
-| API inspector | HTTP/HTTPS requests, headers, body, response, timing |
+| API inspector | HTTP/HTTPS requests, collections, environments, redacted history, keyring secrets, import/export |
 | PostgreSQL | Read-only schema and query inspection |
 | Security | Bounded local pattern scan |
 | Source | Read-only Monaco viewer scoped to registered project roots |
@@ -106,7 +106,11 @@ These are not hidden defects; they are the remaining scope.
 - The hosted matrix verifies builds and automated checks on macOS and Linux;
   interactive desktop validation and additional platform-specific behavior
   coverage remain.
-- API requests are not saveable as collections or environments.
+- API collections, environment metadata, and redacted request history are
+  stored in the local engine database per workspace; secret values live only in
+  the OS credential store. Import/export covers collections and environment
+  metadata without secrets or history, and there is no cross-device or cloud
+  sync.
 - PostgreSQL has no saved profiles, schema tree, query history, or additional
   drivers.
 - Service output is session-only; there is no history, health check, restart
@@ -346,7 +350,7 @@ security mistake.
 
 ### Milestone 3 — Daily-driver completeness
 
-**Status:** In progress — slices 1–3 complete; slice 4 partially complete; slices 5–8 planned
+**Status:** In progress — slices 1–3 and 5 complete; slice 4 partially complete; slices 6–8 planned
 **Relative size:** XL, split into smaller releases
 **Depends on:** M1 and M2 for safe storage and releases
 **Why it matters:** Plugins should extend a complete product, not compensate for
@@ -364,7 +368,7 @@ surfaces land before credential-backed persistence and new network actions.
 | 2 | Git workspace depth: history, changed-file details, and branch visibility; no staging or committing | 6 | Complete |
 | 3 | Environment profiles: expected runtime compared with what is installed, with actionable guidance and no silent installation | 4 | Complete |
 | 4 | Dependency intelligence: declared, installed, and resolved state; explicit advisory check; SBOM export | 5 | In progress — resolved versions, CycloneDX 1.5 SBOM export, and the explicit OSV.dev advisory check are complete; outdated declarations and installed-state verification remain |
-| 5 | API inspector persistence: collections, environments, history, keyring secrets, import/export, and redaction | 1 | Planned |
+| 5 | API inspector persistence: collections, environments, history, keyring secrets, import/export, and redaction | 1 | Complete |
 | 6 | Database inspector depth: keyring profiles, schema tree, history, cancellation, result export, and additional drivers | 2 | Planned |
 | 7 | Services reliability: opt-in persisted logs with retention, restart, health checks, and bounded container integration | 3 | Planned |
 | 8 | Cross-project search and commands over metadata, diagnostics, dependencies, ports, and actions; source indexing stays out of scope | 8 | Planned |

@@ -23,7 +23,15 @@ model.
 | `check_dependency_advisories` | `workspace_id` | Re-reads the resolved inventory and queries fixed OSV.dev endpoints only for registry-identified entries; local, git, and unconfirmed entries are skipped. Caps at 500 queries, 40 detail IDs, and 6 concurrent detail requests; 20 s batch timeout, 8 s per-detail timeout, 30 s detail budget; 4 MB batch and 512 KB detail response caps. Sends only package name, version, and ecosystem; no path, lockfile contents, or SBOM. Reports advisory IDs, summaries, aliases, and severity only when OSV supplies it; results are session-only. The Rust command does not enforce the UI confirmation step. | `advisory` tests; desktop HTTP response-cap test |
 | `inspect_environment` | `workspace_id` | Reads root-level manifests and version files, then runs fixed version probes for Git, Node, npm, Python, Rust, Docker, plus pnpm/Yarn/Bun/Go when declared. Comparisons are advisory and never install or switch tools. | desktop tests |
 | `list_listening_ports` | none | Runs `netstat`/`tasklist` or `lsof`/`ss`; parses local output. | `port_tests` |
-| `send_http_request` | method, URL, headers, body | Allows `http`/`https`; limits methods to GET/POST/PUT/PATCH/DELETE/HEAD; validates header names/values; caps body at 1 MB and response at 5 MB; 60 s timeout. Local/private targets and redirects are accepted risk. | desktop tests |
+| `get_api_workspace` | `workspace_id` | Reads stored API collections, environment metadata (secret variables keep only name and flag), and redacted history for a registered workspace. Never returns secret values. | core API tests; desktop `api` tests |
+| `save_api_workspace` | `workspace_id`, collections, environments | Validates IDs, counts, names, templates, headers, URL credential rejection, and payload size before persisting; preserves history; stores secret variables as `value: null`; removes stale credential-store entries for removed or renamed secret variables. | core API tests; `removes_stale_and_workspace_credentials_when_metadata_changes` |
+| `send_api_request` | `workspace_id`, optional `environment_id`, request spec, optional request name | Allows `http`/`https`; limits methods to GET/POST/PUT/PATCH/DELETE/HEAD; validates header names/values and requires placeholders for sensitive raw headers; caps body at 1 MB and response at 5 MB; 60 s timeout. Resolves environment variables and credential-store secrets only at send time; records redacted URL and error history without headers, bodies, or secrets. Local/private targets and redirects are accepted risk. | `api_model` tests; `api_send_resolves_secrets_and_records_redacted_history`; HTTP adapter tests |
+| `set_api_secret` | `workspace_id`, `environment_id`, variable name, value | Requires the variable to exist as a declared secret in saved workspace state; writes only to the OS credential store under the `developaa.api` service and `workspace:environment:variable` account. Never writes secret values to Sled or returns them. | desktop `api` tests |
+| `clear_api_secret` | `workspace_id`, `environment_id`, variable name | Requires a declared secret variable; removes that credential-store entry. | desktop `api` tests |
+| `get_api_secret_status` | `workspace_id` | Returns only `present` booleans for declared secret variables; never returns values. | desktop `api` tests |
+| `clear_api_history` | `workspace_id` | Clears the workspace's redacted request history while preserving collections and environments. | core API tests |
+| `import_api_workspace` | `workspace_id`, path | Reads at most 32 MB from the chosen file, parses a versioned `developaa.api.export` v1 document, rejects duplicate IDs, and merges atomically without overwriting existing state. Imports contain collections and environment metadata only; secret values and history are never imported. | `api_model` tests; core import tests; `bounded_api_import_reader_rejects_directories_and_missing_files` |
+| `export_api_workspace` | `workspace_id`, destination | Exports collections and environment metadata as versioned JSON without secret values or history. Writes only to a new file outside application data using the exclusive create/sync/remove-partial writer. | `api_model` tests; export writer tests |
 | `start_project_script` | `workspace_id`, `script` | Requires the script to exist in the project's `package.json`; restricts the name to ASCII alphanumerics and `_:-.`; runs `npm run -- <script>` in the canonical root; pipes output to the session. | process-tree tests |
 | `stop_project_script` | `pid` | Stops a managed process tree; returns orphan state on failure. | process-tree tests |
 | `dismiss_orphaned_service` | `pid` | Verifies the PID is no longer running before forgetting it. | orphan tests |
@@ -54,13 +62,18 @@ model.
   dialog.
 - Several commands accept file paths (`register_project`,
   `inspect_plugin_package`, `install_plugin_package`, `export_logs`,
-  `export_plugin_audit`, `export_dependency_sbom`). The UI obtains them from
-  native dialogs, but the Rust commands do not prove the path came from a
-  dialog. Check whether a compromised webview can exploit this beyond the
-  documented UI action.
-- `send_http_request` and `inspect_postgres` are intentionally able to reach
+  `export_plugin_audit`, `export_dependency_sbom`, `import_api_workspace`,
+  `export_api_workspace`). The UI obtains them from native dialogs, but the Rust
+  commands do not prove the path came from a dialog. Check whether a compromised
+  webview can exploit this beyond the documented UI action.
+- `send_api_request` and `inspect_postgres` are intentionally able to reach
   arbitrary local/private targets. Check whether their validation and limits can
   be bypassed, not whether SSRF is possible by design.
+- A compromised webview can call the API secret commands directly. They are
+  scoped to secret variables declared in saved workspace metadata, but the
+  webview could overwrite or delete stored values, or send requests that resolve
+  them to arbitrary targets. Check account scoping, stale cleanup, and that
+  secret values never enter Sled, history, exports, errors, or logs.
 - `check_dependency_advisories` accepts no URL and sends only bounded package
   identities to fixed OSV.dev endpoints, but a compromised webview can invoke it
   without the UI confirmation step. Check whether the endpoint, query shape, and
@@ -127,11 +140,15 @@ Tests: `crates/developaa-plugins` unit tests, `tests/plugin-schema-smoke.mjs`,
 
 ## Storage
 
-- Sled database: `crates/developaa-storage/src/storage.rs`.
+- Sled database: `crates/developaa-storage/src/storage.rs`. Workspace `api`
+  records hold collections, environment metadata, and redacted history only.
 - Migrations and backup: `crates/developaa-storage/src/migration.rs`.
+- API secrets: OS credential store via the `keyring` crate, service
+  `developaa.api`; account scope is workspace, environment, and variable.
 - Data location: platform data directory; logs are under `logs/`, plugins under
   `plugins/`.
-- The database is not encrypted at rest (accepted risk).
+- The database is not encrypted at rest (accepted risk). API exports contain
+  collections and environment metadata only, no secret values or history.
 
 Tests: `crates/developaa-storage` migration and preservation tests.
 
@@ -150,7 +167,8 @@ Tests: `crates/developaa-storage` migration and preservation tests.
 
 ## Network and remote content
 
-- HTTP inspector: `send_http_request` in the desktop crate.
+- HTTP inspector: `send_api_request` in the desktop crate (workspace-scoped API
+  collections, environments, and keyring secrets).
 - PostgreSQL inspector: `inspect_postgres` in the desktop crate.
 - No telemetry endpoint, account system, or upload path.
 - The desktop loads local bundled assets only; the development server is

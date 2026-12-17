@@ -130,8 +130,12 @@ runtime. They are not available in the browser preview.
   root. No runtime installation is performed.
 - **Services** can launch only npm scripts declared by the project. Starting one
   executes that project's code with your user privileges.
-- **API inspector** sends requests directly from the local engine to the URL you
-  enter.
+- **API inspector** saves workspace-scoped collections, folders, requests,
+  environments, and redacted history in the local engine. Secret variables are
+  stored in the operating system credential store and resolved only when you
+  explicitly send a request. Import/export exchanges collection and environment
+  metadata without secret values or history, and exports never overwrite
+  existing files.
 - **PostgreSQL inspector** opens a read-only transaction. Use a development
   connection string and keep it out of source control.
 - **Security inspection** reads bounded files only when a scan is started and

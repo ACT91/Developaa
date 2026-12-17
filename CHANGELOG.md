@@ -35,6 +35,18 @@ stable release exists yet.
   response sizes; results show advisory IDs, summaries, aliases, and severity
   when OSV states it, stay in the session, and do not prove installed state,
   reachability, or fixes.
+- API inspector collections, folders, saved requests, environments, variable
+  placeholders, authentication helpers, and bounded request history. Collection
+  and environment metadata plus redacted history are stored by the local engine
+  for each registered workspace. Secret variable values are stored in the
+  operating system credential store and are never written to the engine database,
+  returned to the view, or included in exports; stale credentials are removed
+  when variables or workspaces disappear. Import and export exchange versioned
+  collection and environment metadata without secrets or history; imports merge
+  atomically without overwriting existing items and exports never overwrite an
+  existing file. Sensitive raw headers and embedded URL credentials are
+  rejected, and history records only redacted URLs and errors, never headers or
+  bodies. Every request remains an explicit action.
 - IDE diagnostics through the authenticated VS Code connector, normalized and
   grouped by project, severity, file, and rule.
 - Environment, dependency, npm script, service, listening-port, HTTP, and
@@ -57,9 +69,9 @@ stable release exists yet.
 - Single-instance desktop launch focuses the existing window.
 - Managed service process-tree shutdown, orphan reporting, and session-only
   output.
-- Log, plugin-audit, and dependency-SBOM exports share one new-file writer that
-  creates exclusively, syncs before success, and closes partial output before
-  removing it so failed writes do not leave a locked file on Windows.
+- Log, plugin-audit, dependency-SBOM, and API exports share one new-file writer
+  that creates exclusively, syncs before success, and closes partial output
+  before removing it so failed writes do not leave a locked file on Windows.
 - Enforced startup, dashboard, diagnostics, and memory budgets in hosted CI.
 
 ### Plugin platform (local preview)
