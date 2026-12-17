@@ -14,7 +14,13 @@ import type {
   EnvironmentSnapshot,
   ListeningPort,
   SecurityFinding,
-  DatabaseResultSnapshot,
+  DatabaseConnectionProfile,
+  DatabaseExportSummary,
+  DatabaseQueryOutcome,
+  DatabaseQueryResult,
+  DatabaseSchemaSnapshot,
+  DatabaseSecretStatus,
+  DatabaseWorkspaceState,
   ManagedService,
   InstalledPlugin,
   PluginAuditEvent,
@@ -64,7 +70,15 @@ export interface ApiClient {
   dismissOrphanedService(pid: number): Promise<void>;
   listManagedServices(): Promise<ManagedService[]>;
   scanProjectSecurity(workspaceId: string): Promise<SecurityFinding[]>;
-  inspectPostgres(connectionUrl: string, query?: string): Promise<DatabaseResultSnapshot>;
+  getDatabaseWorkspace(workspaceId: string): Promise<DatabaseWorkspaceState>;
+  saveDatabaseWorkspace(workspaceId: string, profiles: DatabaseConnectionProfile[]): Promise<DatabaseWorkspaceState>;
+  setDatabaseSecret(workspaceId: string, profileId: string, value: string): Promise<void>;
+  clearDatabaseSecret(workspaceId: string, profileId: string): Promise<void>;
+  getDatabaseSecretStatus(workspaceId: string): Promise<DatabaseSecretStatus[]>;
+  clearDatabaseHistory(workspaceId: string): Promise<DatabaseWorkspaceState>;
+  inspectDatabaseSchema(workspaceId: string, profileId: string): Promise<DatabaseSchemaSnapshot>;
+  runDatabaseQuery(workspaceId: string, profileId: string, query: string): Promise<DatabaseQueryOutcome>;
+  exportDatabaseResult(destination: string, format: string, result: DatabaseQueryResult): Promise<DatabaseExportSummary>;
   previewLogs(): Promise<LogExportPreview>;
   exportLogs(destination: string, snapshotId: string): Promise<void>;
   discardLogExportPreview(snapshotId: string): Promise<void>;
@@ -120,7 +134,15 @@ class BrowserApi implements ApiClient {
   async dismissOrphanedService(): Promise<void> { throw new Error("Service management requires the desktop application."); }
   async listManagedServices(): Promise<ManagedService[]> { return []; }
   async scanProjectSecurity(): Promise<SecurityFinding[]> { throw new Error("Security scanning requires the desktop application."); }
-  async inspectPostgres(): Promise<DatabaseResultSnapshot> { throw new Error("Database inspection requires the desktop application."); }
+  async getDatabaseWorkspace(): Promise<DatabaseWorkspaceState> { throw new Error("Database inspection requires the desktop application."); }
+  async saveDatabaseWorkspace(): Promise<DatabaseWorkspaceState> { throw new Error("Database inspection requires the desktop application."); }
+  async setDatabaseSecret(): Promise<void> { throw new Error("Database inspection requires the desktop application."); }
+  async clearDatabaseSecret(): Promise<void> { throw new Error("Database inspection requires the desktop application."); }
+  async getDatabaseSecretStatus(): Promise<DatabaseSecretStatus[]> { throw new Error("Database inspection requires the desktop application."); }
+  async clearDatabaseHistory(): Promise<DatabaseWorkspaceState> { throw new Error("Database inspection requires the desktop application."); }
+  async inspectDatabaseSchema(): Promise<DatabaseSchemaSnapshot> { throw new Error("Database inspection requires the desktop application."); }
+  async runDatabaseQuery(): Promise<DatabaseQueryOutcome> { throw new Error("Database inspection requires the desktop application."); }
+  async exportDatabaseResult(): Promise<DatabaseExportSummary> { throw new Error("Database result export requires the desktop application."); }
   async previewLogs(): Promise<LogExportPreview> { throw new Error("Log export requires the desktop application."); }
   async exportLogs(): Promise<void> { throw new Error("Log export requires the desktop application."); }
   async discardLogExportPreview(): Promise<void> { throw new Error("Log export requires the desktop application."); }
@@ -364,9 +386,92 @@ class TauriApi implements ApiClient {
     return invoke<SecurityFinding[]>("scan_project_security", { workspaceId });
   }
 
-  async inspectPostgres(connectionUrl: string, query?: string): Promise<DatabaseResultSnapshot> {
+  async getDatabaseWorkspace(workspaceId: string): Promise<DatabaseWorkspaceState> {
     const { invoke } = await import("@tauri-apps/api/core");
-    return invoke<DatabaseResultSnapshot>("inspect_postgres", { connectionUrl, query: query || null });
+    return invoke<DatabaseWorkspaceState>("get_database_workspace", { workspaceId });
+  }
+
+  async saveDatabaseWorkspace(
+    workspaceId: string,
+    profiles: DatabaseConnectionProfile[]
+  ): Promise<DatabaseWorkspaceState> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<DatabaseWorkspaceState>("save_database_workspace", {
+      workspaceId,
+      profiles,
+    });
+  }
+
+  async setDatabaseSecret(
+    workspaceId: string,
+    profileId: string,
+    value: string
+  ): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("set_database_secret", { workspaceId, profileId, value });
+  }
+
+  async clearDatabaseSecret(
+    workspaceId: string,
+    profileId: string
+  ): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("clear_database_secret", { workspaceId, profileId });
+  }
+
+  async getDatabaseSecretStatus(
+    workspaceId: string
+  ): Promise<DatabaseSecretStatus[]> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<DatabaseSecretStatus[]>("get_database_secret_status", {
+      workspaceId,
+    });
+  }
+
+  async clearDatabaseHistory(
+    workspaceId: string
+  ): Promise<DatabaseWorkspaceState> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<DatabaseWorkspaceState>("clear_database_history", {
+      workspaceId,
+    });
+  }
+
+  async inspectDatabaseSchema(
+    workspaceId: string,
+    profileId: string
+  ): Promise<DatabaseSchemaSnapshot> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<DatabaseSchemaSnapshot>("inspect_database_schema", {
+      workspaceId,
+      profileId,
+    });
+  }
+
+  async runDatabaseQuery(
+    workspaceId: string,
+    profileId: string,
+    query: string
+  ): Promise<DatabaseQueryOutcome> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<DatabaseQueryOutcome>("run_database_query", {
+      workspaceId,
+      profileId,
+      query,
+    });
+  }
+
+  async exportDatabaseResult(
+    destination: string,
+    format: string,
+    result: DatabaseQueryResult
+  ): Promise<DatabaseExportSummary> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<DatabaseExportSummary>("export_database_result", {
+      destination,
+      format,
+      result,
+    });
   }
 
   async previewLogs(): Promise<LogExportPreview> {

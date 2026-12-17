@@ -36,7 +36,8 @@ In scope:
 - the VS Code connector and its JSON-RPC client;
 - the source viewer, security scanner, dependency inventory, environment probes,
   port inspection, HTTP inspector, API collections/environments/history and
-  OS credential-store secret handling, and PostgreSQL inspector;
+  API and database OS credential-store secret handling, PostgreSQL inspector,
+  and import/export boundaries;
 - managed project-script launch and process-tree termination;
 - application-log, plugin-audit, dependency-SBOM, and API metadata export;
 - local plugin package validation, signing, capability grants, and the Wasmtime
@@ -147,26 +148,27 @@ Ranked by expected risk:
 
 1. **Webview-to-Rust boundary.** Can a compromised or buggy webview invoke a
    command with a path, URL, query, script name, plugin package, or export
-   destination that crosses a boundary? All 39 commands are listed in
+   destination that crosses a boundary? All 47 commands are listed in
    [attack-surface.md](attack-surface.md).
 2. **File access and export writes.** `read_project_source` must stay inside a
    registered root and reject sensitive files. `export_logs`,
-   `export_plugin_audit`, `export_dependency_sbom`, and `export_api_workspace`
-   must not overwrite existing files or write inside application data;
-   `import_api_workspace` reads a bounded 32 MB import file. Check symlink/reparse
-   behavior and time-of-check versus time-of-use.
+   `export_plugin_audit`, `export_dependency_sbom`, `export_api_workspace`, and
+   `export_database_result` must not overwrite existing files or write inside
+   application data; `import_api_workspace` reads a bounded 32 MB import file.
+   Check symlink/reparse behavior and time-of-check versus time-of-use.
 3. **Command and process execution.** `start_project_script` accepts only a
    script declared in the project's `package.json`; check argument injection,
    shell behavior on Windows, process-tree termination, and output handling.
 4. **HTTP, API secrets, PostgreSQL, and advisory lookups.** Check URL and header
    validation, type restriction, redirects, response limits, template and
    authentication-helper handling, header and URL redaction, history and export
-   boundaries, secret-store account scoping and cleanup, import bounds and merge
-   behavior, read-only enforcement, statement restrictions, timeouts, and error
-   leakage. SSRF is an accepted local-tool behavior, but a bypass of the
-   documented limits is not. For the OSV.dev advisory check, check the fixed
-   endpoints, query and detail caps, and that no paths or file contents leave
-   the machine; the UI confirmation is not enforced in Rust.
+   boundaries, API and database credential-store account scoping and cleanup,
+   profile URL validation, import bounds and merge behavior, read-only
+   enforcement, statement restrictions, timeouts, and error leakage. SSRF is an
+   accepted local-tool behavior, but a bypass of the documented limits is not.
+   For the OSV.dev advisory check, check the fixed endpoints, query and detail
+   caps, and that no paths or file contents leave the machine; the UI
+   confirmation is not enforced in Rust.
 5. **Local IPC.** Check token generation, constant-time comparison, handshake
    ordering, framing limits, connection limits, runtime-file permissions, and
    Windows ACL handling.

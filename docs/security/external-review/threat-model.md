@@ -10,15 +10,17 @@ every control is perfect.
 Developaa is a local-first desktop workspace built with Rust, Tauri 2, React,
 and a local WebAssembly plugin host. It inspects registered project folders,
 displays IDE diagnostics and Git state, runs declared npm scripts, saves API
-collections and environments, sends HTTP requests using OS credential-store
-secrets, queries PostgreSQL in a read-only transaction, scans project text for
-credential patterns, previews source files, and runs local `.dap` plugins.
+collections and environments and PostgreSQL connection profiles, sends HTTP
+requests using OS credential-store secrets, queries saved PostgreSQL profiles in
+a read-only transaction, scans project text for credential patterns, previews
+source files, and runs local `.dap` plugins.
 
 The review covers the repository at `0.1.0`, including:
 
 - `apps/desktop/src-tauri` — Tauri shell, commands, process manager, log export;
 - `crates/` — engine, protocol, IPC, storage, projects, diagnostics, Git,
-  analysis, API model/redaction, plugin host, plugin SDK, daemon;
+  analysis, API model/redaction, database model/redaction, plugin host, plugin
+  SDK, daemon;
 - `extensions/vscode` — local IDE connector;
 - `.github/workflows` and release scripts — build and release integrity;
 - the local plugin preview, but not a marketplace or remote registry.
@@ -28,10 +30,11 @@ The review covers the repository at `0.1.0`, including:
 - source code and project files that the developer opens;
 - project names, paths, Git state, diagnostics, and activity metadata;
 - the local IPC token and runtime handshake file;
-- PostgreSQL connection URLs and query results;
+- saved PostgreSQL profile metadata, database passwords in the OS credential
+  store, local query history, schema snapshots, and query results;
 - HTTP request and response data, API collections and environment metadata,
   redacted request history, and API secret values in the OS credential store;
-- local export files, including API metadata exports;
+- local export files, including API metadata and database result exports;
 - application logs and plugin audit records;
 - plugin packages, manifests, signatures, capability grants, and audit logs;
 - release artifacts, checksums, and provenance.
@@ -54,11 +57,12 @@ CSP bypass, or content-injection bug could run script in the webview and invoke
 any registered Tauri command. Therefore:
 
 - the Rust command layer must validate paths, URLs, queries, script names,
-  plugin packages, API workspace metadata, import/export destinations, and
-  secret variable declarations;
+  plugin packages, API workspace metadata, database profiles and secrets,
+  import/export destinations, and secret variable/profile declarations;
 - a compromised webview can overwrite or delete credential-store entries for
-  variables declared as secret in saved workspace metadata, just as it can send
-  requests that resolve those secrets;
+  variables declared as secret in saved API metadata or profiles declared in
+  saved database metadata, just as it can send requests that resolve API secrets
+  or run queries that resolve database passwords;
 - the webview must not be the only enforcement point for a boundary;
 - the CSP is defense in depth, not an authorization system.
 
@@ -124,11 +128,23 @@ secrets or history and only write new files outside application data. Redirects
 follow the HTTP client defaults. The inspector is not an SSRF protection layer;
 reaching local services is intentional for a developer tool.
 
-The PostgreSQL inspector accepts a `postgres://` or `postgresql://` URL, opens a
-read-only transaction, allows statements that begin with `SELECT`, `WITH`, or
-`EXPLAIN`, and caps results and time. The database user's grants are the real
+The PostgreSQL inspector uses saved workspace-scoped profiles. Saved URLs accept
+only `postgres://` or `postgresql://` with a host (or host query parameter) and
+reject embedded passwords, fragments, and likely credential query parameters;
+passwords live only in the OS credential store under the `developaa.database`
+service and are inserted into the URL in memory at connection time. Stale
+credentials are removed when profiles or workspaces disappear. Schema inspection
+and queries open a read-only transaction and connect with a 10 second timeout;
+queries are restricted to `SELECT`, `WITH`, or `EXPLAIN` after leading SQL
+comments, have a 15 second timeout, fetch at most 501 rows, display at most 500
+rows, reject results over 256 columns, and bound cells to 32K characters plus a
+truncation marker. The database user's grants are the real
 write boundary. Read-only enforcement is defense in depth, not a sandbox for
-database functions with side effects.
+database functions with side effects. Query history is local, bounded to 50
+entries, stores SQL text and redacted errors, and can be cleared; SQL text may
+contain literal values the developer typed. Schema snapshots and result rows
+stay in memory, and result exports write only new files outside application data
+without connection metadata or SQL text.
 
 The OSV.dev advisory check sends a fixed-schema query to `api.osv.dev` only
 after a confirmation step in the desktop UI. It sends the names, versions, and
@@ -170,15 +186,17 @@ commit SHA, which is a supply-chain hardening opportunity.
 4. Only declared project scripts can be launched, and they run in the project
    root with explicit user action.
 5. The HTTP and PostgreSQL inspectors enforce their documented methods, limits,
-   timeouts, and read-only transaction.
+   timeouts, and read-only transaction, and secret values remain in the OS
+   credential store.
 6. The IPC token is not exposed to the webview or plugin guests, and handshake
    ordering and framing are enforced.
 7. Plugin guests cannot reach ambient filesystem, network, environment, or
    process capabilities, and capability grants are checked on every call.
 8. Logs and exports do not contain source contents, HTTP bodies, database rows,
-   service output, or unredacted credentials. API secret values stay in the OS
-   credential store and are excluded from API metadata exports and redacted
-   history.
+   service output, or unredacted credentials. API secret values and database
+   passwords stay in the OS credential store and are excluded from exports and
+   history/error redaction; database result exports exclude connection and query
+   metadata.
 9. Release artifacts are attributable to a workflow and commit, checksums match
    the published assets, and the signed workflow fails closed.
 10. Dependency advisories are visible and exceptions are narrow and justified.
@@ -215,11 +233,13 @@ These are documented in the review record and should not be reported as new
 unless the reviewer can show a higher-impact consequence:
 
 - same-user processes can read the runtime token and Sled data;
-- Sled data is not encrypted at rest; stored API metadata and non-secret
-  variables are readable there, while secret values are kept in the OS credential
-  store;
-- API secret protection depends on the operating system credential store, and a
-  compromised webview can invoke the API secret commands for declared variables;
+- Sled data is not encrypted at rest; stored API metadata, non-secret
+  variables, database profile URLs without passwords, and local query history
+  (including typed SQL text) are readable there, while API secret values and
+  database passwords are kept in the OS credential store;
+- API secret and database password protection depends on the operating system
+  credential store, and a compromised webview can invoke the secret commands
+  for declared API variables or saved database profiles;
 - the HTTP inspector can reach localhost and private networks;
 - project scripts run with the developer's privileges and are not sandboxed;
 - `style-src 'unsafe-inline'` remains in the CSP;
@@ -239,7 +259,9 @@ unless the reviewer can show a higher-impact consequence:
    its limits, resolve unexpected variables, or follow a redirect into an
    unintended scheme or credential scope?
 5. Can the PostgreSQL inspector escape the read-only transaction, execute
-   multiple statements, or leak connection credentials in errors?
+   multiple statements, bypass profile URL validation, leak connection
+   credentials or stored passwords in errors/history/exports, or exceed schema,
+   result, history, or export bounds?
 6. Can an IPC peer bypass the handshake, replay a token, exceed framing or
    connection limits, or reach an unintended method?
 7. Can a malicious plugin package pass validation with a manifest/hash mismatch,

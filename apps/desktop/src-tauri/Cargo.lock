@@ -1119,6 +1119,7 @@ dependencies = [
  "developaa-analysis",
  "developaa-api",
  "developaa-common",
+ "developaa-database",
  "developaa-diagnostics",
  "developaa-git",
  "developaa-projects",
@@ -1131,12 +1132,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "developaa-database"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "developaa-desktop"
 version = "0.1.0"
 dependencies = [
  "developaa-api",
  "developaa-common",
  "developaa-core",
+ "developaa-database",
  "developaa-ipc",
  "developaa-plugins",
  "developaa-protocol",

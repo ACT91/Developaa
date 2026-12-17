@@ -24,8 +24,12 @@ pub struct KeyringSecretStore {
 
 impl KeyringSecretStore {
     pub fn new() -> Self {
+        Self::with_service(SECRET_SERVICE_NAME)
+    }
+
+    pub fn with_service(service: impl Into<String>) -> Self {
         Self {
-            service: SECRET_SERVICE_NAME.to_string(),
+            service: service.into(),
         }
     }
 
@@ -36,7 +40,7 @@ impl KeyringSecretStore {
 }
 
 fn keyring_error(action: &str, error: keyring::Error) -> String {
-    format!("Could not {action} the API secret in the operating system credential store: {error}")
+    format!("Could not {action} the secret in the operating system credential store: {error}")
 }
 
 impl SecretStore for KeyringSecretStore {
@@ -123,7 +127,7 @@ fn collect_secret_references(
     Ok(references)
 }
 
-async fn delete_accounts(
+pub(crate) async fn delete_accounts(
     secrets: &Arc<dyn SecretStore>,
     accounts: Vec<String>,
 ) -> Result<(), String> {

@@ -63,8 +63,14 @@ projects and does not include sample workspaces or fabricated results.
 - Send explicit HTTP/HTTPS API requests with headers and bodies; inspect status,
   response headers/body, and elapsed time. Marked sensitive headers must use
   variable placeholders, and saved or resolved URLs reject embedded credentials.
-- Connect to PostgreSQL, inspect schema metadata, and run bounded read-only
-  `SELECT`, `WITH`, and `EXPLAIN` queries.
+- Save workspace-scoped PostgreSQL connection profiles backed by the operating
+  system credential store, inspect a bounded schema tree, browse bounded local
+  query history, and run explicit read-only `SELECT`, `WITH`, and `EXPLAIN`
+  queries in a `READ ONLY` transaction with timeouts and row/cell limits.
+  Passwords never appear in saved profile URLs or the engine database. Query
+  result snapshots can be exported as CSV or versioned JSON to a new file
+  without connection metadata. Query cancellation and additional drivers are
+  not implemented; writes and migrations are outside the boundary.
 - Run a local pattern scan for likely credentials, private key blocks, and
   disabled TLS verification. Findings identify locations without displaying
   matched credential values.

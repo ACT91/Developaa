@@ -13,6 +13,7 @@ members = [
     "crates/developaa-plugin-sdk",
     "crates/developaa-daemon",
     "crates/developaa-api",
+    "crates/developaa-database",
 ]
 resolver = "2"
 
