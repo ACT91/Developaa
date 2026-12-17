@@ -12,6 +12,7 @@ developaa-analysis = { path = "../developaa-analysis" }
 developaa-diagnostics = { path = "../developaa-diagnostics" }
 developaa-storage = { path = "../developaa-storage" }
 developaa-git = { path = "../developaa-git" }
+developaa-api = { path = "../developaa-api" }
 
 tokio = { version = "1.35", features = ["sync", "rt", "time", "macros"] }
 serde = { version = "1.0", features = ["derive"] }

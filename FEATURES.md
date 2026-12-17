@@ -50,8 +50,19 @@ projects and does not include sample workspaces or fabricated results.
 - Start and stop project-declared npm scripts. View process IDs and live output;
   output remains in memory for the current session.
 - Inspect local TCP listeners and correlate services by exact process ID.
+- Save API requests in collections and folders, define environments with
+  non-secret variables and secret variable names, and inspect a bounded request
+  history of redacted URLs, status, timing, and redacted errors. Secret values
+  are stored only in the operating system credential store, never in project
+  files or the local engine database, and are resolved only when an explicit
+  send is submitted. Authentication helpers reference environment variables for
+  Bearer tokens, Basic passwords, and API-key headers. Collection and
+  environment metadata can be merged from a versioned local export or written
+  to a new export file; neither operation includes secret values or history,
+  and imports never overwrite existing items.
 - Send explicit HTTP/HTTPS API requests with headers and bodies; inspect status,
-  response headers/body, and elapsed time.
+  response headers/body, and elapsed time. Marked sensitive headers must use
+  variable placeholders, and saved or resolved URLs reject embedded credentials.
 - Connect to PostgreSQL, inspect schema metadata, and run bounded read-only
   `SELECT`, `WITH`, and `EXPLAIN` queries.
 - Run a local pattern scan for likely credentials, private key blocks, and

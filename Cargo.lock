@@ -516,6 +516,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "developaa-api"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "developaa-common"
 version = "0.1.0"
 dependencies = [
@@ -528,6 +536,7 @@ name = "developaa-core"
 version = "0.1.0"
 dependencies = [
  "developaa-analysis",
+ "developaa-api",
  "developaa-common",
  "developaa-diagnostics",
  "developaa-git",

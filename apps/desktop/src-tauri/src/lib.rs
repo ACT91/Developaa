@@ -7,6 +7,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use developaa_common::paths;
 use developaa_common::version::{PROTOCOL_VERSION, SERVER_VERSION};
+use developaa_api::{
+    ApiCollection, ApiEnvironment, ApiHistoryEntry, ApiRequestSpec, ApiWorkspaceState,
+    MAX_API_DOCUMENT_BYTES, MAX_NAME_CHARS,
+};
 use developaa_core::advisory::{self, AdvisoryDetail, AdvisoryReport};
 use developaa_core::{open_core, Core, DependencyInventory};
 use developaa_ipc::{IpcListener, IpcServer, IpcServerConfig};
@@ -26,6 +30,7 @@ use tauri::{Emitter, Manager, RunEvent, State};
 use std::time::Instant;
 use tokio::sync::watch;
 
+mod api;
 mod environment;
 
 struct DesktopState {
@@ -38,6 +43,8 @@ struct DesktopState {
     services: Mutex<HashMap<u32, ManagedService>>,
     plugin_host: Arc<WasmPluginHost>,
     plugin_store: PathBuf,
+    api_secrets: Arc<dyn api::SecretStore>,
+    api_ops: tokio::sync::Mutex<()>,
     log_export_snapshot: Mutex<Option<(String, String)>>,
     _log_guard: tracing_appender::non_blocking::WorkerGuard,
 }
@@ -406,6 +413,8 @@ async fn remove_project(
         stop_managed_service_with(&mut services, pid, terminate_service)?;
     }
 
+    let _api_guard = state.api_ops.lock().await;
+    api::remove_workspace_secrets(&state.core, &state.api_secrets, &id).await?;
     state
         .core
         .unregister_workspace(&id)
@@ -989,8 +998,15 @@ async fn inspect_environment(
     Ok(EnvironmentSnapshot { tools, requirements, scripts, manifests })
 }
 
-#[tauri::command]
-async fn send_http_request(
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiSendResult {
+    response: Option<HttpResponse>,
+    error: Option<String>,
+    state: ApiWorkspaceState,
+}
+
+async fn execute_http_request(
     method: String,
     url: String,
     headers: Vec<(String, String)>,
@@ -1042,6 +1058,294 @@ async fn read_response_body(
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
+}
+
+fn history_label(value: Option<String>) -> Option<String> {
+    let value = value?;
+    let cleaned: String = value
+        .chars()
+        .map(|character| if character.is_control() { ' ' } else { character })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.chars().take(MAX_NAME_CHARS).collect())
+    }
+}
+
+async fn send_api_request_inner(
+    core: &Core,
+    secrets: &Arc<dyn api::SecretStore>,
+    workspace_id: WorkspaceId,
+    environment_id: Option<String>,
+    request: ApiRequestSpec,
+    request_name: Option<String>,
+) -> Result<ApiSendResult, String> {
+    let workspace = core
+        .api_state(&workspace_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let prepared = api::prepare_request(
+        &workspace_id,
+        &workspace,
+        environment_id.as_deref(),
+        &request,
+        secrets,
+    )
+    .await?;
+    let method = prepared.request.method.clone();
+    let history_url = api::history_url(&prepared.request.url, &prepared.secret_values);
+    let request_name = history_label(request_name);
+    let environment_name = prepared.environment_name;
+    let recorded_at = now();
+    let outcome = execute_http_request(
+        prepared.request.method,
+        prepared.request.url,
+        prepared
+            .request
+            .headers
+            .into_iter()
+            .map(|header| (header.name, header.value))
+            .collect(),
+        prepared.request.body,
+    )
+    .await;
+
+    let (entry, response, error) = match outcome {
+        Ok(response) => {
+            let entry = ApiHistoryEntry {
+                id: format!("hist_{}", uuid::Uuid::new_v4().simple()),
+                method,
+                url: history_url,
+                request_name,
+                environment_name,
+                status: Some(response.status),
+                status_text: Some(response.status_text.clone()),
+                duration_ms: Some(u64::try_from(response.duration_ms).unwrap_or(u64::MAX)),
+                error: None,
+                recorded_at,
+            };
+            (entry, Some(response), None)
+        }
+        Err(error) => {
+            let redacted = api::history_error(&error, &prepared.secret_values);
+            let entry = ApiHistoryEntry {
+                id: format!("hist_{}", uuid::Uuid::new_v4().simple()),
+                method,
+                url: history_url,
+                request_name,
+                environment_name,
+                status: None,
+                status_text: None,
+                duration_ms: None,
+                error: Some(redacted.clone()),
+                recorded_at,
+            };
+            (entry, None, Some(redacted))
+        }
+    };
+    let state = core
+        .record_api_history(&workspace_id, entry)
+        .await
+        .map_err(|history_error| {
+            format!("The request was attempted, but its history could not be saved: {history_error}")
+        })?;
+    Ok(ApiSendResult {
+        response,
+        error,
+        state,
+    })
+}
+
+#[tauri::command]
+async fn send_api_request(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+    environment_id: Option<String>,
+    request: ApiRequestSpec,
+    request_name: Option<String>,
+) -> Result<ApiSendResult, String> {
+    let _guard = state.api_ops.lock().await;
+    send_api_request_inner(
+        &state.core,
+        &state.api_secrets,
+        WorkspaceId::from_string(workspace_id),
+        environment_id,
+        request,
+        request_name,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn get_api_workspace(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+) -> Result<ApiWorkspaceState, String> {
+    let id = WorkspaceId::from_string(workspace_id);
+    state
+        .core
+        .api_state(&id)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn save_api_workspace(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+    collections: Vec<ApiCollection>,
+    environments: Vec<ApiEnvironment>,
+) -> Result<ApiWorkspaceState, String> {
+    let _guard = state.api_ops.lock().await;
+    let id = WorkspaceId::from_string(workspace_id);
+    api::save_workspace(
+        &state.core,
+        &state.api_secrets,
+        &id,
+        collections,
+        environments,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn set_api_secret(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+    environment_id: String,
+    name: String,
+    value: String,
+) -> Result<(), String> {
+    let _guard = state.api_ops.lock().await;
+    let id = WorkspaceId::from_string(workspace_id);
+    api::set_environment_secret(
+        &state.core,
+        &state.api_secrets,
+        &id,
+        &environment_id,
+        &name,
+        &value,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn clear_api_secret(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+    environment_id: String,
+    name: String,
+) -> Result<(), String> {
+    let _guard = state.api_ops.lock().await;
+    let id = WorkspaceId::from_string(workspace_id);
+    api::clear_environment_secret(
+        &state.core,
+        &state.api_secrets,
+        &id,
+        &environment_id,
+        &name,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn get_api_secret_status(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+) -> Result<Vec<api::ApiSecretStatus>, String> {
+    let id = WorkspaceId::from_string(workspace_id);
+    api::secret_statuses(&state.core, &state.api_secrets, &id).await
+}
+
+#[tauri::command]
+async fn clear_api_history(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+) -> Result<ApiWorkspaceState, String> {
+    let _guard = state.api_ops.lock().await;
+    let id = WorkspaceId::from_string(workspace_id);
+    state
+        .core
+        .clear_api_history(&id)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+fn read_bounded_api_import(path: &Path) -> Result<Vec<u8>, String> {
+    let file = std::fs::File::open(path)
+        .map_err(|_| "Could not open the selected API import file.".to_string())?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| "Could not inspect the selected API import file.".to_string())?;
+    if !metadata.is_file() {
+        return Err("Select an API import file.".to_string());
+    }
+    if metadata.len() > MAX_API_DOCUMENT_BYTES as u64 {
+        return Err("API import exceeds the 32 MB limit.".to_string());
+    }
+    let mut bytes = Vec::new();
+    file.take((MAX_API_DOCUMENT_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Could not read the API import file.".to_string())?;
+    if bytes.len() > MAX_API_DOCUMENT_BYTES {
+        return Err("API import exceeds the 32 MB limit.".to_string());
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+async fn import_api_workspace(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+    path: String,
+) -> Result<api::ApiImportResult, String> {
+    let _guard = state.api_ops.lock().await;
+    let id = WorkspaceId::from_string(workspace_id);
+    state
+        .core
+        .api_state(&id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let bytes = read_bounded_api_import(Path::new(&path))?;
+    let document = developaa_api::parse_import(&bytes)?;
+    let (workspace, summary) = state
+        .core
+        .import_api_workspace(&id, &document)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(api::ApiImportResult {
+        state: workspace,
+        collections: summary.collections,
+        environments: summary.environments,
+    })
+}
+
+#[tauri::command]
+async fn export_api_workspace(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+    destination: String,
+) -> Result<api::ApiExportSummary, String> {
+    let _guard = state.api_ops.lock().await;
+    let id = WorkspaceId::from_string(workspace_id);
+    let workspace = state
+        .core
+        .api_state(&id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let content = developaa_api::export_document(&workspace, &now())?;
+    let target = validate_new_export_destination(
+        state.core.data_dir(),
+        Path::new(&destination),
+        "application data",
+    )?;
+    write_new_export(&target, content.as_bytes(), "API")?;
+    Ok(api::ApiExportSummary {
+        collections: workspace.collections.len(),
+        environments: workspace.environments.len(),
+    })
 }
 
 #[tauri::command]
@@ -2037,7 +2341,15 @@ pub fn run() {
             check_dependency_advisories,
             inspect_environment,
             list_listening_ports,
-            send_http_request,
+            get_api_workspace,
+            save_api_workspace,
+            send_api_request,
+            set_api_secret,
+            clear_api_secret,
+            get_api_secret_status,
+            clear_api_history,
+            import_api_workspace,
+            export_api_workspace,
             start_project_script,
             stop_project_script,
             dismiss_orphaned_service,
@@ -2147,6 +2459,8 @@ pub fn run() {
                 services: Mutex::new(HashMap::new()),
                 plugin_host,
                 plugin_store,
+                api_secrets: Arc::new(api::KeyringSecretStore::new()),
+                api_ops: tokio::sync::Mutex::new(()),
                 log_export_snapshot: Mutex::new(None),
                 _log_guard: log_guard,
             });
@@ -2870,7 +3184,7 @@ mod adapter_e2e_tests {
     #[tokio::test(flavor = "current_thread")]
     async fn http_adapter_sends_a_request_and_returns_the_controlled_response() {
         let (url, server) = http_fixture(br#"{"fixture":true}"#.to_vec());
-        let response = send_http_request(
+        let response = execute_http_request(
             "GET".into(),
             url,
             vec![("x-fixture".into(), "  m2  ".into())],
@@ -2891,18 +3205,18 @@ mod adapter_e2e_tests {
     #[tokio::test(flavor = "current_thread")]
     async fn http_adapter_rejects_unsupported_targets_and_oversized_bodies() {
         let scheme_error =
-            send_http_request("GET".into(), "file:///etc/passwd".into(), vec![], None)
+            execute_http_request("GET".into(), "file:///etc/passwd".into(), vec![], None)
                 .await
                 .expect_err("non-HTTP scheme must be rejected");
         assert!(scheme_error.contains("Only HTTP and HTTPS"));
 
         let method_error =
-            send_http_request("TRACE".into(), "http://127.0.0.1:1/".into(), vec![], None)
+            execute_http_request("TRACE".into(), "http://127.0.0.1:1/".into(), vec![], None)
                 .await
                 .expect_err("unsupported method must be rejected before connecting");
         assert!(method_error.contains("Supported methods"));
 
-        let body_error = send_http_request(
+        let body_error = execute_http_request(
             "POST".into(),
             "http://127.0.0.1:1/".into(),
             vec![],
@@ -2919,7 +3233,7 @@ mod adapter_e2e_tests {
         // Content-Length, and writing a body the client will not read can block
         // the fixture thread indefinitely on macOS.
         let (url, server) = http_fixture_response(5 * 1_048_576 + 1, None);
-        let error = send_http_request("GET".into(), url, vec![], None)
+        let error = execute_http_request("GET".into(), url, vec![], None)
             .await
             .expect_err("response over 5 MB must not be returned");
         assert!(error.contains("5 MB display limit"));
@@ -2993,5 +3307,218 @@ mod adapter_e2e_tests {
             .execute("DROP TABLE developaa_m2_fixture")
             .await
             .expect("remove fixture table");
+    }
+}
+
+#[cfg(test)]
+mod api_command_tests {
+    use std::collections::BTreeMap;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+    use std::thread::JoinHandle;
+
+    use developaa_api::{
+        ApiAuth, ApiCollection, ApiEnvironment, ApiEnvironmentVariable, ApiRequestSpec,
+    };
+    use developaa_core::Core;
+    use developaa_protocol::methods::WorkspaceRegisterParams;
+    use developaa_protocol::types::WorkspaceId;
+
+    use super::api;
+    use super::send_api_request_inner;
+
+    #[derive(Default)]
+    struct TestSecrets {
+        values: Mutex<BTreeMap<String, String>>,
+    }
+
+    impl api::SecretStore for TestSecrets {
+        fn set(&self, account: &str, value: &str) -> Result<(), String> {
+            self.values
+                .lock()
+                .map_err(|_| "secret store lock".to_string())?
+                .insert(account.to_string(), value.to_string());
+            Ok(())
+        }
+
+        fn get(&self, account: &str) -> Result<Option<String>, String> {
+            Ok(self
+                .values
+                .lock()
+                .map_err(|_| "secret store lock".to_string())?
+                .get(account)
+                .cloned())
+        }
+
+        fn delete(&self, account: &str) -> Result<(), String> {
+            self.values
+                .lock()
+                .map_err(|_| "secret store lock".to_string())?
+                .remove(account);
+            Ok(())
+        }
+    }
+
+    fn fixture_server(body: &'static [u8]) -> (String, JoinHandle<Vec<u8>>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind fixture");
+        let address = listener.local_addr().expect("fixture address");
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept fixture request");
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .expect("fixture timeout");
+            let mut request = Vec::new();
+            let mut byte = [0_u8; 1];
+            while !request.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).expect("read fixture headers");
+                request.push(byte[0]);
+            }
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(header.as_bytes()).expect("write fixture header");
+            stream.write_all(body).expect("write fixture body");
+            request
+        });
+        (format!("http://{address}/fixture"), server)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn api_send_resolves_secrets_and_records_redacted_history() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let project_dir = directory.path().join("demo-app");
+        std::fs::create_dir_all(&project_dir).expect("project dir");
+        let core = Core::open(directory.path().join("data")).expect("core");
+        let id = core
+            .register_workspace(WorkspaceRegisterParams {
+                workspace_id: WorkspaceId::new(),
+                path: project_dir.to_string_lossy().to_string(),
+                ide: None,
+                language: None,
+                framework: None,
+            })
+            .await
+            .expect("register")
+            .id;
+        let store = Arc::new(TestSecrets::default());
+        let secrets: Arc<dyn api::SecretStore> = store.clone();
+        let environments = vec![ApiEnvironment {
+            id: "env_1".to_string(),
+            name: "Local".to_string(),
+            variables: vec![ApiEnvironmentVariable {
+                name: "TOKEN".to_string(),
+                value: None,
+                secret: true,
+            }],
+        }];
+        api::save_workspace(&core, &secrets, &id, Vec::<ApiCollection>::new(), environments)
+            .await
+            .expect("save environment");
+        api::set_environment_secret(&core, &secrets, &id, "env_1", "TOKEN", "secret-value")
+            .await
+            .expect("set secret");
+
+        let (url, server) = fixture_server(br#"{"ok":true}"#);
+        let request = ApiRequestSpec {
+            method: "GET".to_string(),
+            url: format!("{url}?access_token={{{{TOKEN}}}}"),
+            headers: vec![],
+            body: None,
+            auth: ApiAuth::Bearer {
+                variable: "TOKEN".to_string(),
+            },
+        };
+        let result = send_api_request_inner(
+            &core,
+            &secrets,
+            id.clone(),
+            Some("env_1".to_string()),
+            request.clone(),
+            Some("Fixture request".to_string()),
+        )
+        .await
+        .expect("send API request");
+        let response = result.response.expect("response");
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, r#"{"ok":true}"#);
+        assert!(result.error.is_none());
+        assert_eq!(result.state.history.len(), 1);
+        let entry = &result.state.history[0];
+        assert!(!entry.url.contains("secret-value"));
+        assert!(entry.url.contains("access_token=[REDACTED]"));
+        assert_eq!(entry.status, Some(200));
+        assert_eq!(entry.request_name.as_deref(), Some("Fixture request"));
+        let stored = serde_json::to_string(&core.api_state(&id).await.expect("state"))
+            .expect("serialize state");
+        assert!(!stored.contains("secret-value"));
+        let sent = String::from_utf8(server.join().expect("fixture thread"))
+            .expect("fixture request UTF-8");
+        assert!(sent
+            .to_ascii_lowercase()
+            .contains("authorization: bearer secret-value"));
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind unused port");
+        let address = listener.local_addr().expect("unused address");
+        drop(listener);
+        let failing = ApiRequestSpec {
+            url: format!("http://{address}/fail?token={{{{TOKEN}}}}"),
+            ..request.clone()
+        };
+        let result = send_api_request_inner(
+            &core,
+            &secrets,
+            id.clone(),
+            Some("env_1".to_string()),
+            failing,
+            None,
+        )
+        .await
+        .expect("failed send returns an outcome");
+        assert!(result.response.is_none());
+        let error = result.error.expect("network error");
+        assert!(!error.contains("secret-value"));
+        assert_eq!(result.state.history.len(), 2);
+        assert!(result.state.history[0].error.is_some());
+        assert!(!result.state.history[0].url.contains("secret-value"));
+        assert!(!result.state.history[0]
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("secret-value"));
+
+        api::clear_environment_secret(&core, &secrets, &id, "env_1", "TOKEN")
+            .await
+            .expect("clear secret");
+        let error = send_api_request_inner(
+            &core,
+            &secrets,
+            id.clone(),
+            Some("env_1".to_string()),
+            request,
+            None,
+        )
+        .await
+        .expect_err("missing secret must be rejected");
+        assert!(error.contains("not set in the operating system credential store"));
+        assert_eq!(core.api_state(&id).await.expect("state").history.len(), 2);
+    }
+
+    #[test]
+    fn bounded_api_import_reader_rejects_directories_and_missing_files() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let error = super::read_bounded_api_import(directory.path())
+            .expect_err("directory is not an import file");
+        assert!(error.contains("API import file"));
+        let error = super::read_bounded_api_import(&directory.path().join("missing.json"))
+            .expect_err("missing file");
+        assert!(error.contains("Could not open"));
+        let file = directory.path().join("import.json");
+        std::fs::write(&file, b"{}").expect("write fixture");
+        assert_eq!(
+            super::read_bounded_api_import(&file).expect("read fixture"),
+            b"{}"
+        );
     }
 }

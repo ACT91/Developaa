@@ -1,10 +1,17 @@
 import type {
   AdvisoryReport,
+  ApiCollection,
+  ApiEnvironment,
+  ApiExportSummary,
+  ApiImportResult,
+  ApiRequestSpec,
+  ApiSecretStatus,
+  ApiSendResult,
+  ApiWorkspaceState,
   CoreEventPayload,
   DashboardSnapshot,
   DependencyInventory,
   EnvironmentSnapshot,
-  HttpResponseSnapshot,
   ListeningPort,
   SecurityFinding,
   DatabaseResultSnapshot,
@@ -43,7 +50,15 @@ export interface ApiClient {
   checkDependencyAdvisories(id: string): Promise<AdvisoryReport>;
   inspectEnvironment(id: string): Promise<EnvironmentSnapshot>;
   listListeningPorts(): Promise<ListeningPort[]>;
-  sendHttpRequest(request: { method: string; url: string; headers: [string, string][]; body?: string }): Promise<HttpResponseSnapshot>;
+  getApiWorkspace(workspaceId: string): Promise<ApiWorkspaceState>;
+  saveApiWorkspace(workspaceId: string, collections: ApiCollection[], environments: ApiEnvironment[]): Promise<ApiWorkspaceState>;
+  sendApiRequest(workspaceId: string, environmentId: string | null, request: ApiRequestSpec, requestName?: string): Promise<ApiSendResult>;
+  setApiSecret(workspaceId: string, environmentId: string, name: string, value: string): Promise<void>;
+  clearApiSecret(workspaceId: string, environmentId: string, name: string): Promise<void>;
+  getApiSecretStatus(workspaceId: string): Promise<ApiSecretStatus[]>;
+  clearApiHistory(workspaceId: string): Promise<ApiWorkspaceState>;
+  importApiWorkspace(workspaceId: string, path: string): Promise<ApiImportResult>;
+  exportApiWorkspace(workspaceId: string, destination: string): Promise<ApiExportSummary>;
   startScript(workspaceId: string, script: string): Promise<number>;
   stopScript(pid: number): Promise<void>;
   dismissOrphanedService(pid: number): Promise<void>;
@@ -91,7 +106,15 @@ class BrowserApi implements ApiClient {
     throw new Error("Environment inspection is available in the desktop application.");
   }
 
-  async sendHttpRequest(): Promise<HttpResponseSnapshot> { throw new Error("API Inspector requires the desktop application."); }
+  async getApiWorkspace(): Promise<ApiWorkspaceState> { throw new Error("API Inspector requires the desktop application."); }
+  async saveApiWorkspace(): Promise<ApiWorkspaceState> { throw new Error("API Inspector requires the desktop application."); }
+  async sendApiRequest(): Promise<ApiSendResult> { throw new Error("API Inspector requires the desktop application."); }
+  async setApiSecret(): Promise<void> { throw new Error("API Inspector requires the desktop application."); }
+  async clearApiSecret(): Promise<void> { throw new Error("API Inspector requires the desktop application."); }
+  async getApiSecretStatus(): Promise<ApiSecretStatus[]> { throw new Error("API Inspector requires the desktop application."); }
+  async clearApiHistory(): Promise<ApiWorkspaceState> { throw new Error("API Inspector requires the desktop application."); }
+  async importApiWorkspace(): Promise<ApiImportResult> { throw new Error("API Inspector requires the desktop application."); }
+  async exportApiWorkspace(): Promise<ApiExportSummary> { throw new Error("API Inspector requires the desktop application."); }
   async startScript(): Promise<number> { throw new Error("Service management requires the desktop application."); }
   async stopScript(): Promise<void> { throw new Error("Service management requires the desktop application."); }
   async dismissOrphanedService(): Promise<void> { throw new Error("Service management requires the desktop application."); }
@@ -235,9 +258,85 @@ class TauriApi implements ApiClient {
     return invoke<ListeningPort[]>("list_listening_ports");
   }
 
-  async sendHttpRequest(request: { method: string; url: string; headers: [string, string][]; body?: string }): Promise<HttpResponseSnapshot> {
+  async getApiWorkspace(workspaceId: string): Promise<ApiWorkspaceState> {
     const { invoke } = await import("@tauri-apps/api/core");
-    return invoke<HttpResponseSnapshot>("send_http_request", request);
+    return invoke<ApiWorkspaceState>("get_api_workspace", { workspaceId });
+  }
+
+  async saveApiWorkspace(
+    workspaceId: string,
+    collections: ApiCollection[],
+    environments: ApiEnvironment[]
+  ): Promise<ApiWorkspaceState> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ApiWorkspaceState>("save_api_workspace", {
+      workspaceId,
+      collections,
+      environments,
+    });
+  }
+
+  async sendApiRequest(
+    workspaceId: string,
+    environmentId: string | null,
+    request: ApiRequestSpec,
+    requestName?: string
+  ): Promise<ApiSendResult> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ApiSendResult>("send_api_request", {
+      workspaceId,
+      environmentId,
+      request,
+      requestName: requestName ?? null,
+    });
+  }
+
+  async setApiSecret(
+    workspaceId: string,
+    environmentId: string,
+    name: string,
+    value: string
+  ): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("set_api_secret", { workspaceId, environmentId, name, value });
+  }
+
+  async clearApiSecret(
+    workspaceId: string,
+    environmentId: string,
+    name: string
+  ): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("clear_api_secret", { workspaceId, environmentId, name });
+  }
+
+  async getApiSecretStatus(workspaceId: string): Promise<ApiSecretStatus[]> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ApiSecretStatus[]>("get_api_secret_status", { workspaceId });
+  }
+
+  async clearApiHistory(workspaceId: string): Promise<ApiWorkspaceState> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ApiWorkspaceState>("clear_api_history", { workspaceId });
+  }
+
+  async importApiWorkspace(
+    workspaceId: string,
+    path: string
+  ): Promise<ApiImportResult> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ApiImportResult>("import_api_workspace", { workspaceId, path });
+  }
+
+  async exportApiWorkspace(
+    workspaceId: string,
+    destination: string
+  ): Promise<ApiExportSummary> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ApiExportSummary>("export_api_workspace", {
+      workspaceId,
+      destination,
+    });
   }
 
   async startScript(workspaceId: string, script: string): Promise<number> {

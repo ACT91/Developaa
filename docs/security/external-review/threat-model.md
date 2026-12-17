@@ -9,15 +9,16 @@ every control is perfect.
 
 Developaa is a local-first desktop workspace built with Rust, Tauri 2, React,
 and a local WebAssembly plugin host. It inspects registered project folders,
-displays IDE diagnostics and Git state, runs declared npm scripts, sends HTTP
-requests, queries PostgreSQL in a read-only transaction, scans project text for
+displays IDE diagnostics and Git state, runs declared npm scripts, saves API
+collections and environments, sends HTTP requests using OS credential-store
+secrets, queries PostgreSQL in a read-only transaction, scans project text for
 credential patterns, previews source files, and runs local `.dap` plugins.
 
 The review covers the repository at `0.1.0`, including:
 
 - `apps/desktop/src-tauri` — Tauri shell, commands, process manager, log export;
 - `crates/` — engine, protocol, IPC, storage, projects, diagnostics, Git,
-  analysis, plugin host, plugin SDK, daemon;
+  analysis, API model/redaction, plugin host, plugin SDK, daemon;
 - `extensions/vscode` — local IDE connector;
 - `.github/workflows` and release scripts — build and release integrity;
 - the local plugin preview, but not a marketplace or remote registry.
@@ -28,7 +29,9 @@ The review covers the repository at `0.1.0`, including:
 - project names, paths, Git state, diagnostics, and activity metadata;
 - the local IPC token and runtime handshake file;
 - PostgreSQL connection URLs and query results;
-- HTTP request and response data;
+- HTTP request and response data, API collections and environment metadata,
+  redacted request history, and API secret values in the OS credential store;
+- local export files, including API metadata exports;
 - application logs and plugin audit records;
 - plugin packages, manifests, signatures, capability grants, and audit logs;
 - release artifacts, checksums, and provenance.
@@ -39,8 +42,10 @@ The review covers the repository at `0.1.0`, including:
 
 The user's OS account is the primary trust boundary. Developaa does not defend a
 machine against a process running as the same user. Such a process can read the
-runtime token, the Sled database, logs, and project files, and can invoke the
-local IPC endpoint. This is documented in the privacy and review records.
+runtime token, the Sled database, logs, and project files, can invoke the local
+IPC endpoint, and may be able to read API secrets through the operating system
+credential store depending on platform policy. This is documented in the privacy
+and review records.
 
 ### Webview to Rust host
 
@@ -49,7 +54,11 @@ CSP bypass, or content-injection bug could run script in the webview and invoke
 any registered Tauri command. Therefore:
 
 - the Rust command layer must validate paths, URLs, queries, script names,
-  plugin packages, and export destinations;
+  plugin packages, API workspace metadata, import/export destinations, and
+  secret variable declarations;
+- a compromised webview can overwrite or delete credential-store entries for
+  variables declared as secret in saved workspace metadata, just as it can send
+  requests that resolve those secrets;
 - the webview must not be the only enforcement point for a boundary;
 - the CSP is defense in depth, not an authorization system.
 
@@ -103,8 +112,17 @@ isolation and host-handler deadlines are not implemented.
 The HTTP inspector sends requests to arbitrary `http` and `https` URLs, including
 localhost and private networks. Methods are limited, headers are validated,
 request bodies are capped at 1 MB, responses at 5 MB, and the timeout is 60
-seconds. Redirects follow the HTTP client defaults. The inspector is not an SSRF
-protection layer; reaching local services is intentional for a developer tool.
+seconds. Saved and resolved URLs reject embedded credentials, and sensitive raw
+headers require environment placeholders or authentication helpers. Templates
+are substituted in a single pass. Collections, non-secret environment variables,
+environment metadata, and redacted history are stored per workspace in Sled with
+count and size bounds; secret values live only in the OS credential store and
+are resolved only when the developer sends a request. History records redacted
+URLs and errors without headers, bodies, or secrets. Imports are capped at 32 MB
+and merge atomically without overwriting existing items; exports contain no
+secrets or history and only write new files outside application data. Redirects
+follow the HTTP client defaults. The inspector is not an SSRF protection layer;
+reaching local services is intentional for a developer tool.
 
 The PostgreSQL inspector accepts a `postgres://` or `postgresql://` URL, opens a
 read-only transaction, allows statements that begin with `SELECT`, `WITH`, or
@@ -158,7 +176,9 @@ commit SHA, which is a supply-chain hardening opportunity.
 7. Plugin guests cannot reach ambient filesystem, network, environment, or
    process capabilities, and capability grants are checked on every call.
 8. Logs and exports do not contain source contents, HTTP bodies, database rows,
-   service output, or unredacted credentials.
+   service output, or unredacted credentials. API secret values stay in the OS
+   credential store and are excluded from API metadata exports and redacted
+   history.
 9. Release artifacts are attributable to a workflow and commit, checksums match
    the published assets, and the signed workflow fails closed.
 10. Dependency advisories are visible and exceptions are narrow and justified.
@@ -195,7 +215,11 @@ These are documented in the review record and should not be reported as new
 unless the reviewer can show a higher-impact consequence:
 
 - same-user processes can read the runtime token and Sled data;
-- Sled data is not encrypted at rest;
+- Sled data is not encrypted at rest; stored API metadata and non-secret
+  variables are readable there, while secret values are kept in the OS credential
+  store;
+- API secret protection depends on the operating system credential store, and a
+  compromised webview can invoke the API secret commands for declared variables;
 - the HTTP inspector can reach localhost and private networks;
 - project scripts run with the developer's privileges and are not sandboxed;
 - `style-src 'unsafe-inline'` remains in the CSP;
@@ -211,16 +235,17 @@ unless the reviewer can show a higher-impact consequence:
    inventory read outside the registered root or follow a symlink/reparse point?
 3. Can a malicious `package.json` influence the script name, working directory,
    shell, or process tree in a way the command does not intend?
-4. Can the HTTP inspector be made to leak data, bypass its limits, or follow a
-   redirect into an unintended scheme or credential scope?
+4. Can the HTTP inspector or API secret handling be made to leak data, bypass
+   its limits, resolve unexpected variables, or follow a redirect into an
+   unintended scheme or credential scope?
 5. Can the PostgreSQL inspector escape the read-only transaction, execute
    multiple statements, or leak connection credentials in errors?
 6. Can an IPC peer bypass the handshake, replay a token, exceed framing or
    connection limits, or reach an unintended method?
 7. Can a malicious plugin package pass validation with a manifest/hash mismatch,
    reach a capability it was not granted, or block the host indefinitely?
-8. Can logs or exports contain source contents, credentials, database rows, HTTP
-   bodies, or service output despite the redaction rules?
+8. Can logs, history, or exports contain source contents, credentials, database
+   rows, HTTP headers or bodies, or service output despite the redaction rules?
 9. Can the release workflow publish an artifact from an unintended ref, omit an
    artifact from the checksum, or produce a checksum/provenance mismatch?
 10. Can a compromised dependency or action reach a trust boundary that the

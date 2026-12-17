@@ -208,9 +208,37 @@ outside this boundary.
 The local engine sends the submitted HTTP or HTTPS request directly. There is no
 proxy service and no upload path, but the target receives whatever URL, headers,
 and body the developer enters. A request can reach a local or private network
-address; Developaa does not impose a URL allowlist. Request and response data are
-displayed in memory and are not persisted. Saved collections and environment
-profiles are not implemented.
+address; Developaa does not impose a URL allowlist.
+
+Collections, folders, saved requests, environment metadata, and request history
+are stored per registered workspace in the local engine database. Non-secret
+environment variables are stored there as well. Secret variables keep only their
+name and secret flag in the engine; their values are stored separately in the
+operating system credential store under the `developaa.api` service and are
+resolved only when the developer explicitly sends a request. Secret values are
+never returned to the view, logged, or included in exports. Removing or renaming
+a secret variable or removing a workspace cleans up stale credential-store
+entries.
+
+Templates use `{{NAME}}` placeholders and are substituted in a single pass.
+Sensitive raw headers such as `Authorization`, `Proxy-Authorization`, `Cookie`,
+`Set-Cookie`, `X-Api-Key`, and `Api-Key` must use placeholders or authentication
+helpers, and saved or resolved URLs reject embedded credentials. Authentication
+helpers reference environment variables for Bearer tokens, Basic passwords, and
+API-key headers. Request and response bodies and headers are displayed in memory
+only.
+
+Request history is bounded and records the method, redacted URL, request name,
+environment name, status or redacted error, timing, and timestamp. It never
+stores request headers, bodies, response bodies, or secret values. URL userinfo
+and sensitive query or fragment parameters are redacted, and error messages have
+literal secret values and embedded URLs redacted before storage.
+
+Import and export use a versioned `developaa.api.export` v1 JSON document that
+contains collections and environment metadata only, with a 32 MB bound. Imports
+merge atomically without overwriting existing items and reject duplicate IDs;
+exports exclude secret values and history and use the same new-file-only writer
+as other exports. Neither operation uploads anything.
 
 ### PostgreSQL inspector
 
@@ -311,7 +339,9 @@ Starting a project script is equivalent to running that project's code. The
 developer should treat the project as trusted before launching a service. The
 API inspector can address any HTTP target reachable from the machine, including
 private network services; this is intentional for local development and is not
-an SSRF protection layer.
+an SSRF protection layer. API secret values depend on the operating system
+credential store and are not encrypted by Developaa; a process running as the
+same user may be able to read them, just as it can read the Sled database.
 
 There is no encryption at rest and no process sandbox. See the limitations
 below.
@@ -323,10 +353,12 @@ below.
 - Store: Sled, keyed by workspace ID and record kind. SQLite is a planned
   evolution, not a current dependency.
 - Contents: project metadata, normalized diagnostics, last git status, last
-  activity, the runtime handshake while the core is running, installed plugin
+  activity, API collections and environment metadata with redacted request
+  history, the runtime handshake while the core is running, installed plugin
   files and grants, a store-level active-version marker, and the local plugin
-  audit log. Availability checks read only whether the registered root
-  directory exists.
+  audit log. API secret variable values are not in Sled; they are stored only in
+  the operating system credential store. Availability checks read only whether
+  the registered root directory exists.
 - The plugin audit log records plugin ID, version, publisher string, action,
   outcome, timestamp, and a bounded error detail. It does not record capability
   payloads, source contents, or credentials. It is local, mutable, rotates at
@@ -336,10 +368,14 @@ below.
   packages or the plugin store.
 - Source-viewer contents, dependency inventory results, advisory results, and
   listening-port results are not stored in the database or in Developaa logs.
-- Workspace removal deletes all records for that workspace. Desktop removal
-  stops managed processes started from that project first, and never deletes
-  project files. Uninstalling the app does not automatically delete the data
-  directory; remove it manually to erase history.
+  API request and response headers, bodies, and secret values are not stored in
+  Sled or in Developaa logs; saved API exports exclude secrets and history.
+- Workspace removal deletes all records for that workspace and removes its API
+  credentials from the operating system credential store. Desktop removal stops
+  managed processes started from that project first, and never deletes project
+  files. Uninstalling the app does not automatically delete the data directory
+  or operating system credential-store entries; remove them manually to erase
+  history.
 - No encryption at rest. Rely on OS full-disk encryption for physical threat
   models.
 - The local token and local transport do not provide confidentiality against a
@@ -394,7 +430,17 @@ The desktop command surface is deliberately bounded:
   script lifecycle and metadata;
 - `list_listening_ports` — local TCP listeners with exact-PID managed-service
   correlation;
-- `send_http_request` — one explicit HTTP/HTTPS request;
+- `get_api_workspace`, `save_api_workspace`, `clear_api_history` — read and
+  persist workspace-scoped collections, environment metadata, and redacted
+  history; saves validate bounds and IDs and preserve history;
+- `send_api_request` — one explicit HTTP/HTTPS request after resolving
+  environment variables and keyring secrets, with redacted history recording;
+- `set_api_secret`, `clear_api_secret`, `get_api_secret_status` — operating
+  system credential-store writes, removals, and presence checks for declared
+  secret variables; values are never returned;
+- `import_api_workspace`, `export_api_workspace` — explicit bounded local import
+  (atomic merge without overwrites) and new-file-only export of collections and
+  environment metadata without secrets or history;
 - `inspect_postgres` — one read-only PostgreSQL query;
 - `scan_project_security` — bounded local pattern scan;
 - `preview_logs`, `export_logs`, `discard_log_export_preview` — sanitized log

@@ -180,7 +180,7 @@ advisory intelligence are planned.
 | Dependency Inventory | Available | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`; direct, local, and transitive markers; CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup; no installed-state, outdated, or fix data |
 | Services & Process Output | Available | Declared npm scripts, process metadata, stdout/stderr, process stop |
 | Local Ports | Available | TCP listeners with process metadata and exact-PID managed-service correlation |
-| API Inspector | Available | HTTP/HTTPS requests, headers, body, response, timing |
+| API Inspector | Available | HTTP/HTTPS requests, collections, environments, keyring secrets, redacted history, import/export |
 | PostgreSQL Inspector | Available | Schema metadata and read-only queries |
 | Git Workspace | Partial | Branch, upstream, file states, and a bounded commit sample; staging, committing, and branch switching remain in the IDE |
 | Security Inspection | Partial | Local pattern scan only; advisory lookup is a separate dependency action; broader advisory intelligence is planned |
@@ -240,12 +240,17 @@ Developaa. It does not capture traffic, scan remote hosts, or infer conflicts.
 ### 5.4 API inspector
 
 The API inspector is a direct HTTP client for development. Requests are explicit
-user actions and are not proxied by Developaa. Today it supports methods, custom
-headers, plain request bodies, response inspection, and timing.
+user actions and are not proxied by Developaa. It supports saved collections,
+folders, requests, environment variables, authentication helpers referencing
+environment variables, keyring-backed secret values, redacted request history,
+local import/export of collection and environment metadata, response inspection,
+and timing.
 
-Collections, saved environments, authentication schemes, request history, and
-import/export are planned. They should attach to the same project identity rather
-than becoming a separate configuration store.
+Everything attaches to the registered workspace identity rather than a separate
+configuration store. Secret values live only in the operating system credential
+store, history excludes headers and bodies, and import/export excludes secret
+values and history. Cross-device sync, collection scripts, and arbitrary
+authentication schemes are not implemented.
 
 ### 5.5 PostgreSQL inspector
 
