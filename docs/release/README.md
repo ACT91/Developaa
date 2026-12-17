@@ -255,8 +255,9 @@ implemented.
   GitHub attestation, which binds the artifact to the workflow, commit, and
   repository.
 - Rust dependencies are checked by RustSec, and npm dependencies by `npm audit`
-  in CI. Accepted RustSec exceptions are limited to optional SQLx drivers that
-  are not enabled; see `.cargo/audit.toml`.
+  in CI. The accepted RustSec exception is limited to one advisory reachable
+  only through SQLx's optional SQLite driver, which is not enabled; see
+  `.cargo/audit.toml`.
 
 ## Known release gaps
 

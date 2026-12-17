@@ -3,8 +3,4 @@ ignore = [
   # Only present through SQLx's optional SQLite feature, which Developaa does
   # not enable. Revisit this exception before adding SQLite support.
   "RUSTSEC-2026-0459",
-
-  # Only present through SQLx's optional MySQL feature, which Developaa does
-  # not enable. Revisit this exception before adding MySQL support.
-  "RUSTSEC-2023-0071",
 ]
