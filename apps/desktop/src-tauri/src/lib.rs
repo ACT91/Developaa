@@ -3603,7 +3603,7 @@ mod log_export_tests {
         ] {
             assert!(
                 !content.contains(secret),
-                "exported log still contains {secret}"
+                "exported log still contains unredacted sensitive content"
             );
         }
     }
