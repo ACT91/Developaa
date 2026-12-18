@@ -132,12 +132,13 @@ session exits with exit code or signal, and can stop the process tree. A local
 port view lists TCP listeners and labels exact PID matches to managed services;
 the service view derives listener health from that exact-PID correlation.
 
-**Current:** npm scripts only. Output and exit records are session-only;
-application-level HTTP health probes, persisted logs with retention, container
-control, arbitrary commands, and cross-session service history are not
-implemented. A broken script can be investigated beside its output, its
-listeners, and project metadata. Child processes that listen under a different
-PID are not attributed.
+**Current:** npm scripts only. Output stays in memory by default, with optional
+local persistence that is off by default, stores sanitized bounded logs per
+workspace, and is clearable and removed with the project. Process-exit records
+remain session-only. Application-level HTTP health probes, container control,
+arbitrary commands, and cross-session exit history are not implemented. A
+broken script can be investigated beside its output, its listeners, and project
+metadata. Child processes that listen under a different PID are not attributed.
 
 ### Step 4 — Inspect APIs
 
@@ -187,7 +188,7 @@ advisory intelligence are planned.
 | Project Intelligence | Available | Dashboard, diagnostics, engine-collected git state, activity, health score, project views |
 | Environment Inspector | Available | Toolchain probes with declared-requirement comparison, manifests, npm scripts per workspace; no install or switch |
 | Dependency Inventory | Available | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`; direct, local, and transitive markers; CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup; no installed-state, outdated, or fix data |
-| Services & Process Output | Available | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr, restart, exit status, and exact-PID listener health display; no persisted logs, HTTP probes, or containers |
+| Services & Process Output | Available | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr, opt-in bounded local persisted logs with retention/clear controls, restart, exit status, and exact-PID listener health display; no HTTP probes or containers |
 | Local Ports | Available | TCP listeners with process metadata and exact-PID managed-service correlation |
 | API Inspector | Available | HTTP/HTTPS requests, collections, environments, keyring secrets, redacted history, import/export |
 | Database Inspector | Available | Keyring-backed PostgreSQL and MySQL profiles, path-based read-only SQLite profiles, schema tree, bounded history, read-only queries with explicit cancellation, CSV/JSON result export |
@@ -240,9 +241,15 @@ processes.
 The service view shows managed process state, allows restart, and captures
 stdout/stderr for the current session with an 8 KiB per-line bound; longer lines
 end with a truncation marker. Recent exits with exit code or signal are held
-for the current session only. Output and exit history are not persisted.
-Persisted logs with retention, application-level HTTP health checks, and
-container integration are planned.
+for the current session only. Local persistence is opt-in and off by default:
+when enabled, credential-like values are redacted before output is written to
+bounded per-workspace JSONL files in local app data (up to 500 lines and 256 KiB
+retained per workspace, compacted at twice the limit). The view displays these
+retention limits with clear controls; disabling persistence stops new writes
+without deleting existing logs, and project removal deletes that workspace's
+persisted logs. Persisted logs are not merged into the application log export
+and are not uploaded. Application-level HTTP health probes and container
+integration are planned.
 
 Listener health in the service view is derived only from tracked process
 liveness and the local port inspection exact-PID correlation below; when port
@@ -379,13 +386,15 @@ adapters are explicit local actions and are not exposed to connectors.
   never persisted.
 - API requests and database connections or file opens are explicit developer
   actions. They are made directly from the local machine without a proxy.
-- Service output is session-scoped and not written to the engine store. Database
-  profile passwords live in the operating system credential store; profile
-  metadata and bounded query history are local engine data, while schema
-  snapshots and query result rows are session-scoped.
+- Service output is session-scoped in memory by default. Opt-in persisted service
+  logs stay local in the application data directory, are sanitized before
+  writing, bounded, and clearable, and are not written to Sled. Database profile
+  passwords live in the operating system credential store; profile metadata and
+  bounded query history are local engine data, while schema snapshots and query
+  result rows are session-scoped.
 - Security findings never include the matched secret value.
-- Sled data is not encrypted at rest. Rely on OS full-disk encryption for
-  physical threat models. Developaa is not a sandbox.
+- Sled data and persisted service logs are not encrypted at rest. Rely on OS
+  full-disk encryption for physical threat models. Developaa is not a sandbox.
 
 The full policy is in [security and privacy](../security/privacy.md).
 

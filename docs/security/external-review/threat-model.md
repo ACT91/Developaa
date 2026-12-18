@@ -101,7 +101,16 @@ like a terminal. It is not sandboxed. The command only accepts a script name
 that exists in the project's `package.json`, restricts the name to a safe
 character set, and allows one managed process per project script at a time.
 Captured output lines are bounded to 8 KiB with a truncation marker, and
-process metadata, output, and exit status stay in memory for the session.
+process metadata, session output, and exit status stay in memory for the
+session by default. Opt-in persisted service logs are off by default (missing
+or corrupt settings fail closed to off); when enabled, credential-like values
+are redacted before lines are appended to per-workspace hex-named JSONL files
+under `service-logs/`, lines are capped at 8 KiB, and files retain at most 500
+lines and 256 KiB per workspace by compacting at twice the limits. Clear
+controls delete one workspace or all persisted logs, disabling only stops new
+writes, and project removal deletes that workspace's log file. Persisted logs
+are stored unencrypted in local app data, are never merged into application log
+export, and are never uploaded.
 
 ### Plugin content
 
@@ -226,11 +235,13 @@ commit SHA, which is a supply-chain hardening opportunity.
    ordering and framing are enforced.
 7. Plugin guests cannot reach ambient filesystem, network, environment, or
    process capabilities, and capability grants are checked on every call.
-8. Logs and exports do not contain source contents, HTTP bodies, database rows,
-   service output, or unredacted credentials. API secret values and database
-   passwords stay in the OS credential store and are excluded from exports and
-   history/error redaction; database result exports exclude connection and query
-   metadata.
+8. Application logs and exports do not contain source contents, HTTP bodies,
+   database rows, service output, or unredacted credentials; opt-in persisted
+   service logs stay off by default, redact credentials before writing, remain
+   bounded, and cannot escape their directory or survive project removal. API
+   secret values and database passwords stay in the OS credential store and are
+   excluded from exports and history/error redaction; database result exports
+   exclude connection and query metadata.
 9. Release artifacts are attributable to a workflow and commit, checksums match
    the published assets, and the signed workflow fails closed.
 10. Dependency advisories are visible and exceptions are narrow and justified.
@@ -304,8 +315,11 @@ unless the reviewer can show a higher-impact consequence:
    connection limits, or reach an unintended method?
 7. Can a malicious plugin package pass validation with a manifest/hash mismatch,
    reach a capability it was not granted, or block the host indefinitely?
-8. Can logs, history, or exports contain source contents, credentials, database
-   rows, HTTP headers or bodies, or service output despite the redaction rules?
+8. Logs, history, or exports contain source contents, credentials, database rows,
+   HTTP headers or bodies, or unredacted service output despite the redaction
+   rules? Can opt-in persisted service logs write anything while disabled, escape
+   the `service-logs/` directory, bypass retention or redaction, survive project
+   removal, or mix into application log export?
 9. Can the release workflow publish an artifact from an unintended ref, omit an
    artifact from the checksum, or produce a checksum/provenance mismatch?
 10. Can a compromised dependency or action reach a trust boundary that the

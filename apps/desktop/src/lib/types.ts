@@ -239,6 +239,22 @@ export interface ServiceLogLine {
   at: string;
 }
 
+export interface ServiceLogSettings {
+  enabled: boolean;
+  maxLinesPerWorkspace: number;
+  maxBytesPerWorkspace: number;
+  maxLineBytes: number;
+}
+
+export interface PersistedServiceLogLine {
+  at: string;
+  workspaceId: string;
+  pid: number;
+  script: string;
+  stream: "stdout" | "stderr";
+  line: string;
+}
+
 export interface ServiceExit {
   pid: number;
   workspaceId: string;

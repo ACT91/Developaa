@@ -15,7 +15,7 @@ model.
 | --- | --- | --- | --- |
 | `get_dashboard` | none | Reads the local dashboard snapshot. No path or network input. | desktop unit tests |
 | `register_project` | `path` | Canonicalizes the path and requires a directory. It does not require a project marker, so a webview that can call it could register a broad directory. | `source_tests`; manual review |
-| `remove_project` | `workspace_id` | Stops managed services for the workspace before unregistering. | `failed_stop_keeps_the_service_visible_and_retryable` |
+| `remove_project` | `workspace_id` | Stops managed services for the workspace before unregistering and deletes its persisted service log file. | `failed_stop_keeps_the_service_visible_and_retryable`; `service_logs` tests |
 | `get_project` | `workspace_id` | Reads stored project metadata. | desktop tests |
 | `refresh_project` | `workspace_id` | Runs local Git status in the registered root. | core/Git tests |
 | `inspect_dependencies` | `workspace_id` | Reads supported manifests and root-level `package-lock.json`/`Cargo.lock`; bounded file sizes and entry counts; other lockfile formats are reported without parsing. No registry, installed-package, or advisory access. | core tests |
@@ -37,7 +37,11 @@ model.
 | `stop_project_script` | `pid` | Stops a managed process tree on Windows or process group on Unix-like systems; returns orphan state on failure. | process-tree tests |
 | `dismiss_orphaned_service` | `pid` | Verifies the PID is no longer running before forgetting it. | orphan tests |
 | `list_managed_services` | none | Returns session-scoped managed process state, reaps exited processes, and emits session-only exit status events (exit code or signal). | `reaps_a_service_after_its_fixture_exits`; `reports_nonzero_exit_status_for_finished_fixture` |
-| `preview_logs` | none | Reads the newest log, caps at 50 MB, takes a 256 KiB tail, redacts credential patterns, stores a one-time snapshot. | `log_export_tests` |
+| `get_service_log_settings` | none | Returns the opt-in persisted service log setting and retention limits. Defaults to off; missing or corrupt settings fail closed to off. | `logging_is_off_by_default_and_writes_nothing`; `corrupt_settings_fail_closed_to_off` |
+| `set_service_log_persistence` | `enabled` | Writes the explicit local opt-in preference. Enabling only starts appending future sanitized service output; disabling stops new writes without deleting existing logs. | `opt_in_persists_across_reopen_and_can_be_disabled` |
+| `list_persisted_service_logs` | optional `workspace_id` | Reads bounded, sanitized per-workspace JSONL records from `service-logs/`; workspace IDs are hex-encoded into filenames so they cannot traverse directories. Reads are capped by per-workspace line/byte retention and a global returned-line cap. | `isolates_workspaces_and_clears_selectively`; `enforces_line_and_byte_retention_without_losing_newest_lines` |
+| `clear_persisted_service_logs` | optional `workspace_id` | Deletes one workspace's or all persisted `.jsonl` log files while preserving the opt-in setting; refuses path traversal through hex-encoded filenames. | `isolates_workspaces_and_clears_selectively` |
+| `preview_logs` | none | Reads the newest log, caps at 50 MB, takes a 256 KiB tail, redacts credential patterns, stores a one-time snapshot. Managed-service output is excluded. | `log_export_tests` |
 | `export_logs` | destination, snapshot ID | Requires the preview snapshot; writes only a new file outside the log directory; never overwrites; saves exactly the reviewed bytes. | `log_export_tests` |
 | `discard_log_export_preview` | snapshot ID | Clears the one-time preview. | `log_export_tests` |
 | `scan_project_security` | `workspace_id` | Reads bounded text files under the root; skips symlinks and build/dependency directories; returns rule, file, line, message, never the matched value; caps findings. | `source_tests`; scan tests |
@@ -176,12 +180,15 @@ Tests: `crates/developaa-plugins` unit tests, `tests/plugin-schema-smoke.mjs`,
   and MySQL. SQLite profiles have no password and never access the credential
   store. Stale entries are removed when profiles or workspaces disappear or a
   profile switches to SQLite.
-- Data location: platform data directory; logs are under `logs/`, plugins under
-  `plugins/`.
-- The database is not encrypted at rest (accepted risk). API exports contain
-  collections and environment metadata only, and database result exports contain
-  only columns, rows, and the truncation flag; neither includes secret values or
-  history/connection metadata.
+- Data location: platform data directory; logs are under `logs/`, opt-in
+  persisted service logs under `service-logs/` (default off, hex-named
+  per-workspace JSONL files, redacted before writing, compacted at twice the
+  500-line / 256 KiB retention limit, excluded from application log export),
+  plugins under `plugins/`.
+- The database and persisted service logs are not encrypted at rest (accepted
+  risk). API exports contain collections and environment metadata only, and
+  database result exports contain only columns, rows, and the truncation flag;
+  neither includes secret values or history/connection metadata.
 
 Tests: `crates/developaa-storage` migration and preservation tests.
 

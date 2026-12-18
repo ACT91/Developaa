@@ -116,10 +116,15 @@ These are not hidden defects; they are the remaining scope.
   PostgreSQL and MySQL passwords live only in the OS credential store, SQLite
   profiles are absolute local file paths opened read-only, query history stays
   local and clearable, and writes or migrations are not supported.
-- Service output and process-exit records are session-only; there is no
-  persisted log history, retention policy, application-level HTTP health probe,
-  or container integration. Service health shows tracked process liveness plus
-  exact-PID local TCP listener correlation.
+- Service output is held in memory for the current session by default. Opt-in
+  local persistence stores sanitized output in bounded per-workspace JSONL
+  files (500 lines and 256 KiB retained per workspace, compacted at twice the
+  limit, 8 KiB per line) with visible retention and clear controls; turning it
+  off only stops new writes, and project removal deletes that workspace's
+  persisted logs. Process-exit records remain session-only. Application-level
+  HTTP health probes and container integration are not implemented. Service
+  health shows tracked process liveness plus exact-PID local TCP listener
+  correlation.
 - Environment inspection does not install, switch, or pin runtimes.
 - Dependency inventory reads direct declarations and resolved versions from
   root-level `package-lock.json` and `Cargo.lock`, can export a CycloneDX 1.5
@@ -135,7 +140,7 @@ These are not hidden defects; they are the remaining scope.
 - VS Code is the only IDE connector. JetBrains and Neovim do not exist.
 - The WASM plugin host, manifest validator, capability router, Rust SDK crate, plugin CLI, local install flow, local Ed25519 signatures, update/rollback, lifecycle audit log, and two internal plugins exist. In-process adversarial fixtures cover denied host calls, failed handlers, malformed payloads, fuel and memory limits, oversized output, traps, missing or malformed exports, empty filesystem preopens, blocked TCP creation, and the guest wall-clock timeout. Trusted publisher verification, process-level isolation, host-handler deadlines, external security review, and marketplace are not implemented.
 - There is no AI integration.
-- Sled data is not encrypted at rest.
+- Sled data and persisted service logs are not encrypted at rest.
 
 ---
 
@@ -146,7 +151,7 @@ These are not hidden defects; they are the remaining scope.
 | Data safety | Additional ordered migrations; broader corruption recovery | M1 |
 | Runtime reliability | Cross-platform process-tree verification, performance budgets | M1 |
 | Release engineering | Hosted CI and clean-install smoke confirmed; publish signed packages; updater; independent security review | M2 |
-| Daily workflows | Persisted service logs, HTTP health probes, and container integration; runtime profiles, remaining dependency intelligence, and search; database drivers/profiles/schema/history/export/cancellation, first-run onboarding, API persistence, and service restart/lifecycle/listener reliability are complete | M3 |
+| Daily workflows | HTTP health probes and container integration; remaining dependency intelligence and search; persisted service logs with bounded retention, runtime profiles, database drivers/profiles/schema/history/export/cancellation, first-run onboarding, API persistence, and service restart/lifecycle/listener reliability are complete | M3 |
 | Reach | Task-oriented CLI, JetBrains and Neovim connectors, connector protocol hardening | M4 |
 | Plugin contracts | ADRs and v1 manifest/capability schemas exist; external threat-model review remains | M5 |
 | Plugin runtime | WASM host, capability router, package validation, resource limits, guest wall-clock timeout, local lifecycle, permission UI, local signatures, audit log, update/rollback, and in-process adversarial runtime fixtures; trusted publisher keys, process-level isolation, host-handler deadlines, and external review remain | M6 |
@@ -376,7 +381,7 @@ surfaces land before credential-backed persistence and new network actions.
 | 4 | Dependency intelligence: declared, installed, and resolved state; explicit advisory check; SBOM export | 5 | In progress — resolved versions, CycloneDX 1.5 SBOM export, and the explicit OSV.dev advisory check are complete; outdated declarations and installed-state verification remain |
 | 5 | API inspector persistence: collections, environments, history, keyring secrets, import/export, and redaction | 1 | Complete |
 | 6 | Database inspector depth: keyring profiles, schema tree, history, cancellation, result export, and additional drivers | 2 | Complete — PostgreSQL, MySQL, and SQLite drivers with keyring profiles, schema tree, bounded history, explicit query cancellation, and CSV/JSON result export |
-| 7 | Services reliability: opt-in persisted logs with retention, restart, health checks, and bounded container integration | 3 | In progress — duplicate-start guard, bounded output lines, restart controls, session exit status, and liveness/exact-PID listener display are complete; opt-in persisted logs with retention and container integration remain |
+| 7 | Services reliability: opt-in persisted logs with retention, restart, health checks, and bounded container integration | 3 | In progress — duplicate-start guard, bounded output lines, restart controls, session exit status, liveness/exact-PID listener display, and opt-in persisted logs with bounded retention are complete; HTTP health probes and container integration remain |
 | 8 | Cross-project search and commands over metadata, diagnostics, dependencies, ports, and actions; source indexing stays out of scope | 8 | Planned |
 
 #### Work
@@ -406,10 +411,14 @@ surfaces land before credential-backed persistence and new network actions.
    Implemented: backend duplicate-start guard (one managed process per project
    script), bounded 8 KiB output lines with a truncation marker, restart that
    stops the previous process tree before relaunching the declared script,
-   session-only recent exit status with exit code or signal, and health labels
+   session-only recent exit status with exit code or signal, health labels
    derived from tracked process liveness plus exact-PID local TCP listener
-   correlation. Opt-in persisted logs with retention, application-level HTTP
-   health probes, and container integration remain.
+   correlation, and opt-in persisted local service logs that are off by default,
+   redact credential-like values before writing, keep bounded per-workspace
+   retention (500 lines / 256 KiB retained, compacted at twice the limit), expose
+   retention and clear controls, are removed with their project, and remain
+   excluded from the application log export. Process exit records stay
+   session-only. HTTP health probes and container integration remain.
 
 4. **Environment profiles and runtime management.**
    Associate a project with an expected runtime/toolchain profile, compare it to

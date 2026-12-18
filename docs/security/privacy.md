@@ -18,7 +18,10 @@ no background upload of workspace data. Its implemented data paths are:
    requests, PostgreSQL, MySQL, and SQLite schema inspection and queries, and the
    pattern-based security scan run only when the developer explicitly invokes
    them. Their results are session-scoped except for the saved profile, history,
-   and workspace records described below.
+   and workspace records described below. Managed-service output is also
+   session-scoped unless the developer explicitly enables opt-in local service
+   log persistence; persisted service logs stay in local app data, are sanitized
+   before writing, bounded, and clearable.
 5. **Explicit OSV.dev advisory check.** After a confirmation step in the
    desktop, package names, versions, and ecosystems of registry-identified
    lockfile entries are sent to the fixed `api.osv.dev` endpoint described
@@ -201,14 +204,35 @@ script is running or has an orphaned record.
 
 Managed process metadata, bounded captured stdout/stderr (8 KiB per line, with
 longer lines ending in a truncation marker), and session exit records (exit code
-or signal) are held in memory for the current desktop session. They are not
-written to the engine store or to log files. Stopping or restarting a managed
-process terminates its process tree on Windows and its process group on
-Unix-like systems; restart then launches the same declared script again.
-Removing a project first stops every managed process started from that project.
-Listener health in the service view is derived from tracked process liveness and
-exact-PID local TCP listener correlation, not from application-level HTTP
-probes. Containers and arbitrary shell commands are outside this boundary.
+or signal) are held in memory for the current desktop session. Session output
+and exit records are not written to Sled. Local persistence of service output is
+a separate, explicit opt-in that is off by default; a corrupt or missing setting
+is treated as off.
+
+When local persistence is enabled, each stdout/stderr line is checked against
+the same credential-pattern redaction used by application log export and then
+appended as a JSONL record containing timestamp, workspace ID, PID, script name,
+stream, and sanitized line. Records are stored under `service-logs/` in the
+application data directory in per-workspace files named from the hex-encoded
+workspace ID, so workspace IDs cannot escape the directory. The service view
+shows the retention limits and provides clear controls: up to 500 lines and
+256 KiB are retained per workspace (the newest records win), lines are capped at
+8 KiB with a truncation marker, and stored files compact to that retention when
+they exceed twice the limits. Turning persistence off stops new writes without
+deleting existing logs; clearing removes persisted files while keeping the
+setting, and removing a project deletes its persisted log file. Persisted logs
+are stored unencrypted in local app data, remain excluded from the application
+log export, and are never uploaded. Redaction is pattern-based defense in depth,
+so persisted output can still contain project paths and other non-credential
+text from the process.
+
+Stopping or restarting a managed process terminates its process tree on Windows
+and its process group on Unix-like systems; restart then launches the same
+declared script again. Removing a project first stops every managed process
+started from that project. Listener health in the service view is derived from
+tracked process liveness and exact-PID local TCP listener correlation, not from
+application-level HTTP probes. Containers and arbitrary shell commands are
+outside this boundary.
 
 ### API inspector
 
@@ -322,7 +346,8 @@ dependency actions.
 The desktop writes rotating daily application logs in its local data directory.
 Logging covers runtime lifecycle and service state, not source contents, API
 request or response bodies, database rows, managed-service output, or plugin
-payloads.
+payloads. Opt-in persisted service logs are a separate bounded store under
+`service-logs/` and are never merged into the application log preview or export.
 
 The diagnostics action reads only the newest `developaa.log*` file, capped at
 50 MB. It selects a bounded, newest-first tail of at most 256 KiB and skips any
@@ -411,9 +436,10 @@ below.
 
 - Location: `%LOCALAPPDATA%\Developaa` (Windows) or
   `$XDG_DATA_HOME/developaa` / `~/.local/share/developaa` (Unix).
-- Store: Sled, keyed by workspace ID and record kind. Bundled SQLite is linked
-  only for the read-only SQLite database driver; it is not the engine store or
-  a migration path.
+- Store: Sled, keyed by workspace ID and record kind, plus an opt-in
+  `service-logs/` directory of per-workspace JSONL service log files and its
+  `settings.json` preference. Bundled SQLite is linked only for the read-only
+  SQLite database driver; it is not the engine store or a migration path.
 - Contents: project metadata, normalized diagnostics, last git status, last
   activity, API collections and environment metadata with redacted request
   history, database connection profiles (URLs without passwords) and query
@@ -421,7 +447,9 @@ below.
   files and grants, a store-level active-version marker, and the local plugin
   audit log. API secret variable values and PostgreSQL/MySQL profile passwords
   are not in Sled; they are stored only in the operating system credential
-  store. SQLite profiles have no stored password.
+  store. SQLite profiles have no stored password. Service logs are absent unless
+  local persistence was explicitly enabled; when present they are sanitized
+  bounded service output stored unencrypted under `service-logs/`, not in Sled.
   Availability checks read only whether the registered root directory exists.
 - The plugin audit log records plugin ID, version, publisher string, action,
   outcome, timestamp, and a bounded error detail. It does not record capability
@@ -437,12 +465,15 @@ below.
   Developaa logs; saved API exports exclude secrets and history. Database query
   history stores the developer's SQL text and redacted errors locally; literal
   values typed into SQL are the developer's responsibility and can be cleared.
-- Workspace removal deletes all records for that workspace and removes its API
-  and database credentials from the operating system credential store. Desktop
-  removal stops managed processes started from that project first, and never
-  deletes project files. Uninstalling the app does not automatically delete the
-  data directory or operating system credential-store entries; remove them
-  manually to erase history.
+  Managed-service output is not stored unless local persistence is enabled, and
+  even then it is kept only in the separate bounded `service-logs/` JSONL store,
+  never in Sled or the application log files.
+- Workspace removal deletes all records for that workspace, removes its API and
+  database credentials from the operating system credential store, and deletes
+  its opt-in persisted service log file. Desktop removal stops managed processes
+  started from that project first, and never deletes project files. Uninstalling
+  the app does not automatically delete the data directory or operating system
+  credential-store entries; remove them manually to erase history.
 - No encryption at rest. Rely on OS full-disk encryption for physical threat
   models.
 - The local token and local transport do not provide confidentiality against a
@@ -497,6 +528,13 @@ The desktop command surface is deliberately bounded:
   `dismiss_orphaned_service`, `list_managed_services` — npm script lifecycle
   and session metadata; output lines are bounded to 8 KiB with a truncation
   marker and duplicate starts are rejected;
+- `get_service_log_settings`, `set_service_log_persistence`,
+  `list_persisted_service_logs`, `clear_persisted_service_logs` — explicit
+  opt-in local persistence of sanitized, bounded service output (off by default,
+  hex-named per-workspace JSONL files, credential-pattern redaction before
+  writing, retention display and clear controls, project-removal cleanup);
+  session output stays in memory when persistence is off, and persisted logs are
+  excluded from the application log export;
 - `list_listening_ports` — local TCP listeners with exact-PID managed-service
   correlation;
 - `get_api_workspace`, `save_api_workspace`, `clear_api_history` — read and

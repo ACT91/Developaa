@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use developaa_common::paths;
 use developaa_common::version::{PROTOCOL_VERSION, SERVER_VERSION};
@@ -27,7 +27,6 @@ use developaa_plugins::{
 use developaa_protocol::runtime::RuntimeInfo;
 use developaa_protocol::types::{now, DashboardSnapshot, ProjectSnapshot, WorkspaceId};
 use futures_util::{stream, StreamExt};
-use regex::Regex;
 use serde::Serialize;
 use tauri::{Emitter, Manager, RunEvent, State};
 use std::time::Instant;
@@ -36,6 +35,10 @@ use tokio::sync::watch;
 mod api;
 mod database;
 mod environment;
+mod log_redaction;
+mod service_logs;
+
+use service_logs::{PersistedServiceLogLine, ServiceLogSettings, ServiceLogStore};
 
 struct DesktopState {
     core: Arc<Core>,
@@ -45,6 +48,7 @@ struct DesktopState {
     runtime_file: PathBuf,
     token: String,
     services: Mutex<HashMap<u32, ManagedService>>,
+    service_logs: Arc<ServiceLogStore>,
     plugin_host: Arc<WasmPluginHost>,
     plugin_store: PathBuf,
     api_secrets: Arc<dyn api::SecretStore>,
@@ -431,6 +435,7 @@ async fn remove_project(
     api::remove_workspace_secrets(&state.core, &state.api_secrets, &id).await?;
     let _database_guard = state.database_ops.lock().await;
     database::remove_workspace_secrets(&state.core, &state.database_secrets, &id).await?;
+    state.service_logs.clear_workspace(&workspace_id)?;
     state
         .core
         .unregister_workspace(&id)
@@ -1516,11 +1521,28 @@ async fn start_project_script(
     let stderr = child.stderr.take();
     let started_at = now();
     emit_service_started(&app, pid, &workspace_id, &script, &started_at);
+    let service_logs = state.service_logs.clone();
     if let Some(stream) = stdout {
-        spawn_service_reader(stream, app.clone(), pid, "stdout", workspace_id.clone());
+        spawn_service_reader(
+            stream,
+            app.clone(),
+            pid,
+            "stdout",
+            workspace_id.clone(),
+            script.clone(),
+            service_logs.clone(),
+        );
     }
     if let Some(stream) = stderr {
-        spawn_service_reader(stream, app.clone(), pid, "stderr", workspace_id.clone());
+        spawn_service_reader(
+            stream,
+            app.clone(),
+            pid,
+            "stderr",
+            workspace_id.clone(),
+            script.clone(),
+            service_logs,
+        );
     }
     services.insert(pid, ManagedService {
         child,
@@ -1614,11 +1636,28 @@ async fn restart_project_script(
     let started_at = service.started_at.clone();
     services.insert(new_pid, service);
     emit_service_started(&app, new_pid, &workspace_id, &script, &started_at);
+    let service_logs = state.service_logs.clone();
     if let Some(stream) = stdout {
-        spawn_service_reader(stream, app.clone(), new_pid, "stdout", workspace_id.clone());
+        spawn_service_reader(
+            stream,
+            app.clone(),
+            new_pid,
+            "stdout",
+            workspace_id.clone(),
+            script.clone(),
+            service_logs.clone(),
+        );
     }
     if let Some(stream) = stderr {
-        spawn_service_reader(stream, app.clone(), new_pid, "stderr", workspace_id);
+        spawn_service_reader(
+            stream,
+            app.clone(),
+            new_pid,
+            "stderr",
+            workspace_id,
+            script,
+            service_logs,
+        );
     }
     Ok(new_pid)
 }
@@ -1675,9 +1714,14 @@ fn spawn_service_reader<R: Read + Send + 'static>(
     pid: u32,
     label: &'static str,
     workspace_id: String,
+    script: String,
+    service_logs: Arc<ServiceLogStore>,
 ) {
     std::thread::spawn(move || {
         read_service_lines(stream, |line| {
+            if let Err(error) = service_logs.record(&workspace_id, pid, &script, label, &line) {
+                tracing::warn!(pid, %error, "could not persist managed service output");
+            }
             let _ = app.emit("developaa://service", serde_json::json!({
                 "type": "output",
                 "pid": pid,
@@ -1933,31 +1977,46 @@ async fn list_managed_services(
     Ok(active)
 }
 
+#[tauri::command]
+fn get_service_log_settings(state: State<'_, DesktopState>) -> ServiceLogSettings {
+    state.service_logs.settings()
+}
+
+#[tauri::command]
+fn set_service_log_persistence(
+    state: State<'_, DesktopState>,
+    enabled: bool,
+) -> Result<ServiceLogSettings, String> {
+    state.service_logs.set_enabled(enabled)
+}
+
+#[tauri::command]
+fn list_persisted_service_logs(
+    state: State<'_, DesktopState>,
+    workspace_id: Option<String>,
+) -> Result<Vec<PersistedServiceLogLine>, String> {
+    match workspace_id {
+        Some(workspace_id) => state.service_logs.read_workspace(&workspace_id),
+        None => state.service_logs.read_all(),
+    }
+}
+
+#[tauri::command]
+fn clear_persisted_service_logs(
+    state: State<'_, DesktopState>,
+    workspace_id: Option<String>,
+) -> Result<(), String> {
+    match workspace_id {
+        Some(workspace_id) => state.service_logs.clear_workspace(&workspace_id),
+        None => state.service_logs.clear_all(),
+    }
+}
+
 const MAX_LOG_SOURCE_BYTES: u64 = 50 * 1_048_576;
 const MAX_LOG_EXPORT_BYTES: usize = 256 * 1_024;
 const MAX_LOG_LINE_BYTES: usize = 8 * 1_024;
 
 fn sanitize_log_tail(source: &str) -> (String, usize, usize, usize) {
-    static SECRET_VALUE: OnceLock<Regex> = OnceLock::new();
-    static JSON_SECRET_VALUE: OnceLock<Regex> = OnceLock::new();
-    static CREDENTIAL_URL: OnceLock<Regex> = OnceLock::new();
-    let secret_value = SECRET_VALUE.get_or_init(|| {
-        Regex::new(
-            r#"(?i)\b([a-z0-9_-]*(?:authorization|auth|password|passwd|token|secret|credential|cookie|session(?:[_-]?id)?|api[_-]?key|access[_-]?key(?:[_-]?id)?|private[_-]?key))(\s*[:=]\s*)(?:(?:bearer|basic)\s+)?("[^"]*"|'[^']*'|[^\s,;&}]+)"#,
-        )
-        .expect("valid log redaction expression")
-    });
-    let json_secret_value = JSON_SECRET_VALUE.get_or_init(|| {
-        Regex::new(
-            r#"(?i)("(?:[a-z0-9_-]*(?:authorization|auth|password|passwd|token|secret|credential|cookie|session(?:[_-]?id)?|api[_-]?key|access[_-]?key(?:[_-]?id)?|private[_-]?key))"\s*:\s*")(?:[^"\\]|\\.)*(")"#,
-        )
-        .expect("valid JSON log redaction expression")
-    });
-    let credential_url = CREDENTIAL_URL.get_or_init(|| {
-        Regex::new(r"(?i)\b(postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis)://[^@\s]*:[^@\s]*@")
-            .expect("valid connection redaction expression")
-    });
-
     let total_lines = source.lines().count();
     let mut lines = Vec::new();
     let mut byte_count: usize = 0;
@@ -1966,12 +2025,7 @@ fn sanitize_log_tail(source: &str) -> (String, usize, usize, usize) {
         if line.len() > MAX_LOG_LINE_BYTES {
             continue;
         }
-        let secret_matches = secret_value.find_iter(line).count();
-        let json_secret_matches = json_secret_value.find_iter(line).count();
-        let sanitized = json_secret_value.replace_all(line, "$1[REDACTED]$2");
-        let sanitized = secret_value.replace_all(&sanitized, "$1$2[REDACTED]");
-        let url_matches = credential_url.find_iter(&sanitized).count();
-        let sanitized = credential_url.replace_all(&sanitized, "$1://[REDACTED]@");
+        let (sanitized, redacted) = log_redaction::redact_credential_patterns(line);
         if sanitized.len() > MAX_LOG_LINE_BYTES {
             continue;
         }
@@ -1979,9 +2033,9 @@ fn sanitize_log_tail(source: &str) -> (String, usize, usize, usize) {
         if byte_count.saturating_add(line_bytes) > MAX_LOG_EXPORT_BYTES {
             break;
         }
-        redacted_values += secret_matches + json_secret_matches + url_matches;
+        redacted_values += redacted;
         byte_count += line_bytes;
-        lines.push(sanitized.into_owned());
+        lines.push(sanitized);
     }
 
     let included_lines = lines.len();
@@ -2738,6 +2792,10 @@ pub fn run() {
             stop_project_script,
             dismiss_orphaned_service,
             list_managed_services,
+            get_service_log_settings,
+            set_service_log_persistence,
+            list_persisted_service_logs,
+            clear_persisted_service_logs,
             preview_logs,
             export_logs,
             discard_log_export_preview,
@@ -2781,6 +2839,7 @@ pub fn run() {
                 .try_init();
 
             let core = open_core(None)?;
+            let service_logs = Arc::new(ServiceLogStore::open(core.data_dir()));
             let plugin_store = paths::data_dir().join("plugins");
             std::fs::create_dir_all(&plugin_store)?;
             let plugin_host = Arc::new(
@@ -2850,6 +2909,7 @@ pub fn run() {
                 runtime_file,
                 token,
                 services: Mutex::new(HashMap::new()),
+                service_logs,
                 plugin_host,
                 plugin_store,
                 api_secrets: Arc::new(api::KeyringSecretStore::new()),
