@@ -160,8 +160,11 @@ stable release exists yet.
   `runtime-tokio`, `tls-rustls-ring`, `postgres`, `mysql`, `sqlite-bundled`,
   and `json`; the MySQL RSA feature is not enabled, so the desktop lockfile
   contains no `rsa` crate (`RUSTSEC-2023-0071`). Bundled `libsqlite3-sys` is
-  0.40.0 within SQLx's `<0.41.0` constraint, and `.cargo/audit.toml` has no
-  advisory ignore entries.
+  0.40.0 within SQLx's `<0.41.0` constraint. The workspace and desktop
+  lockfiles use `wasmtime` and `wasmtime-wasi` 51.0.2, which include the fixes
+  for `RUSTSEC-2026-0691`, `RUSTSEC-2026-0692`, and `RUSTSEC-2026-0693`;
+  wasmtime 51 sets the documented Rust minimum at 1.97. `.cargo/audit.toml`
+  has no advisory ignore entries.
 
 ### Security baseline
 

@@ -168,7 +168,7 @@ registry or marketplace.
 
 ## Build and run
 
-Requirements: Rust 1.94+, Node.js 20+, and npm 10+. For the desktop shell, use
+Requirements: Rust 1.97+, Node.js 20+, and npm 10+. For the desktop shell, use
 the platform's Tauri prerequisites.
 
 ```sh
