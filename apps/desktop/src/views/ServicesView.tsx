@@ -3,6 +3,7 @@ import {
   CircleStop,
   Play,
   RefreshCw,
+  RotateCcw,
   Terminal,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -32,15 +33,19 @@ export function ServicesView({
     environments,
     loadEnvironment,
     services,
+    serviceExits,
     logs,
     servicesLoading,
     servicesError,
     startService,
+    restartService,
     stopService,
     dismissOrphanedService,
     clearLogs,
     refreshServices,
     ports,
+    portsError,
+    refreshPorts,
   } = useWorkspaceTools();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -100,6 +105,25 @@ export function ServicesView({
     (service) => service.state === "orphaned"
   ).length;
   const runningCount = processes.length - orphanedCount;
+  const logProcessOptions = useMemo(() => {
+    const options = new Map<number, string>();
+    for (const service of services) {
+      options.set(service.pid, service.script);
+    }
+    for (const exit of serviceExits) {
+      if (!options.has(exit.pid)) {
+        options.set(exit.pid, exit.script);
+      }
+    }
+    for (const line of logs) {
+      if (!options.has(line.pid)) {
+        options.set(line.pid, "process");
+      }
+    }
+    return Array.from(options, ([pid, script]) => ({ pid, script })).sort(
+      (left, right) => left.pid - right.pid
+    );
+  }, [services, serviceExits, logs]);
 
   const start = async (workspaceId: string, script: string) => {
     const key = `${workspaceId}:${script}`;
@@ -107,6 +131,18 @@ export function ServicesView({
     setError(null);
     try {
       await startService(workspaceId, script);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const restart = async (pid: number) => {
+    setBusy(`pid:${pid}`);
+    setError(null);
+    try {
+      await restartService(pid);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
@@ -161,8 +197,8 @@ export function ServicesView({
             Services and process output
           </h1>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
-            Start declared project scripts, monitor managed processes, and read
-            their local output.
+            Start declared project scripts, monitor or restart managed
+            processes, and read their session-only output.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -170,7 +206,10 @@ export function ServicesView({
             type="button"
             className="inline-flex h-7 items-center gap-1.5 rounded-[4px] border border-line bg-surface px-2 text-[10.5px] text-muted-foreground hover:bg-raised hover:text-foreground disabled:opacity-50"
             disabled={servicesLoading || !api?.live}
-            onClick={() => void refreshServices()}
+            onClick={() => {
+              void refreshServices();
+              void refreshPorts();
+            }}
           >
             <RefreshCw
               size={12}
@@ -218,12 +257,12 @@ export function ServicesView({
         ]}
       />
 
-      {servicesError || error ? (
+      {servicesError || portsError || error ? (
         <div
           role="alert"
           className="rounded border border-destructive/30 bg-destructive/5 p-3 text-[11px] text-destructive"
         >
-          {error ?? servicesError}
+          {error ?? servicesError ?? portsError}
         </div>
       ) : null}
 
@@ -257,6 +296,35 @@ export function ServicesView({
                 const listening = ports
                   .filter((port) => port.pid === service.pid)
                   .map((port) => port.port);
+                const health = orphaned
+                  ? {
+                      label: "Health unknown",
+                      className:
+                        "border-warning/30 bg-warning/10 text-warning",
+                      title:
+                        "Termination was not confirmed, so process liveness and listener state are unknown.",
+                    }
+                  : portsError
+                    ? {
+                        label: "Listener check unavailable",
+                        className:
+                          "border-warning/30 bg-warning/10 text-warning",
+                        title: portsError,
+                      }
+                    : listening.length > 0
+                      ? {
+                          label: `Listening on :${listening.join(", :")}`,
+                          className:
+                            "border-success/30 bg-success/10 text-success",
+                          title:
+                            "Process is tracked and an exact-PID local TCP listener was observed in the latest port refresh.",
+                        }
+                      : {
+                          label: "No listener observed",
+                          className: "border-line bg-raised text-muted-foreground",
+                          title:
+                            "Process is alive. No local TCP listener matched this exact PID in the latest refresh; child processes with other PIDs are not attributed.",
+                        };
                 return (
                   <li
                     key={service.pid}
@@ -281,11 +349,15 @@ export function ServicesView({
                             ORPHANED
                           </span>
                         ) : null}
-                        {listening.length > 0 ? (
-                          <span className="shrink-0 rounded-[3px] border border-success/30 bg-success/10 px-1.5 py-px font-mono text-[9px] text-success">
-                            :{listening.join(", :")}
-                          </span>
-                        ) : null}
+                        <span
+                          className={cn(
+                            "shrink-0 rounded-[3px] border px-1.5 py-px font-mono text-[9px]",
+                            health.className
+                          )}
+                          title={health.title}
+                        >
+                          {health.label}
+                        </span>
                       </div>
                       <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] text-faint">
                         <button
@@ -309,6 +381,20 @@ export function ServicesView({
                       ) : null}
                     </div>
                     <div className="flex shrink-0 flex-col gap-1">
+                      {!orphaned ? (
+                        <button
+                          type="button"
+                          className="inline-flex h-6 items-center justify-center gap-1 rounded-[4px] border border-line px-2 text-[10px] text-muted-foreground hover:bg-raised hover:text-foreground disabled:opacity-50"
+                          disabled={
+                            busy === `pid:${service.pid}` || !api?.live
+                          }
+                          onClick={() => void restart(service.pid)}
+                          title="Stop this process tree and launch the same declared script again."
+                        >
+                          <RotateCcw size={11} />
+                          Restart
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className="inline-flex h-6 items-center justify-center gap-1 rounded-[4px] border border-line px-2 text-[10px] text-muted-foreground hover:border-destructive/40 hover:text-destructive disabled:opacity-50"
@@ -334,6 +420,55 @@ export function ServicesView({
               })}
             </ul>
           )}
+          {serviceExits.length > 0 ? (
+            <div className="border-t border-line">
+              <div className="flex items-center justify-between bg-raised/40 px-3 py-1.5 text-[9.5px] font-medium tracking-[0.06em] text-faint uppercase">
+                <span>Recent exits · this session</span>
+                <span>{serviceExits.length}</span>
+              </div>
+              <ul className="divide-y divide-line/70">
+                {serviceExits.slice(0, 5).map((exit, index) => {
+                  const detail = exit.success
+                    ? "exited 0"
+                    : exit.code !== null
+                      ? `exit code ${exit.code}`
+                      : exit.signal !== null
+                        ? `signal ${exit.signal}`
+                        : "failed";
+                  return (
+                    <li
+                      key={`${exit.pid}-${exit.finishedAt}-${index}`}
+                      className="flex items-center gap-2 px-3 py-1.5 text-[10px]"
+                    >
+                      <span
+                        className={cn(
+                          "size-1.5 shrink-0 rounded-full",
+                          exit.success ? "bg-success" : "bg-destructive"
+                        )}
+                      />
+                      <span className="min-w-0 truncate font-medium">
+                        {exit.script}
+                      </span>
+                      <span className="shrink-0 font-mono text-[9px] text-faint">
+                        PID {exit.pid}
+                      </span>
+                      <span
+                        className={cn(
+                          "ml-auto shrink-0 font-mono text-[9px]",
+                          exit.success ? "text-success" : "text-destructive"
+                        )}
+                      >
+                        {detail}
+                      </span>
+                      <span className="shrink-0 text-[9px] text-faint">
+                        {relativeTime(exit.finishedAt)}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ) : null}
         </Panel>
 
         <Panel
@@ -465,9 +600,9 @@ export function ServicesView({
               }
             >
               <option value="all">All processes</option>
-              {services.map((service) => (
-                <option key={service.pid} value={service.pid}>
-                  {service.script} · PID {service.pid}
+              {logProcessOptions.map(({ pid, script }) => (
+                <option key={pid} value={pid}>
+                  {script} · PID {pid}
                 </option>
               ))}
             </select>

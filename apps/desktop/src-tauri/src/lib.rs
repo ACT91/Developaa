@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::collections::BTreeSet;
-use std::io::{BufRead, BufReader, Read};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -111,6 +111,21 @@ struct ManagedServiceInfo {
     started_at: String,
     state: ManagedServiceState,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ManagedServiceExit {
+    pid: u32,
+    workspace_id: String,
+    script: String,
+    started_at: String,
+    finished_at: String,
+    success: bool,
+    code: Option<i32>,
+    signal: Option<i32>,
+}
+
+const MAX_SERVICE_OUTPUT_LINE_BYTES: usize = 8 * 1024;
 
 struct RuntimeDetail {
     endpoint: String,
@@ -640,6 +655,20 @@ async fn fetch_advisory_detail(client: &reqwest::Client, id: String) -> Option<A
     Some(advisory::parse_vulnerability(&id, &value))
 }
 
+fn annotate_managed_ports(
+    ports: &mut [ListeningPort],
+    managed: &HashMap<u32, (String, String)>,
+) {
+    for port in ports {
+        if let Some(pid) = port.pid {
+            if let Some((workspace_id, script)) = managed.get(&pid) {
+                port.workspace_id = Some(workspace_id.clone());
+                port.script = Some(script.clone());
+            }
+        }
+    }
+}
+
 #[tauri::command]
 async fn list_listening_ports(
     state: State<'_, DesktopState>,
@@ -660,18 +689,10 @@ async fn list_listening_ports(
             .collect()
     };
 
-    let ports = tokio::task::spawn_blocking(collect_listening_ports)
+    let mut ports = tokio::task::spawn_blocking(collect_listening_ports)
         .await
         .map_err(|error| format!("Port inspection task failed: {error}"))??;
-    let mut ports = ports;
-    for port in &mut ports {
-        if let Some(pid) = port.pid {
-            if let Some((workspace_id, script)) = managed.get(&pid) {
-                port.workspace_id = Some(workspace_id.clone());
-                port.script = Some(script.clone());
-            }
-        }
-    }
+    annotate_managed_ports(&mut ports, &managed);
     Ok(ports)
 }
 
@@ -1349,44 +1370,117 @@ async fn export_api_workspace(
     })
 }
 
-#[tauri::command]
-async fn start_project_script(
-    app: tauri::AppHandle,
-    state: State<'_, DesktopState>,
-    workspace_id: String,
-    script: String,
-) -> Result<u32, String> {
-    let id = WorkspaceId::from_string(workspace_id.clone());
-    let snapshot = state.core.snapshot(&id).await.map_err(|error| error.to_string())?;
-    let root = Path::new(&snapshot.project.root_path).canonicalize().map_err(|error| error.to_string())?;
-    let package_path = root.join("package.json");
-    let package: serde_json::Value = serde_json::from_slice(&std::fs::read(package_path).map_err(|_| "Project has no readable package.json scripts.".to_string())?).map_err(|_| "Project package.json is invalid.".to_string())?;
-    if script.is_empty() || !script.chars().all(|character| character.is_ascii_alphanumeric() || "_:-.".contains(character)) || package.get("scripts").and_then(|scripts| scripts.get(&script)).and_then(serde_json::Value::as_str).is_none() {
-        return Err("That script is not defined in this project's package.json.".into());
+fn is_valid_script_name(script: &str) -> bool {
+    !script.is_empty()
+        && script
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "_:-.".contains(character))
+}
+
+fn ensure_script_not_running(
+    services: &HashMap<u32, ManagedService>,
+    workspace_id: &str,
+    script: &str,
+) -> Result<(), String> {
+    if let Some((pid, service)) = services
+        .iter()
+        .find(|(_, service)| service.workspace_id == workspace_id && service.script == script)
+    {
+        let state = match service.state {
+            ManagedServiceState::Running => "running",
+            ManagedServiceState::Orphaned => "orphaned",
+        };
+        return Err(format!(
+            "Script \"{script}\" already has a managed process (PID {pid}, {state}). Stop it or dismiss its orphaned record before starting another."
+        ));
     }
+    Ok(())
+}
+
+fn script_command(root: &Path, script: &str) -> Command {
     #[cfg(windows)]
     let mut command = {
         let mut command = Command::new("cmd");
-        command.args(["/C", "npm.cmd", "run", "--", &script]);
+        command.args(["/C", "npm.cmd", "run", "--", script]);
         command
     };
     #[cfg(not(windows))]
     let mut command = {
         let mut command = Command::new("npm");
-        command.args(["run", "--", &script]);
+        command.args(["run", "--", script]);
         command
     };
-    command.current_dir(&root).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command
+        .current_dir(root)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     configure_managed_process_tree(&mut command);
-    let mut services = state
-        .services
-        .lock()
-        .map_err(|_| "Service manager is unavailable.".to_string())?;
-    let mut child = command.spawn().map_err(|error| format!("Could not start script: {error}"))?;
-    let pid = child.id();
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    let started_at = now();
+    command
+}
+
+async fn resolve_script_root(
+    state: &DesktopState,
+    workspace_id: &str,
+    script: &str,
+) -> Result<PathBuf, String> {
+    let id = WorkspaceId::from_string(workspace_id.to_owned());
+    let snapshot = state
+        .core
+        .snapshot(&id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let root = Path::new(&snapshot.project.root_path)
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let package_path = root.join("package.json");
+    let package: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(package_path)
+            .map_err(|_| "Project has no readable package.json scripts.".to_string())?,
+    )
+    .map_err(|_| "Project package.json is invalid.".to_string())?;
+    if !is_valid_script_name(script)
+        || package
+            .get("scripts")
+            .and_then(|scripts| scripts.get(script))
+            .and_then(serde_json::Value::as_str)
+            .is_none()
+    {
+        return Err("That script is not defined in this project's package.json.".into());
+    }
+    Ok(root)
+}
+
+fn emit_service_exited(app: &tauri::AppHandle, exit: ManagedServiceExit) {
+    let ManagedServiceExit {
+        pid,
+        workspace_id,
+        script,
+        started_at,
+        finished_at,
+        success,
+        code,
+        signal,
+    } = exit;
+    let _ = app.emit("developaa://service", serde_json::json!({
+        "type": "exited",
+        "pid": pid,
+        "workspaceId": workspace_id,
+        "script": script,
+        "startedAt": started_at,
+        "finishedAt": finished_at,
+        "success": success,
+        "code": code,
+        "signal": signal
+    }));
+}
+
+fn emit_service_started(
+    app: &tauri::AppHandle,
+    pid: u32,
+    workspace_id: &str,
+    script: &str,
+    started_at: &str,
+) {
     let _ = app.emit("developaa://service", serde_json::json!({
         "type": "started",
         "pid": pid,
@@ -1394,8 +1488,40 @@ async fn start_project_script(
         "script": script,
         "startedAt": started_at
     }));
-    if let Some(stream) = stdout { spawn_service_reader(stream, app.clone(), pid, "stdout"); }
-    if let Some(stream) = stderr { spawn_service_reader(stream, app.clone(), pid, "stderr"); }
+}
+
+#[tauri::command]
+async fn start_project_script(
+    app: tauri::AppHandle,
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+    script: String,
+) -> Result<u32, String> {
+    let root = resolve_script_root(&state, &workspace_id, &script).await?;
+    let mut command = script_command(&root, &script);
+    let mut services = state
+        .services
+        .lock()
+        .map_err(|_| "Service manager is unavailable.".to_string())?;
+    let (_, finished) = reap_finished_services(&mut services);
+    for exit in finished {
+        emit_service_exited(&app, exit);
+    }
+    ensure_script_not_running(&services, &workspace_id, &script)?;
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("Could not start script: {error}"))?;
+    let pid = child.id();
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let started_at = now();
+    emit_service_started(&app, pid, &workspace_id, &script, &started_at);
+    if let Some(stream) = stdout {
+        spawn_service_reader(stream, app.clone(), pid, "stdout", workspace_id.clone());
+    }
+    if let Some(stream) = stderr {
+        spawn_service_reader(stream, app.clone(), pid, "stderr", workspace_id.clone());
+    }
     services.insert(pid, ManagedService {
         child,
         workspace_id,
@@ -1406,11 +1532,160 @@ async fn start_project_script(
     Ok(pid)
 }
 
-fn spawn_service_reader<R: Read + Send + 'static>(stream: R, app: tauri::AppHandle, pid: u32, label: &'static str) {
-    std::thread::spawn(move || {
-        for line in BufReader::new(stream).lines().map_while(Result::ok) {
-            let _ = app.emit("developaa://service", serde_json::json!({"type":"output","pid":pid,"stream":label,"line":line}));
+fn restart_target(
+    services: &HashMap<u32, ManagedService>,
+    pid: u32,
+) -> Result<(String, String), String> {
+    let service = services
+        .get(&pid)
+        .ok_or_else(|| "This process is no longer managed by Developaa.".to_string())?;
+    if service.state == ManagedServiceState::Orphaned {
+        return Err(format!(
+            "PID {pid} is orphaned; stop or dismiss it before restarting."
+        ));
+    }
+    Ok((service.workspace_id.clone(), service.script.clone()))
+}
+
+fn prepare_managed_service_restart<F, G>(
+    services: &mut HashMap<u32, ManagedService>,
+    pid: u32,
+    terminate: F,
+    spawn: G,
+) -> Result<ManagedService, String>
+where
+    F: FnOnce(&mut ManagedService) -> Result<(), String>,
+    G: FnOnce() -> Result<Child, String>,
+{
+    let (workspace_id, script) = restart_target(services, pid)?;
+    if services.iter().any(|(other_pid, service)| {
+        *other_pid != pid && service.workspace_id == workspace_id && service.script == script
+    }) {
+        return Err(format!(
+            "Script \"{script}\" already has another managed process. Stop it before restarting."
+        ));
+    }
+    stop_managed_service_with(services, pid, terminate)?;
+    let child = spawn().map_err(|error| {
+        format!("Stopped PID {pid}, but could not start \"{script}\" again: {error}")
+    })?;
+    Ok(ManagedService {
+        child,
+        workspace_id,
+        script,
+        started_at: now(),
+        state: ManagedServiceState::Running,
+    })
+}
+
+#[tauri::command]
+async fn restart_project_script(
+    app: tauri::AppHandle,
+    state: State<'_, DesktopState>,
+    pid: u32,
+) -> Result<u32, String> {
+    let (workspace_id, script) = {
+        let services = state
+            .services
+            .lock()
+            .map_err(|_| "Service manager is unavailable.".to_string())?;
+        restart_target(&services, pid)?
+    };
+    let root = resolve_script_root(&state, &workspace_id, &script).await?;
+    let mut command = script_command(&root, &script);
+    let mut services = state
+        .services
+        .lock()
+        .map_err(|_| "Service manager is unavailable.".to_string())?;
+    let current = restart_target(&services, pid)?;
+    if current != (workspace_id, script) {
+        return Err("The managed process changed before it could be restarted.".into());
+    }
+    let mut service = prepare_managed_service_restart(&mut services, pid, terminate_service, || {
+        command
+            .spawn()
+            .map_err(|error| format!("Could not start script: {error}"))
+    })?;
+    let new_pid = service.child.id();
+    let stdout = service.child.stdout.take();
+    let stderr = service.child.stderr.take();
+    let workspace_id = service.workspace_id.clone();
+    let script = service.script.clone();
+    let started_at = service.started_at.clone();
+    services.insert(new_pid, service);
+    emit_service_started(&app, new_pid, &workspace_id, &script, &started_at);
+    if let Some(stream) = stdout {
+        spawn_service_reader(stream, app.clone(), new_pid, "stdout", workspace_id.clone());
+    }
+    if let Some(stream) = stderr {
+        spawn_service_reader(stream, app.clone(), new_pid, "stderr", workspace_id);
+    }
+    Ok(new_pid)
+}
+
+fn read_service_lines<R: Read>(mut reader: R, mut on_line: impl FnMut(String)) {
+    fn emit_line(
+        buffer: &mut Vec<u8>,
+        truncated: &mut bool,
+        on_line: &mut impl FnMut(String),
+    ) {
+        if buffer.last() == Some(&b'\r') {
+            buffer.pop();
         }
+        let mut line = String::from_utf8_lossy(buffer).into_owned();
+        if *truncated {
+            line.push_str("… [truncated]");
+        }
+        on_line(line);
+        buffer.clear();
+        *truncated = false;
+    }
+
+    let mut buffer = Vec::with_capacity(256);
+    let mut chunk = [0u8; 4096];
+    let mut truncated = false;
+    let mut pending_line = false;
+    loop {
+        let count = match reader.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(count) => count,
+        };
+        for &byte in &chunk[..count] {
+            if byte == b'\n' {
+                emit_line(&mut buffer, &mut truncated, &mut on_line);
+                pending_line = false;
+                continue;
+            }
+            pending_line = true;
+            if buffer.len() < MAX_SERVICE_OUTPUT_LINE_BYTES {
+                buffer.push(byte);
+            } else {
+                truncated = true;
+            }
+        }
+    }
+    if pending_line {
+        emit_line(&mut buffer, &mut truncated, &mut on_line);
+    }
+}
+
+fn spawn_service_reader<R: Read + Send + 'static>(
+    stream: R,
+    app: tauri::AppHandle,
+    pid: u32,
+    label: &'static str,
+    workspace_id: String,
+) {
+    std::thread::spawn(move || {
+        read_service_lines(stream, |line| {
+            let _ = app.emit("developaa://service", serde_json::json!({
+                "type": "output",
+                "pid": pid,
+                "workspaceId": workspace_id.as_str(),
+                "stream": label,
+                "line": line
+            }));
+        });
     });
 }
 
@@ -1538,9 +1813,21 @@ fn terminate_service(service: &mut ManagedService) -> Result<(), String> {
     Ok(())
 }
 
+fn service_exit_details(status: std::process::ExitStatus) -> (bool, Option<i32>, Option<i32>) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        (status.success(), status.code(), status.signal())
+    }
+    #[cfg(not(unix))]
+    {
+        (status.success(), status.code(), None)
+    }
+}
+
 fn reap_finished_services(
     services: &mut HashMap<u32, ManagedService>,
-) -> (Vec<ManagedServiceInfo>, Vec<u32>) {
+) -> (Vec<ManagedServiceInfo>, Vec<ManagedServiceExit>) {
     let mut active = Vec::new();
     let mut finished = Vec::new();
     for (pid, service) in services.iter_mut() {
@@ -1555,7 +1842,19 @@ fn reap_finished_services(
             continue;
         }
         match service.child.try_wait() {
-            Ok(Some(_)) => finished.push(*pid),
+            Ok(Some(status)) => {
+                let (success, code, signal) = service_exit_details(status);
+                finished.push(ManagedServiceExit {
+                    pid: *pid,
+                    workspace_id: service.workspace_id.clone(),
+                    script: service.script.clone(),
+                    started_at: service.started_at.clone(),
+                    finished_at: now(),
+                    success,
+                    code,
+                    signal,
+                });
+            }
             Ok(None) => active.push(ManagedServiceInfo {
                 pid: *pid,
                 workspace_id: service.workspace_id.clone(),
@@ -1576,8 +1875,8 @@ fn reap_finished_services(
             }
         }
     }
-    for pid in &finished {
-        services.remove(pid);
+    for exit in &finished {
+        services.remove(&exit.pid);
     }
     (active, finished)
 }
@@ -1628,8 +1927,8 @@ async fn list_managed_services(
             .map_err(|_| "Service manager is unavailable.".to_string())?;
         reap_finished_services(&mut services)
     };
-    for pid in finished {
-        let _ = app.emit("developaa://service", serde_json::json!({"type":"exited","pid":pid}));
+    for exit in finished {
+        emit_service_exited(&app, exit);
     }
     Ok(active)
 }
@@ -2435,6 +2734,7 @@ pub fn run() {
             import_api_workspace,
             export_api_workspace,
             start_project_script,
+            restart_project_script,
             stop_project_script,
             dismiss_orphaned_service,
             list_managed_services,
@@ -2667,6 +2967,7 @@ mod source_tests {
                 std::thread::sleep(Duration::from_secs(60));
             }
             Ok("exit") | Err(_) => {}
+            Ok("exit-code") => std::process::exit(7),
             Ok(mode) => panic!("unknown managed service fixture mode: {mode}"),
         }
     }
@@ -2687,14 +2988,233 @@ mod source_tests {
 
         loop {
             let (active, finished) = reap_finished_services(&mut services);
-            if finished.contains(&pid) {
+            if let Some(exit) = finished.iter().find(|exit| exit.pid == pid) {
                 assert!(active.is_empty());
+                assert!(services.is_empty());
+                assert_eq!(exit.workspace_id, "fixture-workspace");
+                assert_eq!(exit.script, "fixture-exit");
+                break;
+            }
+            assert!(Instant::now() < deadline, "fixture did not exit in time");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn reports_nonzero_exit_status_for_finished_fixture() {
+        let child = spawn_managed_service_fixture("exit-code");
+        let pid = child.id();
+        let service = ManagedService {
+            child,
+            workspace_id: "fixture-workspace".to_string(),
+            script: "fixture-fail".to_string(),
+            started_at: now(),
+            state: ManagedServiceState::Running,
+        };
+        let mut services = HashMap::from([(pid, service)]);
+        let deadline = Instant::now() + Duration::from_secs(10);
+
+        loop {
+            let (_, finished) = reap_finished_services(&mut services);
+            if let Some(exit) = finished.iter().find(|exit| exit.pid == pid) {
+                assert!(!exit.success);
+                assert_eq!(exit.code, Some(7));
+                assert_eq!(exit.signal, None);
                 assert!(services.is_empty());
                 break;
             }
             assert!(Instant::now() < deadline, "fixture did not exit in time");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn rejects_duplicate_script_while_process_is_tracked() {
+        let child = spawn_managed_service_fixture("hold");
+        let pid = child.id();
+        let service = ManagedService {
+            child,
+            workspace_id: "fixture-workspace".to_string(),
+            script: "fixture-hold".to_string(),
+            started_at: now(),
+            state: ManagedServiceState::Running,
+        };
+        let mut services = HashMap::from([(pid, service)]);
+
+        let error = ensure_script_not_running(&services, "fixture-workspace", "fixture-hold")
+            .expect_err("duplicate script must be rejected");
+        assert!(error.contains(&format!("PID {pid}")));
+        assert!(error.contains("running"));
+        assert!(ensure_script_not_running(&services, "other-workspace", "fixture-hold").is_ok());
+        assert!(ensure_script_not_running(&services, "fixture-workspace", "other-script").is_ok());
+
+        services
+            .get_mut(&pid)
+            .expect("fixture service")
+            .state = ManagedServiceState::Orphaned;
+        let error = ensure_script_not_running(&services, "fixture-workspace", "fixture-hold")
+            .expect_err("orphaned script still occupies the script slot");
+        assert!(error.contains("orphaned"));
+
+        stop_managed_service_with(&mut services, pid, terminate_service)
+            .expect("clean up duplicate-guard fixture");
+    }
+
+    #[test]
+    fn bounds_service_output_lines_and_reports_truncation() {
+        let mut input = b"first\r\nsecond\n".to_vec();
+        input.extend(vec![b'x'; MAX_SERVICE_OUTPUT_LINE_BYTES + 2_048]);
+        input.extend_from_slice(b"\ntail");
+        let mut lines = Vec::new();
+
+        read_service_lines(std::io::Cursor::new(input), |line| lines.push(line));
+
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[0], "first");
+        assert_eq!(lines[1], "second");
+        assert!(lines[2].ends_with("… [truncated]"));
+        assert_eq!(
+            lines[2].len(),
+            MAX_SERVICE_OUTPUT_LINE_BYTES + "… [truncated]".len()
+        );
+        assert_eq!(lines[3], "tail");
+    }
+
+    #[test]
+    fn restarts_a_tracked_service_with_a_new_process() {
+        let child = spawn_managed_service_fixture("hold");
+        let old_pid = child.id();
+        let service = ManagedService {
+            child,
+            workspace_id: "fixture-workspace".to_string(),
+            script: "fixture-hold".to_string(),
+            started_at: now(),
+            state: ManagedServiceState::Running,
+        };
+        let mut services = HashMap::from([(old_pid, service)]);
+
+        let replacement = prepare_managed_service_restart(
+            &mut services,
+            old_pid,
+            terminate_service,
+            || Ok(spawn_managed_service_fixture("hold")),
+        )
+        .expect("restart running fixture");
+        let new_pid = replacement.child.id();
+        assert_ne!(new_pid, old_pid);
+        assert_eq!(replacement.workspace_id, "fixture-workspace");
+        assert_eq!(replacement.script, "fixture-hold");
+        assert_eq!(replacement.state, ManagedServiceState::Running);
+        assert!(!services.contains_key(&old_pid));
+        services.insert(new_pid, replacement);
+
+        stop_managed_service_with(&mut services, new_pid, terminate_service)
+            .expect("clean up restarted fixture");
+    }
+
+    #[test]
+    fn keeps_old_service_when_restart_termination_fails() {
+        let child = spawn_managed_service_fixture("hold");
+        let pid = child.id();
+        let service = ManagedService {
+            child,
+            workspace_id: "fixture-workspace".to_string(),
+            script: "fixture-hold".to_string(),
+            started_at: now(),
+            state: ManagedServiceState::Running,
+        };
+        let mut services = HashMap::from([(pid, service)]);
+        let mut spawned = false;
+
+        let error = prepare_managed_service_restart(
+            &mut services,
+            pid,
+            |_| Err("controlled termination failure".to_string()),
+            || {
+                spawned = true;
+                Ok(spawn_managed_service_fixture("hold"))
+            },
+        )
+        .err()
+        .expect("restart must fail when termination fails");
+        assert!(error.contains("remains listed as orphaned"));
+        assert!(!spawned);
+        assert_eq!(
+            services
+                .get(&pid)
+                .expect("old service remains tracked")
+                .state,
+            ManagedServiceState::Orphaned
+        );
+
+        stop_managed_service_with(&mut services, pid, terminate_service)
+            .expect("clean up failed restart fixture");
+    }
+
+    #[test]
+    fn refuses_to_restart_an_orphaned_service() {
+        let child = spawn_managed_service_fixture("hold");
+        let pid = child.id();
+        let service = ManagedService {
+            child,
+            workspace_id: "fixture-workspace".to_string(),
+            script: "fixture-hold".to_string(),
+            started_at: now(),
+            state: ManagedServiceState::Orphaned,
+        };
+        let mut services = HashMap::from([(pid, service)]);
+
+        let error = prepare_managed_service_restart(
+            &mut services,
+            pid,
+            terminate_service,
+            || Err("should not spawn".to_string()),
+        )
+        .err()
+        .expect("orphaned processes must not be restarted");
+        assert!(error.contains("orphaned"));
+        assert!(services.contains_key(&pid));
+        stop_managed_service_with(&mut services, pid, terminate_service)
+            .expect("clean up orphaned restart fixture");
+    }
+
+    #[test]
+    fn attributes_ports_only_to_exact_managed_pid() {
+        let mut ports = vec![
+            ListeningPort {
+                address: "127.0.0.1".to_string(),
+                port: 3000,
+                pid: Some(42),
+                process: None,
+                workspace_id: None,
+                script: None,
+            },
+            ListeningPort {
+                address: "127.0.0.1".to_string(),
+                port: 3001,
+                pid: Some(43),
+                process: None,
+                workspace_id: None,
+                script: None,
+            },
+        ];
+        let managed = HashMap::from([(42, ("ws-1".to_string(), "dev".to_string()))]);
+
+        annotate_managed_ports(&mut ports, &managed);
+
+        assert_eq!(ports[0].workspace_id.as_deref(), Some("ws-1"));
+        assert_eq!(ports[0].script.as_deref(), Some("dev"));
+        assert_eq!(ports[1].workspace_id, None);
+        assert_eq!(ports[1].script, None);
+    }
+
+    #[test]
+    fn accepts_only_declared_safe_script_names() {
+        assert!(is_valid_script_name("dev"));
+        assert!(is_valid_script_name("test:unit-1"));
+        assert!(!is_valid_script_name(""));
+        assert!(!is_valid_script_name("dev && whoami"));
+        assert!(!is_valid_script_name("dev/script"));
     }
 
     #[test]

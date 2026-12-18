@@ -24,8 +24,9 @@ pipeline.
     `refresh_project`, `read_project_source`;
   - environment and inventory: `inspect_environment`, `inspect_dependencies`,
     `export_dependency_sbom`, `check_dependency_advisories`;
-  - services and ports: `start_project_script`, `stop_project_script`,
-    `list_managed_services`, `list_listening_ports`;
+  - services and ports: `start_project_script`, `restart_project_script`,
+    `stop_project_script`, `dismiss_orphaned_service`, `list_managed_services`,
+    `list_listening_ports`;
   - network and data tools: `get_api_workspace`, `save_api_workspace`,
     `send_api_request`, `set_api_secret`, `clear_api_secret`,
     `get_api_secret_status`, `clear_api_history`, `import_api_workspace`,
@@ -39,7 +40,8 @@ pipeline.
   - local diagnostics: `preview_logs`, `export_logs`,
     `discard_log_export_preview`.
 - Bridges engine events to the webview on `developaa://event` and service
-  lifecycle/output events on `developaa://service`.
+  lifecycle/output events (`started`, bounded `output`, and `exited` with exit
+  status) on `developaa://service`.
 - Requires the embedded desktop runtime for workspace data. Browser mode is a
   UI shell and never fabricates project, diagnostic, Git, or runtime data.
 
@@ -52,14 +54,16 @@ connector protocol.
 
 The remaining adapters are explicit developer actions: environment probing runs
 version commands; dependency inventory reads supported manifests and lockfiles;
-service launch executes a declared npm script; port inspection reads the
-operating system's listener table; the API inspector opens an HTTP connection
-using workspace-scoped collections, environment metadata, and secrets resolved
-from the operating system credential store; the database inspector uses saved
-workspace-scoped PostgreSQL, MySQL, or SQLite profiles. PostgreSQL and MySQL
-use a credential-store password (never embedded in the saved URL) to open a
-read-only connection for schema inspection or a query; SQLite opens the
-validated absolute file path read-only with no password. An explicit cancel
+service launch executes a declared npm script, with one managed process per
+project script; restart stops the tracked process tree and relaunches the same
+declared script; port inspection reads the operating system's listener table;
+the API inspector opens an HTTP connection using workspace-scoped collections,
+environment metadata, and secrets resolved from the operating system credential
+store; the database inspector uses saved workspace-scoped PostgreSQL, MySQL, or
+SQLite profiles. PostgreSQL and MySQL use a credential-store password (never
+embedded in the saved URL) to open a read-only connection for schema inspection
+or a query; SQLite opens the validated absolute file path read-only with no
+password. An explicit cancel
 action targets only the one active query for its workspace and profile, sending
 PostgreSQL's cancel request or MySQL `KILL QUERY` over a separate same-profile
 connection, or interrupting SQLite with a local progress handler, and recording
@@ -160,7 +164,8 @@ collection:
   root-level lockfiles, plus CycloneDX 1.5 SBOM export to a new local file and
   an explicit OSV.dev advisory lookup of registry-identified resolved versions
   after UI confirmation;
-- npm script launch with stdout/stderr capture and process-tree stop;
+- npm script start/restart/stop with bounded per-line stdout/stderr capture,
+  session exit status, and process-tree termination;
 - local TCP listener inspection with exact-PID managed-service correlation;
 - HTTP requests through the local engine;
 - read-only PostgreSQL, MySQL, and SQLite profile management, schema
@@ -304,7 +309,7 @@ password. Schema snapshots and query result rows are not persisted.
 | VS Code connector | Current | Metadata only; no source contents |
 | Environment inspector | Current | Base toolchain probes, requirement-driven package-manager probes, declared-version comparison, manifests, and npm scripts per workspace. Read-only: no install or switch |
 | Dependency inventory | Current | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`. Direct, local, and transitive entries are marked; the resolved snapshot can be exported as CycloneDX 1.5 JSON, and registry-identified entries can be checked against OSV.dev on explicit action. No installed-state, outdated, or fix data |
-| Service manager | Current | Declared npm scripts, process metadata, stdout/stderr, process-tree stop |
+| Service manager | Current | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr (8 KiB lines with truncation marker), restart, session exit status, and process-tree stop |
 | Local port inspection | Current | TCP listeners with process metadata; exact-PID correlation to managed services |
 | API inspector | Current | HTTP/HTTPS requests, headers, bodies, response inspection, timing, collections, environments, redacted history, keyring secrets, and local import/export |
 | Database inspector | Current | Workspace-scoped PostgreSQL and MySQL profiles with keyring passwords plus read-only SQLite file profiles, schema tree, bounded history, read-only SELECT/WITH/EXPLAIN through a single-statement gate with explicit cancellation, and CSV/JSON result export |

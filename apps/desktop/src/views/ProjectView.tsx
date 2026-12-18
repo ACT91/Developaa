@@ -128,13 +128,25 @@ function ProjectServices({ projectId, scripts }: { projectId: string; scripts: {
     try { await api?.stopScript(pid); setRunning((items) => items.filter((item) => item.pid !== pid)); }
     catch (caught) { setError(caught instanceof Error ? caught.message : String(caught)); }
   };
+  const restart = async (pid: number) => {
+    try {
+      setError(null);
+      const newPid = await api?.restartScript(pid);
+      if (newPid === undefined) return;
+      setRunning((items) => {
+        const previous = items.find((item) => item.pid === pid);
+        const rest = items.filter((item) => item.pid !== pid && item.pid !== newPid);
+        return previous ? [...rest, { ...previous, pid: newPid }] : rest;
+      });
+    } catch (caught) { setError(caught instanceof Error ? caught.message : String(caught)); }
+  };
   return <div className="flex flex-col gap-3">
     <Panel title="Project scripts" meta="Starts selected package.json scripts" flush>
       {scripts.length ? <div className="divide-y divide-line">{scripts.map((script) => <div key={script.name} className="flex items-center gap-3 px-3 py-2"><span className="min-w-20 text-[11px] font-medium">{script.name}</span><code className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground">{script.command}</code><button className="rounded bg-primary px-2.5 py-1 text-[10px] text-primary-foreground" onClick={() => void start(script.name)}>Start</button></div>)}</div> : <p className="p-4 text-[11px] text-muted-foreground">No npm scripts found. Service launch currently uses scripts defined in package.json.</p>}
     </Panel>
     {error ? <div role="alert" className="text-[11px] text-destructive">{error}</div> : null}
     <Panel title="Managed processes" meta={`${running.length} running`} flush>
-      {running.length ? running.map(({ pid, script }) => <div key={pid} className="flex items-center gap-3 border-b border-line px-3 py-2 text-[11px]"><span className="text-success">●</span><span>{script}</span><code className="text-muted-foreground">PID {pid}</code><button className="ml-auto rounded border border-line px-2 py-1 text-[10px]" onClick={() => void stop(pid)}>Stop</button></div>) : <p className="p-4 text-[11px] text-muted-foreground">No processes started from this project.</p>}
+      {running.length ? running.map(({ pid, script }) => <div key={pid} className="flex items-center gap-3 border-b border-line px-3 py-2 text-[11px]"><span className="text-success">●</span><span>{script}</span><code className="text-muted-foreground">PID {pid}</code><button className="ml-auto rounded border border-line px-2 py-1 text-[10px]" onClick={() => void restart(pid)}>Restart</button><button className="rounded border border-line px-2 py-1 text-[10px]" onClick={() => void stop(pid)}>Stop</button></div>) : <p className="p-4 text-[11px] text-muted-foreground">No processes started from this project.</p>}
     </Panel>
     <Panel title="Process output" meta={`${output.length} lines`} flush><pre className="max-h-72 overflow-auto p-3 font-mono text-[10px] leading-relaxed text-muted-foreground">{output.join("\n") || "Process output appears here when a script starts."}</pre></Panel>
   </div>;

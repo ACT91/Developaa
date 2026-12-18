@@ -65,6 +65,12 @@ stable release exists yet.
   Result snapshots can be exported as CSV or versioned
   `developaa.database.result` v1 JSON to a new file without connection or query
   metadata. Writes and migrations are not implemented.
+- Service lifecycle reliability: one managed process per project script,
+  restart that stops the previous process tree before relaunching the declared
+  script, 8 KiB output line bounds with a truncation marker, session-only recent
+  exits with exit code or signal, and listener health derived from tracked
+  process liveness plus exact-PID local TCP listener correlation. Output remains
+  session-only; no persisted logs or container integration yet.
 - IDE diagnostics through the authenticated VS Code connector, normalized and
   grouped by project, severity, file, and rule.
 - Environment, dependency, npm script, service, listening-port, and HTTP

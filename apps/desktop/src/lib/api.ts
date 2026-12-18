@@ -67,6 +67,7 @@ export interface ApiClient {
   importApiWorkspace(workspaceId: string, path: string): Promise<ApiImportResult>;
   exportApiWorkspace(workspaceId: string, destination: string): Promise<ApiExportSummary>;
   startScript(workspaceId: string, script: string): Promise<number>;
+  restartScript(pid: number): Promise<number>;
   stopScript(pid: number): Promise<void>;
   dismissOrphanedService(pid: number): Promise<void>;
   listManagedServices(): Promise<ManagedService[]>;
@@ -132,6 +133,7 @@ class BrowserApi implements ApiClient {
   async importApiWorkspace(): Promise<ApiImportResult> { throw new Error("API Inspector requires the desktop application."); }
   async exportApiWorkspace(): Promise<ApiExportSummary> { throw new Error("API Inspector requires the desktop application."); }
   async startScript(): Promise<number> { throw new Error("Service management requires the desktop application."); }
+  async restartScript(): Promise<number> { throw new Error("Service management requires the desktop application."); }
   async stopScript(): Promise<void> { throw new Error("Service management requires the desktop application."); }
   async dismissOrphanedService(): Promise<void> { throw new Error("Service management requires the desktop application."); }
   async listManagedServices(): Promise<ManagedService[]> { return []; }
@@ -367,6 +369,11 @@ class TauriApi implements ApiClient {
   async startScript(workspaceId: string, script: string): Promise<number> {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<number>("start_project_script", { workspaceId, script });
+  }
+
+  async restartScript(pid: number): Promise<number> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<number>("restart_project_script", { pid });
   }
 
   async stopScript(pid: number): Promise<void> {
