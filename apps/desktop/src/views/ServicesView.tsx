@@ -6,13 +6,17 @@ import {
   RotateCcw,
   Terminal,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { LoadingState } from "../components/LoadingState";
 import { Panel } from "../components/Panel";
 import { StatStrip } from "../components/StatStrip";
 import { relativeTime } from "../lib/format";
-import type { View } from "../lib/types";
+import type {
+  PersistedServiceLogLine,
+  ServiceLogSettings,
+  View,
+} from "../lib/types";
 import { cn } from "../lib/utils";
 import { useDevelopaa } from "../state/DevelopaaProvider";
 import { useWorkspaceTools } from "../state/WorkspaceToolsProvider";
@@ -50,6 +54,16 @@ export function ServicesView({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [logPid, setLogPid] = useState<"all" | number>("all");
+  const [logSource, setLogSource] = useState<"session" | "persisted">("session");
+  const [logSettings, setLogSettings] = useState<ServiceLogSettings | null>(
+    null
+  );
+  const [persistedLogs, setPersistedLogs] = useState<
+    PersistedServiceLogLine[]
+  >([]);
+  const [persistedWorkspace, setPersistedWorkspace] = useState<string>("all");
+  const [persistedBusy, setPersistedBusy] = useState(false);
+  const [persistedError, setPersistedError] = useState<string | null>(null);
 
   const projects = dashboard?.projects ?? [];
   const normalized = query.trim().toLowerCase();
@@ -57,12 +71,138 @@ export function ServicesView({
     () => new Map(projects.map((project) => [project.id, project.name])),
     [projects]
   );
+  const persistedLive = api?.live === true;
 
   useEffect(() => {
     for (const project of projects) {
       void loadEnvironment(project.id);
     }
   }, [projects, loadEnvironment]);
+
+  const loadPersistedLogs = useCallback(async () => {
+    if (!api?.live) {
+      return;
+    }
+    setPersistedBusy(true);
+    try {
+      setPersistedLogs(await api.listPersistedServiceLogs());
+      setPersistedError(null);
+    } catch (caught) {
+      setPersistedError(
+        caught instanceof Error ? caught.message : String(caught)
+      );
+    } finally {
+      setPersistedBusy(false);
+    }
+  }, [api]);
+
+  useEffect(() => {
+    if (!api?.live) {
+      return;
+    }
+    let cancelled = false;
+    void api
+      .getServiceLogSettings()
+      .then((settings) => {
+        if (!cancelled) {
+          setLogSettings(settings);
+        }
+      })
+      .catch((caught) => {
+        if (!cancelled) {
+          setPersistedError(
+            caught instanceof Error ? caught.message : String(caught)
+          );
+        }
+      });
+    void api
+      .listPersistedServiceLogs()
+      .then((lines) => {
+        if (!cancelled) {
+          setPersistedLogs(lines);
+        }
+      })
+      .catch((caught) => {
+        if (!cancelled) {
+          setPersistedError(
+            caught instanceof Error ? caught.message : String(caught)
+          );
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api]);
+
+  const sessionLogCount = logs.length;
+  useEffect(() => {
+    if (
+      logSource !== "persisted" ||
+      !logSettings?.enabled ||
+      !persistedLive
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void loadPersistedLogs();
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [
+    logSource,
+    logSettings?.enabled,
+    sessionLogCount,
+    persistedLive,
+    loadPersistedLogs,
+  ]);
+
+  const togglePersistence = async (enabled: boolean) => {
+    if (!api?.live) {
+      return;
+    }
+    setPersistedBusy(true);
+    setPersistedError(null);
+    try {
+      const settings = await api.setServiceLogPersistence(enabled);
+      setLogSettings(settings);
+      if (enabled) {
+        void loadPersistedLogs();
+      }
+    } catch (caught) {
+      setPersistedError(
+        caught instanceof Error ? caught.message : String(caught)
+      );
+    } finally {
+      setPersistedBusy(false);
+    }
+  };
+
+  const clearPersistedLogs = async (workspaceId?: string) => {
+    if (!api?.live) {
+      return;
+    }
+    const scope = workspaceId
+      ? (projectNames.get(workspaceId) ?? workspaceId)
+      : "all workspaces";
+    if (
+      !window.confirm(
+        `Delete persisted service logs for ${scope}? This cannot be undone and does not affect the live session output.`
+      )
+    ) {
+      return;
+    }
+    setPersistedBusy(true);
+    setPersistedError(null);
+    try {
+      await api.clearPersistedServiceLogs(workspaceId);
+      await loadPersistedLogs();
+    } catch (caught) {
+      setPersistedError(
+        caught instanceof Error ? caught.message : String(caught)
+      );
+    } finally {
+      setPersistedBusy(false);
+    }
+  };
 
   const scripts = useMemo(
     () =>
@@ -92,6 +232,14 @@ export function ServicesView({
     .size;
   const visibleLogs =
     logPid === "all" ? logs : logs.filter((line) => line.pid === logPid);
+  const visiblePersistedLogs =
+    persistedWorkspace === "all"
+      ? persistedLogs
+      : persistedLogs.filter((line) => line.workspaceId === persistedWorkspace);
+  const persistedScopeLabel =
+    persistedWorkspace === "all"
+      ? "all workspaces"
+      : (projectNames.get(persistedWorkspace) ?? persistedWorkspace);
   const processes = normalized
     ? services.filter((service) => {
         const projectName = projectNames.get(service.workspaceId) ?? "";
@@ -198,7 +346,8 @@ export function ServicesView({
           </h1>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
             Start declared project scripts, monitor or restart managed
-            processes, and read their session-only output.
+            processes, and read session output. Local log persistence is
+            opt-in, bounded, and off by default.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -582,38 +731,175 @@ export function ServicesView({
         </Panel>
       </div>
 
-      <Panel
-        title="Process output"
-        meta={`${visibleLogs.length} lines · captured this session`}
-        action={
-          <div className="flex items-center gap-2">
-            <select
-              aria-label="Filter process output"
-              className="h-6 rounded-[4px] border border-line bg-surface px-1.5 text-[10px] text-foreground outline-none"
-              value={String(logPid)}
+      <section className="rounded-lg border border-line bg-surface px-3 py-2.5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-start gap-2">
+            <input
+              id="persist-service-logs"
+              type="checkbox"
+              className="mt-0.5 size-3.5 shrink-0 accent-[var(--primary)]"
+              checked={logSettings?.enabled ?? false}
+              disabled={!api?.live || persistedBusy || logSettings === null}
               onChange={(event) =>
-                setLogPid(
-                  event.target.value === "all"
-                    ? "all"
-                    : Number(event.target.value)
-                )
+                void togglePersistence(event.target.checked)
               }
-            >
-              <option value="all">All processes</option>
-              {logProcessOptions.map(({ pid, script }) => (
-                <option key={pid} value={pid}>
-                  {script} · PID {pid}
-                </option>
-              ))}
-            </select>
+            />
+            <div className="min-w-0">
+              <label
+                htmlFor="persist-service-logs"
+                className="text-[11px] font-medium"
+              >
+                Persist managed service output locally
+              </label>
+              <p className="mt-0.5 max-w-[900px] text-[10px] leading-relaxed text-muted-foreground">
+                Off by default. Keeps up to{" "}
+                {logSettings?.maxLinesPerWorkspace ?? 500} lines and{" "}
+                {Math.round(
+                  (logSettings?.maxBytesPerWorkspace ?? 256 * 1024) / 1024
+                )}{" "}
+                KiB per workspace in local app data, truncates lines at{" "}
+                {Math.round((logSettings?.maxLineBytes ?? 8 * 1024) / 1024)}{" "}
+                KiB, and redacts credential-like values before writing. Nothing
+                is uploaded. Persisted logs are stored unencrypted; turning this
+                off stops new writes but does not delete existing logs.
+                Removing a project deletes its persisted logs.
+              </p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
-              className="text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
-              disabled={logs.length === 0}
-              onClick={clearLogs}
+              className="inline-flex h-6 items-center rounded-[4px] border border-line bg-raised px-2 text-[10px] text-muted-foreground hover:bg-overlay hover:text-foreground disabled:opacity-50"
+              disabled={!api?.live}
+              onClick={() => {
+                setLogSource("persisted");
+                void loadPersistedLogs();
+              }}
             >
-              Clear
+              View persisted
             </button>
+            <button
+              type="button"
+              className="inline-flex h-6 items-center rounded-[4px] border border-line px-2 text-[10px] text-muted-foreground hover:border-destructive/40 hover:text-destructive disabled:opacity-50"
+              disabled={!api?.live || persistedBusy || persistedLogs.length === 0}
+              onClick={() => void clearPersistedLogs()}
+            >
+              Clear all persisted logs
+            </button>
+          </div>
+        </div>
+        {persistedError ? (
+          <p role="alert" className="mt-2 text-[10px] text-destructive">
+            {persistedError}
+          </p>
+        ) : null}
+      </section>
+
+      <Panel
+        title="Process output"
+        meta={
+          logSource === "session"
+            ? `${visibleLogs.length} lines · in-memory session`
+            : `${visiblePersistedLogs.length} lines · ${persistedScopeLabel} · local disk`
+        }
+        action={
+          <div className="flex items-center gap-2">
+            <div className="flex rounded-[4px] border border-line bg-surface p-0.5">
+              <button
+                type="button"
+                className={cn(
+                  "h-5 rounded-[3px] px-2 text-[10px]",
+                  logSource === "session"
+                    ? "bg-raised text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+                onClick={() => setLogSource("session")}
+              >
+                Session
+              </button>
+              <button
+                type="button"
+                className={cn(
+                  "h-5 rounded-[3px] px-2 text-[10px]",
+                  logSource === "persisted"
+                    ? "bg-raised text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+                onClick={() => {
+                  setLogSource("persisted");
+                  void loadPersistedLogs();
+                }}
+              >
+                Persisted{logSettings?.enabled ? "" : " (off)"}
+              </button>
+            </div>
+            {logSource === "session" ? (
+              <>
+                <select
+                  aria-label="Filter process output"
+                  className="h-6 rounded-[4px] border border-line bg-surface px-1.5 text-[10px] text-foreground outline-none"
+                  value={String(logPid)}
+                  onChange={(event) =>
+                    setLogPid(
+                      event.target.value === "all"
+                        ? "all"
+                        : Number(event.target.value)
+                    )
+                  }
+                >
+                  <option value="all">All processes</option>
+                  {logProcessOptions.map(({ pid, script }) => (
+                    <option key={pid} value={pid}>
+                      {script} · PID {pid}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
+                  disabled={logs.length === 0}
+                  onClick={clearLogs}
+                >
+                  Clear
+                </button>
+              </>
+            ) : (
+              <>
+                <select
+                  aria-label="Filter persisted output by workspace"
+                  className="h-6 rounded-[4px] border border-line bg-surface px-1.5 text-[10px] text-foreground outline-none"
+                  value={persistedWorkspace}
+                  onChange={(event) =>
+                    setPersistedWorkspace(event.target.value)
+                  }
+                >
+                  <option value="all">All workspaces</option>
+                  {projects.map((project) => (
+                    <option key={project.id} value={project.id}>
+                      {project.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
+                  disabled={persistedBusy || !api?.live}
+                  onClick={() => void loadPersistedLogs()}
+                >
+                  {persistedBusy ? "Refreshing…" : "Refresh"}
+                </button>
+                {persistedWorkspace !== "all" ? (
+                  <button
+                    type="button"
+                    className="text-[10px] text-muted-foreground hover:text-destructive disabled:opacity-50"
+                    disabled={persistedBusy || visiblePersistedLogs.length === 0}
+                    onClick={() => void clearPersistedLogs(persistedWorkspace)}
+                  >
+                    Clear workspace
+                  </button>
+                ) : null}
+              </>
+            )}
           </div>
         }
         flush
@@ -621,18 +907,58 @@ export function ServicesView({
         <div
           className="h-[260px] overflow-auto bg-[#111417] p-3 font-mono text-[10.5px] leading-[1.7] text-[#c9d1d9]"
           role="log"
-          aria-label="Service process output"
+          aria-label={
+            logSource === "session"
+              ? "Service process output"
+              : "Persisted service output"
+          }
         >
-          {visibleLogs.length === 0 ? (
+          {logSource === "session" ? (
+            visibleLogs.length === 0 ? (
+              <p className="text-[#7d8590]">
+                Process output appears here after a managed script starts.
+                Developaa captures stdout and stderr while the desktop
+                application is open. This session view stays in memory; when
+                local persistence is enabled above, sanitized lines are also
+                written to local app data.
+              </p>
+            ) : (
+              visibleLogs.map((line, index) => (
+                <div
+                  key={`${line.pid}-${line.at}-${index}`}
+                  className="flex gap-2 whitespace-pre-wrap"
+                >
+                  <span className="shrink-0 text-[#6e7681]">
+                    {new Date(line.at).toLocaleTimeString(undefined, {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      second: "2-digit",
+                    })}
+                  </span>
+                  <span
+                    className={cn(
+                      "shrink-0",
+                      line.stream === "stderr"
+                        ? "text-[#f48771]"
+                        : "text-[#4fc1ff]"
+                    )}
+                  >
+                    [{line.pid}]
+                  </span>
+                  <span className="min-w-0">{line.line}</span>
+                </div>
+              ))
+            )
+          ) : visiblePersistedLogs.length === 0 ? (
             <p className="text-[#7d8590]">
-              Process output appears here after a managed script starts.
-              Developaa captures stdout and stderr while the desktop
-              application is open; output is not persisted to disk.
+              {logSettings?.enabled
+                ? "No persisted service output matches this filter yet. New stdout and stderr lines are written here while persistence is enabled."
+                : "Local persistence is off. Enable it above to retain sanitized output across restarts; existing persisted logs remain visible here until cleared."}
             </p>
           ) : (
-            visibleLogs.map((line, index) => (
+            visiblePersistedLogs.map((line, index) => (
               <div
-                key={`${line.pid}-${line.at}-${index}`}
+                key={`${line.workspaceId}-${line.pid}-${line.at}-${index}`}
                 className="flex gap-2 whitespace-pre-wrap"
               >
                 <span className="shrink-0 text-[#6e7681]">
@@ -642,15 +968,19 @@ export function ServicesView({
                     second: "2-digit",
                   })}
                 </span>
+                <span className="shrink-0 text-[#d2a8ff]">
+                  [{line.script} ·{" "}
+                  {projectNames.get(line.workspaceId) ?? line.workspaceId} ·
+                  PID {line.pid}]
+                </span>
                 <span
                   className={cn(
-                    "shrink-0",
-                    line.stream === "stderr" ? "text-[#f48771]" : "text-[#4fc1ff]"
+                    "min-w-0",
+                    line.stream === "stderr" && "text-[#f48771]"
                   )}
                 >
-                  [{line.pid}]
+                  {line.line}
                 </span>
-                <span className="min-w-0">{line.line}</span>
               </div>
             ))
           )}

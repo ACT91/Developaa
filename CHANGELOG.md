@@ -69,8 +69,13 @@ stable release exists yet.
   restart that stops the previous process tree before relaunching the declared
   script, 8 KiB output line bounds with a truncation marker, session-only recent
   exits with exit code or signal, and listener health derived from tracked
-  process liveness plus exact-PID local TCP listener correlation. Output remains
-  session-only; no persisted logs or container integration yet.
+  process liveness plus exact-PID local TCP listener correlation. Service output
+  remains in memory by default; opt-in local persistence stores sanitized output
+  as bounded per-workspace JSONL files (500 lines and 256 KiB retained per
+  workspace, compacted at twice the limit, 8 KiB line cap) in local app data,
+  with retention display and clear controls, credential-pattern redaction before
+  writing, and workspace cleanup on project removal. Exit records remain
+  session-only, and container integration remains unimplemented.
 - IDE diagnostics through the authenticated VS Code connector, normalized and
   grouped by project, severity, file, and rule.
 - Environment, dependency, npm script, service, listening-port, and HTTP

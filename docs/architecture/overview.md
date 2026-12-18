@@ -26,6 +26,8 @@ pipeline.
     `export_dependency_sbom`, `check_dependency_advisories`;
   - services and ports: `start_project_script`, `restart_project_script`,
     `stop_project_script`, `dismiss_orphaned_service`, `list_managed_services`,
+    `get_service_log_settings`, `set_service_log_persistence`,
+    `list_persisted_service_logs`, `clear_persisted_service_logs`,
     `list_listening_ports`;
   - network and data tools: `get_api_workspace`, `save_api_workspace`,
     `send_api_request`, `set_api_secret`, `clear_api_secret`,
@@ -55,8 +57,11 @@ connector protocol.
 The remaining adapters are explicit developer actions: environment probing runs
 version commands; dependency inventory reads supported manifests and lockfiles;
 service launch executes a declared npm script, with one managed process per
-project script; restart stops the tracked process tree and relaunches the same
-declared script; port inspection reads the operating system's listener table;
+project script; output is emitted to the desktop session and, only when local
+persistence is explicitly enabled, sanitized and appended to bounded
+per-workspace JSONL files under the application data directory; restart stops
+the tracked process tree and relaunches the same declared script; port
+inspection reads the operating system's listener table;
 the API inspector opens an HTTP connection using workspace-scoped collections,
 environment metadata, and secrets resolved from the operating system credential
 store; the database inspector uses saved workspace-scoped PostgreSQL, MySQL, or
@@ -244,12 +249,16 @@ These workflows bypass the connector protocol and are owned by the desktop:
    passwords are read from the operating system credential store only when a
    request or connection is prepared.
 4. The result returns to the webview for display. Service output continues over
-   `developaa://service` until the process exits or is stopped.
+   `developaa://service` until the process exits or is stopped; when local
+   persistence is explicitly enabled, sanitized lines are also appended to
+   bounded per-workspace JSONL files.
 5. Nothing is uploaded. Saved API collections, environment metadata, redacted
    request history, database profile metadata, and bounded query history are
-   the tool records persisted in the engine; API secret values and database
-   passwords stay in the operating system credential store. Database schema
-   snapshots and query results, and other tool results, are not persisted.
+   the tool records persisted in Sled; opt-in persisted service logs are stored
+   outside Sled as bounded JSONL files. API secret values and database passwords
+   stay in the operating system credential store. Database schema snapshots,
+   query results, session exit records, and other session tool results are not
+   persisted.
 
 ## Analysis
 
@@ -284,9 +293,17 @@ Removing a workspace through `workspace/unregister` or the desktop
 `remove_project` command deletes its records. Desktop removal first stops
 managed processes started from that project; it does not delete project files.
 
-Sled is the only current persistence engine. Bundled SQLite is used only by the
-read-only database driver and is not a second store or an engine migration.
-Source-viewer contents are never written to Sled. The `api` record contains
+Sled remains the structured workspace persistence engine. Bundled SQLite is used
+only by the read-only database driver and is not a second store or an engine
+migration. Opt-in managed-service logs are stored separately under
+`service-logs/` in the application data directory: logging is off by default, a
+`settings.json` preference enables it, each workspace maps to a hex-encoded
+`ws-*.jsonl` file, credential-like values are redacted before writing, lines are
+truncated to 8 KiB, and files compact to 500 lines and 256 KiB retained per
+workspace when they exceed twice the limit. The service log setting, retention
+display, and clear controls are explicit, and workspace removal deletes its
+persisted log file. Persisted service logs are excluded from the application log
+export. Source-viewer contents are never written to Sled. The `api` record contains
 collections, environment metadata (secret variables keep only their name and
 flag), and redacted history; API secret values are stored only in the operating
 system credential store. The `database` record contains PostgreSQL, MySQL, and
@@ -309,7 +326,7 @@ password. Schema snapshots and query result rows are not persisted.
 | VS Code connector | Current | Metadata only; no source contents |
 | Environment inspector | Current | Base toolchain probes, requirement-driven package-manager probes, declared-version comparison, manifests, and npm scripts per workspace. Read-only: no install or switch |
 | Dependency inventory | Current | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`. Direct, local, and transitive entries are marked; the resolved snapshot can be exported as CycloneDX 1.5 JSON, and registry-identified entries can be checked against OSV.dev on explicit action. No installed-state, outdated, or fix data |
-| Service manager | Current | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr (8 KiB lines with truncation marker), restart, session exit status, and process-tree stop |
+| Service manager | Current | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr (8 KiB lines with truncation marker), opt-in bounded local persisted logs with retention/clear controls and project-removal cleanup, restart, session exit status, and process-tree stop; no HTTP probes or containers |
 | Local port inspection | Current | TCP listeners with process metadata; exact-PID correlation to managed services |
 | API inspector | Current | HTTP/HTTPS requests, headers, bodies, response inspection, timing, collections, environments, redacted history, keyring secrets, and local import/export |
 | Database inspector | Current | Workspace-scoped PostgreSQL and MySQL profiles with keyring passwords plus read-only SQLite file profiles, schema tree, bounded history, read-only SELECT/WITH/EXPLAIN through a single-statement gate with explicit cancellation, and CSV/JSON result export |
@@ -322,7 +339,7 @@ password. Schema snapshots and query result rows are not persisted.
 | Dependency advisory intelligence | Partial | Explicit OSV.dev lookup for registry-identified resolved versions; no installed-state, outdated, reachability, or automatic advisory feed |
 | AI development assistant integration | Planned | No AI provider or context assembly |
 | JetBrains and Neovim connectors | Planned | No connector code |
-| SQLite engine storage | Planned | Engine persistence remains Sled only; the read-only SQLite driver opens user database files and does not store application data |
+| SQLite engine storage | Planned | Engine workspace persistence remains Sled only; opt-in bounded service logs are local JSONL files, and the read-only SQLite driver opens user database files without storing application data |
 | Release automation | Partial | Cross-platform CI and a Windows signed-release workflow are configured; no signed release has been published |
 
 ## Process model

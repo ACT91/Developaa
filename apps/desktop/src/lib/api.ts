@@ -24,10 +24,12 @@ import type {
   DatabaseWorkspaceState,
   ManagedService,
   InstalledPlugin,
+  PersistedServiceLogLine,
   PluginAuditEvent,
   PluginPackagePreview,
   ProjectSnapshot,
   RuntimeStatus,
+  ServiceLogSettings,
   SourceFile,
 } from "./types";
 
@@ -71,6 +73,10 @@ export interface ApiClient {
   stopScript(pid: number): Promise<void>;
   dismissOrphanedService(pid: number): Promise<void>;
   listManagedServices(): Promise<ManagedService[]>;
+  getServiceLogSettings(): Promise<ServiceLogSettings>;
+  setServiceLogPersistence(enabled: boolean): Promise<ServiceLogSettings>;
+  listPersistedServiceLogs(workspaceId?: string): Promise<PersistedServiceLogLine[]>;
+  clearPersistedServiceLogs(workspaceId?: string): Promise<void>;
   scanProjectSecurity(workspaceId: string): Promise<SecurityFinding[]>;
   getDatabaseWorkspace(workspaceId: string): Promise<DatabaseWorkspaceState>;
   saveDatabaseWorkspace(workspaceId: string, profiles: DatabaseConnectionProfile[]): Promise<DatabaseWorkspaceState>;
@@ -137,6 +143,17 @@ class BrowserApi implements ApiClient {
   async stopScript(): Promise<void> { throw new Error("Service management requires the desktop application."); }
   async dismissOrphanedService(): Promise<void> { throw new Error("Service management requires the desktop application."); }
   async listManagedServices(): Promise<ManagedService[]> { return []; }
+  async getServiceLogSettings(): Promise<ServiceLogSettings> {
+    return {
+      enabled: false,
+      maxLinesPerWorkspace: 500,
+      maxBytesPerWorkspace: 256 * 1024,
+      maxLineBytes: 8 * 1024,
+    };
+  }
+  async setServiceLogPersistence(): Promise<ServiceLogSettings> { throw new Error("Persisted service logs require the desktop application."); }
+  async listPersistedServiceLogs(): Promise<PersistedServiceLogLine[]> { return []; }
+  async clearPersistedServiceLogs(): Promise<void> { throw new Error("Persisted service logs require the desktop application."); }
   async scanProjectSecurity(): Promise<SecurityFinding[]> { throw new Error("Security scanning requires the desktop application."); }
   async getDatabaseWorkspace(): Promise<DatabaseWorkspaceState> { throw new Error("Database inspection requires the desktop application."); }
   async saveDatabaseWorkspace(): Promise<DatabaseWorkspaceState> { throw new Error("Database inspection requires the desktop application."); }
@@ -389,6 +406,32 @@ class TauriApi implements ApiClient {
   async listManagedServices(): Promise<ManagedService[]> {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<ManagedService[]>("list_managed_services");
+  }
+
+  async getServiceLogSettings(): Promise<ServiceLogSettings> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ServiceLogSettings>("get_service_log_settings");
+  }
+
+  async setServiceLogPersistence(enabled: boolean): Promise<ServiceLogSettings> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ServiceLogSettings>("set_service_log_persistence", { enabled });
+  }
+
+  async listPersistedServiceLogs(
+    workspaceId?: string
+  ): Promise<PersistedServiceLogLine[]> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<PersistedServiceLogLine[]>("list_persisted_service_logs", {
+      workspaceId: workspaceId ?? null,
+    });
+  }
+
+  async clearPersistedServiceLogs(workspaceId?: string): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("clear_persisted_service_logs", {
+      workspaceId: workspaceId ?? null,
+    });
   }
 
   async scanProjectSecurity(workspaceId: string): Promise<SecurityFinding[]> {

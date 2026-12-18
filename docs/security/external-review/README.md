@@ -182,7 +182,10 @@ Ranked by expected risk:
    verification, capability routing, fuel/memory/time/output limits, host
    handler behavior, and whether a guest can reach ambient capabilities.
 7. **Log and audit redaction.** Check whether source contents, credentials,
-   database rows, HTTP bodies, or service output can reach logs or exports.
+   database rows, HTTP bodies, or unredacted service output can reach
+   application logs or exports, and whether opt-in persisted service logs can
+   write without opt-in, bypass redaction/retention, escape `service-logs/`, or
+   mix into application log export.
 8. **Release integrity.** Check whether unsigned or signed artifacts can be
    published from an unintended ref, whether checksums and attestations bind to
    the actual assets, and whether the workflow fails closed.
@@ -198,6 +201,9 @@ treated as new findings unless the reviewer can show a boundary crossing:
 - Sled data is not encrypted at rest; it contains API collections, non-secret
   environment variables, environment metadata, and redacted history, while API
   secret values are kept in the operating system credential store;
+- opt-in persisted service logs are stored unencrypted in local app data, can
+  contain non-credential process output such as project paths, and remain until
+  cleared or the project is removed;
 - API secret protection depends on the operating system credential store; a
   same-user process may be able to access stored secrets;
 - a compromised webview can invoke the API secret commands to overwrite or delete

@@ -50,9 +50,14 @@ projects and does not include sample workspaces or fabricated results.
 - Start, restart, and stop project-declared npm scripts. Only one managed
   process per project script is allowed at a time; restart stops the previous
   process tree before relaunching the same declared script. View process IDs,
-  session-only live output bounded to 8 KiB per line with a truncation marker,
-  and recent session exits with exit code or signal. Output and exit records
-  remain in memory for the current session.
+  live output bounded to 8 KiB per line with a truncation marker, and recent
+  session exits with exit code or signal. Output stays in memory for the current
+  session by default. Optional local persistence is off by default; when
+  enabled, credential-like values are redacted before sanitized output is
+  written to bounded per-workspace local files (up to 500 lines and 256 KiB
+  retained per workspace, compacted at twice the limit), with visible retention
+  and clear controls and cleanup when a project is removed. Exit records remain
+  session-only.
 - Inspect local TCP listeners and correlate services by exact process ID. The
   service view reports listener state only from exact-PID local TCP
   correlation, shows when listener inspection is unavailable, and does not
@@ -141,8 +146,10 @@ registry or marketplace.
 - Project data stays local. There is no account, telemetry endpoint, or
   background upload path.
 - API requests and database connections happen only after an explicit action.
-- Service output and database connection details are session-only. Logs remain
-  local unless the developer exports and shares them.
+- Service output is in-memory for the session by default; opt-in persisted
+  service logs stay in local app data, are stored unencrypted, sanitized before
+  writing, bounded and clearable. Database connection details remain
+  session-only. Logs remain local unless the developer exports and shares them.
 
 ## Build and run
 
