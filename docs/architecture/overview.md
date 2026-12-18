@@ -22,6 +22,7 @@ pipeline.
   - registry and intelligence: `get_dashboard`, `get_project`,
     `get_runtime_status`, `register_project`, `remove_project`,
     `refresh_project`, `read_project_source`;
+  - cross-project search: `build_workspace_index`;
   - environment and inventory: `inspect_environment`, `inspect_dependencies`,
     `export_dependency_sbom`, `check_dependency_advisories`;
   - services, ports, and containers: `start_project_script`,
@@ -250,10 +251,12 @@ These workflows bypass the connector protocol and are owned by the desktop:
    only for exact Compose working-directory attribution.
 3. The adapter performs one bounded operation: probe a toolchain, read direct
    dependency declarations, spawn a declared script, list local TCP listeners,
-   list Docker containers read-only, send one HTTP request, inspect a read-only
-   schema, run one read-only query, scan bounded files, or read one source file.
-   API secrets and database passwords are read from the operating system
-   credential store only when a request or connection is prepared.
+   list Docker containers read-only, assemble a bounded in-memory
+   cross-project index from existing local tool data, send one HTTP request,
+   inspect a read-only schema, run one read-only query, scan bounded files, or
+   read one source file. API secrets and database passwords are read from the
+   operating system credential store only when a request or connection is
+   prepared.
 4. The result returns to the webview for display. Service output continues over
    `developaa://service` until the process exits or is stopped; when local
    persistence is explicitly enabled, sanitized lines are also appended to
@@ -263,8 +266,8 @@ These workflows bypass the connector protocol and are owned by the desktop:
    the tool records persisted in Sled; opt-in persisted service logs are stored
    outside Sled as bounded JSONL files. API secret values and database passwords
    stay in the operating system credential store. Database schema snapshots,
-   query results, container inspection results, session exit records, and other
-   session tool results are not persisted.
+   query results, container inspection results, cross-project search indexes,
+   session exit records, and other session tool results are not persisted.
 
 ## Analysis
 
@@ -310,7 +313,8 @@ workspace when they exceed twice the limit. The service log setting, retention
 display, and clear controls are explicit, and workspace removal deletes its
 persisted log file. Persisted service logs are excluded from the application log
 export. Source-viewer contents are never written to Sled. Container inspection
-results are session-only and not persisted. The `api` record contains
+results are session-only and not persisted. Cross-project search indexes are
+assembled in memory per request and never persisted. The `api` record contains
 collections, environment metadata (secret variables keep only their name and
 flag), and redacted history; API secret values are stored only in the operating
 system credential store. The `database` record contains PostgreSQL, MySQL, and
@@ -336,6 +340,7 @@ password. Schema snapshots and query result rows are not persisted.
 | Service manager | Current | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr (8 KiB lines with truncation marker), opt-in bounded local persisted logs with retention/clear controls and project-removal cleanup, restart, session exit status, and process-tree stop; no HTTP probes or container lifecycle controls |
 | Local port inspection | Current | TCP listeners with process metadata; exact-PID correlation to managed services |
 | Container inspection | Current | Explicit read-only Docker CLI `docker ps` query (latest 100 containers, fixed arguments, 10-second timeout, bounded output) with exact Compose working-directory project attribution and session-only results; no lifecycle controls, container logs, or Compose launch |
+| Cross-project search | Current | On-demand bounded in-memory index over registered project metadata, diagnostics, declared and resolved dependencies, local TCP listeners, and desktop actions; local filtering, project links, truncation/failure reporting, no source indexing, persistence, or network access |
 | API inspector | Current | HTTP/HTTPS requests, headers, bodies, response inspection, timing, collections, environments, redacted history, keyring secrets, and local import/export |
 | Database inspector | Current | Workspace-scoped PostgreSQL and MySQL profiles with keyring passwords plus read-only SQLite file profiles, schema tree, bounded history, read-only SELECT/WITH/EXPLAIN through a single-statement gate with explicit cancellation, and CSV/JSON result export |
 | Security inspection | Current | Local pattern scan only; advisory lookup is a separate dependency action |
@@ -390,6 +395,11 @@ password. Schema snapshots and query result rows are not persisted.
   containers, never reads container logs, and never runs Compose. It contacts the
   configured Docker daemon/context, which may be remote, and keeps results
   session-only.
+- Cross-project search indexes existing in-memory metadata and diagnostics, the
+  supported dependency inventory for at most 50 available projects, and local
+  TCP listeners, with project, diagnostic, dependency, port, and field limits
+  and truncation/failure reporting. It never indexes source files, never
+  persists, and never contacts the network.
 - API and database adapters open connections only for a submitted request,
   schema inspection, or query, and the advisory adapter connects only after UI
   confirmation. They are not background network activity. Saved API

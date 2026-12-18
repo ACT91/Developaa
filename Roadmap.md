@@ -142,6 +142,11 @@ These are not hidden defects; they are the remaining scope.
   views are not implemented.
 - Listening-port correlation is exact-PID only. Child processes may listen under
   a different PID.
+- Cross-project search covers local project metadata, diagnostics, declared and
+  resolved dependencies, listening ports, and actions only. It does not index
+  source files, and its bounded index reports truncation and inspection
+  failures; dependency inspection is capped at 50 available projects per
+  refresh.
 - The CLI provides plugin development and lifecycle commands; general project/service/API/database workflows do not yet have CLI commands.
 - VS Code is the only IDE connector. JetBrains and Neovim do not exist.
 - The WASM plugin host, manifest validator, capability router, Rust SDK crate, plugin CLI, local install flow, local Ed25519 signatures, update/rollback, lifecycle audit log, and two internal plugins exist. In-process adversarial fixtures cover denied host calls, failed handlers, malformed payloads, fuel and memory limits, oversized output, traps, missing or malformed exports, empty filesystem preopens, blocked TCP creation, and the guest wall-clock timeout. Trusted publisher verification, process-level isolation, host-handler deadlines, external security review, and marketplace are not implemented.
@@ -157,7 +162,7 @@ These are not hidden defects; they are the remaining scope.
 | Data safety | Additional ordered migrations; broader corruption recovery | M1 |
 | Runtime reliability | Cross-platform process-tree verification, performance budgets | M1 |
 | Release engineering | Hosted CI and clean-install smoke confirmed; publish signed packages; updater; independent security review | M2 |
-| Daily workflows | HTTP health probes and writable container controls; remaining dependency intelligence and search; runtime profiles, database drivers/profiles/schema/history/export/cancellation, first-run onboarding, API persistence, service restart/lifecycle/listener reliability, persisted service logs, and read-only container inspection are complete | M3 |
+| Daily workflows | HTTP health probes and writable container controls; remaining dependency intelligence; runtime profiles, database drivers/profiles/schema/history/export/cancellation, first-run onboarding, API persistence, service restart/lifecycle/listener reliability, persisted service logs, read-only container inspection, and cross-project search are complete | M3 |
 | Reach | Task-oriented CLI, JetBrains and Neovim connectors, connector protocol hardening | M4 |
 | Plugin contracts | ADRs and v1 manifest/capability schemas exist; external threat-model review remains | M5 |
 | Plugin runtime | WASM host, capability router, package validation, resource limits, guest wall-clock timeout, local lifecycle, permission UI, local signatures, audit log, update/rollback, and in-process adversarial runtime fixtures; trusted publisher keys, process-level isolation, host-handler deadlines, and external review remain | M6 |
@@ -367,7 +372,7 @@ security mistake.
 
 ### Milestone 3 — Daily-driver completeness
 
-**Status:** In progress — slices 1–3 and 5 complete; slices 4 and 6 partially complete; slices 7–8 planned
+**Status:** In progress — slices 1–3, 5, 6, and 8 complete; slices 4 and 7 partially complete
 **Relative size:** XL, split into smaller releases
 **Depends on:** M1 and M2 for safe storage and releases
 **Why it matters:** Plugins should extend a complete product, not compensate for
@@ -388,7 +393,7 @@ surfaces land before credential-backed persistence and new network actions.
 | 5 | API inspector persistence: collections, environments, history, keyring secrets, import/export, and redaction | 1 | Complete |
 | 6 | Database inspector depth: keyring profiles, schema tree, history, cancellation, result export, and additional drivers | 2 | Complete — PostgreSQL, MySQL, and SQLite drivers with keyring profiles, schema tree, bounded history, explicit query cancellation, and CSV/JSON result export |
 | 7 | Services reliability: opt-in persisted logs with retention, restart, health checks, and bounded container integration | 3 | In progress — duplicate-start guard, bounded output lines, restart controls, session exit status, liveness/exact-PID listener display, opt-in persisted logs with bounded retention, and read-only container inspection are complete; HTTP health probes and container lifecycle controls remain |
-| 8 | Cross-project search and commands over metadata, diagnostics, dependencies, ports, and actions; source indexing stays out of scope | 8 | Planned |
+| 8 | Cross-project search and commands over metadata, diagnostics, dependencies, ports, and actions; source indexing stays out of scope | 8 | Complete — bounded in-memory desktop index with local filtering, project links, and runnable commands; no source indexing, persistence, or network access |
 
 #### Work
 
@@ -455,7 +460,13 @@ surfaces land before credential-backed persistence and new network actions.
 8. **Cross-project search and commands.**
    Search project metadata, diagnostics, dependencies, ports, and actions from
    one place. Keep source indexing out of scope unless it receives its own
-   explicit consent and containment design.
+   explicit consent and containment design. Implemented: a local desktop view
+   builds a bounded in-memory index on demand (200 projects, 2,000 diagnostics,
+   1,500 declared and 2,500 resolved dependency entries, 500 listening ports,
+   dependency inspection for at most 50 available projects, and 512-character
+   field clipping), filters locally, reports truncation and inspection
+   failures, links hits to registered projects, and runs existing desktop
+   actions. Nothing is persisted or uploaded; source files are not indexed.
 
 #### Definition of done
 

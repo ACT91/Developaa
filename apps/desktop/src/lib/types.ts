@@ -224,6 +224,94 @@ export interface ListeningPort {
   script?: string;
 }
 
+export interface IndexedProject {
+  id: string;
+  name: string;
+  rootPath: string;
+  language: string;
+  framework?: string;
+  ideName: string;
+  ideVersion: string;
+  available: boolean;
+  branch?: string;
+  healthScore: number;
+  errors: number;
+  warnings: number;
+  lastSeenAt: string;
+}
+
+export interface IndexedDiagnostic {
+  workspaceId: string;
+  projectName: string;
+  file: string;
+  severity: Severity;
+  code?: string;
+  source?: string;
+  message: string;
+  line: number;
+  column: number;
+}
+
+export interface IndexedDeclaredDependency {
+  workspaceId: string;
+  projectName: string;
+  name: string;
+  requirement: string;
+  kind: DependencyKind | string;
+  manifest: string;
+}
+
+export interface IndexedResolvedDependency {
+  workspaceId: string;
+  projectName: string;
+  name: string;
+  version: string;
+  source: string;
+  direct: boolean;
+  local: boolean;
+  resolved?: string;
+  scope?: DependencyKind;
+}
+
+export interface IndexedPort {
+  address: string;
+  port: number;
+  pid?: number;
+  process?: string;
+  workspaceId?: string;
+  projectName?: string;
+  script?: string;
+}
+
+export interface IndexTruncation {
+  projects: boolean;
+  diagnostics: boolean;
+  declaredDependencies: boolean;
+  resolvedDependencies: boolean;
+  dependencyInventories: boolean;
+  ports: boolean;
+}
+
+export interface WorkspaceIndex {
+  generatedAt: string;
+  projects: IndexedProject[];
+  diagnostics: IndexedDiagnostic[];
+  declaredDependencies: IndexedDeclaredDependency[];
+  resolvedDependencies: IndexedResolvedDependency[];
+  ports: IndexedPort[];
+  totalProjects: number;
+  unavailableProjects: number;
+  snapshotFailures: number;
+  totalDiagnostics: number;
+  totalDeclaredDependencies: number;
+  totalResolvedDependencies: number;
+  totalPorts: number;
+  dependencyProjectsSkipped: number;
+  dependencyFailures: number;
+  portsError?: string;
+  truncated: IndexTruncation;
+}
+
 export interface ContainerInfo {
   id: string;
   name: string;
@@ -580,6 +668,7 @@ export type CoreEventPayload =
 export type View =
   | { name: "dashboard" }
   | { name: "projects" }
+  | { name: "search" }
   | { name: "project"; id: string }
   | { name: "environment" }
   | { name: "services" }

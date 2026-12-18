@@ -624,6 +624,26 @@ mod tests {
     use developaa_protocol::types::{GitChangedFile, GitCommit, Severity};
     use std::time::Duration;
 
+    /// Sled releases its database-file lock from cleanup threads, so an
+    /// immediate reopen in the same process can briefly observe the previous
+    /// handle's lock. Production restarts run in a new process, where the OS
+    /// has already released every descriptor. Retry only that transient error.
+    fn reopen_core(data_dir: &Path) -> Core {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            match Core::open(data_dir) {
+                Ok(core) => return core,
+                Err(error)
+                    if error.to_string().contains("could not acquire lock")
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Err(error) => panic!("reopen after drop: {error}"),
+            }
+        }
+    }
+
     #[tokio::test]
     async fn registers_and_updates_project() {
         let directory = tempfile::tempdir().expect("temp dir");
@@ -707,7 +727,7 @@ mod tests {
                 .expect("diagnostics");
         }
 
-        let core = Core::open(&data_dir).expect("reopen");
+        let core = reopen_core(&data_dir);
         let dashboard = core.dashboard().await;
         assert_eq!(dashboard.total_projects, 1);
         assert_eq!(dashboard.projects[0].id, id);
@@ -919,7 +939,7 @@ mod tests {
         }
 
         {
-            let core = Core::open(&data_dir).expect("reopen");
+            let core = reopen_core(&data_dir);
             let restored = core.api_state(&id).await.expect("restored API state");
             assert_eq!(restored.collections, state.collections);
             assert_eq!(restored.environments, state.environments);
@@ -933,7 +953,7 @@ mod tests {
             assert!(cleared.history.is_empty());
         }
 
-        let core = Core::open(&data_dir).expect("reopen after clear");
+        let core = reopen_core(&data_dir);
         assert!(core.api_state(&id).await.expect("state").history.is_empty());
         core.unregister_workspace(&id).await.expect("unregister");
         let stored: Option<ApiWorkspaceState> = core
@@ -1002,7 +1022,7 @@ mod tests {
         };
 
         {
-            let core = Core::open(&data_dir).expect("reopen");
+            let core = reopen_core(&data_dir);
             let restored = core
                 .database_state(&id)
                 .await
@@ -1021,7 +1041,7 @@ mod tests {
             assert!(cleared.history.is_empty());
         }
 
-        let core = Core::open(&data_dir).expect("reopen after clear");
+        let core = reopen_core(&data_dir);
         let state = core.database_state(&id).await.expect("state");
         assert!(state.history.is_empty());
         core.unregister_workspace(&id).await.expect("unregister");
@@ -1192,7 +1212,7 @@ mod tests {
         drop(storage);
 
         let startup_started = Instant::now();
-        let core = Core::open(&data_dir).expect("restore performance fixture");
+        let core = reopen_core(&data_dir);
         let startup_elapsed = startup_started.elapsed();
 
         let runtime = tokio::runtime::Builder::new_current_thread()

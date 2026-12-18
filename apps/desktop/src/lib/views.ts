@@ -17,6 +17,8 @@ export function viewTitle(
   switch (view.name) {
     case "projects":
       return "Projects";
+    case "search":
+      return "Search";
     case "environment":
       return "Environment";
     case "services":
@@ -47,6 +49,7 @@ export function activityForView(
 ):
   | "dashboard"
   | "projects"
+  | "search"
   | "environment"
   | "services"
   | "diagnostics"

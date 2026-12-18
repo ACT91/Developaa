@@ -32,6 +32,7 @@ import type {
   RuntimeStatus,
   ServiceLogSettings,
   SourceFile,
+  WorkspaceIndex,
 } from "./types";
 
 export const EVENT_NAME = "developaa://event";
@@ -60,6 +61,7 @@ export interface ApiClient {
   checkDependencyAdvisories(id: string): Promise<AdvisoryReport>;
   inspectEnvironment(id: string): Promise<EnvironmentSnapshot>;
   listListeningPorts(): Promise<ListeningPort[]>;
+  buildWorkspaceIndex(): Promise<WorkspaceIndex>;
   listContainers(): Promise<ContainerInfo[]>;
   getApiWorkspace(workspaceId: string): Promise<ApiWorkspaceState>;
   saveApiWorkspace(workspaceId: string, collections: ApiCollection[], environments: ApiEnvironment[]): Promise<ApiWorkspaceState>;
@@ -213,6 +215,12 @@ class BrowserApi implements ApiClient {
     return [];
   }
 
+  async buildWorkspaceIndex(): Promise<WorkspaceIndex> {
+    throw new Error(
+      "Cross-project search is available in the desktop application."
+    );
+  }
+
   async listContainers(): Promise<ContainerInfo[]> {
     return [];
   }
@@ -306,6 +314,11 @@ class TauriApi implements ApiClient {
   async listListeningPorts(): Promise<ListeningPort[]> {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<ListeningPort[]>("list_listening_ports");
+  }
+
+  async buildWorkspaceIndex(): Promise<WorkspaceIndex> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<WorkspaceIndex>("build_workspace_index");
   }
 
   async listContainers(): Promise<ContainerInfo[]> {

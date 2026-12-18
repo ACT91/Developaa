@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   Play,
   Puzzle,
+  Search,
   Settings,
   ShieldCheck,
   X,
@@ -37,6 +38,8 @@ function tabIcon(view: View): LucideIcon {
   switch (view.name) {
     case "projects":
       return FolderTree;
+    case "search":
+      return Search;
     case "project":
       return FileCode2;
     case "environment":
@@ -68,6 +71,8 @@ function tabTone(view: View): string {
   switch (view.name) {
     case "projects":
       return "text-purple";
+    case "search":
+      return "text-info";
     case "project":
       return "text-success";
     case "environment":

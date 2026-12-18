@@ -29,6 +29,12 @@ no background upload of workspace data. Its implemented data paths are:
    lockfile entries are sent to the fixed `api.osv.dev` endpoint described
    below. Project names, paths, file contents, and the SBOM are not sent, and
    results are session-scoped.
+6. **Cross-project search.** Opening or refreshing the desktop search view
+   assembles a bounded in-memory index from existing project metadata and
+   diagnostics, the supported manifests and lockfiles read by the dependency
+   inventory for at most 50 available projects, and the local TCP listener
+   table. It never reads source files, never persists the index, and contacts no
+   network service.
 
 The distinction matters. The extension is not a source collector, and the
 desktop viewer and local tools are not protocol features available to IDE
@@ -253,6 +259,26 @@ logs, and never runs Compose files. The command contacts the Docker daemon
 selected by the developer's Docker CLI configuration; if that context points to
 a remote daemon, the explicit inspection action contacts that daemon. Results
 are not persisted, written to Sled, or uploaded.
+
+### Cross-project search
+
+Cross-project search runs in the desktop and reads existing local data on
+request. It assembles an in-memory snapshot from the engine's registered
+project summaries and diagnostics, the bounded dependency inventory (supported
+manifests and root-level `package-lock.json`/`Cargo.lock`) for at most 50
+available projects, and the local TCP listener inspection described above. It
+does not read source files or installed package directories, and it contacts no
+network service.
+
+The index is bounded to 200 projects, 2,000 diagnostics, 1,500 declared
+dependency entries, 2,500 resolved dependency entries, and 500 ports, with
+dependency scans run at concurrency 4 and text fields clipped to 512
+characters. Truncation, unavailable projects, diagnostics snapshot failures,
+dependency inventory failures, skipped projects beyond the dependency cap, and
+port inspection errors are reported in the view. Filtering happens in the
+desktop webview over the returned index; nothing is persisted or uploaded, and
+the next open, refresh, or engine-reported workspace change rebuilds it. Source
+file contents and source indexing are outside this feature.
 
 ### API inspector
 
@@ -479,9 +505,9 @@ below.
   path the developer chose. Private key bytes are never copied into `.dap`
   packages or the plugin store.
 - Source-viewer contents, dependency inventory results, advisory results,
-  listening-port results, container inspection results, database schema
-  snapshots, and database query result snapshots are not stored in the database
-  or in Developaa logs. API request and
+  listening-port results, container inspection results, cross-project search
+  indexes, database schema snapshots, and database query result snapshots are
+  not stored in the database or in Developaa logs. API request and
   response headers, bodies, and secret values are not stored in Sled or in
   Developaa logs; saved API exports exclude secrets and history. Database query
   history stores the developer's SQL text and redacted errors locally; literal
@@ -561,6 +587,11 @@ The desktop command surface is deliberately bounded:
 - `list_containers` — explicit read-only Docker CLI container listing (latest
   100 containers, fixed arguments, 10-second timeout, bounded output) with
   session-only results and exact Compose working-directory project attribution;
+- `build_workspace_index` — explicit local in-memory cross-project index over
+  existing project metadata, diagnostics, supported manifests/lockfiles (up to
+  50 available projects), and local TCP listeners; bounded and field-clipped,
+  with truncation and failure reporting, no source file reads, no persistence,
+  and no network access;
 - `get_api_workspace`, `save_api_workspace`, `clear_api_history` — read and
   persist workspace-scoped collections, environment metadata, and redacted
   history; saves validate bounds and IDs and preserve history;

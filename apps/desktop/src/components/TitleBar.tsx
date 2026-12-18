@@ -69,7 +69,15 @@ export function TitleBar({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+      const modifier = event.metaKey || event.ctrlKey;
+      if (modifier && event.shiftKey && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        onNavigate({ name: "search" });
+        inputRef.current?.focus();
+        inputRef.current?.select();
+        return;
+      }
+      if (modifier && event.key.toLowerCase() === "k") {
         event.preventDefault();
         inputRef.current?.focus();
         inputRef.current?.select();
@@ -83,7 +91,12 @@ export function TitleBar({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [onNavigate]);
+
+  const placeholder =
+    view.name === "search"
+      ? "Filter indexed projects, diagnostics, dependencies, ports…"
+      : "Search projects, diagnostics, rules…";
 
   return (
     <header className="titlebar grid h-[42px] shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 bg-background pr-2 pl-2 select-none">
@@ -140,8 +153,8 @@ export function TitleBar({
             type="search"
             value={query}
             onChange={(event) => onQuery(event.target.value)}
-            placeholder="Search projects, diagnostics, rules…"
-            aria-label="Search projects, diagnostics, and rules"
+            placeholder={placeholder}
+            aria-label="Search the active view"
             className="h-full min-w-0 flex-1 border-0 bg-transparent text-[11px] text-foreground outline-none placeholder:text-faint"
           />
           {query ? (
