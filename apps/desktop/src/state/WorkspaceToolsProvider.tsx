@@ -14,6 +14,7 @@ import type {
   ListeningPort,
   ManagedService,
   ServiceEvent,
+  ServiceExit,
   ServiceLogLine,
 } from "../lib/types";
 import { useDevelopaa } from "./DevelopaaProvider";
@@ -29,10 +30,12 @@ interface WorkspaceToolsValue {
   environments: Record<string, EnvironmentEntry>;
   loadEnvironment: (workspaceId: string, force?: boolean) => Promise<void>;
   services: ManagedService[];
+  serviceExits: ServiceExit[];
   logs: ServiceLogLine[];
   servicesLoading: boolean;
   servicesError: string | null;
   startService: (workspaceId: string, script: string) => Promise<number>;
+  restartService: (pid: number) => Promise<number>;
   stopService: (pid: number) => Promise<void>;
   dismissOrphanedService: (pid: number) => Promise<void>;
   clearLogs: () => void;
@@ -46,6 +49,7 @@ interface WorkspaceToolsValue {
 const WorkspaceToolsContext = createContext<WorkspaceToolsValue | null>(null);
 
 const MAX_LOG_LINES = 4_000;
+const MAX_SERVICE_EXITS = 20;
 
 function upsertService(
   current: ManagedService[],
@@ -62,6 +66,7 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
     Record<string, EnvironmentEntry>
   >({});
   const [services, setServices] = useState<ManagedService[]>([]);
+  const [serviceExits, setServiceExits] = useState<ServiceExit[]>([]);
   const [logs, setLogs] = useState<ServiceLogLine[]>([]);
   const [servicesLoading, setServicesLoading] = useState(false);
   const [servicesError, setServicesError] = useState<string | null>(null);
@@ -202,6 +207,19 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
             setServices((current) =>
               current.filter((item) => item.pid !== payload.pid)
             );
+            const exit: ServiceExit = {
+              pid: payload.pid,
+              workspaceId: payload.workspaceId,
+              script: payload.script,
+              startedAt: payload.startedAt,
+              finishedAt: payload.finishedAt,
+              success: payload.success,
+              code: payload.code,
+              signal: payload.signal,
+            };
+            setServiceExits((current) =>
+              [exit, ...current].slice(0, MAX_SERVICE_EXITS)
+            );
             return;
           }
           setLogs((current) => {
@@ -249,9 +267,37 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
           state: "running",
         })
       );
+      void refreshPorts();
       return pid;
     },
-    [api]
+    [api, refreshPorts]
+  );
+
+  const restartService = useCallback(
+    async (pid: number) => {
+      if (!api) {
+        throw new Error("The desktop runtime is required to restart services.");
+      }
+      const newPid = await api.restartScript(pid);
+      setServices((current) => {
+        const previous = current.find((item) => item.pid === pid);
+        if (!previous) {
+          return current;
+        }
+        return upsertService(
+          current.filter((item) => item.pid !== pid && item.pid !== newPid),
+          {
+            ...previous,
+            pid: newPid,
+            startedAt: new Date().toISOString(),
+            state: "running",
+          }
+        );
+      });
+      void refreshPorts();
+      return newPid;
+    },
+    [api, refreshPorts]
   );
 
   const stopService = useCallback(
@@ -261,8 +307,9 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
       }
       await api.stopScript(pid);
       setServices((current) => current.filter((item) => item.pid !== pid));
+      void refreshPorts();
     },
-    [api]
+    [api, refreshPorts]
   );
 
   const dismissOrphanedService = useCallback(
@@ -283,10 +330,12 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
       environments,
       loadEnvironment,
       services,
+      serviceExits,
       logs,
       servicesLoading,
       servicesError,
       startService,
+      restartService,
       stopService,
       dismissOrphanedService,
       clearLogs,
@@ -300,10 +349,12 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
       environments,
       loadEnvironment,
       services,
+      serviceExits,
       logs,
       servicesLoading,
       servicesError,
       startService,
+      restartService,
       stopService,
       dismissOrphanedService,
       clearLogs,

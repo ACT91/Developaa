@@ -239,6 +239,17 @@ export interface ServiceLogLine {
   at: string;
 }
 
+export interface ServiceExit {
+  pid: number;
+  workspaceId: string;
+  script: string;
+  startedAt: string;
+  finishedAt: string;
+  success: boolean;
+  code: number | null;
+  signal: number | null;
+}
+
 export type ServiceEvent =
   | {
       type: "started";
@@ -247,8 +258,14 @@ export type ServiceEvent =
       script: string;
       startedAt: string;
     }
-  | { type: "output"; pid: number; stream: "stdout" | "stderr"; line: string }
-  | { type: "exited"; pid: number };
+  | {
+      type: "output";
+      pid: number;
+      workspaceId: string;
+      stream: "stdout" | "stderr";
+      line: string;
+    }
+  | ({ type: "exited" } & ServiceExit);
 
 export interface HttpResponseSnapshot {
   status: number;

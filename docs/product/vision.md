@@ -124,15 +124,20 @@ against OSV.dev after explicit confirmation.
 
 ### Step 3 — Run and monitor services
 
-Declared npm scripts can be started from the desktop. Developaa associates each
-process with its project, shows PID and start time, captures stdout and stderr,
-and can stop the process tree. A local port view lists TCP listeners and labels
-exact PID matches to managed services.
+Declared npm scripts can be started, restarted, and stopped from the desktop.
+Developaa associates each process with its project, allows one managed process
+per project script at a time, shows PID and start time, captures stdout and
+stderr with an 8 KiB per-line bound and truncation marker, records recent
+session exits with exit code or signal, and can stop the process tree. A local
+port view lists TCP listeners and labels exact PID matches to managed services;
+the service view derives listener health from that exact-PID correlation.
 
-**Current:** npm scripts only. Container control, arbitrary commands, and
-persistent service history are planned. A broken script can be investigated
-beside its output, its listeners, and project metadata. Child processes that
-listen under a different PID are not attributed.
+**Current:** npm scripts only. Output and exit records are session-only;
+application-level HTTP health probes, persisted logs with retention, container
+control, arbitrary commands, and cross-session service history are not
+implemented. A broken script can be investigated beside its output, its
+listeners, and project metadata. Child processes that listen under a different
+PID are not attributed.
 
 ### Step 4 — Inspect APIs
 
@@ -182,7 +187,7 @@ advisory intelligence are planned.
 | Project Intelligence | Available | Dashboard, diagnostics, engine-collected git state, activity, health score, project views |
 | Environment Inspector | Available | Toolchain probes with declared-requirement comparison, manifests, npm scripts per workspace; no install or switch |
 | Dependency Inventory | Available | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`; direct, local, and transitive markers; CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup; no installed-state, outdated, or fix data |
-| Services & Process Output | Available | Declared npm scripts, process metadata, stdout/stderr, process stop |
+| Services & Process Output | Available | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr, restart, exit status, and exact-PID listener health display; no persisted logs, HTTP probes, or containers |
 | Local Ports | Available | TCP listeners with process metadata and exact-PID managed-service correlation |
 | API Inspector | Available | HTTP/HTTPS requests, collections, environments, keyring secrets, redacted history, import/export |
 | Database Inspector | Available | Keyring-backed PostgreSQL and MySQL profiles, path-based read-only SQLite profiles, schema tree, bounded history, read-only queries with explicit cancellation, CSV/JSON result export |
@@ -232,14 +237,20 @@ Service management currently targets declared npm scripts. It is deliberately
 bounded: the desktop will not run arbitrary shell commands or attach to unknown
 processes.
 
-The service view shows managed process state and captures output for the current
-session. Output is not persisted. Process history, health checks, container
-integration, and log retention are planned.
+The service view shows managed process state, allows restart, and captures
+stdout/stderr for the current session with an 8 KiB per-line bound; longer lines
+end with a truncation marker. Recent exits with exit code or signal are held
+for the current session only. Output and exit history are not persisted.
+Persisted logs with retention, application-level HTTP health checks, and
+container integration are planned.
 
-Local port inspection complements the service list with the operating system's
-listening TCP sockets. It reports address, port, process name, and PID, and
-labels a listener only when its PID exactly matches a service started by
-Developaa. It does not capture traffic, scan remote hosts, or infer conflicts.
+Listener health in the service view is derived only from tracked process
+liveness and the local port inspection exact-PID correlation below; when port
+inspection is unavailable, the view says so instead of guessing. Local port
+inspection complements the service list with the operating system's listening
+TCP sockets. It reports address, port, process name, and PID, and labels a
+listener only when its PID exactly matches a service started by Developaa. It
+does not capture traffic, scan remote hosts, or infer conflicts.
 
 ### 5.4 API inspector
 

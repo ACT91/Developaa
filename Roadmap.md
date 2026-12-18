@@ -5,7 +5,7 @@
 >
 > **Current baseline:** the local desktop application, embedded Rust engine,
 > VS Code connector, project intelligence, environment and dependency
-> inspection, service management, local port inspection, API and PostgreSQL
+> inspection, service management, local port inspection, API and database
 > inspectors, security scan, source viewer, and headless daemon are implemented.
 >
 > **Related documents:**
@@ -87,10 +87,10 @@ offline without an account.
 | Git | Engine-side status collection with local git; connector publications |
 | Environment | Git, Node.js, npm, Python, Rust, and Docker probes; declared-requirement comparison; manifests; npm scripts |
 | Dependencies | Direct declarations from seven manifest formats; resolved versions from `package-lock.json` and `Cargo.lock`; CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup |
-| Services | Declared npm scripts, in-memory output, process-tree stop |
+| Services | Declared npm scripts, duplicate-start guard, bounded session output, restart, process-tree stop, session exit status, and liveness/exact-PID listener display |
 | Ports | Local TCP listeners with process metadata and exact-PID service correlation |
 | API inspector | HTTP/HTTPS requests, collections, environments, redacted history, keyring secrets, import/export |
-| PostgreSQL | Keyring-backed read-only profiles, schema tree, bounded history, explicit query cancellation, and CSV/JSON result export |
+| Databases | PostgreSQL, MySQL, and SQLite: keyring-backed read-only profiles (SQLite local files opened read-only), schema tree, bounded history, explicit query cancellation, and CSV/JSON result export |
 | Security | Bounded local pattern scan |
 | Source | Read-only Monaco viewer scoped to registered project roots |
 | IDE integration | VS Code metadata connector |
@@ -111,12 +111,15 @@ These are not hidden defects; they are the remaining scope.
   the OS credential store. Import/export covers collections and environment
   metadata without secrets or history, and there is no cross-device or cloud
   sync.
-- PostgreSQL profiles, schema tree, bounded query history, explicit query
-  cancellation, and CSV/JSON result export are implemented. Additional drivers
-  remain planned. Passwords live only in the OS credential store, query history
-  stays local and clearable, and writes or migrations are not supported.
-- Service output is session-only; there is no history, health check, restart
-  policy, or container integration.
+- PostgreSQL, MySQL, and SQLite profiles, schema tree, bounded query history,
+  explicit query cancellation, and CSV/JSON result export are implemented.
+  PostgreSQL and MySQL passwords live only in the OS credential store, SQLite
+  profiles are absolute local file paths opened read-only, query history stays
+  local and clearable, and writes or migrations are not supported.
+- Service output and process-exit records are session-only; there is no
+  persisted log history, retention policy, application-level HTTP health probe,
+  or container integration. Service health shows tracked process liveness plus
+  exact-PID local TCP listener correlation.
 - Environment inspection does not install, switch, or pin runtimes.
 - Dependency inventory reads direct declarations and resolved versions from
   root-level `package-lock.json` and `Cargo.lock`, can export a CycloneDX 1.5
@@ -143,7 +146,7 @@ These are not hidden defects; they are the remaining scope.
 | Data safety | Additional ordered migrations; broader corruption recovery | M1 |
 | Runtime reliability | Cross-platform process-tree verification, performance budgets | M1 |
 | Release engineering | Hosted CI and clean-install smoke confirmed; publish signed packages; updater; independent security review | M2 |
-| Daily workflows | Additional database drivers, service history, runtime profiles, remaining dependency intelligence, and search; first-run onboarding, API persistence, and database profiles/schema/history/export/cancellation are complete | M3 |
+| Daily workflows | Persisted service logs, HTTP health probes, and container integration; runtime profiles, remaining dependency intelligence, and search; database drivers/profiles/schema/history/export/cancellation, first-run onboarding, API persistence, and service restart/lifecycle/listener reliability are complete | M3 |
 | Reach | Task-oriented CLI, JetBrains and Neovim connectors, connector protocol hardening | M4 |
 | Plugin contracts | ADRs and v1 manifest/capability schemas exist; external threat-model review remains | M5 |
 | Plugin runtime | WASM host, capability router, package validation, resource limits, guest wall-clock timeout, local lifecycle, permission UI, local signatures, audit log, update/rollback, and in-process adversarial runtime fixtures; trusted publisher keys, process-level isolation, host-handler deadlines, and external review remain | M6 |
@@ -281,8 +284,9 @@ security mistake.
    Implemented: the IPC smoke test covers handshake authentication, rejected
    tokens and protocol versions, frame limits, registration, diagnostics and Git
    publication, dashboard reads, and workspace removal. Desktop tests cover
-   managed service start/stop and process trees. The PostgreSQL adapter runs
-   against a disposable hosted database; HTTP adapter tests cover rejected
+   managed service start/stop/restart, duplicate-start rejection, bounded output
+   lines, exit status, and process trees. The PostgreSQL and MySQL adapters run
+   against disposable hosted databases; HTTP adapter tests cover rejected
    targets and oversized bodies. Installer smoke jobs exercise the installed
    application lifecycle.
 
@@ -371,8 +375,8 @@ surfaces land before credential-backed persistence and new network actions.
 | 3 | Environment profiles: expected runtime compared with what is installed, with actionable guidance and no silent installation | 4 | Complete |
 | 4 | Dependency intelligence: declared, installed, and resolved state; explicit advisory check; SBOM export | 5 | In progress — resolved versions, CycloneDX 1.5 SBOM export, and the explicit OSV.dev advisory check are complete; outdated declarations and installed-state verification remain |
 | 5 | API inspector persistence: collections, environments, history, keyring secrets, import/export, and redaction | 1 | Complete |
-| 6 | Database inspector depth: keyring profiles, schema tree, history, cancellation, result export, and additional drivers | 2 | In progress — keyring profiles, schema tree, bounded history, explicit query cancellation, and CSV/JSON result export are complete; additional drivers remain |
-| 7 | Services reliability: opt-in persisted logs with retention, restart, health checks, and bounded container integration | 3 | Planned |
+| 6 | Database inspector depth: keyring profiles, schema tree, history, cancellation, result export, and additional drivers | 2 | Complete — PostgreSQL, MySQL, and SQLite drivers with keyring profiles, schema tree, bounded history, explicit query cancellation, and CSV/JSON result export |
+| 7 | Services reliability: opt-in persisted logs with retention, restart, health checks, and bounded container integration | 3 | In progress — duplicate-start guard, bounded output lines, restart controls, session exit status, and liveness/exact-PID listener display are complete; opt-in persisted logs with retention and container integration remain |
 | 8 | Cross-project search and commands over metadata, diagnostics, dependencies, ports, and actions; source indexing stays out of scope | 8 | Planned |
 
 #### Work
@@ -388,15 +392,24 @@ surfaces land before credential-backed persistence and new network actions.
    tree, query history, query cancellation, result export, and additional
    drivers. Keep read-only defaults prominent. Writes and migrations require a
    separate, explicit boundary if they are ever added. Implemented:
-   workspace-scoped PostgreSQL profiles with keyring passwords, a bounded schema
-   tree, query history with redacted errors, explicit read-only queries,
-   explicit query cancellation of the active backend, and CSV or versioned JSON
-   result export. Additional drivers remain open.
+   workspace-scoped PostgreSQL, MySQL, and SQLite profiles (passwords stored only
+   in the keyring for PostgreSQL and MySQL; SQLite profiles are absolute local
+   files opened read-only), a bounded schema tree, query history with redacted
+   errors, explicit read-only queries with a dialect-aware single-statement
+   gate, explicit cancellation of the active backend, and CSV or versioned JSON
+   result export.
 
 3. **Services: history, restart, health, and containers.**
    Add opt-in persisted logs with retention, restart controls, basic health
    checks, and container integration through a bounded adapter or plugin. Keep
    arbitrary command execution behind explicit trust and permission.
+   Implemented: backend duplicate-start guard (one managed process per project
+   script), bounded 8 KiB output lines with a truncation marker, restart that
+   stops the previous process tree before relaunching the declared script,
+   session-only recent exit status with exit code or signal, and health labels
+   derived from tracked process liveness plus exact-PID local TCP listener
+   correlation. Opt-in persisted logs with retention, application-level HTTP
+   health probes, and container integration remain.
 
 4. **Environment profiles and runtime management.**
    Associate a project with an expected runtime/toolchain profile, compare it to

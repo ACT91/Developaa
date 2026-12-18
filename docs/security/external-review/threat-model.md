@@ -95,10 +95,13 @@ files, oversized files, binary data, and dependency/build directories. The
 security scan reads bounded text files but returns only rule, file, line, and a
 description, never the matched value.
 
-Launching a declared project script is an explicit trust decision. It runs the
-project's code with the developer's privileges, exactly like a terminal. It is
-not sandboxed. The command only accepts a script name that exists in the
-project's `package.json` and restricts the name to a safe character set.
+Launching or restarting a declared project script is an explicit trust
+decision. It runs the project's code with the developer's privileges, exactly
+like a terminal. It is not sandboxed. The command only accepts a script name
+that exists in the project's `package.json`, restricts the name to a safe
+character set, and allows one managed process per project script at a time.
+Captured output lines are bounded to 8 KiB with a truncation marker, and
+process metadata, output, and exit status stay in memory for the session.
 
 ### Plugin content
 
@@ -212,8 +215,9 @@ commit SHA, which is a supply-chain hardening opportunity.
    sensitive files are denied even inside it.
 3. Exports write only new files outside application data and never overwrite
    existing files.
-4. Only declared project scripts can be launched, and they run in the project
-   root with explicit user action.
+4. Only declared project scripts can be launched or restarted, they run in the
+   project root with explicit user action, and only one managed process per
+   project script is tracked at a time.
 5. The HTTP and database inspectors enforce their documented methods, schemes,
    limits, timeouts, read-only transactions or read-only SQLite opens, and
    credential-store boundaries, and secret values remain in the OS credential

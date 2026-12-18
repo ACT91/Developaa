@@ -192,17 +192,23 @@ hosts, or infer port conflicts, and its results are not persisted.
 
 ### Service management
 
-Only scripts declared in the selected project's `package.json` can be launched.
-Starting a script executes project-defined code with the developer's operating
-system privileges, exactly as running the same npm command in a terminal would.
-It is not sandboxed.
+Only scripts declared in the selected project's `package.json` can be launched
+or restarted. Starting or restarting a script executes project-defined code with
+the developer's operating system privileges, exactly as running the same npm
+command in a terminal would. It is not sandboxed. At most one managed process
+per project script is tracked at a time; another start is rejected while that
+script is running or has an orphaned record.
 
-Managed process metadata and captured stdout/stderr are held in memory for the
-current desktop session. They are not written to the engine store or to log
-files. Stopping a managed process terminates its process tree on Windows and the
-child process on other platforms. Removing a project first stops every managed
-process started from that project. Containers and arbitrary shell commands are
-outside this boundary.
+Managed process metadata, bounded captured stdout/stderr (8 KiB per line, with
+longer lines ending in a truncation marker), and session exit records (exit code
+or signal) are held in memory for the current desktop session. They are not
+written to the engine store or to log files. Stopping or restarting a managed
+process terminates its process tree on Windows and its process group on
+Unix-like systems; restart then launches the same declared script again.
+Removing a project first stops every managed process started from that project.
+Listener health in the service view is derived from tracked process liveness and
+exact-PID local TCP listener correlation, not from application-level HTTP
+probes. Containers and arbitrary shell commands are outside this boundary.
 
 ### API inspector
 
@@ -487,8 +493,10 @@ The desktop command surface is deliberately bounded:
   registry-identified resolved package names, versions, and ecosystems; the UI
   asks for confirmation first, endpoints are fixed, requests and responses are
   bounded, no paths or contents are sent, and results are session-only;
-- `start_project_script`, `stop_project_script`, `list_managed_services` — npm
-  script lifecycle and metadata;
+- `start_project_script`, `restart_project_script`, `stop_project_script`,
+  `dismiss_orphaned_service`, `list_managed_services` — npm script lifecycle
+  and session metadata; output lines are bounded to 8 KiB with a truncation
+  marker and duplicate starts are rejected;
 - `list_listening_ports` — local TCP listeners with exact-PID managed-service
   correlation;
 - `get_api_workspace`, `save_api_workspace`, `clear_api_history` — read and

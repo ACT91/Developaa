@@ -47,9 +47,16 @@ projects and does not include sample workspaces or fabricated results.
   in package.json, version files, and project manifests; and list project
   manifests and declared npm scripts. Comparison is advisory: Developaa never
   installs, upgrades, or switches tools.
-- Start and stop project-declared npm scripts. View process IDs and live output;
-  output remains in memory for the current session.
-- Inspect local TCP listeners and correlate services by exact process ID.
+- Start, restart, and stop project-declared npm scripts. Only one managed
+  process per project script is allowed at a time; restart stops the previous
+  process tree before relaunching the same declared script. View process IDs,
+  session-only live output bounded to 8 KiB per line with a truncation marker,
+  and recent session exits with exit code or signal. Output and exit records
+  remain in memory for the current session.
+- Inspect local TCP listeners and correlate services by exact process ID. The
+  service view reports listener state only from exact-PID local TCP
+  correlation, shows when listener inspection is unavailable, and does not
+  perform application-level HTTP health probes.
 - Save API requests in collections and folders, define environments with
   non-secret variables and secret variable names, and inspect a bounded request
   history of redacted URLs, status, timing, and redacted errors. Secret values

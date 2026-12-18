@@ -22,7 +22,7 @@ model.
 | `export_dependency_sbom` | `workspace_id`, destination | Re-reads the resolved dependency inventory and writes CycloneDX 1.5 JSON only to a new file outside application data; never overwrites; syncs before success and removes partial output on failure. Package URLs are derived conservatively from lockfile entries, and unparsed or truncated lockfiles are marked. No network, license, hash, installed-state, or advisory access. | `sbom` tests; `sbom_export_writes_new_cyclonedx_json_and_refuses_reuse` |
 | `check_dependency_advisories` | `workspace_id` | Re-reads the resolved inventory and queries fixed OSV.dev endpoints only for registry-identified entries; local, git, and unconfirmed entries are skipped. Caps at 500 queries, 40 detail IDs, and 6 concurrent detail requests; 20 s batch timeout, 8 s per-detail timeout, 30 s detail budget; 4 MB batch and 512 KB detail response caps. Sends only package name, version, and ecosystem; no path, lockfile contents, or SBOM. Reports advisory IDs, summaries, aliases, and severity only when OSV supplies it; results are session-only. The Rust command does not enforce the UI confirmation step. | `advisory` tests; desktop HTTP response-cap test |
 | `inspect_environment` | `workspace_id` | Reads root-level manifests and version files, then runs fixed version probes for Git, Node, npm, Python, Rust, Docker, plus pnpm/Yarn/Bun/Go when declared. Comparisons are advisory and never install or switch tools. | desktop tests |
-| `list_listening_ports` | none | Runs `netstat`/`tasklist` or `lsof`/`ss`; parses local output. | `port_tests` |
+| `list_listening_ports` | none | Runs `netstat`/`tasklist` or `lsof`/`ss`; parses local TCP listeners and labels only exact-PID matches to tracked managed services; never attributes child PIDs. | `port_tests`; `attributes_ports_only_to_exact_managed_pid` |
 | `get_api_workspace` | `workspace_id` | Reads stored API collections, environment metadata (secret variables keep only name and flag), and redacted history for a registered workspace. Never returns secret values. | core API tests; desktop `api` tests |
 | `save_api_workspace` | `workspace_id`, collections, environments | Validates IDs, counts, names, templates, headers, URL credential rejection, and payload size before persisting; preserves history; stores secret variables as `value: null`; removes stale credential-store entries for removed or renamed secret variables. | core API tests; `removes_stale_and_workspace_credentials_when_metadata_changes` |
 | `send_api_request` | `workspace_id`, optional `environment_id`, request spec, optional request name | Allows `http`/`https`; limits methods to GET/POST/PUT/PATCH/DELETE/HEAD; validates header names/values and requires placeholders for sensitive raw headers; caps body at 1 MB and response at 5 MB; 60 s timeout. Resolves environment variables and credential-store secrets only at send time; records redacted URL and error history without headers, bodies, or secrets. Local/private targets and redirects are accepted risk. | `api_model` tests; `api_send_resolves_secrets_and_records_redacted_history`; HTTP adapter tests |
@@ -32,10 +32,11 @@ model.
 | `clear_api_history` | `workspace_id` | Clears the workspace's redacted request history while preserving collections and environments. | core API tests |
 | `import_api_workspace` | `workspace_id`, path | Reads at most 32 MB from the chosen file, parses a versioned `developaa.api.export` v1 document, rejects duplicate IDs, and merges atomically without overwriting existing state. Imports contain collections and environment metadata only; secret values and history are never imported. | `api_model` tests; core import tests; `bounded_api_import_reader_rejects_directories_and_missing_files` |
 | `export_api_workspace` | `workspace_id`, destination | Exports collections and environment metadata as versioned JSON without secret values or history. Writes only to a new file outside application data using the exclusive create/sync/remove-partial writer. | `api_model` tests; export writer tests |
-| `start_project_script` | `workspace_id`, `script` | Requires the script to exist in the project's `package.json`; restricts the name to ASCII alphanumerics and `_:-.`; runs `npm run -- <script>` in the canonical root; pipes output to the session. | process-tree tests |
-| `stop_project_script` | `pid` | Stops a managed process tree; returns orphan state on failure. | process-tree tests |
+| `start_project_script` | `workspace_id`, `script` | Requires the script to exist in the project's `package.json`; restricts the name to ASCII alphanumerics and `_:-.`; rejects a second start while the same project script is tracked as running or orphaned; runs `npm run -- <script>` in the canonical root; pipes output to the session with an 8 KiB per-line cap and truncation marker. | `rejects_duplicate_script_while_process_is_tracked`; `bounds_service_output_lines_and_reports_truncation`; process-tree tests |
+| `restart_project_script` | `pid` | Requires a tracked non-orphaned PID, re-validates the declared script and canonical root before stopping anything, then terminates the tracked process tree and launches the same script again with a new PID. Validation failure leaves the old process untouched; termination failure leaves it orphaned and does not spawn a replacement. | `restarts_a_tracked_service_with_a_new_process`; `keeps_old_service_when_restart_termination_fails`; `refuses_to_restart_an_orphaned_service` |
+| `stop_project_script` | `pid` | Stops a managed process tree on Windows or process group on Unix-like systems; returns orphan state on failure. | process-tree tests |
 | `dismiss_orphaned_service` | `pid` | Verifies the PID is no longer running before forgetting it. | orphan tests |
-| `list_managed_services` | none | Returns session-scoped process state and recent output. | process tests |
+| `list_managed_services` | none | Returns session-scoped managed process state, reaps exited processes, and emits session-only exit status events (exit code or signal). | `reaps_a_service_after_its_fixture_exits`; `reports_nonzero_exit_status_for_finished_fixture` |
 | `preview_logs` | none | Reads the newest log, caps at 50 MB, takes a 256 KiB tail, redacts credential patterns, stores a one-time snapshot. | `log_export_tests` |
 | `export_logs` | destination, snapshot ID | Requires the preview snapshot; writes only a new file outside the log directory; never overwrites; saves exactly the reviewed bytes. | `log_export_tests` |
 | `discard_log_export_preview` | snapshot ID | Clears the one-time preview. | `log_export_tests` |
@@ -138,10 +139,13 @@ Tests: `crates/developaa-ipc` transport/server tests, `tests/ipc-smoke.mjs`.
   and `lsof`/`ss` on Unix-like systems.
 - Git: registration and refresh run the developer's `git` executable with fixed
   status arguments in the project root.
-- Project scripts: `start_project_script` runs `npm run -- <script>`; this is
-  arbitrary project code by design.
-- Process termination: `stop_project_script` and shutdown terminate the managed
-  process tree on Windows and the process group on Unix.
+- Project scripts: `start_project_script` and `restart_project_script` run
+  `npm run -- <script>`; this is arbitrary project code by design. One managed
+  process per project script is enforced in the backend.
+- Process termination: `stop_project_script`, `restart_project_script`, and
+  shutdown terminate the managed process tree on Windows and the process group
+  on Unix-like systems. Restart re-validates the declared script before stopping
+  the old process.
 
 Relevant code: `apps/desktop/src-tauri/src/lib.rs`, `crates/developaa-git`,
 `crates/developaa-core`.
