@@ -104,7 +104,7 @@ entry-point inventory is in [attack-surface.md](attack-surface.md).
 
 ## Build and test
 
-Requirements: Rust 1.94+, Node.js 20+, npm 10+, and the Tauri platform
+Requirements: Rust 1.97+, Node.js 20+, npm 10+, and the Tauri platform
 prerequisites. The hosted CI matrix runs on Windows, macOS, and Ubuntu.
 
 From the repository root:
