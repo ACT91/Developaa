@@ -12,9 +12,9 @@ and a local WebAssembly plugin host. It inspects registered project folders,
 displays IDE diagnostics and Git state, runs declared npm scripts, saves API
 collections and environments and database connection profiles, sends HTTP
 requests using OS credential-store secrets, queries saved PostgreSQL and MySQL
-profiles in read-only transactions or local SQLite files read-only, scans
-project text for credential patterns, previews source files, and runs local
-`.dap` plugins.
+profiles in read-only transactions or local SQLite files read-only, lists Docker
+containers read-only on explicit action, scans project text for credential
+patterns, previews source files, and runs local `.dap` plugins.
 
 The review covers the repository at `0.1.0`, including:
 
@@ -61,6 +61,8 @@ any registered Tauri command. Therefore:
 - the Rust command layer must validate paths, URLs, queries, script names,
   plugin packages, API workspace metadata, database profiles and secrets,
   import/export destinations, and secret variable/profile declarations;
+- container inspection accepts no webview-supplied input, must keep its `docker
+  ps` arguments fixed, and must stay read-only and bounded;
 - a compromised webview can overwrite or delete credential-store entries for
   variables declared as secret in saved API metadata or password-bearing
   PostgreSQL/MySQL profiles declared in saved database metadata, just as it can
@@ -111,6 +113,19 @@ controls delete one workspace or all persisted logs, disabling only stops new
 writes, and project removal deletes that workspace's log file. Persisted logs
 are stored unencrypted in local app data, are never merged into application log
 export, and are never uploaded.
+
+Read-only container inspection is a separate explicit action that accepts no
+input. It runs the installed Docker CLI with fixed arguments (`docker ps --last
+100 --format <fixed tab-separated template>`) without a shell, with a 10-second
+timeout, 1 MiB stdout cap, 16 KiB stderr cap, and 512-character field clipping.
+Malformed lines and empty or non-hex IDs are skipped. It never starts, stops,
+restarts, or modifies containers, never reads container logs, and never runs
+Compose. The daemon response is untrusted display input: fields are clipped and
+rendered as text, and workspace attribution requires the Compose
+working-directory label to canonicalize to exactly a registered project root
+(case-insensitive on Windows). The action contacts the Docker daemon/context
+configured in the developer's Docker CLI, which may be remote; results are
+session-only and never written to Sled or logs.
 
 ### Plugin content
 
@@ -210,7 +225,7 @@ commit SHA, which is a supply-chain hardening opportunity.
 | A2 | Malicious plugin | Controls a `.dap` package the developer installs | host escape, capability bypass, resource exhaustion, audit tampering |
 | A3 | Compromised webview | Runs script in the webview through a dependency or content bug | invoking commands with arbitrary paths, URLs, queries, or export destinations |
 | A4 | Same-user process | Runs as the developer on the same machine | reading the IPC token, database, logs, and project files; calling IPC methods |
-| A5 | Malicious network peer | Controls an HTTP, PostgreSQL, or MySQL endpoint or OSV.dev response the developer contacts | response parsing, resource exhaustion, error leakage, query side effects, untrusted advisory text |
+| A5 | Malicious network peer | Controls an HTTP, PostgreSQL, or MySQL endpoint, a Docker daemon/context target, or an OSV.dev response the developer contacts | response parsing, resource exhaustion, error leakage, query side effects, untrusted advisory or container text |
 | A6 | Compromised dependency or build | Controls a crate, npm package, action, or build step | code execution in the app or release artifact |
 | A7 | Release attacker | Can alter artifacts, tags, or release metadata | unsigned or substituted installers, checksum mismatch, provenance mismatch |
 
@@ -245,6 +260,9 @@ commit SHA, which is a supply-chain hardening opportunity.
 9. Release artifacts are attributable to a workflow and commit, checksums match
    the published assets, and the signed workflow fails closed.
 10. Dependency advisories are visible and exceptions are narrow and justified.
+11. Read-only container inspection runs only fixed `docker ps` arguments without
+    a shell, bounds time and output, never modifies containers, persists nothing,
+    and contacts only the Docker daemon/context configured by the developer.
 
 ## Severity guidance
 
@@ -289,6 +307,11 @@ unless the reviewer can show a higher-impact consequence:
   profiles;
 - the HTTP inspector can reach localhost and private networks;
 - project scripts run with the developer's privileges and are not sandboxed;
+- read-only container inspection contacts the Docker daemon/context configured
+  in the developer's Docker CLI, which may be remote; container names, images,
+  state, status, ports, and Compose labels are displayed as untrusted daemon
+  text, and container labels can influence attribution only through exact
+  Compose working-directory matching;
 - `style-src 'unsafe-inline'` remains in the CSP;
 - plugin guests share the desktop process and a slow host handler can block the
   guest timeout;
@@ -324,6 +347,11 @@ unless the reviewer can show a higher-impact consequence:
    artifact from the checksum, or produce a checksum/provenance mismatch?
 10. Can a compromised dependency or action reach a trust boundary that the
     project claims is isolated?
+11. Can malicious container names, images, status, ports, or Compose labels
+    inject content, misattribute a container to a registered project beyond the
+    exact working-directory match, or bypass the timeout and output limits in
+    read-only container inspection? Does the command stay fixed-argument and
+    read-only regardless of Docker CLI configuration?
 
 ## Out of scope
 

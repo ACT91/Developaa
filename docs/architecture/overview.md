@@ -24,11 +24,12 @@ pipeline.
     `refresh_project`, `read_project_source`;
   - environment and inventory: `inspect_environment`, `inspect_dependencies`,
     `export_dependency_sbom`, `check_dependency_advisories`;
-  - services and ports: `start_project_script`, `restart_project_script`,
-    `stop_project_script`, `dismiss_orphaned_service`, `list_managed_services`,
+  - services, ports, and containers: `start_project_script`,
+    `restart_project_script`, `stop_project_script`,
+    `dismiss_orphaned_service`, `list_managed_services`,
     `get_service_log_settings`, `set_service_log_persistence`,
     `list_persisted_service_logs`, `clear_persisted_service_logs`,
-    `list_listening_ports`;
+    `list_listening_ports`, `list_containers`;
   - network and data tools: `get_api_workspace`, `save_api_workspace`,
     `send_api_request`, `set_api_secret`, `clear_api_secret`,
     `get_api_secret_status`, `clear_api_history`, `import_api_workspace`,
@@ -61,7 +62,10 @@ project script; output is emitted to the desktop session and, only when local
 persistence is explicitly enabled, sanitized and appended to bounded
 per-workspace JSONL files under the application data directory; restart stops
 the tracked process tree and relaunches the same declared script; port
-inspection reads the operating system's listener table;
+inspection reads the operating system's listener table; container inspection
+runs a fixed read-only `docker ps` query through the installed Docker CLI
+against its configured daemon/context, with bounded time and output and exact
+Compose working-directory project attribution, and keeps results session-only;
 the API inspector opens an HTTP connection using workspace-scoped collections,
 environment metadata, and secrets resolved from the operating system credential
 store; the database inspector uses saved workspace-scoped PostgreSQL, MySQL, or
@@ -241,13 +245,15 @@ These workflows bypass the connector protocol and are owned by the desktop:
 
 1. React invokes a specific Tauri command from an explicit user action.
 2. The shell resolves the registered project root or validates the submitted
-   connection details, API workspace metadata, or database profile metadata.
+   connection details, API workspace metadata, or database profile metadata;
+   container inspection takes no input and resolves registered project roots
+   only for exact Compose working-directory attribution.
 3. The adapter performs one bounded operation: probe a toolchain, read direct
    dependency declarations, spawn a declared script, list local TCP listeners,
-   send one HTTP request, inspect a read-only schema, run one read-only query,
-   scan bounded files, or read one source file. API secrets and database
-   passwords are read from the operating system credential store only when a
-   request or connection is prepared.
+   list Docker containers read-only, send one HTTP request, inspect a read-only
+   schema, run one read-only query, scan bounded files, or read one source file.
+   API secrets and database passwords are read from the operating system
+   credential store only when a request or connection is prepared.
 4. The result returns to the webview for display. Service output continues over
    `developaa://service` until the process exits or is stopped; when local
    persistence is explicitly enabled, sanitized lines are also appended to
@@ -257,8 +263,8 @@ These workflows bypass the connector protocol and are owned by the desktop:
    the tool records persisted in Sled; opt-in persisted service logs are stored
    outside Sled as bounded JSONL files. API secret values and database passwords
    stay in the operating system credential store. Database schema snapshots,
-   query results, session exit records, and other session tool results are not
-   persisted.
+   query results, container inspection results, session exit records, and other
+   session tool results are not persisted.
 
 ## Analysis
 
@@ -303,7 +309,8 @@ truncated to 8 KiB, and files compact to 500 lines and 256 KiB retained per
 workspace when they exceed twice the limit. The service log setting, retention
 display, and clear controls are explicit, and workspace removal deletes its
 persisted log file. Persisted service logs are excluded from the application log
-export. Source-viewer contents are never written to Sled. The `api` record contains
+export. Source-viewer contents are never written to Sled. Container inspection
+results are session-only and not persisted. The `api` record contains
 collections, environment metadata (secret variables keep only their name and
 flag), and redacted history; API secret values are stored only in the operating
 system credential store. The `database` record contains PostgreSQL, MySQL, and
@@ -326,8 +333,9 @@ password. Schema snapshots and query result rows are not persisted.
 | VS Code connector | Current | Metadata only; no source contents |
 | Environment inspector | Current | Base toolchain probes, requirement-driven package-manager probes, declared-version comparison, manifests, and npm scripts per workspace. Read-only: no install or switch |
 | Dependency inventory | Current | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`. Direct, local, and transitive entries are marked; the resolved snapshot can be exported as CycloneDX 1.5 JSON, and registry-identified entries can be checked against OSV.dev on explicit action. No installed-state, outdated, or fix data |
-| Service manager | Current | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr (8 KiB lines with truncation marker), opt-in bounded local persisted logs with retention/clear controls and project-removal cleanup, restart, session exit status, and process-tree stop; no HTTP probes or containers |
+| Service manager | Current | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr (8 KiB lines with truncation marker), opt-in bounded local persisted logs with retention/clear controls and project-removal cleanup, restart, session exit status, and process-tree stop; no HTTP probes or container lifecycle controls |
 | Local port inspection | Current | TCP listeners with process metadata; exact-PID correlation to managed services |
+| Container inspection | Current | Explicit read-only Docker CLI `docker ps` query (latest 100 containers, fixed arguments, 10-second timeout, bounded output) with exact Compose working-directory project attribution and session-only results; no lifecycle controls, container logs, or Compose launch |
 | API inspector | Current | HTTP/HTTPS requests, headers, bodies, response inspection, timing, collections, environments, redacted history, keyring secrets, and local import/export |
 | Database inspector | Current | Workspace-scoped PostgreSQL and MySQL profiles with keyring passwords plus read-only SQLite file profiles, schema tree, bounded history, read-only SELECT/WITH/EXPLAIN through a single-statement gate with explicit cancellation, and CSV/JSON result export |
 | Security inspection | Current | Local pattern scan only; advisory lookup is a separate dependency action |
@@ -376,6 +384,12 @@ password. Schema snapshots and query result rows are not persisted.
   responses, and time.
 - The security scan reads bounded text files only when the developer starts a
   scan, and never returns matched values.
+- Read-only container inspection runs only fixed `docker ps` arguments through
+  the installed Docker CLI on explicit action, without a shell, with a 10-second
+  timeout and bounded output; it never starts, stops, restarts, or modifies
+  containers, never reads container logs, and never runs Compose. It contacts the
+  configured Docker daemon/context, which may be remote, and keeps results
+  session-only.
 - API and database adapters open connections only for a submitted request,
   schema inspection, or query, and the advisory adapter connects only after UI
   confirmation. They are not background network activity. Saved API
@@ -388,7 +402,8 @@ password. Schema snapshots and query result rows are not persisted.
   connection and query metadata and never overwrite existing files.
 - Service output is session-scoped and is not written to Sled. Database schema
   snapshots and result rows are session-scoped; database query history stores
-  local SQL text and redacted errors until cleared.
+  local SQL text and redacted errors until cleared. Listening-port and container
+  inspection results are session-scoped.
 - Cross-platform paths and transports are isolated behind
   `developaa-common::paths` and `developaa-ipc::transport`.
 - New connectors implement the same JSON-RPC surface; no core changes should be

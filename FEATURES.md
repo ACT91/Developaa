@@ -58,6 +58,14 @@ projects and does not include sample workspaces or fabricated results.
   retained per workspace, compacted at twice the limit), with visible retention
   and clear controls and cleanup when a project is removed. Exit records remain
   session-only.
+- Inspect Docker containers read-only on explicit action using the installed
+  Docker CLI and its configured daemon (latest 100 containers, 10-second
+  timeout, bounded output). The snapshot displays container name, image, state,
+  status, ports, and Compose project/service labels, and attributes a container
+  to a registered project only when the Compose working-directory label matches
+  that project root. Developaa does not start, stop, restart, or modify
+  containers and does not run Compose files; results stay in memory for the
+  session.
 - Inspect local TCP listeners and correlate services by exact process ID. The
   service view reports listener state only from exact-PID local TCP
   correlation, shows when listener inspection is unavailable, and does not
@@ -145,10 +153,11 @@ registry or marketplace.
   Unix domain socket.
 - Project data stays local. There is no account, telemetry endpoint, or
   background upload path.
-- API requests and database connections happen only after an explicit action.
-- Service output is in-memory for the session by default; opt-in persisted
-  service logs stay in local app data, are stored unencrypted, sanitized before
-  writing, bounded and clearable. Database connection details remain
+- API requests, database connections, and read-only container inspection happen
+  only after an explicit action. Service output is in-memory for the session by
+  default; opt-in persisted service logs stay in local app data, are stored
+  unencrypted, sanitized before writing, bounded and clearable. Container
+  inspection results are session-only. Database connection details remain
   session-only. Logs remain local unless the developer exports and shares them.
 
 ## Build and run

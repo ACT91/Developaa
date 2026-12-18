@@ -10,18 +10,20 @@ no background upload of workspace data. Its implemented data paths are:
    running the developer's installed git executable in a registered project
    root. Dependency inventory reads supported manifests and lockfiles at that
    root. Listening port inspection reads the operating system's TCP listener
-   and process tables. None of these paths contacts a remote service.
+   and process tables. None of these paths contacts a remote service. Read-only
+   container inspection is a separate explicit action that asks the developer's
+   configured Docker CLI/daemon to list containers, as described below.
 3. **Desktop source viewing.** The read-only Monaco viewer reads one local source
    file on demand. The file must be inside a registered project root, and its
    contents are never persisted or uploaded.
-4. **Desktop tool actions.** Environment probes, npm script launch, HTTP
-   requests, PostgreSQL, MySQL, and SQLite schema inspection and queries, and the
-   pattern-based security scan run only when the developer explicitly invokes
-   them. Their results are session-scoped except for the saved profile, history,
-   and workspace records described below. Managed-service output is also
-   session-scoped unless the developer explicitly enables opt-in local service
-   log persistence; persisted service logs stay in local app data, are sanitized
-   before writing, bounded, and clearable.
+4. **Desktop tool actions.** Environment probes, npm script launch, read-only
+   container inspection, HTTP requests, PostgreSQL, MySQL, and SQLite schema
+   inspection and queries, and the pattern-based security scan run only when the
+   developer explicitly invokes them. Their results are session-scoped except
+   for the saved profile, history, and workspace records described below.
+   Managed-service output is also session-scoped unless the developer explicitly
+   enables opt-in local service log persistence; persisted service logs stay in
+   local app data, are sanitized before writing, bounded, and clearable.
 5. **Explicit OSV.dev advisory check.** After a confirmation step in the
    desktop, package names, versions, and ecosystems of registry-identified
    lockfile entries are sent to the fixed `api.osv.dev` endpoint described
@@ -231,8 +233,26 @@ and its process group on Unix-like systems; restart then launches the same
 declared script again. Removing a project first stops every managed process
 started from that project. Listener health in the service view is derived from
 tracked process liveness and exact-PID local TCP listener correlation, not from
-application-level HTTP probes. Containers and arbitrary shell commands are
-outside this boundary.
+application-level HTTP probes. Container lifecycle controls and arbitrary shell
+commands are outside this boundary.
+
+### Container inspection
+
+Read-only container inspection runs only when the developer invokes it. The
+desktop executes the installed Docker CLI with fixed arguments (`docker ps
+--last 100 --format <fixed tab-separated template>`) without a shell, with a
+10-second timeout and bounded standard output (1 MiB) and standard error
+(16 KiB). It parses container ID, name, image, state, status, ports, and the
+Compose project, service, and working-directory labels into a session-only list;
+fields are clipped to 512 characters and malformed lines are skipped. A
+container is attributed to a registered project only when its Compose
+working-directory label canonicalizes to exactly that project root (compared
+case-insensitively on Windows); otherwise it is shown unassigned. The view
+never starts, stops, restarts, or modifies containers, never reads container
+logs, and never runs Compose files. The command contacts the Docker daemon
+selected by the developer's Docker CLI configuration; if that context points to
+a remote daemon, the explicit inspection action contacts that daemon. Results
+are not persisted, written to Sled, or uploaded.
 
 ### API inspector
 
@@ -411,14 +431,14 @@ and connect, just as it can read the Sled database. Developaa is not designed to
 defend a machine against a compromised local account.
 
 The desktop tools add explicit local surfaces: file reads (source viewer and
-security scan), process execution (npm scripts), and outbound connections (API,
-PostgreSQL, MySQL, and the confirmed OSV.dev advisory check) as well as local
-SQLite file reads. Their containment,
-read-only, script allowlist, credential-store, and storage rules are the relevant
-controls. A compromised desktop webview could invoke the registered Tauri
-commands, so validation must be enforced in Rust rather than relying on the
-React UI. The CSP limits remote content but is not a substitute for
-command-level validation.
+security scan), process execution (npm scripts), read-only container inspection
+through the Docker CLI, and outbound connections (API, PostgreSQL, MySQL, the
+configured Docker daemon/context, and the confirmed OSV.dev advisory check) as
+well as local SQLite file reads. Their containment, read-only, script allowlist,
+credential-store, and storage rules are the relevant controls. A compromised
+desktop webview could invoke the registered Tauri commands, so validation must be
+enforced in Rust rather than relying on the React UI. The CSP limits remote
+content but is not a substitute for command-level validation.
 
 Starting a project script is equivalent to running that project's code. The
 developer should treat the project as trusted before launching a service. The
@@ -459,8 +479,9 @@ below.
   path the developer chose. Private key bytes are never copied into `.dap`
   packages or the plugin store.
 - Source-viewer contents, dependency inventory results, advisory results,
-  listening-port results, database schema snapshots, and database query result
-  snapshots are not stored in the database or in Developaa logs. API request and
+  listening-port results, container inspection results, database schema
+  snapshots, and database query result snapshots are not stored in the database
+  or in Developaa logs. API request and
   response headers, bodies, and secret values are not stored in Sled or in
   Developaa logs; saved API exports exclude secrets and history. Database query
   history stores the developer's SQL text and redacted errors locally; literal
@@ -537,6 +558,9 @@ The desktop command surface is deliberately bounded:
   excluded from the application log export;
 - `list_listening_ports` — local TCP listeners with exact-PID managed-service
   correlation;
+- `list_containers` — explicit read-only Docker CLI container listing (latest
+  100 containers, fixed arguments, 10-second timeout, bounded output) with
+  session-only results and exact Compose working-directory project attribution;
 - `get_api_workspace`, `save_api_workspace`, `clear_api_history` — read and
   persist workspace-scoped collections, environment metadata, and redacted
   history; saves validate bounds and IDs and preserve history;

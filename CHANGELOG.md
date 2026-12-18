@@ -75,7 +75,12 @@ stable release exists yet.
   workspace, compacted at twice the limit, 8 KiB line cap) in local app data,
   with retention display and clear controls, credential-pattern redaction before
   writing, and workspace cleanup on project removal. Exit records remain
-  session-only, and container integration remains unimplemented.
+  session-only. Read-only container inspection runs a fixed `docker ps` query
+  only on explicit action (latest 100 containers, 10-second timeout, 1 MiB output
+  cap), displays container identity, state, status, ports, and Compose labels,
+  and maps a container to a registered project only when its Compose
+  working-directory label matches a registered project root. Container start,
+  stop, restart, logs, and Compose launch remain unimplemented.
 - IDE diagnostics through the authenticated VS Code connector, normalized and
   grouped by project, severity, file, and rule.
 - Environment, dependency, npm script, service, listening-port, and HTTP

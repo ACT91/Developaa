@@ -121,10 +121,16 @@ These are not hidden defects; they are the remaining scope.
   files (500 lines and 256 KiB retained per workspace, compacted at twice the
   limit, 8 KiB per line) with visible retention and clear controls; turning it
   off only stops new writes, and project removal deletes that workspace's
-  persisted logs. Process-exit records remain session-only. Application-level
-  HTTP health probes and container integration are not implemented. Service
-  health shows tracked process liveness plus exact-PID local TCP listener
-  correlation.
+  persisted logs. Process-exit records remain session-only. Container inspection
+  is read-only: on explicit action it runs a fixed `docker ps` query against the
+  Docker CLI's configured daemon (latest 100 containers, 10-second timeout,
+  bounded output), shows name, image, state, status, ports, and Compose labels,
+  and attributes containers to registered projects only by exact Compose
+  working-directory match. Container controls, container logs, and Compose
+  launch are not implemented; a Docker context pointing at a remote daemon
+  means this explicit action contacts that daemon. Application-level HTTP health
+  probes are not implemented. Service health shows tracked process liveness plus
+  exact-PID local TCP listener correlation.
 - Environment inspection does not install, switch, or pin runtimes.
 - Dependency inventory reads direct declarations and resolved versions from
   root-level `package-lock.json` and `Cargo.lock`, can export a CycloneDX 1.5
@@ -151,7 +157,7 @@ These are not hidden defects; they are the remaining scope.
 | Data safety | Additional ordered migrations; broader corruption recovery | M1 |
 | Runtime reliability | Cross-platform process-tree verification, performance budgets | M1 |
 | Release engineering | Hosted CI and clean-install smoke confirmed; publish signed packages; updater; independent security review | M2 |
-| Daily workflows | HTTP health probes and container integration; remaining dependency intelligence and search; persisted service logs with bounded retention, runtime profiles, database drivers/profiles/schema/history/export/cancellation, first-run onboarding, API persistence, and service restart/lifecycle/listener reliability are complete | M3 |
+| Daily workflows | HTTP health probes and writable container controls; remaining dependency intelligence and search; runtime profiles, database drivers/profiles/schema/history/export/cancellation, first-run onboarding, API persistence, service restart/lifecycle/listener reliability, persisted service logs, and read-only container inspection are complete | M3 |
 | Reach | Task-oriented CLI, JetBrains and Neovim connectors, connector protocol hardening | M4 |
 | Plugin contracts | ADRs and v1 manifest/capability schemas exist; external threat-model review remains | M5 |
 | Plugin runtime | WASM host, capability router, package validation, resource limits, guest wall-clock timeout, local lifecycle, permission UI, local signatures, audit log, update/rollback, and in-process adversarial runtime fixtures; trusted publisher keys, process-level isolation, host-handler deadlines, and external review remain | M6 |
@@ -381,7 +387,7 @@ surfaces land before credential-backed persistence and new network actions.
 | 4 | Dependency intelligence: declared, installed, and resolved state; explicit advisory check; SBOM export | 5 | In progress — resolved versions, CycloneDX 1.5 SBOM export, and the explicit OSV.dev advisory check are complete; outdated declarations and installed-state verification remain |
 | 5 | API inspector persistence: collections, environments, history, keyring secrets, import/export, and redaction | 1 | Complete |
 | 6 | Database inspector depth: keyring profiles, schema tree, history, cancellation, result export, and additional drivers | 2 | Complete — PostgreSQL, MySQL, and SQLite drivers with keyring profiles, schema tree, bounded history, explicit query cancellation, and CSV/JSON result export |
-| 7 | Services reliability: opt-in persisted logs with retention, restart, health checks, and bounded container integration | 3 | In progress — duplicate-start guard, bounded output lines, restart controls, session exit status, liveness/exact-PID listener display, and opt-in persisted logs with bounded retention are complete; HTTP health probes and container integration remain |
+| 7 | Services reliability: opt-in persisted logs with retention, restart, health checks, and bounded container integration | 3 | In progress — duplicate-start guard, bounded output lines, restart controls, session exit status, liveness/exact-PID listener display, opt-in persisted logs with bounded retention, and read-only container inspection are complete; HTTP health probes and container lifecycle controls remain |
 | 8 | Cross-project search and commands over metadata, diagnostics, dependencies, ports, and actions; source indexing stays out of scope | 8 | Planned |
 
 #### Work
@@ -406,8 +412,8 @@ surfaces land before credential-backed persistence and new network actions.
 
 3. **Services: history, restart, health, and containers.**
    Add opt-in persisted logs with retention, restart controls, basic health
-   checks, and container integration through a bounded adapter or plugin. Keep
-   arbitrary command execution behind explicit trust and permission.
+   checks, and bounded container inspection. Keep arbitrary command execution
+   behind explicit trust and permission.
    Implemented: backend duplicate-start guard (one managed process per project
    script), bounded 8 KiB output lines with a truncation marker, restart that
    stops the previous process tree before relaunching the declared script,
@@ -417,8 +423,11 @@ surfaces land before credential-backed persistence and new network actions.
    redact credential-like values before writing, keep bounded per-workspace
    retention (500 lines / 256 KiB retained, compacted at twice the limit), expose
    retention and clear controls, are removed with their project, and remain
-   excluded from the application log export. Process exit records stay
-   session-only. HTTP health probes and container integration remain.
+   excluded from the application log export, and read-only container inspection
+   that runs a fixed `docker ps` query only on explicit action (latest 100
+   containers, 10-second timeout, bounded output) and attributes Compose
+   containers by exact working-directory match. Process exit records stay
+   session-only. HTTP health probes and container lifecycle controls remain.
 
 4. **Environment profiles and runtime management.**
    Associate a project with an expected runtime/toolchain profile, compare it to

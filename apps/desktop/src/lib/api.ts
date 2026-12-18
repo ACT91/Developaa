@@ -8,6 +8,7 @@ import type {
   ApiSecretStatus,
   ApiSendResult,
   ApiWorkspaceState,
+  ContainerInfo,
   CoreEventPayload,
   DashboardSnapshot,
   DependencyInventory,
@@ -59,6 +60,7 @@ export interface ApiClient {
   checkDependencyAdvisories(id: string): Promise<AdvisoryReport>;
   inspectEnvironment(id: string): Promise<EnvironmentSnapshot>;
   listListeningPorts(): Promise<ListeningPort[]>;
+  listContainers(): Promise<ContainerInfo[]>;
   getApiWorkspace(workspaceId: string): Promise<ApiWorkspaceState>;
   saveApiWorkspace(workspaceId: string, collections: ApiCollection[], environments: ApiEnvironment[]): Promise<ApiWorkspaceState>;
   sendApiRequest(workspaceId: string, environmentId: string | null, request: ApiRequestSpec, requestName?: string): Promise<ApiSendResult>;
@@ -211,6 +213,10 @@ class BrowserApi implements ApiClient {
     return [];
   }
 
+  async listContainers(): Promise<ContainerInfo[]> {
+    return [];
+  }
+
   async getRuntimeStatus(): Promise<RuntimeStatus> {
     throw new Error(
       "The Developaa desktop runtime is required to inspect runtime status."
@@ -300,6 +306,11 @@ class TauriApi implements ApiClient {
   async listListeningPorts(): Promise<ListeningPort[]> {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<ListeningPort[]>("list_listening_ports");
+  }
+
+  async listContainers(): Promise<ContainerInfo[]> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ContainerInfo[]>("list_containers");
   }
 
   async getApiWorkspace(workspaceId: string): Promise<ApiWorkspaceState> {
