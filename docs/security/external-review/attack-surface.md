@@ -23,6 +23,7 @@ model.
 | `check_dependency_advisories` | `workspace_id` | Re-reads the resolved inventory and queries fixed OSV.dev endpoints only for registry-identified entries; local, git, and unconfirmed entries are skipped. Caps at 500 queries, 40 detail IDs, and 6 concurrent detail requests; 20 s batch timeout, 8 s per-detail timeout, 30 s detail budget; 4 MB batch and 512 KB detail response caps. Sends only package name, version, and ecosystem; no path, lockfile contents, or SBOM. Reports advisory IDs, summaries, aliases, and severity only when OSV supplies it; results are session-only. The Rust command does not enforce the UI confirmation step. | `advisory` tests; desktop HTTP response-cap test |
 | `inspect_environment` | `workspace_id` | Reads root-level manifests and version files, then runs fixed version probes for Git, Node, npm, Python, Rust, Docker, plus pnpm/Yarn/Bun/Go when declared. Comparisons are advisory and never install or switch tools. | desktop tests |
 | `list_listening_ports` | none | Runs `netstat`/`tasklist` or `lsof`/`ss`; parses local TCP listeners and labels only exact-PID matches to tracked managed services; never attributes child PIDs. | `port_tests`; `attributes_ports_only_to_exact_managed_pid` |
+| `list_containers` | none | Runs fixed read-only `docker ps --last 100 --format <tab-separated Go template>` through the Docker CLI on PATH, without a shell; 10-second timeout, 1 MiB stdout cap, 16 KiB stderr cap, and 512-character field clipping. Skips malformed lines and empty or non-hex IDs; never starts, stops, restarts, or reads logs from containers, and does not run Compose. Workspace attribution is only a canonicalized exact match between the Compose working-directory label and a registered project root (case-insensitive on Windows); results are session-only. Contacts the Docker daemon/context configured in the developer's Docker CLI, which may be remote. | `containers` tests (`parses_containers_and_maps_compose_working_directory`, `bounded_runner_reports_success_failure_truncation_and_timeout`, `container_runner_fixture`) |
 | `get_api_workspace` | `workspace_id` | Reads stored API collections, environment metadata (secret variables keep only name and flag), and redacted history for a registered workspace. Never returns secret values. | core API tests; desktop `api` tests |
 | `save_api_workspace` | `workspace_id`, collections, environments | Validates IDs, counts, names, templates, headers, URL credential rejection, and payload size before persisting; preserves history; stores secret variables as `value: null`; removes stale credential-store entries for removed or renamed secret variables. | core API tests; `removes_stale_and_workspace_credentials_when_metadata_changes` |
 | `send_api_request` | `workspace_id`, optional `environment_id`, request spec, optional request name | Allows `http`/`https`; limits methods to GET/POST/PUT/PATCH/DELETE/HEAD; validates header names/values and requires placeholders for sensitive raw headers; caps body at 1 MB and response at 5 MB; 60 s timeout. Resolves environment variables and credential-store secrets only at send time; records redacted URL and error history without headers, bodies, or secrets. Local/private targets and redirects are accepted risk. | `api_model` tests; `api_send_resolves_secrets_and_records_redacted_history`; HTTP adapter tests |
@@ -104,6 +105,12 @@ model.
   without the UI confirmation step. Check whether the endpoint, query shape, and
   response limits preserve that boundary; packaging the request as an explicit
   confirmation only in the UI is a known accepted risk.
+- `list_containers` accepts no input and runs a fixed read-only `docker ps`
+  command with bounded output and a timeout. A Docker CLI context can point at a
+  remote daemon, so the explicit action can contact a remote endpoint; check that
+  no lifecycle action is reachable, the arguments stay fixed, malformed or
+  oversized output is handled safely, and workspace attribution requires an
+  exact canonicalized working-directory match.
 
 ## Local IPC
 
@@ -146,12 +153,18 @@ Tests: `crates/developaa-ipc` transport/server tests, `tests/ipc-smoke.mjs`.
 - Project scripts: `start_project_script` and `restart_project_script` run
   `npm run -- <script>`; this is arbitrary project code by design. One managed
   process per project script is enforced in the backend.
+- Container inspection: `list_containers` runs only `docker ps --last 100
+  --format <fixed template>`, with no shell and fixed arguments. It is read-only,
+  never runs `docker start`/`stop`/`restart`/`exec`/`logs` or Compose, and keeps
+  results in memory. It contacts whichever daemon/context the installed Docker
+  CLI is configured to use, which may be remote.
 - Process termination: `stop_project_script`, `restart_project_script`, and
   shutdown terminate the managed process tree on Windows and the process group
   on Unix-like systems. Restart re-validates the declared script before stopping
   the old process.
 
-Relevant code: `apps/desktop/src-tauri/src/lib.rs`, `crates/developaa-git`,
+Relevant code: `apps/desktop/src-tauri/src/lib.rs`,
+`apps/desktop/src-tauri/src/containers.rs`, `crates/developaa-git`,
 `crates/developaa-core`.
 
 ## Plugin host

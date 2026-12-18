@@ -1,5 +1,6 @@
 import {
   Activity,
+  Box,
   CircleStop,
   Play,
   RefreshCw,
@@ -13,6 +14,7 @@ import { Panel } from "../components/Panel";
 import { StatStrip } from "../components/StatStrip";
 import { relativeTime } from "../lib/format";
 import type {
+  ContainerInfo,
   PersistedServiceLogLine,
   ServiceLogSettings,
   View,
@@ -64,6 +66,9 @@ export function ServicesView({
   const [persistedWorkspace, setPersistedWorkspace] = useState<string>("all");
   const [persistedBusy, setPersistedBusy] = useState(false);
   const [persistedError, setPersistedError] = useState<string | null>(null);
+  const [containers, setContainers] = useState<ContainerInfo[] | null>(null);
+  const [containersBusy, setContainersBusy] = useState(false);
+  const [containersError, setContainersError] = useState<string | null>(null);
 
   const projects = dashboard?.projects ?? [];
   const normalized = query.trim().toLowerCase();
@@ -203,6 +208,50 @@ export function ServicesView({
       setPersistedBusy(false);
     }
   };
+
+  const loadContainers = async () => {
+    if (!api?.live) {
+      return;
+    }
+    setContainersBusy(true);
+    setContainersError(null);
+    try {
+      setContainers(await api.listContainers());
+    } catch (caught) {
+      setContainersError(
+        caught instanceof Error ? caught.message : String(caught)
+      );
+    } finally {
+      setContainersBusy(false);
+    }
+  };
+
+  const visibleContainers = useMemo(() => {
+    if (!containers) {
+      return [];
+    }
+    if (!normalized) {
+      return containers;
+    }
+    return containers.filter((container) => {
+      const projectName = container.workspaceId
+        ? (projectNames.get(container.workspaceId) ?? "")
+        : "";
+      return [
+        container.name,
+        container.image,
+        container.state,
+        container.status,
+        container.ports,
+        container.composeProject ?? "",
+        container.composeService ?? "",
+        projectName,
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(normalized);
+    });
+  }, [containers, normalized, projectNames]);
 
   const scripts = useMemo(
     () =>
@@ -346,8 +395,8 @@ export function ServicesView({
           </h1>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
             Start declared project scripts, monitor or restart managed
-            processes, and read session output. Local log persistence is
-            opt-in, bounded, and off by default.
+            processes, and read session or opt-in persisted output. Containers
+            are inspect-only.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -985,6 +1034,152 @@ export function ServicesView({
             ))
           )}
         </div>
+      </Panel>
+
+      <Panel
+        title="Containers"
+        meta={
+          containers === null
+            ? "read-only · not inspected"
+            : `${visibleContainers.length} shown · read-only snapshot`
+        }
+        action={
+          <button
+            type="button"
+            className="inline-flex h-6 items-center gap-1.5 rounded-[4px] border border-line bg-surface px-2 text-[10px] text-muted-foreground hover:bg-raised hover:text-foreground disabled:opacity-50"
+            disabled={containersBusy || !api?.live}
+            onClick={() => void loadContainers()}
+          >
+            <RefreshCw
+              size={11}
+              className={containersBusy ? "animate-spin" : undefined}
+            />
+            {containers === null ? "Inspect containers" : "Refresh containers"}
+          </button>
+        }
+        flush
+      >
+        <div className="border-b border-line bg-raised/30 px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
+          Explicit read-only check using the installed Docker CLI and its
+          configured daemon; Developaa never starts, stops, or changes
+          containers. Queries the latest 100 containers. Compose attribution
+          requires the compose working directory to match a registered project
+          root exactly; other containers are shown unassigned. If your Docker
+          context points to a remote daemon, this action contacts it.
+        </div>
+        {containersError ? (
+          <p role="alert" className="px-3 py-2 text-[10.5px] text-destructive">
+            {containersError}
+          </p>
+        ) : null}
+        {containers === null && !containersError ? (
+          <div className="px-4 py-7 text-center">
+            <Box
+              size={20}
+              strokeWidth={1.5}
+              className="mx-auto text-faint"
+            />
+            <p className="mt-2 text-[11px] text-muted-foreground">
+              Containers are not inspected automatically.
+            </p>
+            <p className="mt-1 text-[10px] text-faint">
+              Run the read-only check to list Docker containers and match
+              Compose working directories to registered projects.
+            </p>
+          </div>
+        ) : containers !== null && visibleContainers.length === 0 ? (
+          <p className="px-3 py-4 text-[10.5px] text-muted-foreground">
+            {containers.length === 0
+              ? "Docker reported no containers for the configured daemon."
+              : "No containers match the current filter."}
+          </p>
+        ) : containers !== null ? (
+          <ul className="divide-y divide-line">
+            {visibleContainers.map((container) => {
+              const workspaceId = container.workspaceId;
+              const projectName = workspaceId
+                ? projectNames.get(workspaceId)
+                : undefined;
+              const running = container.state === "running";
+              const transitioning =
+                container.state === "paused" ||
+                container.state === "restarting";
+              return (
+                <li
+                  key={container.id}
+                  className="flex items-start gap-3 px-3 py-2.5"
+                >
+                  <span
+                    className={cn(
+                      "mt-1.5 size-1.5 shrink-0 rounded-full",
+                      running
+                        ? "bg-success"
+                        : transitioning
+                          ? "bg-warning"
+                          : "bg-faint"
+                    )}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <span className="truncate text-[11px] font-medium">
+                        {container.name}
+                      </span>
+                      <span className="shrink-0 rounded-[3px] border border-line bg-raised px-1.5 py-px font-mono text-[9px] text-muted-foreground">
+                        {container.state.toUpperCase()}
+                      </span>
+                      <span className="min-w-0 truncate font-mono text-[9.5px] text-faint">
+                        {container.id}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-[10px] text-faint">
+                      <span className="truncate font-mono">
+                        {container.image}
+                      </span>
+                      {container.status ? (
+                        <>
+                          <span>·</span>
+                          <span>{container.status}</span>
+                        </>
+                      ) : null}
+                    </div>
+                    {container.ports ? (
+                      <p
+                        className="mt-0.5 truncate font-mono text-[9.5px] text-muted-foreground"
+                        title={container.ports}
+                      >
+                        {container.ports}
+                      </p>
+                    ) : null}
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-faint">
+                      {workspaceId && projectName ? (
+                        <button
+                          type="button"
+                          className="truncate hover:text-info hover:underline"
+                          onClick={() => onOpenProject(workspaceId)}
+                        >
+                          {projectName}
+                        </button>
+                      ) : (
+                        <span>Unassigned to a registered project</span>
+                      )}
+                      {container.composeProject ? (
+                        <>
+                          <span>·</span>
+                          <span>
+                            compose {container.composeProject}
+                            {container.composeService
+                              ? ` / ${container.composeService}`
+                              : ""}
+                          </span>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
       </Panel>
     </div>
   );

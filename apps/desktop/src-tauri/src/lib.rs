@@ -33,6 +33,7 @@ use std::time::Instant;
 use tokio::sync::watch;
 
 mod api;
+mod containers;
 mod database;
 mod environment;
 mod log_redaction;
@@ -699,6 +700,21 @@ async fn list_listening_ports(
         .map_err(|error| format!("Port inspection task failed: {error}"))??;
     annotate_managed_ports(&mut ports, &managed);
     Ok(ports)
+}
+
+#[tauri::command]
+async fn list_containers(
+    state: State<'_, DesktopState>,
+) -> Result<Vec<containers::ContainerInfo>, String> {
+    let dashboard = state.core.dashboard().await;
+    let roots: Vec<(String, PathBuf)> = dashboard
+        .projects
+        .into_iter()
+        .map(|project| (project.id.to_string(), PathBuf::from(project.root_path)))
+        .collect();
+    tokio::task::spawn_blocking(move || containers::inspect_containers(&roots))
+        .await
+        .map_err(|error| format!("Container inspection task failed: {error}"))?
 }
 
 #[cfg(windows)]
@@ -2796,6 +2812,7 @@ pub fn run() {
             set_service_log_persistence,
             list_persisted_service_logs,
             clear_persisted_service_logs,
+            list_containers,
             preview_logs,
             export_logs,
             discard_log_export_preview,

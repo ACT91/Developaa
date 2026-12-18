@@ -224,6 +224,18 @@ export interface ListeningPort {
   script?: string;
 }
 
+export interface ContainerInfo {
+  id: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+  ports: string;
+  composeProject?: string;
+  composeService?: string;
+  workspaceId?: string;
+}
+
 export interface ManagedService {
   pid: number;
   workspaceId: string;

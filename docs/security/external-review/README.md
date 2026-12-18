@@ -151,7 +151,7 @@ Ranked by expected risk:
 
 1. **Webview-to-Rust boundary.** Can a compromised or buggy webview invoke a
    command with a path, URL, query, script name, plugin package, or export
-   destination that crosses a boundary? All 48 commands are listed in
+   destination that crosses a boundary? All 54 commands are listed in
    [attack-surface.md](attack-surface.md).
 2. **File access and export writes.** `read_project_source` must stay inside a
    registered root and reject sensitive files. `export_logs`,
@@ -162,6 +162,11 @@ Ranked by expected risk:
 3. **Command and process execution.** `start_project_script` accepts only a
    script declared in the project's `package.json`; check argument injection,
    shell behavior on Windows, process-tree termination, and output handling.
+   Read-only `list_containers` accepts no input; check that its `docker ps`
+   arguments stay fixed with no shell, timeout/output bounds hold, no lifecycle
+   action is reachable, and Compose attribution requires an exact canonicalized
+   working-directory match while remembering the configured Docker
+   daemon/context may be remote.
 4. **HTTP, API secrets, database, and advisory lookups.** Check URL and header
    validation, type restriction, redirects, response limits, template and
    authentication-helper handling, header and URL redaction, history and export
@@ -214,6 +219,10 @@ treated as new findings unless the reviewer can show a boundary crossing:
   UI confirmation step, sending registry package names, versions, and
   ecosystems only;
 - project scripts run with the developer's privileges and are not sandboxed;
+- read-only container inspection contacts the Docker daemon/context configured
+  in the developer's Docker CLI (which may be remote) and displays daemon-provided
+  container fields and Compose labels as untrusted text, with project attribution
+  limited to an exact canonicalized Compose working-directory match;
 - `style-src 'unsafe-inline'` remains in the CSP;
 - plugin guests share the desktop process and a slow host handler can block the
   guest timeout;
