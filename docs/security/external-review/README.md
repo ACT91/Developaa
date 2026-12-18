@@ -151,8 +151,10 @@ Ranked by expected risk:
 
 1. **Webview-to-Rust boundary.** Can a compromised or buggy webview invoke a
    command with a path, URL, query, script name, plugin package, or export
-   destination that crosses a boundary? All 54 commands are listed in
-   [attack-surface.md](attack-surface.md).
+   destination that crosses a boundary? All 55 commands are listed in
+   [attack-surface.md](attack-surface.md). For `build_workspace_index`, check
+   that indexing stays bounded, local, in-memory, and metadata-only with no
+   source file reads or network access, and reports truncation and failures.
 2. **File access and export writes.** `read_project_source` must stay inside a
    registered root and reject sensitive files. `export_logs`,
    `export_plugin_audit`, `export_dependency_sbom`, `export_api_workspace`, and

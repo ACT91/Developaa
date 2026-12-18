@@ -81,6 +81,13 @@ stable release exists yet.
   and maps a container to a registered project only when its Compose
   working-directory label matches a registered project root. Container start,
   stop, restart, logs, and Compose launch remain unimplemented.
+- Cross-project search over registered project metadata, bounded diagnostics,
+  declared and resolved dependencies, local TCP listening ports, and desktop
+  actions. The index is assembled on demand in the desktop host with project,
+  diagnostic, dependency, port, and field-size limits; truncation, unavailable
+  projects, and inspection failures are reported instead of hidden. Source
+  files are not indexed, nothing is uploaded or persisted, and results link
+  back to registered projects or run existing desktop actions.
 - IDE diagnostics through the authenticated VS Code connector, normalized and
   grouped by project, severity, file, and rule.
 - Environment, dependency, npm script, service, listening-port, and HTTP

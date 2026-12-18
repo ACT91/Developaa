@@ -127,6 +127,18 @@ working-directory label to canonicalize to exactly a registered project root
 configured in the developer's Docker CLI, which may be remote; results are
 session-only and never written to Sled or logs.
 
+Cross-project search (`build_workspace_index`) accepts no input and assembles a
+bounded, session-only index from existing project summaries and diagnostics, the
+existing dependency inventory of supported root manifests and lockfiles for at
+most 50 available projects, and the local TCP listener snapshot. It never reads
+source files, persists the index, or contacts the network. Caps are 200
+projects, 2,000 diagnostics, 1,500 declared and 2,500 resolved dependency
+entries, and 500 ports; text fields are clipped to 512 characters, dependency
+scans run at concurrency 4, and truncation, unavailable projects, snapshot and
+dependency failures, skipped projects, and port errors are reported. Indexed
+fields are untrusted display text rendered as text; project links resolve only
+by registered workspace ID.
+
 ### Plugin content
 
 A `.dap` package is untrusted until validated. The host validates the manifest
@@ -263,6 +275,10 @@ commit SHA, which is a supply-chain hardening opportunity.
 11. Read-only container inspection runs only fixed `docker ps` arguments without
     a shell, bounds time and output, never modifies containers, persists nothing,
     and contacts only the Docker daemon/context configured by the developer.
+12. Cross-project search indexes only local metadata, diagnostics, supported
+    dependency files, and local TCP listeners, stays bounded, reports partial
+    results and failures, never indexes source contents, never persists its
+    index, and contacts no network service.
 
 ## Severity guidance
 
@@ -352,6 +368,11 @@ unless the reviewer can show a higher-impact consequence:
     exact working-directory match, or bypass the timeout and output limits in
     read-only container inspection? Does the command stay fixed-argument and
     read-only regardless of Docker CLI configuration?
+12. Can cross-project search read source contents or arbitrary files, exceed its
+    item or field bounds, persist its index, contact the network, or run an
+    action without the same boundary as the existing desktop commands? Are
+    truncation, unavailable projects, and inspection failures reported
+    honestly?
 
 ## Out of scope
 

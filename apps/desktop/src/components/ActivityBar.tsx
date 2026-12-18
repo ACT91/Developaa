@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   LockKeyhole,
   Puzzle,
+  Search,
   Settings,
   ShieldCheck,
   type LucideIcon,
@@ -21,6 +22,7 @@ import type { View } from "../lib/types";
 export type ActivityTarget =
   | "dashboard"
   | "projects"
+  | "search"
   | "environment"
   | "services"
   | "diagnostics"
@@ -43,6 +45,7 @@ interface ActivityBarProps {
 const ITEMS: { target: ActivityTarget; label: string; icon: LucideIcon }[] = [
   { target: "dashboard", label: "Project Overview", icon: LayoutDashboard },
   { target: "projects", label: "Projects", icon: FolderTree },
+  { target: "search", label: "Cross-Project Search", icon: Search },
   { target: "environment", label: "Environment", icon: Boxes },
   { target: "services", label: "Services & Logs", icon: CirclePlay },
   { target: "diagnostics", label: "Diagnostics", icon: Bug },

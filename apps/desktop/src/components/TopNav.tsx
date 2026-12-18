@@ -11,6 +11,7 @@ import {
   Moon,
   Puzzle,
   RefreshCw,
+  Search,
   Settings,
   ShieldCheck,
   Sun,
@@ -47,6 +48,7 @@ interface MenuEntry {
 type NavTarget =
   | "dashboard"
   | "projects"
+  | "search"
   | "diagnostics"
   | "tools"
   | "git"
@@ -56,6 +58,7 @@ type NavTarget =
 const NAV_ITEMS: { target: NavTarget; label: string }[] = [
   { target: "dashboard", label: "Overview" },
   { target: "projects", label: "Projects" },
+  { target: "search", label: "Search" },
   { target: "diagnostics", label: "Diagnostics" },
   { target: "tools", label: "Tools" },
   { target: "git", label: "Git" },
@@ -67,6 +70,8 @@ function activeTarget(view: View): NavTarget {
     case "project":
     case "projects":
       return "projects";
+    case "search":
+      return "search";
     case "diagnostics":
       return "diagnostics";
     case "environment":
@@ -170,6 +175,23 @@ export function TopNav({
         ...entry,
         separatorBefore: index === 0,
       })),
+    ],
+    search: [
+      {
+        id: "cross-project-search",
+        label: "Cross-Project Search",
+        detail: "Metadata, diagnostics, deps, ports, actions (Ctrl+Shift+F)",
+        icon: Search,
+        run: () => onNavigate({ name: "search" }),
+      },
+      {
+        id: "search-palette",
+        label: "Command Palette",
+        detail: "Run commands and jump to views",
+        icon: Command,
+        separatorBefore: true,
+        run: onOpenPalette,
+      },
     ],
     diagnostics: [
       {

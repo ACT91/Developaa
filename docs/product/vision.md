@@ -194,6 +194,7 @@ advisory intelligence are planned.
 | Environment Inspector | Available | Toolchain probes with declared-requirement comparison, manifests, npm scripts per workspace; no install or switch |
 | Dependency Inventory | Available | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`; direct, local, and transitive markers; CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup; no installed-state, outdated, or fix data |
 | Services & Process Output | Available | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr, opt-in bounded local persisted logs with retention/clear controls, restart, exit status, exact-PID listener health display, and read-only Docker container inspection with exact Compose working-directory attribution; no HTTP probes or container controls |
+| Cross-project Search | Available | Bounded local in-memory index over project metadata, diagnostics, declared and resolved dependencies, local TCP listeners, and desktop actions, with truncation/failure reporting and project links; source files are not indexed |
 | Local Ports | Available | TCP listeners with process metadata and exact-PID managed-service correlation |
 | API Inspector | Available | HTTP/HTTPS requests, collections, environments, keyring secrets, redacted history, import/export |
 | Database Inspector | Available | Keyring-backed PostgreSQL and MySQL profiles, path-based read-only SQLite profiles, schema tree, bounded history, read-only queries with explicit cancellation, CSV/JSON result export |
@@ -326,6 +327,15 @@ No AI provider or assistant surface exists today. A future integration should
 consume explicitly selected local context, show what is being shared, and never
 silently upload source, diagnostics, credentials, or runtime state.
 
+### 5.8 Cross-project search
+
+The search view brings project metadata, diagnostics, declared and resolved
+dependencies, listening ports, and desktop actions into one place. It builds a
+bounded local in-memory index on demand, filters in the desktop, reports
+truncation and inspection failures, links results back to registered projects,
+and can run existing desktop actions. Source file contents are not indexed, and
+no index is persisted or uploaded.
+
 ## 6. Connected context
 
 The differentiating value is not a larger list of panels. It is the relationship
@@ -398,6 +408,9 @@ adapters are explicit local actions and are not exposed to connectors.
   never persisted.
 - API requests and database connections or file opens are explicit developer
   actions. They are made directly from the local machine without a proxy.
+- Cross-project search assembles a bounded session-only index from local
+  project metadata, diagnostics, supported dependency files, and TCP listeners;
+  it does not read source files, persist, or contact the network.
 - Service output is session-scoped in memory by default. Opt-in persisted service
   logs stay local in the application data directory, are sanitized before
   writing, bounded, and clearable, and are not written to Sled. Container

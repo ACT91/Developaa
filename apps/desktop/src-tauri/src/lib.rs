@@ -37,6 +37,7 @@ mod containers;
 mod database;
 mod environment;
 mod log_redaction;
+mod search;
 mod service_logs;
 
 use service_logs::{PersistedServiceLogLine, ServiceLogSettings, ServiceLogStore};
@@ -675,10 +676,7 @@ fn annotate_managed_ports(
     }
 }
 
-#[tauri::command]
-async fn list_listening_ports(
-    state: State<'_, DesktopState>,
-) -> Result<Vec<ListeningPort>, String> {
+async fn collect_annotated_ports(state: &DesktopState) -> Result<Vec<ListeningPort>, String> {
     let managed: HashMap<u32, (String, String)> = {
         let services = state
             .services
@@ -700,6 +698,25 @@ async fn list_listening_ports(
         .map_err(|error| format!("Port inspection task failed: {error}"))??;
     annotate_managed_ports(&mut ports, &managed);
     Ok(ports)
+}
+
+#[tauri::command]
+async fn list_listening_ports(
+    state: State<'_, DesktopState>,
+) -> Result<Vec<ListeningPort>, String> {
+    collect_annotated_ports(&state).await
+}
+
+/// Build a bounded, local-only cross-project search index on explicit request.
+/// It reads in-memory metadata and diagnostics, supported root manifests and
+/// lockfiles, and the local TCP listener table. No source files are indexed,
+/// nothing is persisted by this command, and no network is contacted.
+#[tauri::command]
+async fn build_workspace_index(
+    state: State<'_, DesktopState>,
+) -> Result<search::WorkspaceIndex, String> {
+    let ports = collect_annotated_ports(&state).await;
+    Ok(search::build_workspace_index(&state.core, ports).await)
 }
 
 #[tauri::command]
@@ -2794,6 +2811,7 @@ pub fn run() {
             check_dependency_advisories,
             inspect_environment,
             list_listening_ports,
+            build_workspace_index,
             get_api_workspace,
             save_api_workspace,
             send_api_request,

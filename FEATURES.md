@@ -39,6 +39,12 @@ projects and does not include sample workspaces or fabricated results.
 - Preview one source file on demand inside a registered project root. The
   viewer is read-only and checks path containment, symlinks, sensitive files,
   encoding, binary content, and size.
+- Search across registered project metadata, bounded diagnostics, declared and
+  resolved dependencies, local TCP listening ports, and desktop actions from one
+  local view. Results link to registered projects, and matching actions can be
+  run directly. The bounded index is built on demand in the desktop host,
+  reports truncation and unavailable stages, never indexes source files, never
+  persists, and never contacts the network.
 
 ## Developer tools
 

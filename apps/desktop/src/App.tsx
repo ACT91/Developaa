@@ -41,6 +41,7 @@ import { GitView } from "./views/GitView";
 import { OnboardingView } from "./views/OnboardingView";
 import { ProjectView } from "./views/ProjectView";
 import { ProjectsView } from "./views/ProjectsView";
+import { SearchView } from "./views/SearchView";
 import { SecurityView } from "./views/SecurityView";
 import { ServicesView } from "./views/ServicesView";
 import { SettingsView } from "./views/SettingsView";
@@ -355,6 +356,14 @@ export default function App() {
       run: () => navigate({ name: "projects" }),
     },
     {
+      id: "go.search",
+      label: "Open Cross-Project Search",
+      detail: "Search",
+      keywords:
+        "find global metadata diagnostics dependencies packages ports actions",
+      run: () => navigate({ name: "search" }),
+    },
+    {
       id: "go.environment",
       label: "Inspect Development Environment",
       detail: "Tools",
@@ -582,6 +591,14 @@ export default function App() {
               ) : null}
               {view.name === "projects" ? (
                 <ProjectsView query={query} onOpenProject={openProject} />
+              ) : null}
+              {view.name === "search" ? (
+                <SearchView
+                  query={query}
+                  onQuery={setQuery}
+                  onOpenProject={openProject}
+                  actions={commands}
+                />
               ) : null}
               {view.name === "project" ? (
                 <ProjectView
