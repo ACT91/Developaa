@@ -5,6 +5,7 @@
 //! output. It performs no writes and contacts no network. Results are
 //! session-only and carry no service attribution by themselves.
 
+#[cfg(windows)]
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
@@ -54,11 +55,14 @@ pub fn collect_listening_ports() -> Result<Vec<ListeningPort>, String> {
 pub fn collect_listening_ports() -> Result<Vec<ListeningPort>, String> {
     use std::process::Command;
 
+    let mut tool_succeeded = false;
+
     if let Ok(output) = Command::new("lsof")
         .args(["-nP", "-iTCP", "-sTCP:LISTEN", "-FpcPn"])
         .output()
     {
         if output.status.success() {
+            tool_succeeded = true;
             let ports = parse_lsof_output(&String::from_utf8_lossy(&output.stdout));
             if !ports.is_empty() {
                 return Ok(ports);
@@ -67,13 +71,18 @@ pub fn collect_listening_ports() -> Result<Vec<ListeningPort>, String> {
     }
     if let Ok(output) = Command::new("ss").args(["-ltnp"]).output() {
         if output.status.success() {
+            tool_succeeded = true;
             let ports = parse_ss_output(&String::from_utf8_lossy(&output.stdout));
             if !ports.is_empty() {
                 return Ok(ports);
             }
         }
     }
-    Err("Port inspection requires the lsof or ss command on this platform.".into())
+    if tool_succeeded {
+        Ok(Vec::new())
+    } else {
+        Err("Port inspection requires the lsof or ss command on this platform.".into())
+    }
 }
 
 #[cfg(windows)]

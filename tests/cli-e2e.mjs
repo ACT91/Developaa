@@ -488,14 +488,28 @@ try {
   assert.match(dependenciesText.stdout, /Checked 1 package\(s\), skipped 0 direct entry\/entries/);
 
   log("Checking listening ports");
-  const ports = runJsonCli(["ports", "--runtime-file", runtimeFile]);
-  assert.ok(Array.isArray(ports));
-  for (const port of ports) {
-    assert.equal(typeof port.address, "string");
-    assert.equal(typeof port.port, "number");
+  const portFixture = net.createServer();
+  await new Promise((resolve, reject) => {
+    portFixture.once("error", reject);
+    portFixture.listen(0, "127.0.0.1", resolve);
+  });
+  const fixturePort = portFixture.address().port;
+  try {
+    const ports = runJsonCli(["ports", "--runtime-file", runtimeFile]);
+    assert.ok(Array.isArray(ports));
+    for (const port of ports) {
+      assert.equal(typeof port.address, "string");
+      assert.equal(typeof port.port, "number");
+    }
+    assert.ok(
+      ports.some((port) => port.port === fixturePort),
+      `ports/list did not report the live loopback listener on port ${fixturePort}`
+    );
+    const portsText = runCli(["ports", "--runtime-file", runtimeFile]);
+    assert.equal(portsText.status, 0, portsText.stderr);
+  } finally {
+    await new Promise((resolve) => portFixture.close(resolve));
   }
-  const portsText = runCli(["ports", "--runtime-file", runtimeFile]);
-  assert.equal(portsText.status, 0, portsText.stderr);
 
   log("Checking environment inspection");
   const environment = runJsonCli([
