@@ -1,6 +1,9 @@
-//! Conservative registry identity checks shared by SBOM and advisory queries.
+//! Conservative registry identity and package-name checks shared by
+//! dependency verification actions.
 
 use crate::lockfile::LockedDependency;
+
+pub(crate) const MAX_NPM_NAME_CHARS: usize = 214;
 
 /// Return the registry ecosystem only when the lockfile entry has a confirmed
 /// registry identity. Local, git, and unconfirmed alias entries return `None`.
@@ -35,4 +38,27 @@ fn npm_resolved_from_registry(entry: &LockedDependency) -> bool {
     };
     let package = entry.name.rsplit('/').next().unwrap_or(&entry.name);
     file == format!("{package}-{}.tgz", entry.version)
+}
+
+pub(crate) fn valid_npm_name(name: &str) -> bool {
+    if name.is_empty() || name.len() > MAX_NPM_NAME_CHARS {
+        return false;
+    }
+    if let Some(rest) = name.strip_prefix('@') {
+        let Some((scope, package)) = rest.split_once('/') else {
+            return false;
+        };
+        !package.contains('/') && valid_npm_segment(scope) && valid_npm_segment(package)
+    } else {
+        !name.contains('/') && valid_npm_segment(name)
+    }
+}
+
+fn valid_npm_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && !segment.starts_with('.')
+        && !segment.starts_with('_')
+        && segment
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~'))
 }

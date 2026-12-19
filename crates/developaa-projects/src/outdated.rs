@@ -11,13 +11,12 @@ use serde_json::Value;
 
 use crate::inventory::DependencyKind;
 use crate::lockfile::LockedDependency;
-use crate::registry::registry_ecosystem;
+use crate::registry::{registry_ecosystem, valid_npm_name};
 
 pub const NPM_REGISTRY_ENDPOINT: &str = "https://registry.npmjs.org/";
 pub const CRATES_IO_ENDPOINT: &str = "https://crates.io/api/v1/crates/";
 
 const MAX_QUERIES: usize = 100;
-const MAX_NAME_CHARS: usize = 214;
 const MAX_VERSION_CHARS: usize = 64;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -411,29 +410,6 @@ fn valid_package_name(ecosystem: &str, name: &str) -> bool {
         "crates.io" => valid_crate_name(name),
         _ => false,
     }
-}
-
-fn valid_npm_name(name: &str) -> bool {
-    if name.is_empty() || name.len() > MAX_NAME_CHARS {
-        return false;
-    }
-    if let Some(rest) = name.strip_prefix('@') {
-        let Some((scope, package)) = rest.split_once('/') else {
-            return false;
-        };
-        !package.contains('/') && valid_npm_segment(scope) && valid_npm_segment(package)
-    } else {
-        !name.contains('/') && valid_npm_segment(name)
-    }
-}
-
-fn valid_npm_segment(segment: &str) -> bool {
-    !segment.is_empty()
-        && !segment.starts_with('.')
-        && !segment.starts_with('_')
-        && segment
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~'))
 }
 
 fn valid_crate_name(name: &str) -> bool {

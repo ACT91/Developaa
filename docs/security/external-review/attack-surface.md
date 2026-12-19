@@ -18,7 +18,8 @@ model.
 | `remove_project` | `workspace_id` | Stops managed services for the workspace before unregistering and deletes its persisted service log file. | `failed_stop_keeps_the_service_visible_and_retryable`; `service_logs` tests |
 | `get_project` | `workspace_id` | Reads stored project metadata. | desktop tests |
 | `refresh_project` | `workspace_id` | Runs local Git status in the registered root. | core/Git tests |
-| `inspect_dependencies` | `workspace_id` | Reads supported manifests and root-level `package-lock.json`/`Cargo.lock`; bounded file sizes and entry counts; other lockfile formats are reported without parsing. No registry, installed-package, or advisory access. | core tests |
+| `inspect_dependencies` | `workspace_id` | Reads supported manifests and root-level `package-lock.json`/`Cargo.lock`; bounded file sizes and entry counts; other lockfile formats are reported without parsing. No registry, installed-package, or advisory access; installed-state checking is the separate local command below. | core tests |
+| `check_dependency_installed_state` | `workspace_id` | Re-reads the dependency inventory and selects at most 200 distinct direct registry-identified npm entries resolved in `package-lock.json`; direct Cargo, local, git, unconfirmed, and rejected-name entries are skipped and counted, and transitive entries are not checked. Canonicalizes the project root, rejects symlinks and platform reparse points on `node_modules`, package/scope directories, and `package.json`, requires the canonical metadata path under the root, validates npm package names, requires the metadata name to match and the version to be a short ASCII token, caps each metadata file at 256 KiB and total metadata reads at 4 MiB, and reports match, mismatch, missing, or unverified per package plus checked/skipped counts and truncation. Results are session-only; no network, confirmation, or writes. | `installed` tests |
 | `export_dependency_sbom` | `workspace_id`, destination | Re-reads the resolved dependency inventory and writes CycloneDX 1.5 JSON only to a new file outside application data; never overwrites; syncs before success and removes partial output on failure. Package URLs are derived conservatively from lockfile entries, and unparsed or truncated lockfiles are marked. No network, license, hash, installed-state, or advisory access. | `sbom` tests; `sbom_export_writes_new_cyclonedx_json_and_refuses_reuse` |
 | `check_dependency_updates` | `workspace_id` | Re-reads the resolved inventory and selects at most 100 distinct direct package versions with confirmed npm or crates.io registry identities; transitive entries are not requested and direct local, git, unconfirmed, and rejected-name entries are skipped. Validates package names and sends only the package name to fixed `registry.npmjs.org/{name}/latest` (scoped npm slash encoded) and `crates.io/api/v1/crates/{name}` endpoints. Redirects disabled; 10 s per-request timeout, 30 s total budget, concurrency 4, 2 MB response cap. Parses only strict semantic versions, reports attempted and skipped counts, truncation, and per-package failure identities (lookup failed or not attempted within the time budget), and keeps results session-only. Does not send versions, project metadata, or lockfile contents. The Rust command does not enforce UI confirmation. | `outdated` tests; desktop HTTP response-cap test |
 | `check_dependency_advisories` | `workspace_id` | Re-reads the resolved inventory and queries fixed OSV.dev endpoints only for registry-identified entries; local, git, and unconfirmed entries are skipped. Caps at 500 queries, 40 detail IDs, and 6 concurrent detail requests; 20 s batch timeout, 8 s per-detail timeout, 30 s detail budget; 4 MB batch and 512 KB detail response caps. Sends only package name, version, and ecosystem; no path, lockfile contents, or SBOM. Reports advisory IDs, summaries, aliases, and severity only when OSV supplies it; results are session-only. The Rust command does not enforce the UI confirmation step. | `advisory` tests; desktop HTTP response-cap test |
@@ -113,6 +114,13 @@ model.
   without the UI confirmation step. Check whether the endpoint, query shape, and
   response limits preserve that boundary; packaging the request as an explicit
   confirmation only in the UI is a known accepted risk.
+- `check_dependency_installed_state` accepts only `workspace_id`, performs no
+  network access or writes, and reads only `node_modules/<package>/package.json`
+  metadata under the canonical registered root with symlink/reparse-point
+  rejection and package/file/byte caps. Check path containment and
+  time-of-check versus time-of-use handling, that only validated package names
+  and versions are returned, and that the result is not presented as Cargo or
+  declared-range verification.
 - `list_containers` accepts no input and runs a fixed read-only `docker ps`
   command with bounded output and a timeout. A Docker CLI context can point at a
   remote daemon, so the explicit action can contact a remote endpoint; check that
@@ -246,6 +254,8 @@ Tests: `crates/developaa-storage` migration and preservation tests.
 - Dependency advisory check: `check_dependency_advisories` in the desktop crate
   uses fixed OSV.dev endpoints with package names, versions, and ecosystems of
   registry-identified entries.
+- The local npm installed-state check (`check_dependency_installed_state`) reads
+  bounded `node_modules` metadata only and is not a network action.
 - No telemetry endpoint, account system, or upload path.
 - The desktop loads local bundled assets only; the development server is
   confined to `devCsp`.

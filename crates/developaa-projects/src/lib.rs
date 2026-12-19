@@ -2,6 +2,7 @@ pub mod advisory;
 pub mod detect;
 pub mod error;
 pub mod identity;
+pub mod installed;
 pub mod inventory;
 pub mod lockfile;
 pub mod manager;

@@ -9,14 +9,17 @@ no background upload of workspace data. Its implemented data paths are:
 2. **Local repository and process inspection.** Git state is collected by
    running the developer's installed git executable in a registered project
    root. Dependency inventory reads supported manifests and lockfiles at that
-   root. Listening port inspection reads the operating system's TCP listener
+   root, and an explicit local npm installed-state check reads
+   `node_modules/<package>/package.json` metadata at that root. Listening port
+   inspection reads the operating system's TCP listener
    and process tables. None of these paths contacts a remote service. Read-only
    container inspection is a separate explicit action that asks the developer's
    configured Docker CLI/daemon to list containers, as described below.
 3. **Desktop source viewing.** The read-only Monaco viewer reads one local source
    file on demand. The file must be inside a registered project root, and its
    contents are never persisted or uploaded.
-4. **Desktop tool actions.** Environment probes, npm script launch, read-only
+4. **Desktop tool actions.** Environment probes, dependency installed-state
+   metadata checks, npm script launch, read-only
    container inspection, HTTP requests, PostgreSQL, MySQL, and SQLite schema
    inspection and queries, and the pattern-based security scan run only when the
    developer explicitly invokes them. Their results are session-scoped except
@@ -158,6 +161,24 @@ parsed. The inventory itself does not read installed package directories, query
 a registry, or check advisories. Lockfile reads are bounded by file size and
 entry count. The inventory is computed on request and is not persisted.
 
+A separate explicit local action verifies direct registry-identified npm
+entries resolved in `package-lock.json` against
+`node_modules/<package>/package.json` metadata. It checks at most 200 distinct
+direct npm package versions; transitive entries are not checked, and direct
+local, git, unconfirmed, Cargo, and rejected-name entries are skipped and
+counted. The project root is canonicalized, and `node_modules`, each package
+path segment, and `package.json` are inspected without following symlinks or
+platform reparse points; the metadata file must canonically resolve under the
+project root. Each metadata file is capped at 256 KiB and total metadata reads
+at 4 MiB; package names must pass npm name validation, must match the manifest
+name, and versions must be short ASCII version tokens. Results report match,
+mismatch, missing, or unverified per package, plus checked and skipped counts
+and whether a safety limit truncated the check. Only the matching package name
+and validated version are returned; the action uses no network, asks for no
+confirmation, writes nothing, and keeps results session-only. It does not check
+Cargo or transitive installed state, declared-range compatibility, or
+advisories.
+
 On explicit action, the resolved snapshot can be exported as a CycloneDX 1.5
 JSON SBOM. The export re-reads the root manifests and lockfiles, includes the
 project and package names and versions, and writes only to a new path chosen by
@@ -192,8 +213,8 @@ failed or not attempted within the time budget); they stay in the desktop
 session and are not persisted. npm's `latest` distribution tag and crates.io's
 highest reported stable version (falling back to newest or max version when no
 stable release is reported) are third-party registry state at lookup time. The
-check does not verify installed packages, whether the declared requirement
-accepts the latest release, advisories, or fixes.
+check does not verify installed state or whether the declared requirement
+accepts the latest release, and it does not check advisories or fixes.
 
 A separate explicit action checks resolved versions against OSV.dev. The
 desktop asks for confirmation before sending anything, and the confirmation
@@ -211,8 +232,9 @@ at 4 MB for the batch and 512 KB per detail. Results are displayed in the
 desktop session with package, version, advisory ID, summary, severity when the
 OSV record states one, and aliases; they are not persisted. OSV.dev is a
 third-party service and the results reflect its records at lookup time. The
-check does not verify installed state, reachability, or available fixes, and an
-empty result is not a safety guarantee.
+advisory check does not verify installed state, reachability, or available
+fixes, and an empty result is not a safety guarantee. Installed-state checking
+is the separate local action described above.
 
 ### Git collection
 
@@ -416,8 +438,9 @@ private key blocks, likely credential assignments, cloud credential markers, and
 disabled TLS verification. It returns rule, file, line, and a description, never
 the matched value. Results are capped and remain in the desktop session; they are
 not persisted. The scanner is pattern-based and does not query a vulnerability
-database. SBOM export, the confirmed registry latest-release check, and the
-confirmed OSV.dev advisory check are separate dependency actions.
+database. The local npm installed-state check, SBOM export, the confirmed
+registry latest-release check, and the confirmed OSV.dev advisory check are
+separate dependency actions.
 
 ### Local logs and reviewed export
 
@@ -488,8 +511,9 @@ The token protects against accidental cross-user or casual local access. It is
 and connect, just as it can read the Sled database. Developaa is not designed to
 defend a machine against a compromised local account.
 
-The desktop tools add explicit local surfaces: file reads (source viewer and
-security scan), process execution (npm scripts), read-only container inspection
+The desktop tools add explicit local surfaces: file reads (source viewer,
+security scan, and local npm installed-state metadata check), process execution
+(npm scripts), read-only container inspection
 through the Docker CLI, and outbound connections (API, PostgreSQL, MySQL, the
 configured Docker daemon/context, the confirmed registry latest-release check,
 and the confirmed OSV.dev advisory check) as well as local SQLite file reads. Their containment, read-only, script allowlist,
@@ -536,7 +560,8 @@ below.
 - Developer signing keys created by `plugin keygen` are unencrypted files at the
   path the developer chose. Private key bytes are never copied into `.dap`
   packages or the plugin store.
-- Source-viewer contents, dependency inventory results, latest-release results,
+- Source-viewer contents, dependency inventory results, installed-state results,
+  latest-release results,
   advisory results, listening-port results, container inspection results,
   cross-project search indexes, database schema snapshots, and database query
   result snapshots are not stored in the database or in Developaa logs. API request and
@@ -597,6 +622,12 @@ The desktop command surface is deliberately bounded:
   workspace;
 - `inspect_dependencies` — direct declarations from supported manifests plus
   resolved versions from root-level lockfiles in a registered workspace;
+- `check_dependency_installed_state` — an explicit local check of direct
+  registry-identified npm entries resolved in `package-lock.json` against
+  `node_modules/<package>/package.json` metadata; bounded to 200 checked
+  packages, 256 KiB per metadata file, and 4 MiB total reads, with canonical
+  root containment and symlink/reparse-point rejection; no network, writes, or
+  persistence, and results are session-only;
 - `export_dependency_sbom` — an explicit CycloneDX 1.5 JSON export of the
   resolved dependency snapshot to a new local file outside application data;
 - `check_dependency_updates` — an explicit npm/crates.io latest-release lookup

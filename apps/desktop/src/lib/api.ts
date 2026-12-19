@@ -13,6 +13,7 @@ import type {
   DashboardSnapshot,
   DependencyInventory,
   EnvironmentSnapshot,
+  InstalledReport,
   ListeningPort,
   OutdatedReport,
   SecurityFinding,
@@ -58,6 +59,7 @@ export interface ApiClient {
   refreshProject(id: string): Promise<ProjectSnapshot>;
   getProject(id: string): Promise<ProjectSnapshot>;
   inspectDependencies(id: string): Promise<DependencyInventory>;
+  checkDependencyInstalledState(id: string): Promise<InstalledReport>;
   exportDependencySbom(id: string, destination: string): Promise<number>;
   checkDependencyAdvisories(id: string): Promise<AdvisoryReport>;
   checkDependencyUpdates(id: string): Promise<OutdatedReport>;
@@ -200,6 +202,12 @@ class BrowserApi implements ApiClient {
     throw new Error("Dependency inventory is available in the desktop application.");
   }
 
+  async checkDependencyInstalledState(_id: string): Promise<InstalledReport> {
+    throw new Error(
+      "Installed-state checks are available in the desktop application."
+    );
+  }
+
   async exportDependencySbom(
     _id: string,
     _destination: string
@@ -292,6 +300,13 @@ class TauriApi implements ApiClient {
   async inspectDependencies(id: string): Promise<DependencyInventory> {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<DependencyInventory>("inspect_dependencies", {
+      workspaceId: id,
+    });
+  }
+
+  async checkDependencyInstalledState(id: string): Promise<InstalledReport> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<InstalledReport>("check_dependency_installed_state", {
       workspaceId: id,
     });
   }

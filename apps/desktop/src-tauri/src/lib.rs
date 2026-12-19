@@ -15,6 +15,7 @@ use developaa_database::{
     DatabaseConnectionProfile, DatabaseQueryResult, DatabaseSecretStatus, DatabaseWorkspaceState,
 };
 use developaa_core::advisory::{self, AdvisoryDetail, AdvisoryReport};
+use developaa_core::installed::InstalledReport;
 use developaa_core::outdated::{self, OutdatedFailure, OutdatedPackage, OutdatedReport};
 use developaa_core::{open_core, Core, DependencyInventory};
 use developaa_ipc::{IpcListener, IpcServer, IpcServerConfig};
@@ -473,6 +474,19 @@ async fn inspect_dependencies(
     state
         .core
         .dependencies(&id)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn check_dependency_installed_state(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+) -> Result<InstalledReport, String> {
+    let id = WorkspaceId::from_string(workspace_id);
+    state
+        .core
+        .installed_dependencies(&id)
         .await
         .map_err(|error| error.to_string())
 }
@@ -2951,6 +2965,7 @@ pub fn run() {
             get_project,
             refresh_project,
             inspect_dependencies,
+            check_dependency_installed_state,
             export_dependency_sbom,
             check_dependency_advisories,
             check_dependency_updates,
