@@ -14,6 +14,7 @@ release gates.
 | [Plugin manifest schema](../schemas/plugins/manifest-v1.schema.json) | Manifest validation contract |
 | [Plugin capability schema](../schemas/plugins/capability-v1.schema.json) | Capability and UI contribution definitions |
 | [Local IPC protocol](protocol/ipc.md) | Authenticated transport, methods, events, and limits |
+| [Connector development guide](protocol/connectors.md) | Connector contract, conformance checklist, and local conformance kit |
 | [Security and privacy](security/privacy.md) | Local data flow and actual security boundaries |
 | [Security review](security/review.md) | M2 security review record, findings, and accepted risks |
 | [Release engineering](release/README.md) | Supported platforms, versioning, signing, release checklist, and upgrades |

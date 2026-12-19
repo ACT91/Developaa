@@ -103,7 +103,7 @@ These are not hidden defects; they are the remaining scope.
 
 - Future schema changes still need additional ordered migrations.
 - The hosted Windows, macOS, and Linux CI matrix passed on 2026-12-14 ([run 49257883415](https://github.com/ACT91/Developaa/actions/runs/49257883415)); the unsigned [v0.1.0-preview.1](https://github.com/ACT91/Developaa/releases/tag/v0.1.0-preview.1) Windows/Linux preview is public, but no signed release has been published.
-- CI covers Rust tests, desktop builds, connector compilation, IPC smoke, plugin schemas, and plugin package lifecycle. Broader UI and adapter end-to-end coverage remains.
+- CI covers Rust tests, desktop builds, connector compilation, IPC/CLI smoke, connector conformance, plugin schemas, and plugin package lifecycle. Broader UI and adapter end-to-end coverage remains.
 - The hosted matrix verifies builds and automated checks on macOS and Linux;
   interactive desktop validation and additional platform-specific behavior
   coverage remain.
@@ -160,9 +160,15 @@ These are not hidden defects; they are the remaining scope.
   `dependencies`, `ports`, `environment`, `doctor`) over authenticated local
   IPC, with JSON output and stable exit codes. It does not expose service, API,
   or database mutations, network registry/advisory checks, or an `open` command,
-  and `ports` omits desktop-only managed-service annotations. Connector protocol
-  hardening beyond the existing handshake and limits is not implemented.
-- VS Code is the only IDE connector. JetBrains and Neovim do not exist.
+  and `ports` omits desktop-only managed-service annotations.
+- Connector protocol negotiation, capability discovery, structured errors,
+  per-connection rate limits, bounded outbound queue, and reconnect/backpressure
+  behavior are implemented for protocol 1.0, with a reusable local conformance
+  kit (`tests/connector-kit.mjs`), a CI-run conformance suite
+  (`tests/connector-conformance.mjs`), and a connector development guide. Those
+  checks currently cover the reference VS Code client and the wire protocol;
+  JetBrains and Neovim connectors are still absent, and the M4 gate for two
+  additional connectors remains open.
 - The WASM plugin host, manifest validator, capability router, Rust SDK crate, plugin CLI, local install flow, local Ed25519 signatures, update/rollback, lifecycle audit log, and two internal plugins exist. In-process adversarial fixtures cover denied host calls, failed handlers, malformed payloads, fuel and memory limits, oversized output, traps, missing or malformed exports, empty filesystem preopens, blocked TCP creation, and the guest wall-clock timeout. Trusted publisher verification, process-level isolation, host-handler deadlines, external security review, and marketplace are not implemented.
 - There is no AI integration.
 - Sled data and persisted service logs are not encrypted at rest.
@@ -177,7 +183,7 @@ These are not hidden defects; they are the remaining scope.
 | Runtime reliability | Cross-platform process-tree verification, performance budgets | M1 |
 | Release engineering | Hosted CI and clean-install smoke confirmed; publish signed packages; updater; independent security review | M2 |
 | Daily workflows | HTTP health probes and writable container controls; remaining dependency intelligence; runtime profiles, database drivers/profiles/schema/history/export/cancellation, first-run onboarding, API persistence, service restart/lifecycle/listener reliability, persisted service logs, read-only container inspection, and cross-project search are complete | M3 |
-| Reach | Read-only task-oriented CLI implemented; remaining connector protocol hardening, connector test kit, and JetBrains and Neovim connectors | M4 |
+| Reach | Read-only task-oriented CLI, connector protocol hardening, conformance kit, and connector guide implemented; JetBrains and Neovim connectors not started | M4 |
 | Plugin contracts | ADRs and v1 manifest/capability schemas exist; external threat-model review remains | M5 |
 | Plugin runtime | WASM host, capability router, package validation, resource limits, guest wall-clock timeout, local lifecycle, permission UI, local signatures, audit log, update/rollback, and in-process adversarial runtime fixtures; trusted publisher keys, process-level isolation, host-handler deadlines, and external review remain | M6 |
 | Internal proof | Two internal plugins run through the host; broaden capability and failure coverage | M7 |
@@ -305,15 +311,18 @@ security mistake.
 
 1. **Add continuous integration.**
    Implemented: hosted jobs run formatting, Clippy, Rust tests, desktop
-   type-check/build/tests, extension compile, IPC smoke, plugin platform tests,
-   package builds, install smoke, and dependency audits on Windows, macOS, and
-   Linux. A `CI required` aggregate job is the single required status check on
-   `main`.
+   type-check/build/tests, extension compile, IPC/CLI smoke and connector
+   conformance, plugin platform tests, package builds, install smoke, and
+   dependency audits on Windows, macOS, and Linux. A `CI required` aggregate job
+   is the single required status check on `main`.
 
 2. **Add end-to-end tests.**
    Implemented: the IPC smoke test covers handshake authentication, rejected
    tokens and protocol versions, frame limits, registration, diagnostics and Git
-   publication, dashboard reads, and workspace removal. Desktop tests cover
+   publication, dashboard reads, and workspace removal. The connector
+   conformance suite covers version negotiation and fallback, capability
+   discovery, structured errors, rate-limit recovery, frame limits, and VS Code
+   connector handshake, rate-limit retry/cap, and reconnect behavior. Desktop tests cover
    managed service start/stop/restart, duplicate-start rejection, bounded output
    lines, exit status, and process trees. The PostgreSQL and MySQL adapters run
    against disposable hosted databases; HTTP adapter tests cover rejected
@@ -502,7 +511,7 @@ surfaces land before credential-backed persistence and new network actions.
 
 ### Milestone 4 — Reach: CLI and more editors
 
-**Status:** In progress — read-only task-oriented CLI implemented; connector protocol hardening and the JetBrains and Neovim connectors remain
+**Status:** In progress — read-only task-oriented CLI, connector protocol hardening, conformance kit, and connector guide implemented; the JetBrains and Neovim connectors remain
 **Relative size:** L for the CLI and protocol; XL including two connectors
 **Depends on:** M2 for release distribution; M3 is helpful but not required
 **Why it matters:** Developers work in terminals and editors. A workspace tool
@@ -512,18 +521,19 @@ open.
 #### Work
 
 1. **Build a task-oriented CLI.**
-   The read-only subset is implemented in the `developaa` binary: `status`,
-   `projects`, `project`, `diagnostics`, `dependencies` (with `--installed` for
-   the local npm metadata check), `ports`, `environment`, and `doctor`, with
-   `--json`, `--runtime-file`/`DEVELOPAA_RUNTIME_FILE`, and stable exit codes
-   (0 success, 1 command/doctor failure, 2 usage, 3 workspace selector not found
-   or ambiguous, 4 engine unavailable or handshake failure). Commands connect to
-   the running desktop or headless engine over authenticated local IPC and call
-   only documented read-only methods; they do not write engine data or contact
-   the network. `ports` returns raw listeners without the desktop's
-   managed-service annotations. Plugin lifecycle subcommands remain unchanged
-   and reject `--json`. The `open` command and service/API/database command
-   surfaces remain unimplemented.
+   Implemented: the read-only subset is available in the `developaa` binary:
+   `status`, `projects`, `project`, `diagnostics`, `dependencies` (with
+   `--installed` for the local npm metadata check), `ports`, `environment`, and
+   `doctor`, with `--json`, `--runtime-file`/`DEVELOPAA_RUNTIME_FILE`, and
+   stable exit codes (0 success, 1 command/doctor failure, 2 usage, 3 workspace
+   selector not found or ambiguous, 4 engine unavailable or handshake failure).
+   Commands connect to the running desktop or headless engine over authenticated
+   local IPC, negotiate a supported protocol version, and call only documented
+   read-only methods; they do not write engine data or contact the network.
+   `ports` returns raw listeners without the desktop's managed-service
+   annotations. Plugin lifecycle subcommands remain unchanged and reject
+   `--json`. The `open` command and service/API/database command surfaces remain
+   unimplemented.
    Original target: Introduce a `developaa` binary with commands such as
    `status`, `projects`, `project`, `diagnostics`, `dependencies`, `ports`,
    `environment`, `open`, and `doctor`. Support JSON output and stable exit codes
@@ -531,30 +541,42 @@ open.
    second implementation.
 
 2. **Harden the connector protocol.**
-   Add explicit version negotiation, capability discovery, structured errors,
-   backpressure, reconnect behavior, and rate limits. Publish a connector test
-   kit so a new editor can prove conformance.
+   Implemented for protocol 1.0: explicit version negotiation
+   (`protocolVersion`/`supportedProtocolVersions`), capability discovery
+   (`supportedMethods`, `rateLimit`), structured errors with stable
+   `kind`/`retryable` data and `-32006` rate limiting, bounded write-queue
+   backpressure, timeouts, and VS Code connector retry/backoff/reconnect
+   behavior. A reusable local conformance kit (`tests/connector-kit.mjs`) and a
+   CI-run suite (`tests/connector-conformance.mjs`) verify the wire protocol and
+   the compiled VS Code client.
 
 3. **Ship the JetBrains connector.**
-   Publish diagnostics, git state, workspace metadata, and active-file identity
-   using the same metadata-only contract. No source contents.
+   Not implemented. Publish diagnostics, git state, workspace metadata, and
+   active-file identity using the same metadata-only contract. No source
+   contents.
 
 4. **Ship the Neovim connector.**
-   Provide the same metadata surface through a Lua connector, with a minimal
-   configuration and an installation guide.
+   Not implemented. Provide the same metadata surface through a Lua connector,
+   with a minimal configuration and an installation guide.
 
 5. **Document connector development.**
-   A connector author should be able to implement the handshake, registration,
-   publication, reconnect, and limits without reading core internals.
+   Implemented: [docs/protocol/connectors.md](docs/protocol/connectors.md)
+   documents the handshake, registration, publication, reconnect, limits, and a
+   conformance checklist, and points to the conformance kit.
 
 #### Definition of done
 
 - The CLI reports real engine state, supports JSON output and stable exit codes,
-  and can be used in a script; the read-only CLI part is implemented, while
-  connector protocol hardening and the additional connectors remain open.
-- At least two IDE connectors beyond VS Code pass the same contract tests.
-- Connector version mismatches fail with an actionable message.
-- The connector guide includes a conformance checklist.
+  and can be used in a script; the read-only CLI part is implemented.
+- Connector protocol negotiation, capabilities, structured errors,
+  backpressure, rate limits, reconnect behavior, the conformance kit, and the
+  connector guide with checklist are implemented for protocol 1.0; the
+  wire-protocol and VS Code client checks pass in CI.
+- At least two IDE connectors beyond VS Code pass the same contract tests. Not
+  met: JetBrains and Neovim connectors do not exist yet.
+- Connector version mismatches fail with an actionable message. Implemented in
+  the engine `-32002` structured error and the VS Code client status/log
+  message.
 
 ---
 

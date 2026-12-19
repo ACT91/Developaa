@@ -76,6 +76,7 @@ jobs:
       - run: cargo build -p developaa-daemon --locked
       - run: node tests/ipc-smoke.mjs
       - run: node tests/cli-e2e.mjs
+      - run: node tests/connector-conformance.mjs
       - run: node tests/plugin-schema-smoke.mjs
 
   desktop-adapter-e2e:

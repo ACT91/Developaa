@@ -56,11 +56,17 @@ To verify the full local stack without opening the desktop, run the smoke tests.
 performs the token handshake, registers a temporary workspace, publishes
 diagnostics/git/activity, and checks the dashboard. `tests/cli-e2e.mjs` also
 exercises the read-only `developaa` CLI commands, JSON output, and stable exit
-codes against a headless engine:
+codes against a headless engine. Compile the VS Code extension first, then
+`tests/connector-conformance.mjs` runs the reusable protocol conformance kit and
+the compiled connector client against a temporary headless engine (version
+negotiation, capabilities, structured errors, rate limits, frame limits, and
+reconnect scenarios):
 
 ```bash
 node tests/ipc-smoke.mjs
 node tests/cli-e2e.mjs
+(cd extensions/vscode && npm run compile)
+node tests/connector-conformance.mjs
 ```
 
 ## 2. Run the desktop app
@@ -322,8 +328,12 @@ Host.
 - UI theme tokens and Tailwind setup: `apps/desktop/src/index.css`
 - Shared UI primitives: `apps/desktop/src/components/ui`
 - Tauri commands and the core bridge: `apps/desktop/src-tauri/src/lib.rs`
-- New connector: implement the handshake and publish methods from
-  [docs/protocol/ipc.md](../protocol/ipc.md)
+- New connector: implement the handshake, negotiation, capabilities, limits,
+  and publish methods from
+  [docs/protocol/connectors.md](../protocol/connectors.md) and
+  [docs/protocol/ipc.md](../protocol/ipc.md), then validate with
+  `node tests/connector-conformance.mjs` (or adapt the checks from
+  `tests/connector-kit.mjs`)
 
 When adding a view, follow the current React 19 and Tailwind v4 patterns in the
 repository rather than introducing a second component or styling system.

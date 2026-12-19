@@ -59,6 +59,25 @@ projects and does not include sample workspaces or fabricated results.
   reports truncation and unavailable stages, never indexes source files, never
   persists, and never contacts the network.
 
+## IDE connector protocol
+
+- The VS Code connector and engine negotiate protocol version and capabilities
+  during `initialize`, report incompatible versions with actionable structured
+  errors, check advertised methods before sending, preserve structured JSON-RPC
+  error details, retry `rate_limited` requests within a bounded budget, enforce
+  the 8 MiB frame/outbound-buffer limit, and reconnect and republish metadata
+  after handshake, heartbeat, or socket failures.
+- The engine applies a per-connection token bucket (default burst 80, 40
+  requests/s), returns `-32006` with `retryAfterMs` when over budget, closes
+  connections after 20 consecutive rate-limited frames, and bounds the outbound
+  write queue to 256 frames with enqueue and write timeouts.
+- Connector authors can follow the connector development guide and conformance
+  checklist in
+  [`docs/protocol/connectors.md`](docs/protocol/connectors.md), and run the
+  reusable local conformance kit (`tests/connector-kit.mjs`) through
+  `tests/connector-conformance.mjs`. The suite covers the wire protocol and the
+  compiled VS Code client; JetBrains and Neovim connectors are not implemented.
+
 ## Task-oriented CLI
 
 The `developaa` binary provides read-only engine commands over authenticated
@@ -205,10 +224,12 @@ registry or marketplace.
   local workflows; only one engine can own a storage directory at a time. A
   second desktop launch focuses the running window.
 - IDE communication uses authenticated JSON-RPC over a Windows named pipe or
-  Unix domain socket. The read-only task-oriented CLI uses the same authenticated
-  local IPC surface to request status, project, diagnostic, dependency,
-  environment, and port reads from the running engine; it never prints the
-  runtime token, writes engine data, or contacts the network.
+  Unix domain socket with protocol version negotiation, capability discovery,
+  structured errors, per-connection rate limits (advertised before use), and
+  bounded framing/write queues. The read-only task-oriented CLI uses the same
+  authenticated local IPC surface to request status, project, diagnostic,
+  dependency, environment, and port reads from the running engine; it never
+  prints the runtime token, writes engine data, or contacts the network.
 - Project data stays local. There is no account, telemetry endpoint, or
   background upload path.
 - API requests, database connections, and read-only container inspection happen
@@ -239,8 +260,8 @@ cargo run -p developaa-daemon --bin developaa -- --help
 ## Current release gates
 
 Hosted CI runs formatting, Clippy, Rust and desktop tests, the connector build,
-IPC and CLI smoke tests, plugin platform tests, and the M1 performance gate on
-Windows, macOS, and Linux. It also builds unsigned MSI/NSIS, DMG, and DEB packages and
+IPC/CLI smoke tests and connector conformance suite, plugin platform tests, and
+the M1 performance gate on Windows, macOS, and Linux. It also builds unsigned MSI/NSIS, DMG, and DEB packages and
 runs clean-install smoke jobs that install, launch, authenticate, register and
 remove a temporary project, then uninstall. The MSI, DMG, and DEB smoke jobs
 pass on all three platforms.

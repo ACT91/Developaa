@@ -1,11 +1,16 @@
 import * as vscode from "vscode";
 
-import { ConnectionStatus, DevelopaaClient } from "./client";
+import {
+  ConnectionStatus,
+  describeCapabilities,
+  DevelopaaClient,
+} from "./client";
 import { collectActivity } from "./collectors/activity";
 import { collectDiagnostics } from "./collectors/diagnostics";
 import { collectGitStatus } from "./collectors/git";
 import { primaryWorkspace, WorkspaceContext } from "./collectors/workspace";
 import { runtimeDirectory, runtimeFile } from "./runtime";
+import { PROTOCOL_VERSION } from "./types";
 import { debounce, errorMessage } from "./util";
 
 let output: vscode.OutputChannel;
@@ -36,13 +41,17 @@ export function activate(context: vscode.ExtensionContext): void {
   log(`Runtime handshake: ${runtimeFile()}`);
   log("Privacy: source contents, terminal output, and env files are never sent.");
 
-  client = new DevelopaaClient(log, (status) => {
-    connectionStatus = status;
-    renderStatus();
-    if (status.state === "connected") {
-      enqueue(registerAndPublish);
-    }
-  });
+  client = new DevelopaaClient(
+    log,
+    (status) => {
+      connectionStatus = status;
+      renderStatus();
+      if (status.state === "connected") {
+        enqueue(registerAndPublish);
+      }
+    },
+    { runtimeFile: () => runtimeFile() }
+  );
   context.subscriptions.push({
     dispose: () => client.stop(),
   });
@@ -302,11 +311,18 @@ function renderStatus(): void {
 
 async function showStatus(): Promise<void> {
   const workspace = currentWorkspace;
+  const capabilities = client.serverCapabilities;
   const lines = [
     `Status: ${connectionStatus.detail}`,
     `Endpoint: ${connectionStatus.endpoint ?? client.endpoint ?? "not connected"}`,
     `Runtime file: ${client.runtimeFilePath}`,
-    `Protocol: 1.0`,
+    `Server: ${client.connectedServerVersion ?? "unknown"}`,
+    `Protocol: ${
+      client.negotiatedProtocol ?? "not negotiated"
+    } (connector ${PROTOCOL_VERSION})`,
+    `Capabilities: ${
+      capabilities ? describeCapabilities(capabilities) : "not negotiated"
+    }`,
     workspace
       ? `Workspace: ${workspace.folder.name} (${workspace.language ?? "unknown"})`
       : "Workspace: none open",

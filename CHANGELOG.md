@@ -134,6 +134,30 @@ stable release exists yet.
   on Windows.
 - Enforced startup, dashboard, diagnostics, and memory budgets in hosted CI.
 
+### Connector protocol and conformance
+
+- Added explicit protocol version negotiation via `protocolVersion` and ordered
+  `supportedProtocolVersions`, plus capability discovery in `InitializeResult`
+  (`capabilities.supportedMethods` and `capabilities.rateLimit`). Incompatible
+  versions return `-32002` with `supportedVersions` and `requestedVersion`.
+- Added structured JSON-RPC error data with stable `kind` and `retryable` fields
+  across handshake, parse, dispatch, internal, and notification paths.
+- Added a per-connection token bucket (default burst 80, 40 requests/s) with
+  `-32006` `rate_limited` responses carrying `retryAfterMs`, `burst`, and
+  `requestsPerSecond`; 20 consecutive rate-limited frames close the connection.
+- Added a bounded 256-frame outbound write queue with 5-second enqueue and
+  10-second per-frame write timeouts; writer failure closes the connection.
+- Hardened the VS Code connector to validate negotiated versions and
+  capabilities, check advertised methods, preserve structured error data, retry
+  `rate_limited` requests at most twice with bounded backoff, enforce the 8 MiB
+  frame/outbound-buffer limit, and reconnect with backoff after handshake
+  rejection/timeout, heartbeat failure, or socket close.
+- Added the connector development guide and conformance checklist in
+  `docs/protocol/connectors.md`, plus a reusable local conformance kit
+  (`tests/connector-kit.mjs`) and CI-run suite
+  (`tests/connector-conformance.mjs`) covering the wire protocol and compiled
+  VS Code client. JetBrains and Neovim connectors remain unimplemented.
+
 ### Task-oriented CLI
 
 - Added the `developaa` read-only engine commands over authenticated local IPC:
