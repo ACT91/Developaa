@@ -14,8 +14,10 @@ collections and environments and database connection profiles, sends HTTP
 requests using OS credential-store secrets, queries saved PostgreSQL and MySQL
 profiles in read-only transactions or local SQLite files read-only, lists Docker
 containers read-only on explicit action, compares direct registry-identified
-resolved dependency versions with current npm/crates.io latest releases and
-checks resolved versions against OSV.dev on explicit actions, scans project text
+resolved dependency versions with current npm/crates.io latest releases, checks
+resolved versions against OSV.dev on explicit actions, and compares direct
+registry-identified npm entries resolved in `package-lock.json` with local
+`node_modules` metadata on an explicit local action. It scans project text
 for credential patterns, previews source files, and runs local `.dap` plugins.
 
 The review covers the repository at `0.1.0`, including:
@@ -69,6 +71,9 @@ any registered Tauri command. Therefore:
   endpoints fixed, send only direct registry-identified package names, and stay
   bounded; a compromised webview can invoke them and the OSV.dev advisory check
   without the UI confirmation step;
+- the local npm installed-state check accepts only a workspace ID, must stay
+  within the canonical registered root, reject symlinks and platform reparse
+  points, and enforce package, file, and byte caps with no network or writes;
 - a compromised webview can overwrite or delete credential-store entries for
   variables declared as secret in saved API metadata or password-bearing
   PostgreSQL/MySQL profiles declared in saved database metadata, just as it can
@@ -144,6 +149,21 @@ scans run at concurrency 4, and truncation, unavailable projects, snapshot and
 dependency failures, skipped projects, and port errors are reported. Indexed
 fields are untrusted display text rendered as text; project links resolve only
 by registered workspace ID.
+
+The local npm installed-state check re-reads the dependency inventory and reads
+only `node_modules/<package>/package.json` metadata for at most 200 distinct
+direct registry-identified npm entries resolved in `package-lock.json`. Direct
+Cargo, local, git, unconfirmed, and rejected-name entries are skipped and
+counted; transitive packages are not checked. The project root is canonicalized;
+`node_modules`, each package/scope directory, and `package.json` are checked with
+symlink metadata so symlinks and platform reparse points are rejected, and the
+canonical metadata path must remain under the root. Only the matching manifest
+name and a short ASCII version token are returned. Each metadata file is capped
+at 256 KiB and total metadata reads at 4 MiB; invalid, oversized, missing, or
+unreadable metadata is reported as unverified or missing, and budget exhaustion
+marks truncation. The action uses no network, asks for no confirmation, writes
+nothing, and keeps results session-only; it does not verify Cargo or transitive
+installed state, declared-range compatibility, advisories, or fixes.
 
 ### Plugin content
 
@@ -304,6 +324,12 @@ commit SHA, which is a supply-chain hardening opportunity.
     redirects, stay bounded, report attempted, skipped, truncated, and
     per-package failure state honestly, keep results session-only, and never
     claim to verify installed state or declared-range compatibility.
+14. Local npm installed-state checks read only bounded `node_modules` metadata
+    under the canonical registered root, reject symlinks and platform reparse
+    points, report match, mismatch, missing, or unverified plus skipped and
+    truncation honestly, make no network request or write, keep results
+    session-only, and never claim Cargo, transitive, or declared-range
+    verification.
 
 ## Severity guidance
 
@@ -358,6 +384,11 @@ unless the reviewer can show a higher-impact consequence:
   sends only direct registry-identified package names within documented bounds,
   results reflect third-party registry state, and neither check establishes
   installed state, reachability, fixes, or declared-range compatibility;
+- the local npm installed-state check covers only direct registry-identified
+  npm entries resolved in `package-lock.json` under the registered root; Cargo
+  and transitive packages, hoisted/pnpm layouts, stale or hand-edited metadata,
+  declared-range compatibility, advisories, and fixes are not covered, and
+  results may be missing or unverified;
 - `style-src 'unsafe-inline'` remains in the CSP;
 - plugin guests share the desktop process and a slow host handler can block the
   guest timeout;
@@ -407,6 +438,11 @@ unless the reviewer can show a higher-impact consequence:
     versions or project metadata, exceed direct-only/query/time/response bounds,
     follow redirects, or present third-party registry answers as installed-state,
     declared-range, advisory, or fix verification?
+14. Can the local npm installed-state check escape the registered root through
+    symlinks, platform reparse points, or path handling, exceed its package,
+    file, or byte limits, return unvalidated metadata, perform writes or network
+    access, or present its results as Cargo, transitive, or declared-range
+    verification?
 
 ## Out of scope
 

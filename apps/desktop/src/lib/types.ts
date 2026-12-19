@@ -250,6 +250,25 @@ export interface OutdatedReport {
   failures: OutdatedFailure[];
 }
 
+export type InstalledStatus = "match" | "mismatch" | "missing" | "unverified";
+
+export interface InstalledPackage {
+  name: string;
+  resolvedVersion: string;
+  installedVersion?: string;
+  source: string;
+  scope?: DependencyKind;
+  status: InstalledStatus;
+}
+
+export interface InstalledReport {
+  checkedAt: string;
+  checkedPackages: number;
+  skippedPackages: number;
+  truncated: boolean;
+  packages: InstalledPackage[];
+}
+
 export interface ListeningPort {
   address: string;
   port: number;

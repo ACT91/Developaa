@@ -270,6 +270,28 @@ impl Core {
             .map_err(|error| Error::Internal(format!("dependency inventory task failed: {error}")))
     }
 
+    /// Read local `node_modules` package metadata for direct
+    /// registry-identified npm entries resolved by `package-lock.json`.
+    ///
+    /// This explicit action performs no network access and writes nothing.
+    pub async fn installed_dependencies(
+        &self,
+        workspace_id: &WorkspaceId,
+    ) -> Result<developaa_projects::installed::InstalledReport> {
+        let project = self.project(workspace_id).await?;
+        let root = PathBuf::from(&project.root_path);
+        let checked_at = now();
+        tokio::task::spawn_blocking(move || {
+            let inventory = developaa_projects::dependency_inventory(&root);
+            developaa_projects::installed::inspect(&root, &inventory.locked, checked_at)
+        })
+        .await
+        .map_err(|error| {
+            Error::Internal(format!("installed dependency check task failed: {error}"))
+        })?
+        .map_err(Error::Internal)
+    }
+
     pub async fn publish_activity(
         &self,
         workspace_id: &WorkspaceId,

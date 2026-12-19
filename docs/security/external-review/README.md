@@ -35,8 +35,9 @@ In scope:
 - the Tauri 2 desktop shell and its Rust command surface;
 - the embedded Rust engine, local storage, and local IPC server;
 - the VS Code connector and its JSON-RPC client;
-- the source viewer, security scanner, dependency inventory, environment probes,
-  explicit npm/crates.io latest-release and OSV.dev dependency lookups, port
+- the source viewer, security scanner, dependency inventory, explicit local npm
+  installed-state metadata check, environment probes, explicit npm/crates.io
+  latest-release and OSV.dev dependency lookups, port
   inspection, HTTP inspector, API collections/environments/history and API
   and database OS credential-store secret handling, the read-only PostgreSQL,
   MySQL, and SQLite database inspector, and import/export boundaries;
@@ -152,12 +153,15 @@ Ranked by expected risk:
 
 1. **Webview-to-Rust boundary.** Can a compromised or buggy webview invoke a
    command with a path, URL, query, script name, plugin package, or export
-   destination that crosses a boundary? All 56 commands are listed in
+   destination that crosses a boundary? All 57 commands are listed in
    [attack-surface.md](attack-surface.md). For `build_workspace_index`, check
    that indexing stays bounded, local, in-memory, and metadata-only with no
    source file reads or network access, and reports truncation and failures.
 2. **File access and export writes.** `read_project_source` must stay inside a
-   registered root and reject sensitive files. `export_logs`,
+   registered root and reject sensitive files. `check_dependency_installed_state`
+   must read only `package.json` metadata under the registered root's
+   `node_modules` without following symlinks or reparse points, stay within the
+   package/file/byte caps, and perform no network access or writes. `export_logs`,
    `export_plugin_audit`, `export_dependency_sbom`, `export_api_workspace`, and
    `export_database_result` must not overwrite existing files or write inside
    application data; `import_api_workspace` reads a bounded 32 MB import file.
@@ -229,6 +233,11 @@ treated as new findings unless the reviewer can show a boundary crossing:
 - a compromised webview can invoke the fixed OSV.dev advisory lookup without the
   UI confirmation step, sending registry package names, versions, and
   ecosystems only;
+- local npm installed-state results can be stale, missing, or unverified because
+  the check covers only direct registry-identified npm entries resolved in
+  `package-lock.json` under `node_modules` within the registered root; Cargo and
+  transitive installed state, hoisted/pnpm layouts, declared-range compatibility,
+  advisories, and fixes are not checked;
 - project scripts run with the developer's privileges and are not sandboxed;
 - read-only container inspection contacts the Docker daemon/context configured
   in the developer's Docker CLI (which may be remote) and displays daemon-provided

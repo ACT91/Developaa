@@ -52,6 +52,8 @@ In scope:
   inspectors;
 - the OSV.dev advisory lookup, the npm/crates.io latest-release lookup, and
   their package-identity data boundaries;
+- the explicit local npm installed-state metadata check, including its
+  path-containment and size limits;
 - project-script launch and managed-service lifecycle;
 - application-log and plugin-audit export;
 - plugin package validation, capability grants, and WASM host limits;

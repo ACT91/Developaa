@@ -8,6 +8,7 @@ import {
   Eye,
   FileCode2,
   GitBranch,
+  HardDrive,
   Layers3,
   RefreshCw,
   ShieldAlert,
@@ -53,6 +54,8 @@ import type {
   Dependency,
   DependencyInventory,
   DependencyKind,
+  InstalledReport,
+  InstalledStatus,
   LockedDependency,
   OutdatedFailureKind,
   OutdatedReport,
@@ -215,6 +218,20 @@ const OUTDATED_FAILURE_LABEL: Record<OutdatedFailureKind, string> = {
   budgetExceeded: "not attempted within the time budget",
 };
 
+const INSTALLED_STATUS_LABEL: Record<InstalledStatus, string> = {
+  match: "Matches lockfile",
+  mismatch: "Version differs",
+  missing: "Not found",
+  unverified: "Could not verify",
+};
+
+const INSTALLED_STATUS_CLASS: Record<InstalledStatus, string> = {
+  match: "border-success/30 bg-success/10 text-success",
+  mismatch: "border-warning/30 bg-warning/10 text-warning",
+  missing: "border-line-strong bg-raised text-muted-foreground",
+  unverified: "border-destructive/30 bg-destructive/10 text-destructive",
+};
+
 function ProjectDependencies({
   projectId,
   query,
@@ -238,6 +255,11 @@ function ProjectDependencies({
   const [outdatedError, setOutdatedError] = useState<string | null>(null);
   const [checkingOutdated, setCheckingOutdated] = useState(false);
   const [outdatedConsent, setOutdatedConsent] = useState(false);
+  const [installedReport, setInstalledReport] = useState<InstalledReport | null>(
+    null
+  );
+  const [installedError, setInstalledError] = useState<string | null>(null);
+  const [checkingInstalled, setCheckingInstalled] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -276,6 +298,8 @@ function ProjectDependencies({
     setOutdatedReport(null);
     setOutdatedError(null);
     setOutdatedConsent(false);
+    setInstalledReport(null);
+    setInstalledError(null);
   }, [attempt, projectId]);
 
   const normalized = query.trim().toLowerCase();
@@ -341,6 +365,25 @@ function ProjectDependencies({
         .includes(normalized)
     );
   }, [outdatedReport, normalized]);
+
+  const installedRows = useMemo(() => {
+    const items = installedReport?.packages ?? [];
+    if (!normalized) {
+      return items;
+    }
+    return items.filter((pkg) =>
+      [
+        pkg.name,
+        pkg.resolvedVersion,
+        pkg.installedVersion ?? "",
+        pkg.status,
+        pkg.source,
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(normalized)
+    );
+  }, [installedReport, normalized]);
 
   const lockSourceFor = (manifest: string) =>
     manifest === "package.json"
@@ -439,6 +482,25 @@ function ProjectDependencies({
     }
   };
 
+  const checkInstalled = async () => {
+    if (!api) {
+      return;
+    }
+    setCheckingInstalled(true);
+    setInstalledError(null);
+    try {
+      const report = await api.checkDependencyInstalledState(projectId);
+      setInstalledReport(report);
+    } catch (caught) {
+      setInstalledReport(null);
+      setInstalledError(
+        caught instanceof Error ? caught.message : String(caught)
+      );
+    } finally {
+      setCheckingInstalled(false);
+    }
+  };
+
   if (loading && !inventory) {
     return (
       <Panel>
@@ -477,6 +539,12 @@ function ProjectDependencies({
   const outdatedUpdates =
     outdatedReport?.packages.filter((pkg) => pkg.status === "updateAvailable")
       .length ?? 0;
+  const installedIssues =
+    installedReport?.packages.filter((pkg) => pkg.status !== "match").length ?? 0;
+  const hasDirectNpmResolved =
+    inventory?.locked.some(
+      (entry) => entry.direct && entry.source === "package-lock.json"
+    ) ?? false;
 
   return (
     <div className="tab-body flex flex-col gap-3">
@@ -606,6 +674,24 @@ function ProjectDependencies({
               type="button"
               className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
               disabled={
+                checkingInstalled ||
+                checkingOutdated ||
+                checkingAdvisories ||
+                exporting ||
+                !api?.live ||
+                !hasDirectNpmResolved
+              }
+              onClick={() => void checkInstalled()}
+              title="Read package.json metadata under node_modules for direct npm packages (local-only, no network)"
+            >
+              <HardDrive size={11} />
+              {checkingInstalled ? "Checking installed…" : "Check installed"}
+            </button>
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
+              disabled={
+                checkingInstalled ||
                 checkingOutdated ||
                 checkingAdvisories ||
                 exporting ||
@@ -625,6 +711,7 @@ function ProjectDependencies({
               type="button"
               className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
               disabled={
+                checkingInstalled ||
                 checkingOutdated ||
                 checkingAdvisories ||
                 exporting ||
@@ -643,7 +730,9 @@ function ProjectDependencies({
             <button
               type="button"
               className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
-              disabled={exporting || !api?.live || !inventory?.locked.length}
+              disabled={
+                checkingInstalled || exporting || !api?.live || !inventory?.locked.length
+              }
               onClick={() => void exportSbom()}
               title="Export resolved packages as a CycloneDX 1.5 JSON file"
             >
@@ -660,6 +749,14 @@ function ProjectDependencies({
             className="border-b border-line px-3 py-1.5 text-[10px] text-destructive"
           >
             {exportError}
+          </p>
+        ) : null}
+        {installedError ? (
+          <p
+            role="alert"
+            className="border-b border-line px-3 py-1.5 text-[10px] text-destructive"
+          >
+            {installedError}
           </p>
         ) : null}
         {outdatedError ? (
@@ -867,10 +964,129 @@ function ProjectDependencies({
         <p className="border-t border-line px-3 py-2 text-[10px] text-faint">
           SBOM export writes CycloneDX 1.5 JSON from lockfile-resolved packages.
           The export re-reads the root lockfiles, marks unparsed or truncated
-          lockfiles, and includes no license, hash, or advisory data. Latest
-          release and advisory checks are separate, confirmed network actions.
+          lockfiles, and includes no license, hash, or advisory data.
+          Installed-state checking is a separate local action that reads
+          node_modules metadata for direct npm packages. Latest-release and
+          advisory checks are separate, confirmed network actions.
         </p>
       </Panel>
+
+      {installedReport ? (
+        <Panel
+          title="Installed state"
+          meta={
+            installedIssues > 0
+              ? `${installedIssues} ${
+                  installedIssues === 1 ? "entry needs" : "entries need"
+                } attention`
+              : installedReport.packages.length
+                ? "all checked packages match"
+                : "no results"
+          }
+          flush
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-3 py-2 text-[10px] text-faint">
+            <span>
+              Checked {installedReport.checkedPackages} direct npm package{" "}
+              {installedReport.checkedPackages === 1 ? "entry" : "entries"} at{" "}
+              {formatTime(installedReport.checkedAt)}
+            </span>
+            {installedReport.skippedPackages ? (
+              <span>
+                {installedReport.skippedPackages} direct lockfile{" "}
+                {installedReport.skippedPackages === 1 ? "entry" : "entries"}{" "}
+                skipped (not registry-identified npm or rejected package name)
+              </span>
+            ) : null}
+          </div>
+          {installedReport.truncated ? (
+            <p className="border-b border-line px-3 py-1.5 text-[10px] text-warning">
+              The check reached a safety limit; some package metadata was not
+              verified.
+            </p>
+          ) : null}
+          {installedReport.checkedPackages === 0 ? (
+            <p className="px-4 py-6 text-center text-[11px] text-muted-foreground">
+              No direct registry-identified npm packages were available to
+              check. Only direct npm entries resolved in package-lock.json are
+              checked; Cargo, transitive, local, git, unconfirmed, and
+              rejected-name entries are skipped.
+            </p>
+          ) : installedRows.length === 0 ? (
+            <p className="px-4 py-6 text-center text-[11px] text-muted-foreground">
+              No installed-state result matches the current filter.
+            </p>
+          ) : (
+            <div className="table-wrap w-full overflow-x-auto">
+              <Table className="data-table text-[11.5px]">
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead scope="col">Package</TableHead>
+                    <TableHead scope="col" className="w-[120px]">
+                      Resolved
+                    </TableHead>
+                    <TableHead scope="col" className="w-[120px]">
+                      Installed
+                    </TableHead>
+                    <TableHead scope="col" className="w-[150px]">
+                      Status
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {installedRows.map((pkg) => (
+                    <TableRow
+                      key={`${pkg.source}:${pkg.name}:${pkg.resolvedVersion}`}
+                    >
+                      <TableCell>
+                        <div className="font-mono text-[10.5px] font-medium">
+                          {pkg.name}
+                        </div>
+                        <div className="mt-0.5 text-[9px] text-faint">
+                          npm · {pkg.source}
+                        </div>
+                      </TableCell>
+                      <TableCell className="font-mono text-[10px] text-muted-foreground">
+                        {pkg.resolvedVersion}
+                      </TableCell>
+                      <TableCell className="font-mono text-[10px] text-muted-foreground">
+                        {pkg.installedVersion ?? (
+                          <span
+                            className="text-faint"
+                            title="No installed version was read from node_modules metadata"
+                          >
+                            —
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <span
+                          className={cn(
+                            "inline-flex rounded-[3px] border px-1.5 py-px text-[9px] font-medium",
+                            INSTALLED_STATUS_CLASS[pkg.status]
+                          )}
+                        >
+                          {INSTALLED_STATUS_LABEL[pkg.status]}
+                        </span>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+          <p className="border-t border-line px-3 py-2 text-[10px] text-faint">
+            Reads node_modules/&lt;package&gt;/package.json on explicit action for
+            direct registry-identified npm entries in package-lock.json only.
+            Rejects symlinked or reparse-point paths and metadata outside the
+            project root, and caps checked packages at 200, each metadata file
+            at 256 KiB, and total metadata reads at 4 MiB. It does not check
+            Cargo packages, transitive packages, declared-range compatibility,
+            or advisories, and it does not modify project files or use the
+            network.
+          </p>
+        </Panel>
+      ) : null}
 
       {advisoryReport ? (
         <Panel
@@ -997,9 +1213,9 @@ function ProjectDependencies({
             </p>
           ) : null}
           <p className="border-t border-line px-3 py-2 text-[10px] text-faint">
-            OSV.dev records matched by exact resolved version. Installed state,
-            reachability, and available fixes are not checked. An empty result
-            is not a safety guarantee.
+            This lookup matches OSV.dev records by exact resolved version. It
+            does not check installed state, reachability, or available fixes.
+            An empty result is not a safety guarantee.
           </p>
         </Panel>
       ) : null}
@@ -1139,9 +1355,9 @@ function ProjectDependencies({
             Compares lockfile-resolved direct versions with the current registry
             latest release (npm <code className="font-mono">latest</code> tag;
             crates.io highest stable version when reported, otherwise newest
-            version). It does not check whether the declared requirement accepts
-            that release, installed packages, or advisories, and it does not
-            change project files.
+            version). This check does not check whether the declared requirement
+            accepts that release, installed packages, or advisories, and it does
+            not change project files.
           </p>
         </Panel>
       ) : null}
@@ -1150,16 +1366,20 @@ function ProjectDependencies({
         <p className="p-3 text-[10.5px] leading-relaxed text-muted-foreground">
           This inventory lists direct declarations from supported manifests and
           resolved versions from root-level package-lock.json and Cargo.lock.
-          It does not verify installed packages or query registries on load.
+          It does not read installed packages or query registries on load.
+          Installed-state checking is a separate local action that reads
+          package.json metadata under node_modules for direct registry-identified
+          npm packages in package-lock.json only; it does not check Cargo or
+          transitive packages, declared-range compatibility, or advisories.
           Latest-version checks and advisory checks run only after confirmation:
           latest-version checks send direct registry-identified package names to
           registry.npmjs.org or crates.io and compare the lockfile-resolved
           version with the current latest release; advisory checks send package
-          names, versions, and ecosystems to OSV.dev. Neither proves installed
-          state or whether declared ranges accept the latest release. Other
-          lockfile formats are not parsed. Cargo.lock packages without a
-          registry source, such as workspace members and path dependencies, are
-          marked local.
+          names, versions, and ecosystems to OSV.dev. Neither network check
+          proves installed state or whether declared ranges accept the latest
+          release. Other lockfile formats are not parsed. Cargo.lock packages
+          without a registry source, such as workspace members and path
+          dependencies, are marked local.
           {inventory?.truncated
             ? " The inventory reached a safety limit; entries may be incomplete."
             : ""}

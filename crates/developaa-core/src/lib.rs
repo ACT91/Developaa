@@ -5,7 +5,7 @@ pub mod events;
 
 pub use core::{open_core, Core};
 pub use developaa_projects::{
-    advisory, cyclonedx_sbom, outdated, Dependency, DependencyInventory, DependencyKind,
+    advisory, cyclonedx_sbom, installed, outdated, Dependency, DependencyInventory, DependencyKind,
     LockedDependency,
 };
 pub use error::{Error, Result};

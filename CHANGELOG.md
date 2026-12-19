@@ -23,7 +23,8 @@ stable release exists yet.
 - Dependency inventory links direct declarations with resolved versions from
   root-level package-lock.json and Cargo.lock, marking direct, local, and
   transitive packages. Other lockfile formats are reported but not parsed.
-  Installed packages and automatic advisory feeds are not read.
+  The inventory itself does not read installed packages, and automatic advisory
+  feeds are not read.
 - Export the resolved dependency snapshot as a CycloneDX 1.5 JSON SBOM to a new
   local file chosen by the developer. Package URLs are derived conservatively
   from lockfile entries, unparsed or truncated lockfiles are marked in the BOM,
@@ -34,14 +35,24 @@ stable release exists yet.
   only package names to fixed endpoints for at most 100 distinct direct package
   versions with bounded concurrency, timeouts, redirects, and response sizes;
   local, transitive, unconfirmed, and rejected-name entries are not requested,
-  results stay in the session, and installed state, declared-range
-  compatibility, advisories, and fixes are not checked.
+  results stay in the session, and the network check does not verify installed
+  state, declared-range compatibility, advisories, or fixes.
 - Check registry-identified resolved packages against OSV.dev only after
   explicit confirmation. The check sends only package names, versions, and
   ecosystems to fixed endpoints with bounded queries, timeouts, concurrency, and
   response sizes; results show advisory IDs, summaries, aliases, and severity
   when OSV states it, stay in the session, and do not prove installed state,
   reachability, or fixes.
+- Check installed state locally on explicit action for direct registry-identified
+  npm entries resolved in package-lock.json by reading
+  node_modules/<package>/package.json metadata. The check is local-only with no
+  network access, confirmations, or writes; it rejects symlinked and reparse-point
+  paths, keeps metadata under the registered root, caps checked packages at 200,
+  each metadata file at 256 KiB, and total reads at 4 MiB, reports match,
+  mismatch, missing, and unverified states plus skipped entries and truncation,
+  and keeps results session-only. Cargo and transitive-package installed state,
+  declared-range compatibility, and package.json contents beyond name and
+  version are not checked.
 - API inspector collections, folders, saved requests, environments, variable
   placeholders, authentication helpers, and bounded request history. Collection
   and environment metadata plus redacted history are stored by the local engine
