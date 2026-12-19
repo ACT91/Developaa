@@ -18,15 +18,19 @@ no background upload of workspace data. Its implemented data paths are:
 3. **Desktop source viewing.** The read-only Monaco viewer reads one local source
    file on demand. The file must be inside a registered project root, and its
    contents are never persisted or uploaded.
-4. **Desktop tool actions.** Environment probes, dependency installed-state
-   metadata checks, npm script launch, read-only
-   container inspection, HTTP requests, PostgreSQL, MySQL, and SQLite schema
-   inspection and queries, and the pattern-based security scan run only when the
-   developer explicitly invokes them. Their results are session-scoped except
-   for the saved profile, history, and workspace records described below.
-   Managed-service output is also session-scoped unless the developer explicitly
-   enables opt-in local service log persistence; persisted service logs stay in
-   local app data, are sanitized before writing, bounded, and clearable.
+4. **Desktop and CLI tool actions.** Environment probes, dependency
+   installed-state metadata checks, npm script launch, read-only container
+   inspection, HTTP requests, PostgreSQL, MySQL, and SQLite schema inspection
+   and queries, and the pattern-based security scan run only when the developer
+   explicitly invokes them. The task-oriented CLI can invoke only the read-only
+   subset through the local engine (dependency inventory, local npm
+   installed-state metadata, environment inspection/tool probes, and listening
+   ports); it makes no network request and writes no engine data. Results are
+   session-scoped except for the saved profile, history, and workspace records
+   described below. Managed-service output is also session-scoped unless the
+   developer explicitly enables opt-in local service log persistence; persisted
+   service logs stay in local app data, are sanitized before writing, bounded,
+   and clearable.
 5. **Explicit registry latest-release check.** After a confirmation step in the
    desktop, package names of direct registry-identified lockfile entries are
    requested from fixed `registry.npmjs.org` and `crates.io` endpoints described
@@ -45,8 +49,12 @@ no background upload of workspace data. Its implemented data paths are:
    network service.
 
 The distinction matters. The extension is not a source collector, and the
-desktop viewer and local tools are not protocol features available to IDE
-connectors.
+desktop source viewer is not a protocol feature available to IDE connectors.
+The read-only task-oriented CLI and other authenticated local IPC clients can
+request dependency inventory, the local npm installed-state metadata check,
+environment inspection/tool probes, and the raw listening-port snapshot through
+the documented read-only methods; they do not receive source contents, the
+desktop command surface, or the desktop-only managed-service port annotations.
 
 ## What the VS Code extension collects
 
@@ -141,28 +149,33 @@ registered or refreshed.
 
 ### Environment inspection
 
-For a selected registered workspace, the desktop reads recognised manifest
-files and `package.json` scripts to report declared tooling. It also executes
-fixed version probes for Git, Node.js, npm, Python, Rust, and Docker. It does not
-read `.env` files or credentials, and it does not install or switch runtimes.
-Probe results are held in the desktop session and are not persisted.
+For a selected registered workspace, the desktop and the local IPC
+`environment/inspect` method read recognised manifest files and `package.json`
+scripts to report declared tooling. They also execute fixed version probes for
+Git, Node.js, npm, Python, Rust, and Docker; the IPC `environment/tools` method
+runs only the default probes. These paths share the read-only
+`developaa-environment` crate with the desktop. They do not read `.env` files or
+credentials, and they do not install or switch runtimes. Probe results are
+session-scoped and are not persisted.
 
 ### Dependency inventory
 
-The desktop reads only the supported dependency manifests and recognized
-lockfiles at the registered project root: `package.json`, `Cargo.toml`,
-`pyproject.toml`, `requirements.txt`, `Pipfile`, `go.mod`, `composer.json`,
-`package-lock.json`, and `Cargo.lock`. It returns direct declarations with
-their declared requirement, scope, and source manifest, plus resolved versions
-from the supported lockfiles with a direct, local, or transitive marker. Local
-means a Cargo.lock package without a registry source, such as a workspace member
-or path dependency. Other lockfile formats are reported by name without being
-parsed. The inventory itself does not read installed package directories, query
-a registry, or check advisories. Lockfile reads are bounded by file size and
-entry count. The inventory is computed on request and is not persisted.
+The desktop and the local IPC `dependencies/get` method read only the supported
+dependency manifests and recognized lockfiles at the registered project root:
+`package.json`, `Cargo.toml`, `pyproject.toml`, `requirements.txt`, `Pipfile`,
+`go.mod`, `composer.json`, `package-lock.json`, and `Cargo.lock`. They return
+direct declarations with their declared requirement, scope, and source manifest,
+plus resolved versions from the supported lockfiles with a direct, local, or
+transitive marker. Local means a Cargo.lock package without a registry source,
+such as a workspace member or path dependency. Other lockfile formats are
+reported by name without being parsed. The inventory itself does not read
+installed package directories, query a registry, or check advisories. Lockfile
+reads are bounded by file size and entry count. The inventory is computed on
+request and is not persisted.
 
-A separate explicit local action verifies direct registry-identified npm
-entries resolved in `package-lock.json` against
+A separate explicit local action (desktop command or IPC
+`dependencies/installed`, used by `developaa dependencies --installed`) verifies
+direct registry-identified npm entries resolved in `package-lock.json` against
 `node_modules/<package>/package.json` metadata. It checks at most 200 distinct
 direct npm package versions; transitive entries are not checked, and direct
 local, git, unconfirmed, Cargo, and rejected-name entries are skipped and
@@ -247,13 +260,16 @@ from the IDE.
 
 ### Listening-port inspection
 
-The desktop asks the operating system for listening TCP sockets: `netstat` and
-`tasklist` on Windows, with `lsof` or `ss` as fallbacks on Unix-like systems. It
-reports address, port, process name, and PID for local listeners. A PID that
-exactly matches a service started by Developaa in the current session is labeled
-with that workspace and script; child processes with different PIDs are not
-attributed. The view does not capture packets, inspect traffic, scan remote
-hosts, or infer port conflicts, and its results are not persisted.
+The desktop and the local IPC `ports/list` method ask the operating system for
+listening TCP sockets through the shared `developaa-environment` collector:
+`netstat` and `tasklist` on Windows, with `lsof` or `ss` as fallbacks on
+Unix-like systems. They report address, port, process name, and PID for local
+listeners. In the desktop, a PID that exactly matches a service started by
+Developaa in the current session is labeled with that workspace and script; the
+raw IPC/CLI result carries no managed-service annotations. Child processes with
+different PIDs are not attributed. The view does not capture packets, inspect
+traffic, scan remote hosts, or infer port conflicts, and its results are not
+persisted.
 
 ### Service management
 
@@ -499,28 +515,39 @@ host design, API, and remaining security gates.
 - Frames are capped at 8 MiB; connections are capped at 32; handshakes time out
   after 15 seconds.
 
-The JSON-RPC surface is for IDE connectors. It does not expose file reads,
-command execution, or arbitrary methods. The method table is documented in
-[docs/protocol/ipc.md](../protocol/ipc.md). The desktop's `read_project_source`
-command is a separate Tauri command and is not part of that protocol.
+The JSON-RPC surface serves IDE connectors, the read-only task-oriented CLI, and
+other authenticated local clients. It does not expose source-file reads,
+arbitrary file reads, command execution, or arbitrary methods. It includes
+read-only metadata methods for dependency inventory, local npm installed-state
+metadata, environment probes, and local listening ports. The method table is
+documented in [docs/protocol/ipc.md](../protocol/ipc.md). The desktop's
+`read_project_source` command is a separate Tauri command and is not part of
+that protocol.
 
 ### Threat model and limits
 
 The token protects against accidental cross-user or casual local access. It is
 **not** a sandbox: any process running as the same user can read `runtime.json`
 and connect, just as it can read the Sled database. Developaa is not designed to
-defend a machine against a compromised local account.
+defend a machine against a compromised local account. The task-oriented CLI uses
+the same runtime handshake file and token, sends only documented read-only
+requests, and never prints the token; its engine commands make no network
+request or engine write.
 
 The desktop tools add explicit local surfaces: file reads (source viewer,
 security scan, and local npm installed-state metadata check), process execution
-(npm scripts), read-only container inspection
-through the Docker CLI, and outbound connections (API, PostgreSQL, MySQL, the
-configured Docker daemon/context, the confirmed registry latest-release check,
-and the confirmed OSV.dev advisory check) as well as local SQLite file reads. Their containment, read-only, script allowlist,
-credential-store, and storage rules are the relevant controls. A compromised
-desktop webview could invoke the registered Tauri commands, so validation must be
-enforced in Rust rather than relying on the React UI. The CSP limits remote
-content but is not a substitute for command-level validation.
+(npm scripts), read-only container inspection through the Docker CLI, and
+outbound connections (API, PostgreSQL, MySQL, the configured Docker
+daemon/context, the confirmed registry latest-release check, and the confirmed
+OSV.dev advisory check) as well as local SQLite file reads. Their containment,
+read-only, script allowlist, credential-store, and storage rules are the
+relevant controls. The read-only task-oriented CLI reaches only the documented
+local IPC subset (dependency inventory, local npm installed-state metadata,
+environment inspection/tool probes, and raw listening ports) and cannot invoke
+these desktop-only surfaces. A compromised desktop webview could invoke the
+registered Tauri commands, so validation must be enforced in Rust rather than
+relying on the React UI. The CSP limits remote content but is not a substitute
+for command-level validation.
 
 Starting a project script is equivalent to running that project's code. The
 developer should treat the project as trusted before launching a service. The

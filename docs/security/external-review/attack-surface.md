@@ -23,8 +23,8 @@ model.
 | `export_dependency_sbom` | `workspace_id`, destination | Re-reads the resolved dependency inventory and writes CycloneDX 1.5 JSON only to a new file outside application data; never overwrites; syncs before success and removes partial output on failure. Package URLs are derived conservatively from lockfile entries, and unparsed or truncated lockfiles are marked. No network, license, hash, installed-state, or advisory access. | `sbom` tests; `sbom_export_writes_new_cyclonedx_json_and_refuses_reuse` |
 | `check_dependency_updates` | `workspace_id` | Re-reads the resolved inventory and selects at most 100 distinct direct package versions with confirmed npm or crates.io registry identities; transitive entries are not requested and direct local, git, unconfirmed, and rejected-name entries are skipped. Validates package names and sends only the package name to fixed `registry.npmjs.org/{name}/latest` (scoped npm slash encoded) and `crates.io/api/v1/crates/{name}` endpoints. Redirects disabled; 10 s per-request timeout, 30 s total budget, concurrency 4, 2 MB response cap. Parses only strict semantic versions, reports attempted and skipped counts, truncation, and per-package failure identities (lookup failed or not attempted within the time budget), and keeps results session-only. Does not send versions, project metadata, or lockfile contents. The Rust command does not enforce UI confirmation. | `outdated` tests; desktop HTTP response-cap test |
 | `check_dependency_advisories` | `workspace_id` | Re-reads the resolved inventory and queries fixed OSV.dev endpoints only for registry-identified entries; local, git, and unconfirmed entries are skipped. Caps at 500 queries, 40 detail IDs, and 6 concurrent detail requests; 20 s batch timeout, 8 s per-detail timeout, 30 s detail budget; 4 MB batch and 512 KB detail response caps. Sends only package name, version, and ecosystem; no path, lockfile contents, or SBOM. Reports advisory IDs, summaries, aliases, and severity only when OSV supplies it; results are session-only. The Rust command does not enforce the UI confirmation step. | `advisory` tests; desktop HTTP response-cap test |
-| `inspect_environment` | `workspace_id` | Reads root-level manifests and version files, then runs fixed version probes for Git, Node, npm, Python, Rust, Docker, plus pnpm/Yarn/Bun/Go when declared. Comparisons are advisory and never install or switch tools. | desktop tests |
-| `list_listening_ports` | none | Runs `netstat`/`tasklist` or `lsof`/`ss`; parses local TCP listeners and labels only exact-PID matches to tracked managed services; never attributes child PIDs. | `port_tests`; `attributes_ports_only_to_exact_managed_pid` |
+| `inspect_environment` | `workspace_id` | Reads root-level manifests and version files, then runs fixed version probes for Git, Node, npm, Python, Rust, Docker, plus pnpm/Yarn/Bun/Go when declared. Comparisons are advisory and never install or switch tools. Uses the shared `developaa-environment` crate. | `developaa-environment` `environment` tests |
+| `list_listening_ports` | none | Runs `netstat`/`tasklist` or `lsof`/`ss` through the shared `developaa-environment` collector; parses local TCP listeners and labels only exact-PID matches to tracked managed services; never attributes child PIDs. | `developaa-environment` `ports` tests (`parses_socket_addresses`, `finds_a_live_loopback_listener_within_the_port_refresh_budget`, platform parser tests); `attributes_ports_only_to_exact_managed_pid` |
 | `list_containers` | none | Runs fixed read-only `docker ps --last 100 --format <tab-separated Go template>` through the Docker CLI on PATH, without a shell; 10-second timeout, 1 MiB stdout cap, 16 KiB stderr cap, and 512-character field clipping. Skips malformed lines and empty or non-hex IDs; never starts, stops, restarts, or reads logs from containers, and does not run Compose. Workspace attribution is only a canonicalized exact match between the Compose working-directory label and a registered project root (case-insensitive on Windows); results are session-only. Contacts the Docker daemon/context configured in the developer's Docker CLI, which may be remote. | `containers` tests (`parses_containers_and_maps_compose_working_directory`, `bounded_runner_reports_success_failure_truncation_and_timeout`, `container_runner_fixture`) |
 | `get_api_workspace` | `workspace_id` | Reads stored API collections, environment metadata (secret variables keep only name and flag), and redacted history for a registered workspace. Never returns secret values. | core API tests; desktop `api` tests |
 | `save_api_workspace` | `workspace_id`, collections, environments | Validates IDs, counts, names, templates, headers, URL credential rejection, and payload size before persisting; preserves history; stores secret variables as `value: null`; removes stale credential-store entries for removed or renamed secret variables. | core API tests; `removes_stale_and_workspace_credentials_when_metadata_changes` |
@@ -152,25 +152,56 @@ named pipe or a Unix domain socket; there is no TCP listener.
 | `project/get` | workspace ID | Reads a project snapshot. |
 | `project/list` | none | Lists projects. |
 | `dashboard/get` | none | Reads the dashboard. |
+| `dependencies/get` | workspace ID | Reads supported root manifests and root-level lockfiles for a registered workspace; bounded, with no registry access or writes. |
+| `dependencies/installed` | workspace ID | Runs the local npm-only installed-state metadata check under the canonical registered root with the same package/file/byte caps and symlink/reparse rejection as the desktop command; no network or writes; returns match, mismatch, missing, or unverified plus checked/skipped counts and truncation. |
+| `ports/list` | none | Runs the shared listener collector (`netstat`/`tasklist` or `lsof`/`ss`) in a blocking task and returns raw sorted `ListeningPort[]`; no desktop managed-service annotations. |
+| `environment/inspect` | workspace ID | Reads root-level manifests/version files and runs fixed version probes on the engine host's ambient PATH; advisory only, no install or switch. |
+| `environment/tools` | none | Runs the default fixed version probes only. |
 
 Relevant code:
 
 - `crates/developaa-ipc/src/transport.rs` — endpoint binding, permissions.
 - `crates/developaa-ipc/src/connection.rs` — framing and connection state.
 - `crates/developaa-ipc/src/server.rs` — handshake, limits, method dispatch.
+- `crates/developaa-ipc/src/client.rs` — reusable authenticated client for the read-only CLI; skips notifications and bounds waits.
 - `crates/developaa-protocol/src/runtime.rs` — runtime handshake file and token.
 - `crates/developaa-core/src/server.rs` — method handlers.
+- `crates/developaa-environment/src/environment.rs` and `ports.rs` — shared read-only environment and port inspection used by the desktop and IPC.
+- `crates/developaa-daemon/src/bin/developaa.rs` — plugin lifecycle CLI and read-only engine commands.
 - `extensions/vscode/src/client.ts` and `runtime.ts` — connector side.
 
-Tests: `crates/developaa-ipc` transport/server tests, `tests/ipc-smoke.mjs`.
+Tests: `crates/developaa-ipc` transport/server/client tests,
+`tests/ipc-smoke.mjs`, `tests/cli-e2e.mjs`.
+
+## Task-oriented CLI
+
+`developaa` has two command groups. Engine commands (`status`, `projects`,
+`project`, `diagnostics`, `dependencies [--installed]`, `ports`, `environment`,
+`doctor`) read the runtime handshake file, connect only to the local IPC
+endpoint, and call only the read-only methods listed above. They never print the
+runtime token, write engine data, or make network requests. Workspace selectors
+resolve read-only against `project/list` by exact ID, canonicalized path, or
+case-insensitive unique name; missing or ambiguous selectors exit with code 3,
+and engine/unreachable/handshake failures exit with code 4. `ports` reports raw
+listeners without desktop managed-service annotations. Plugin subcommands remain
+local plugin-store lifecycle operations and reject `--json`. `--runtime-file` or
+`DEVELOPAA_RUNTIME_FILE` selects a non-default handshake path supplied by the
+local caller.
 
 ## Process and OS execution
 
-- Environment probes: `inspect_environment` runs fixed commands with fixed
-  arguments (`git --version`, `node --version`, etc.) and the ambient PATH. It
-  never installs, upgrades, or switches a tool.
-- Port inspection: `list_listening_ports` runs `netstat`/`tasklist` on Windows
-  and `lsof`/`ss` on Unix-like systems.
+- Environment probes: `inspect_environment` in the desktop and
+  `environment/inspect` / `environment/tools` over IPC use the shared
+  `developaa-environment` crate to run fixed commands with fixed arguments
+  (`git --version`, `node --version`, etc.) and the ambient PATH. They never
+  install, upgrade, or switch a tool.
+- Port inspection: the desktop `list_listening_ports` and IPC `ports/list` use
+  the shared `developaa-environment` collector, which runs `netstat`/`tasklist`
+  on Windows and `lsof`/`ss` on Unix-like systems.
+- Task-oriented CLI: engine commands run no local commands themselves; they ask
+  the authenticated engine to run only the documented read-only metadata,
+  version probe, installed-state, or port methods. Plugin subcommands keep their
+  existing local lifecycle behavior.
 - Git: registration and refresh run the developer's `git` executable with fixed
   status arguments in the project root.
 - Project scripts: `start_project_script` and `restart_project_script` run
@@ -254,8 +285,11 @@ Tests: `crates/developaa-storage` migration and preservation tests.
 - Dependency advisory check: `check_dependency_advisories` in the desktop crate
   uses fixed OSV.dev endpoints with package names, versions, and ecosystems of
   registry-identified entries.
-- The local npm installed-state check (`check_dependency_installed_state`) reads
-  bounded `node_modules` metadata only and is not a network action.
+- The local npm installed-state check (`check_dependency_installed_state` and
+  IPC `dependencies/installed`) reads bounded `node_modules` metadata only and
+  is not a network action.
+- Task-oriented CLI: no network access; engine commands use only the read-only
+  local IPC methods above.
 - No telemetry endpoint, account system, or upload path.
 - The desktop loads local bundled assets only; the development server is
   confined to `devCsp`.

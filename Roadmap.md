@@ -4,9 +4,10 @@
 > commitment, or a statement that the described work exists today.
 >
 > **Current baseline:** the local desktop application, embedded Rust engine,
-> VS Code connector, project intelligence, environment and dependency
-> inspection, service management, local port inspection, API and database
-> inspectors, security scan, source viewer, and headless daemon are implemented.
+> read-only task-oriented CLI, VS Code connector, project intelligence,
+> environment and dependency inspection, service management, local port
+> inspection, API and database inspectors, security scan, source viewer, and
+> headless daemon are implemented.
 >
 > **Related documents:**
 > [Product direction](docs/product/vision.md),
@@ -154,7 +155,13 @@ These are not hidden defects; they are the remaining scope.
   source files, and its bounded index reports truncation and inspection
   failures; dependency inspection is capped at 50 available projects per
   refresh.
-- The CLI provides plugin development and lifecycle commands; general project/service/API/database workflows do not yet have CLI commands.
+- The CLI provides plugin development and lifecycle commands plus read-only
+  engine commands (`status`, `projects`, `project`, `diagnostics`,
+  `dependencies`, `ports`, `environment`, `doctor`) over authenticated local
+  IPC, with JSON output and stable exit codes. It does not expose service, API,
+  or database mutations, network registry/advisory checks, or an `open` command,
+  and `ports` omits desktop-only managed-service annotations. Connector protocol
+  hardening beyond the existing handshake and limits is not implemented.
 - VS Code is the only IDE connector. JetBrains and Neovim do not exist.
 - The WASM plugin host, manifest validator, capability router, Rust SDK crate, plugin CLI, local install flow, local Ed25519 signatures, update/rollback, lifecycle audit log, and two internal plugins exist. In-process adversarial fixtures cover denied host calls, failed handlers, malformed payloads, fuel and memory limits, oversized output, traps, missing or malformed exports, empty filesystem preopens, blocked TCP creation, and the guest wall-clock timeout. Trusted publisher verification, process-level isolation, host-handler deadlines, external security review, and marketplace are not implemented.
 - There is no AI integration.
@@ -170,7 +177,7 @@ These are not hidden defects; they are the remaining scope.
 | Runtime reliability | Cross-platform process-tree verification, performance budgets | M1 |
 | Release engineering | Hosted CI and clean-install smoke confirmed; publish signed packages; updater; independent security review | M2 |
 | Daily workflows | HTTP health probes and writable container controls; remaining dependency intelligence; runtime profiles, database drivers/profiles/schema/history/export/cancellation, first-run onboarding, API persistence, service restart/lifecycle/listener reliability, persisted service logs, read-only container inspection, and cross-project search are complete | M3 |
-| Reach | Task-oriented CLI, JetBrains and Neovim connectors, connector protocol hardening | M4 |
+| Reach | Read-only task-oriented CLI implemented; remaining connector protocol hardening, connector test kit, and JetBrains and Neovim connectors | M4 |
 | Plugin contracts | ADRs and v1 manifest/capability schemas exist; external threat-model review remains | M5 |
 | Plugin runtime | WASM host, capability router, package validation, resource limits, guest wall-clock timeout, local lifecycle, permission UI, local signatures, audit log, update/rollback, and in-process adversarial runtime fixtures; trusted publisher keys, process-level isolation, host-handler deadlines, and external review remain | M6 |
 | Internal proof | Two internal plugins run through the host; broaden capability and failure coverage | M7 |
@@ -495,7 +502,7 @@ surfaces land before credential-backed persistence and new network actions.
 
 ### Milestone 4 — Reach: CLI and more editors
 
-**Status:** Planned — can run in parallel with the plugin track
+**Status:** In progress — read-only task-oriented CLI implemented; connector protocol hardening and the JetBrains and Neovim connectors remain
 **Relative size:** L for the CLI and protocol; XL including two connectors
 **Depends on:** M2 for release distribution; M3 is helpful but not required
 **Why it matters:** Developers work in terminals and editors. A workspace tool
@@ -505,10 +512,23 @@ open.
 #### Work
 
 1. **Build a task-oriented CLI.**
-   Introduce a `developaa` binary with commands such as `status`, `projects`,
-   `project`, `diagnostics`, `dependencies`, `ports`, `environment`, `open`, and
-   `doctor`. Support JSON output and stable exit codes for scripts and CI. The
-   CLI talks to the same engine and data; it is not a second implementation.
+   The read-only subset is implemented in the `developaa` binary: `status`,
+   `projects`, `project`, `diagnostics`, `dependencies` (with `--installed` for
+   the local npm metadata check), `ports`, `environment`, and `doctor`, with
+   `--json`, `--runtime-file`/`DEVELOPAA_RUNTIME_FILE`, and stable exit codes
+   (0 success, 1 command/doctor failure, 2 usage, 3 workspace selector not found
+   or ambiguous, 4 engine unavailable or handshake failure). Commands connect to
+   the running desktop or headless engine over authenticated local IPC and call
+   only documented read-only methods; they do not write engine data or contact
+   the network. `ports` returns raw listeners without the desktop's
+   managed-service annotations. Plugin lifecycle subcommands remain unchanged
+   and reject `--json`. The `open` command and service/API/database command
+   surfaces remain unimplemented.
+   Original target: Introduce a `developaa` binary with commands such as
+   `status`, `projects`, `project`, `diagnostics`, `dependencies`, `ports`,
+   `environment`, `open`, and `doctor`. Support JSON output and stable exit codes
+   for scripts and CI. The CLI talks to the same engine and data; it is not a
+   second implementation.
 
 2. **Harden the connector protocol.**
    Add explicit version negotiation, capability discovery, structured errors,
@@ -529,7 +549,9 @@ open.
 
 #### Definition of done
 
-- The CLI reports real engine state and can be used in a script.
+- The CLI reports real engine state, supports JSON output and stable exit codes,
+  and can be used in a script; the read-only CLI part is implemented, while
+  connector protocol hardening and the additional connectors remain open.
 - At least two IDE connectors beyond VS Code pass the same contract tests.
 - Connector version mismatches fail with an actionable message.
 - The connector guide includes a conformance checklist.

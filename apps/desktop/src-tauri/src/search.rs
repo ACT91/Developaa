@@ -13,7 +13,7 @@ use developaa_protocol::types::{now, Diagnostic, ProjectSummary, Severity, Works
 use futures_util::{stream, StreamExt};
 use serde::Serialize;
 
-use crate::ListeningPort;
+use developaa_environment::ports::{sort_ports, ListeningPort};
 
 pub(crate) const MAX_INDEX_PROJECTS: usize = 200;
 pub(crate) const MAX_INDEX_DIAGNOSTICS: usize = 2_000;
@@ -410,7 +410,7 @@ pub(crate) fn compile_index(sources: IndexSources) -> WorkspaceIndex {
     let total_ports;
     let ports: Vec<IndexedPort> = match sources.ports {
         Ok(listeners) => {
-            let mut listeners = crate::sort_ports(listeners);
+            let mut listeners = sort_ports(listeners);
             total_ports = listeners.len();
             ports_truncated = listeners.len() > MAX_INDEX_PORTS;
             listeners.truncate(MAX_INDEX_PORTS);

@@ -286,6 +286,7 @@ try {
 
   const pong = await client.request("ping");
   assert.equal(pong.version, "0.1.0");
+  assert.equal(typeof pong.uptime_seconds, "number");
 
   log("Registering a project");
   const projectsChanged = client.waitForNotification("projects/changed");

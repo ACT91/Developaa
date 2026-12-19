@@ -5,14 +5,15 @@
 //! downloads, or invokes a package manager.
 
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
+use std::process::Command;
 use std::sync::OnceLock;
 
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RequirementStatus {
     Satisfied,
@@ -33,7 +34,7 @@ impl RequirementStatus {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnvironmentRequirement {
     pub tool: String,
@@ -43,6 +44,243 @@ pub struct EnvironmentRequirement {
     pub actual: Option<String>,
     pub status: RequirementStatus,
     pub guidance: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvironmentSnapshot {
+    pub tools: Vec<EnvironmentTool>,
+    pub requirements: Vec<EnvironmentRequirement>,
+    pub scripts: Vec<EnvironmentScript>,
+    pub manifests: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvironmentTool {
+    pub name: String,
+    pub version: Option<String>,
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvironmentScript {
+    pub name: String,
+    pub command: String,
+}
+
+#[derive(Clone, Copy)]
+struct EnvironmentProbe {
+    key: &'static str,
+    name: &'static str,
+    executable: &'static str,
+    args: &'static [&'static str],
+}
+
+const DEFAULT_ENVIRONMENT_PROBES: &[EnvironmentProbe] = &[
+    EnvironmentProbe {
+        key: "git",
+        name: "Git",
+        executable: "git",
+        args: &["--version"],
+    },
+    EnvironmentProbe {
+        key: "node",
+        name: "Node.js",
+        executable: "node",
+        args: &["--version"],
+    },
+    EnvironmentProbe {
+        key: "npm",
+        name: "npm",
+        executable: "npm",
+        args: &["--version"],
+    },
+    EnvironmentProbe {
+        key: "python",
+        name: "Python",
+        executable: "python",
+        args: &["--version"],
+    },
+    EnvironmentProbe {
+        key: "rust",
+        name: "Rust",
+        executable: "rustc",
+        args: &["--version"],
+    },
+    EnvironmentProbe {
+        key: "docker",
+        name: "Docker",
+        executable: "docker",
+        args: &["--version"],
+    },
+];
+
+/// Probe package managers and toolchains only when project metadata declares
+/// them, so the extra process spawns match a real requirement.
+fn required_environment_probe(key: &str) -> Option<EnvironmentProbe> {
+    let probe = match key {
+        "pnpm" => EnvironmentProbe {
+            key: "pnpm",
+            name: "pnpm",
+            executable: "pnpm",
+            args: &["--version"],
+        },
+        "yarn" => EnvironmentProbe {
+            key: "yarn",
+            name: "Yarn",
+            executable: "yarn",
+            args: &["--version"],
+        },
+        "bun" => EnvironmentProbe {
+            key: "bun",
+            name: "Bun",
+            executable: "bun",
+            args: &["--version"],
+        },
+        "go" => EnvironmentProbe {
+            key: "go",
+            name: "Go",
+            executable: "go",
+            args: &["version"],
+        },
+        _ => return None,
+    };
+    Some(probe)
+}
+
+type ProbeResults = HashMap<&'static str, (&'static str, Option<String>)>;
+
+/// Run read-only version checks with fixed arguments and the ambient PATH.
+/// Probes set no working directory and install, upgrade, or fetch nothing.
+fn probe_tools(probes: &[EnvironmentProbe]) -> (ProbeResults, Vec<EnvironmentTool>) {
+    let results: ProbeResults = probes
+        .iter()
+        .map(|probe| {
+            let output = Command::new(probe.executable)
+                .args(probe.args)
+                .output()
+                .ok();
+            let version = output
+                .as_ref()
+                .filter(|result| result.status.success())
+                .map(|result| {
+                    let stdout = String::from_utf8_lossy(&result.stdout).trim().to_string();
+                    if stdout.is_empty() {
+                        String::from_utf8_lossy(&result.stderr).trim().to_string()
+                    } else {
+                        stdout
+                    }
+                })
+                .filter(|value| !value.is_empty());
+            (probe.key, (probe.name, version))
+        })
+        .collect();
+
+    let tools = probes
+        .iter()
+        .map(|probe| {
+            let version = results
+                .get(probe.key)
+                .and_then(|(_, version)| version.clone());
+            EnvironmentTool {
+                name: probe.name.to_string(),
+                available: version.is_some(),
+                version,
+            }
+        })
+        .collect();
+    (results, tools)
+}
+
+/// Probe the default local tools without comparing them with any project.
+pub fn default_tools() -> Vec<EnvironmentTool> {
+    probe_tools(DEFAULT_ENVIRONMENT_PROBES).1
+}
+
+/// Inspect one registered project root: list recognized manifests, read
+/// declared npm scripts and tool requirements, and compare them with locally
+/// available tool versions. This action is read-only and offline.
+pub fn inspect_project(root: &Path) -> EnvironmentSnapshot {
+    let mut manifests = Vec::new();
+    for name in [
+        "package.json",
+        "Cargo.toml",
+        "pyproject.toml",
+        "requirements.txt",
+        "go.mod",
+        "pom.xml",
+        "build.gradle",
+        "composer.json",
+        "Gemfile",
+        "docker-compose.yml",
+        "compose.yaml",
+        "Dockerfile",
+    ] {
+        if root.join(name).is_file() {
+            manifests.push(name.to_string());
+        }
+    }
+    let scripts = std::fs::read(root.join("package.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|json| {
+            json.get("scripts")
+                .and_then(serde_json::Value::as_object)
+                .cloned()
+        })
+        .map(|items| {
+            items
+                .into_iter()
+                .map(|(name, command)| EnvironmentScript {
+                    name,
+                    command: command.as_str().unwrap_or("").to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let expected = collect_requirements(root);
+    let mut probes = DEFAULT_ENVIRONMENT_PROBES.to_vec();
+    for requirement in &expected {
+        if !probes.iter().any(|probe| probe.key == requirement.tool_key) {
+            if let Some(probe) = required_environment_probe(&requirement.tool_key) {
+                probes.push(probe);
+            }
+        }
+    }
+    let (results, tools) = probe_tools(&probes);
+
+    let mut requirements: Vec<EnvironmentRequirement> = expected
+        .into_iter()
+        .map(|item| {
+            let (display, output) = results
+                .get(item.tool_key.as_str())
+                .map(|(name, version)| (*name, version.as_deref()))
+                .unwrap_or((item.tool_key.as_str(), None));
+            let evaluation = evaluate_requirement(display, &item.expected, output);
+            EnvironmentRequirement {
+                tool: display.to_string(),
+                expected: item.expected,
+                source: item.source,
+                actual: evaluation.actual,
+                status: evaluation.status,
+                guidance: evaluation.guidance,
+            }
+        })
+        .collect();
+    requirements.sort_by(|left, right| {
+        left.status
+            .rank()
+            .cmp(&right.status.rank())
+            .then_with(|| left.tool.cmp(&right.tool))
+    });
+
+    EnvironmentSnapshot {
+        tools,
+        requirements,
+        scripts,
+        manifests,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

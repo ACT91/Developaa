@@ -48,15 +48,19 @@ cargo build --workspace
 cargo test --workspace
 ```
 
-This builds the core libraries, the IPC transport, and the headless daemon.
+This builds the core libraries, the shared read-only environment crate, the IPC
+transport, the headless daemon, and the `developaa` CLI binary.
 
-To verify the full local stack without opening the desktop, run the smoke test.
-It builds the daemon, starts it on a private endpoint, performs the token
-handshake, registers a temporary workspace, publishes diagnostics/git/activity,
-and checks the dashboard:
+To verify the full local stack without opening the desktop, run the smoke tests.
+`tests/ipc-smoke.mjs` builds the daemon, starts it on a private endpoint,
+performs the token handshake, registers a temporary workspace, publishes
+diagnostics/git/activity, and checks the dashboard. `tests/cli-e2e.mjs` also
+exercises the read-only `developaa` CLI commands, JSON output, and stable exit
+codes against a headless engine:
 
 ```bash
 node tests/ipc-smoke.mjs
+node tests/cli-e2e.mjs
 ```
 
 ## 2. Run the desktop app
@@ -211,8 +215,38 @@ cargo run -p developaa-daemon -- --no-runtime-file
 The daemon and the desktop cannot run at the same time because Sled holds an
 exclusive lock on the data directory. Stop one before starting the other.
 
-`developaa-daemon` is a headless core process. It is not the planned
-task-oriented CLI.
+### Task-oriented CLI
+
+`developaa-daemon` is a headless core process. `developaa` is the
+task-oriented CLI; both binaries are built by
+`cargo build -p developaa-daemon --locked`. Engine commands are read-only and
+connect to the running desktop app or headless engine through the local runtime
+handshake file:
+
+```bash
+cargo run -p developaa-daemon --bin developaa -- --help
+cargo run -p developaa-daemon --bin developaa -- status
+cargo run -p developaa-daemon --bin developaa -- projects --json
+cargo run -p developaa-daemon --bin developaa -- dependencies demo-app --installed
+cargo run -p developaa-daemon --bin developaa -- --runtime-file D:\tmp\runtime.json doctor --json
+```
+
+Available engine commands are `status`, `projects`, `project <workspace>`,
+`diagnostics [workspace] [--severity]`, `dependencies <workspace> [--installed]`,
+`ports`, `environment <workspace>`, and `doctor`. Workspace selectors accept an
+exact workspace ID, a path, or a unique case-insensitive name. `--json` prints
+machine-readable output, `--runtime-file` or `DEVELOPAA_RUNTIME_FILE` selects a
+non-default handshake file, and exit codes are stable: 0 success, 1 command or
+doctor failure, 2 usage or unsupported option combination, 3 workspace selector
+not found or ambiguous, 4 engine unavailable or handshake failure. The CLI
+never prints the runtime token, writes no engine data, and makes no network
+requests. `ports` returns raw listener metadata without the desktop's
+managed-service annotations. Plugin lifecycle commands are unchanged, stay
+local, and reject `--json`:
+
+```bash
+cargo run -p developaa-daemon --bin developaa -- plugin --help
+```
 
 ## Data locations
 

@@ -212,7 +212,7 @@ intelligence are planned.
 | Security Inspection | Partial | Local pattern scan only; advisory lookup is a separate dependency action; broader advisory intelligence is planned |
 | Extension Platform | Planned | Plugin host, SDK, permissions, signing, sandbox, marketplace |
 | AI Integration | Planned | No provider or context assembly surface |
-| CLI | Planned | Headless daemon exists; no task-oriented CLI |
+| CLI | Available (read-only) | Read-only engine commands (`status`, `projects`, `project`, `diagnostics`, `dependencies`, `ports`, `environment`, `doctor`) over authenticated local IPC with JSON output and stable exit codes, plus local plugin lifecycle commands; requires a running desktop or headless engine; no service/API/database mutations, `open`, or network dependency checks; `ports` omits desktop managed-service annotations |
 | Additional IDE connectors | Planned | JetBrains and Neovim |
 
 ### 5.1 Project intelligence
@@ -253,8 +253,12 @@ package name and validated version, rejects symlinked and platform reparse-point
 paths, keeps metadata under the registered root, caps checked packages at 200,
 each metadata file at 256 KiB, and total reads at 4 MiB, reports match,
 mismatch, missing, and unverified states plus skipped entries and truncation,
-uses no network, and writes nothing. Cargo and transitive-package installed
-state, declared-range compatibility, other lockfile formats, automated advisory
+uses no network, and writes nothing. The read-only task-oriented CLI exposes the
+dependency inventory, the local npm installed-state check, environment
+inspection, and port listing through the same engine and shared
+`developaa-environment` crate; it does not expose the confirmed network checks
+or any mutation. Cargo and transitive-package installed state, declared-range
+compatibility, other lockfile formats, automated advisory
 feeds, reachability, and fix guidance remain future work.
 
 ### 5.3 Services and logs
@@ -390,7 +394,7 @@ boundary and outstanding gates.
 ## 8. Architecture
 
 ```text
-Experience          Desktop (available) · plugin CLI (available) · IDE connectors (VS Code available)
+Experience          Desktop (available) · read-only CLI (available) · plugin CLI (available) · IDE connectors (VS Code available)
                     │
 Interface           Tauri command surface · authenticated local JSON-RPC
                     │
@@ -402,8 +406,12 @@ Platform            Tokio · Sled · local runtime handshake · Tauri packaging
 ```
 
 The engine is a library embedded by the desktop and by the headless daemon. It is
-not an HTTP service. IDE connectors are stateless metadata adapters. Desktop tool
-adapters are explicit local actions and are not exposed to connectors.
+not an HTTP service. The task-oriented CLI talks to the running engine over
+authenticated local IPC; it is not a second implementation. IDE connectors are
+stateless metadata adapters. Desktop tool adapters are explicit local actions;
+the read-only environment, dependency, and port subset is available over
+authenticated local IPC to the CLI, while source viewing, network checks,
+service controls, HTTP, and database tools remain desktop-only.
 
 ## 9. Surfaces
 
@@ -412,7 +420,7 @@ adapters are explicit local actions and are not exposed to connectors.
 | Desktop | Available | Primary local workspace and all current tool surfaces |
 | VS Code connector | Available | Metadata-only project registration and collection |
 | Headless daemon | Available | Engine without the desktop window |
-| Task-oriented CLI | Planned | Scriptable local status and checks |
+| Task-oriented CLI | Available (read-only) | Scriptable local status, diagnostics, dependencies, ports, environment, and doctor over authenticated local IPC; requires a running engine; plugin lifecycle commands remain local |
 | JetBrains connector | Planned | Same metadata model, native distribution |
 | Neovim connector | Planned | Same metadata model, Lua-based connector |
 | Plugin platform | Planned | Third-party capabilities behind a permissioned host |
@@ -433,6 +441,9 @@ adapters are explicit local actions and are not exposed to connectors.
 - Cross-project search assembles a bounded session-only index from local
   project metadata, diagnostics, supported dependency files, and TCP listeners;
   it does not read source files, persist, or contact the network.
+- The task-oriented CLI connects only to the authenticated local engine, sends
+  documented read-only requests, never prints the runtime token, and makes no
+  network request or engine write.
 - Service output is session-scoped in memory by default. Opt-in persisted service
   logs stay local in the application data directory, are sanitized before
   writing, bounded, and clearable, and are not written to Sled. Container
@@ -456,8 +467,8 @@ No dates or delivery commitments are implied.
    source preview, and headless engine.
 2. **Hardening — in progress.** Process lifecycle tests, network and database
    limits, packaging, accessibility, and documentation accuracy.
-3. **Reach.** Task-oriented CLI, additional IDE connectors, and environment
-   profiles.
+3. **Reach.** Read-only task-oriented CLI is implemented; remaining additional
+   IDE connectors and environment profiles.
 4. **Data and services.** Service history, writable container lifecycle
    controls, and remaining
    cross-tool depth; saved API collections, read-only database
@@ -482,15 +493,20 @@ No dates or delivery commitments are implied.
 
 ## 13. Current status
 
-The desktop application, Rust engine, VS Code connector, project intelligence,
-developer tool views, plugin host, local Rust SDK, plugin CLI, template,
-in-process adversarial runtime fixtures, and two internal plugins are
-implemented. The host supports local package installation, execution, local
-signing, update/rollback, a lifecycle audit log, a guest wall-clock timeout, and
-in-process adversarial runtime tests. The external Developer Preview is not
-ready: trusted publisher verification, process-level isolation, host-handler
-deadlines, external security review, and a preview with non-contributor
-developers remain. Marketplace work is gated on that preview.
+The desktop application, Rust engine, read-only task-oriented CLI, VS Code
+connector, project intelligence, developer tool views, plugin host, local Rust
+SDK, plugin CLI, template, in-process adversarial runtime fixtures, and two
+internal plugins are implemented. The read-only CLI covers engine status,
+projects, project details, diagnostics, dependency inventory plus the local npm
+installed-state check, ports, environment inspection, and doctor with JSON output
+and stable exit codes; service/API/database mutations, `open`, and network
+dependency checks remain desktop-only or unimplemented. The host supports local
+package installation, execution, local signing, update/rollback, a lifecycle
+audit log, a guest wall-clock timeout, and in-process adversarial runtime tests.
+The external Developer Preview is not ready: trusted publisher verification,
+process-level isolation, host-handler deadlines, external security review, and a
+preview with non-contributor developers remain. Marketplace work is gated on that
+preview.
 
 There is no demo mode, sample workspace, or fabricated project data. A first-run
 guide explains the local boundary, registers a real folder, and points to the

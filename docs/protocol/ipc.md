@@ -1,8 +1,8 @@
 # Local IPC protocol
 
-Developaa connectors talk to the core over a private local endpoint using
-newline-delimited JSON-RPC 2.0. There is no TCP listener and no network
-transport.
+Developaa connectors and the read-only task-oriented CLI talk to the core over
+a private local endpoint using newline-delimited JSON-RPC 2.0. There is no TCP
+listener and no network transport.
 
 - **Windows:** named pipe `\\.\pipe\developaa`
 - **Unix:** `$XDG_RUNTIME_DIR/developaa/developaa.sock` (or
@@ -80,12 +80,13 @@ connection is closed.
 
 ## Methods
 
-All parameters and results use camelCase JSON.
+Parameters and results use camelCase JSON except where noted; `ping` returns
+`uptime_seconds` in snake_case (matching its serialized result struct).
 
 | Method | Params | Result |
 | --- | --- | --- |
 | `initialize` | `token`, `protocolVersion`, `client` | `InitializeResult` |
-| `ping` | `{}` | `{ version, uptimeSeconds }` |
+| `ping` | `{}` | `{ version, uptime_seconds }` |
 | `workspace/register` | `workspaceId`, `path`, optional `ide`, `language`, `framework` | `ProjectInfo` |
 | `workspace/unregister` | `workspaceId` | `null` |
 | `diagnostics/publish` | `workspaceId`, `diagnostics[]` | `ProjectSnapshot` |
@@ -94,10 +95,32 @@ All parameters and results use camelCase JSON.
 | `project/get` | `workspaceId` | `ProjectSnapshot` |
 | `project/list` | `{}` | `ProjectSummary[]` |
 | `dashboard/get` | `{}` | `DashboardSnapshot` |
+| `dependencies/get` | `workspaceId` | `DependencyInventory` |
+| `dependencies/installed` | `workspaceId` | `InstalledReport` |
+| `ports/list` | `{}` | `ListeningPort[]` |
+| `environment/inspect` | `workspaceId` | `EnvironmentSnapshot` |
+| `environment/tools` | `{}` | `EnvironmentTool[]` |
 
 `diagnostics/publish`, `git/publish`, and `activity/publish` may also be sent as
 notifications (no `id`, no response). `workspace/register` must be a request
 because the connector needs the assigned project info.
+
+The last five methods are the read-only local IPC surface used by the
+task-oriented CLI and are also available to other authenticated local clients.
+`dependencies/get` reads supported root manifests and root-level lockfiles for a
+registered workspace and does not read installed packages or contact registries.
+`dependencies/installed` additionally runs the local npm-only installed-state
+metadata check under the canonical registered root: bounded
+`node_modules/<package>/package.json` reads, symlink/reparse-point rejection, no
+network, and no writes. `environment/inspect` reads root-level manifests and
+version files and runs fixed version probes against the engine host's ambient
+`PATH`; `environment/tools` runs only the default fixed version probes. Neither
+installs or switches tools. `ports/list` collects local TCP listeners with
+`netstat`/`tasklist` or `lsof`/`ss` and returns them sorted by port, address, and
+PID. The raw IPC result contains no desktop managed-service annotations
+(`workspaceId` and `script`); those are added only inside the desktop host.
+Environment and port inspection share the read-only `developaa-environment`
+crate with the desktop.
 
 `workspace/register` treats the project path as the identity. The core normalizes
 the path, derives a stable `ws-` identifier, and reuses an existing record when
@@ -185,6 +208,24 @@ subscription call; every authenticated connection receives core events.
 use this socket; it subscribes directly to the in-process `CoreEvent` stream.
 Both carry the same information.
 
+## Task-oriented CLI client
+
+The `developaa` binary's read-only engine commands connect to the running desktop
+or headless engine using the runtime handshake file (the platform default,
+`--runtime-file`, or `DEVELOPAA_RUNTIME_FILE`). They send `initialize` with
+`kind: "cli"` and the runtime token, then call only the read-only methods listed
+above: `ping`, `project/list`, `project/get`, `dashboard/get`,
+`dependencies/get`, `dependencies/installed`, `ports/list`,
+`environment/inspect`, and `environment/tools`.
+
+The reusable `developaa-ipc` client skips live-update notifications while waiting
+for the response with the matching request ID, applies a 15-second handshake
+timeout and a 30-second request timeout, and never logs or prints the runtime
+token. The CLI bounds connect plus handshake at 25 seconds. Engine commands are
+read-only: they do not write engine data and do not expose the latest-release,
+advisory, service, API, or database actions. Plugin lifecycle subcommands stay
+local to the plugin store and reject `--json`.
+
 ## Errors
 
 | Code | Meaning |
@@ -213,3 +254,5 @@ fields are allowed within a version.
 - 2,000 diagnostics per update by default in the VS Code connector, capped at
   5,000 and clamped by the core's diagnostics manager.
 - A 200-file cap on changed paths reported by the VS Code connector.
+- The task-oriented CLI bounds connect plus handshake at 25 seconds, requests
+  at 30 seconds, and workspace selection to the engine's project list.

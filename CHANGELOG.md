@@ -134,6 +134,35 @@ stable release exists yet.
   on Windows.
 - Enforced startup, dashboard, diagnostics, and memory budgets in hosted CI.
 
+### Task-oriented CLI
+
+- Added the `developaa` read-only engine commands over authenticated local IPC:
+  `status`, `projects`, `project`, `diagnostics` (with severity filtering),
+  `dependencies` (with `--installed` for the local npm metadata check), `ports`,
+  `environment`, and `doctor`. Workspace selectors accept an exact workspace ID,
+  a path, or a unique name. `--json` prints JSON for engine commands and is
+  rejected for plugin commands; `--runtime-file`/`DEVELOPAA_RUNTIME_FILE`
+  selects a non-default handshake file. Exit codes are stable: 0 success, 1
+  command or failed doctor check, 2 usage/unsupported option combination, 3
+  workspace selector not found or ambiguous, 4 engine unavailable or handshake
+  failure.
+- Added the reusable authenticated `developaa-ipc` client with a 15-second
+  handshake timeout, 30-second request timeout, notification skipping while
+  awaiting a matching response ID, and CLI connect/handshake bound of 25 seconds.
+  The runtime token is never printed or logged.
+- Added read-only IPC methods `dependencies/get`, `dependencies/installed`,
+  `ports/list`, `environment/inspect`, and `environment/tools`. The CLI and raw
+  IPC results make no network requests and no writes; `ports` omits the
+  desktop's managed-service annotations, and network latest-release/advisory
+  checks, service/API/database mutations, source viewing, and `open` remain
+  desktop-only or unimplemented.
+- Moved read-only environment requirement evaluation/probing and listening-port
+  collection into the shared `developaa-environment` crate used by both the
+  desktop and IPC server.
+- Added `crates/developaa-ipc` client tests and `tests/cli-e2e.mjs` (run in CI)
+  covering real engine commands, JSON output, token non-disclosure, and exit
+  codes.
+
 ### Plugin platform (local preview)
 
 - Wasmtime host with manifest validation, explicit capabilities, fuel, memory,
@@ -150,7 +179,7 @@ stable release exists yet.
 ### Release engineering
 
 - Hosted CI matrix on Windows, macOS, and Linux covering formatting, Clippy,
-  Rust tests, desktop tests and build, connector compile, IPC smoke tests,
+  Rust tests, desktop tests and build, connector compile, IPC and CLI smoke tests,
   plugin platform tests, and the M1 performance gate.
 - Unsigned MSI/NSIS, DMG, and DEB package builds with clean-install jobs that
   install, launch, authenticate, register and remove a temporary project, then
