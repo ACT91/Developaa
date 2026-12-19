@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  ArrowUpCircle,
   Check,
   Clock3,
   Copy,
@@ -53,6 +54,9 @@ import type {
   DependencyInventory,
   DependencyKind,
   LockedDependency,
+  OutdatedFailureKind,
+  OutdatedReport,
+  OutdatedStatus,
   PriorityIssue,
   ProjectSnapshot,
   Severity,
@@ -192,6 +196,25 @@ const ADVISORY_SEVERITY_CLASS: Record<string, string> = {
   info: "border-line bg-raised text-muted-foreground",
 };
 
+const OUTDATED_STATUS_LABEL: Record<OutdatedStatus, string> = {
+  current: "Current",
+  updateAvailable: "Update available",
+  aheadOfLatest: "Ahead of latest",
+  incomparable: "Cannot compare",
+};
+
+const OUTDATED_STATUS_CLASS: Record<OutdatedStatus, string> = {
+  current: "border-success/30 bg-success/10 text-success",
+  updateAvailable: "border-warning/30 bg-warning/10 text-warning",
+  aheadOfLatest: "border-info/30 bg-info/10 text-info",
+  incomparable: "border-line bg-raised text-muted-foreground",
+};
+
+const OUTDATED_FAILURE_LABEL: Record<OutdatedFailureKind, string> = {
+  lookupFailed: "lookup failed",
+  budgetExceeded: "not attempted within the time budget",
+};
+
 function ProjectDependencies({
   projectId,
   query,
@@ -209,6 +232,12 @@ function ProjectDependencies({
   const [advisoryError, setAdvisoryError] = useState<string | null>(null);
   const [checkingAdvisories, setCheckingAdvisories] = useState(false);
   const [advisoryConsent, setAdvisoryConsent] = useState(false);
+  const [outdatedReport, setOutdatedReport] = useState<OutdatedReport | null>(
+    null
+  );
+  const [outdatedError, setOutdatedError] = useState<string | null>(null);
+  const [checkingOutdated, setCheckingOutdated] = useState(false);
+  const [outdatedConsent, setOutdatedConsent] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -244,6 +273,9 @@ function ProjectDependencies({
     setAdvisoryReport(null);
     setAdvisoryError(null);
     setAdvisoryConsent(false);
+    setOutdatedReport(null);
+    setOutdatedError(null);
+    setOutdatedConsent(false);
   }, [attempt, projectId]);
 
   const normalized = query.trim().toLowerCase();
@@ -296,6 +328,19 @@ function ProjectDependencies({
     }
     return rows;
   }, [advisoryReport]);
+
+  const outdatedRows = useMemo(() => {
+    const items = outdatedReport?.packages ?? [];
+    if (!normalized) {
+      return items;
+    }
+    return items.filter((pkg) =>
+      [pkg.name, pkg.version, pkg.latestVersion, pkg.ecosystem, pkg.source]
+        .join(" ")
+        .toLowerCase()
+        .includes(normalized)
+    );
+  }, [outdatedReport, normalized]);
 
   const lockSourceFor = (manifest: string) =>
     manifest === "package.json"
@@ -356,6 +401,26 @@ function ProjectDependencies({
     }
   };
 
+  const checkUpdates = async () => {
+    if (!api) {
+      return;
+    }
+    setOutdatedConsent(false);
+    setCheckingOutdated(true);
+    setOutdatedError(null);
+    try {
+      const report = await api.checkDependencyUpdates(projectId);
+      setOutdatedReport(report);
+    } catch (caught) {
+      setOutdatedReport(null);
+      setOutdatedError(
+        caught instanceof Error ? caught.message : String(caught)
+      );
+    } finally {
+      setCheckingOutdated(false);
+    }
+  };
+
   const checkAdvisories = async () => {
     if (!api) {
       return;
@@ -409,6 +474,9 @@ function ProjectDependencies({
     },
     { runtime: 0, development: 0, build: 0, peer: 0, optional: 0 }
   );
+  const outdatedUpdates =
+    outdatedReport?.packages.filter((pkg) => pkg.status === "updateAvailable")
+      .length ?? 0;
 
   return (
     <div className="tab-body flex flex-col gap-3">
@@ -538,6 +606,26 @@ function ProjectDependencies({
               type="button"
               className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
               disabled={
+                checkingOutdated ||
+                checkingAdvisories ||
+                exporting ||
+                !api?.live ||
+                !inventory?.locked.some((entry) => entry.direct)
+              }
+              onClick={() => {
+                setOutdatedError(null);
+                setOutdatedConsent(true);
+              }}
+              title="Compare direct resolved versions with registry latest releases after confirmation"
+            >
+              <ArrowUpCircle size={11} />
+              {checkingOutdated ? "Checking latest…" : "Check latest"}
+            </button>
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
+              disabled={
+                checkingOutdated ||
                 checkingAdvisories ||
                 exporting ||
                 !api?.live ||
@@ -574,6 +662,14 @@ function ProjectDependencies({
             {exportError}
           </p>
         ) : null}
+        {outdatedError ? (
+          <p
+            role="alert"
+            className="border-b border-line px-3 py-1.5 text-[10px] text-destructive"
+          >
+            {outdatedError}
+          </p>
+        ) : null}
         {advisoryError ? (
           <p
             role="alert"
@@ -581,6 +677,42 @@ function ProjectDependencies({
           >
             {advisoryError}
           </p>
+        ) : null}
+        {outdatedConsent ? (
+          <div
+            role="region"
+            aria-label="Latest-version check confirmation"
+            className="border-b border-line bg-raised/40 px-3 py-2.5"
+          >
+            <p className="text-[10.5px] leading-relaxed text-muted-foreground">
+              Send the names of up to 100 direct registry-identified packages
+              to{" "}
+              <code className="font-mono text-foreground">registry.npmjs.org</code>{" "}
+              and{" "}
+              <code className="font-mono text-foreground">crates.io</code> to
+              compare resolved versions with current latest releases? Entries
+              that are local, transitive, unconfirmed, or have a rejected
+              package name are skipped. Package versions, project name, path,
+              lockfile contents, and SBOM are not sent, and results stay in this
+              session.
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="rounded border border-line-strong bg-raised px-2 py-1 text-[10px] font-medium text-foreground hover:bg-surface"
+                onClick={() => void checkUpdates()}
+              >
+                Check registries
+              </button>
+              <button
+                type="button"
+                className="rounded px-2 py-1 text-[10px] text-muted-foreground hover:text-foreground"
+                onClick={() => setOutdatedConsent(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
         ) : null}
         {advisoryConsent ? (
           <div
@@ -735,8 +867,8 @@ function ProjectDependencies({
         <p className="border-t border-line px-3 py-2 text-[10px] text-faint">
           SBOM export writes CycloneDX 1.5 JSON from lockfile-resolved packages.
           The export re-reads the root lockfiles, marks unparsed or truncated
-          lockfiles, and includes no license, hash, or advisory data. Advisory
-          checks are a separate, confirmed OSV.dev lookup.
+          lockfiles, and includes no license, hash, or advisory data. Latest
+          release and advisory checks are separate, confirmed network actions.
         </p>
       </Panel>
 
@@ -872,13 +1004,159 @@ function ProjectDependencies({
         </Panel>
       ) : null}
 
+      {outdatedReport ? (
+        <Panel
+          title="Latest registry versions"
+          meta={
+            outdatedUpdates > 0
+              ? `${outdatedUpdates} ${
+                  outdatedUpdates === 1 ? "package has" : "packages have"
+                } updates`
+              : outdatedReport.packages.length
+                ? "no updates found"
+                : "no results"
+          }
+          flush
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-3 py-2 text-[10px] text-faint">
+            <span>
+              Attempted {outdatedReport.checkedPackages} direct registry{" "}
+              {outdatedReport.checkedPackages === 1 ? "lookup" : "lookups"} at{" "}
+              {formatTime(outdatedReport.checkedAt)}
+            </span>
+            {outdatedReport.skippedPackages ? (
+              <span>
+                {outdatedReport.skippedPackages} direct lockfile{" "}
+                {outdatedReport.skippedPackages === 1 ? "entry" : "entries"}{" "}
+                skipped (local, unconfirmed, or rejected package name)
+              </span>
+            ) : null}
+            {outdatedReport.failures.length ? (
+              <span className="text-warning">
+                {outdatedReport.failures.length} package{" "}
+                {outdatedReport.failures.length === 1 ? "lookup" : "lookups"}{" "}
+                did not return a latest version
+              </span>
+            ) : null}
+          </div>
+          {outdatedReport.failures.length ? (
+            <details className="border-b border-line px-3 py-2 text-[10px]">
+              <summary className="cursor-pointer select-none text-warning">
+                Show failed or unfinished lookups
+              </summary>
+              <ul className="mt-1.5 space-y-1">
+                {outdatedReport.failures.map((failure) => (
+                  <li
+                    key={`${failure.ecosystem}:${failure.name}:${failure.version}:${failure.source}:${failure.kind}`}
+                    className="flex flex-wrap items-baseline gap-x-2 text-[9.5px]"
+                  >
+                    <span className="font-mono text-foreground">
+                      {failure.name}@{failure.version}
+                    </span>
+                    <span className="text-faint">
+                      {failure.ecosystem} · {failure.source}
+                    </span>
+                    <span className="text-warning">
+                      {OUTDATED_FAILURE_LABEL[failure.kind]}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
+          {outdatedReport.truncated ? (
+            <p className="border-b border-line px-3 py-1.5 text-[10px] text-warning">
+              The check reached a safety limit or its time budget; some packages
+              may be missing.
+            </p>
+          ) : null}
+          {outdatedReport.checkedPackages === 0 &&
+          outdatedReport.failures.length === 0 ? (
+            <p className="px-4 py-6 text-center text-[11px] text-muted-foreground">
+              No direct registry-identified packages were available to check.
+              Local, transitive, unconfirmed, and rejected-name entries are not
+              sent to the registries.
+            </p>
+          ) : outdatedRows.length === 0 ? (
+            <p className="px-4 py-6 text-center text-[11px] text-muted-foreground">
+              {outdatedReport.packages.length
+                ? "No latest-version result matches the current filter."
+                : "No latest versions were retrieved. Failed or unfinished lookups are listed above."}
+            </p>
+          ) : (
+            <div className="table-wrap w-full overflow-x-auto">
+              <Table className="data-table text-[11.5px]">
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead scope="col">Package</TableHead>
+                    <TableHead scope="col" className="w-[120px]">
+                      Resolved
+                    </TableHead>
+                    <TableHead scope="col" className="w-[120px]">
+                      Latest
+                    </TableHead>
+                    <TableHead scope="col" className="w-[150px]">
+                      Status
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {outdatedRows.map((pkg) => (
+                    <TableRow
+                      key={`${pkg.ecosystem}:${pkg.name}:${pkg.version}:${pkg.source}`}
+                    >
+                      <TableCell>
+                        <div className="font-mono text-[10.5px] font-medium">
+                          {pkg.name}
+                        </div>
+                        <div className="mt-0.5 text-[9px] text-faint">
+                          {pkg.ecosystem} · {pkg.source}
+                        </div>
+                      </TableCell>
+                      <TableCell className="font-mono text-[10px] text-muted-foreground">
+                        {pkg.version}
+                      </TableCell>
+                      <TableCell className="font-mono text-[10px] text-muted-foreground">
+                        {pkg.latestVersion}
+                      </TableCell>
+                      <TableCell>
+                        <span
+                          className={cn(
+                            "inline-flex rounded-[3px] border px-1.5 py-px text-[9px] font-medium",
+                            OUTDATED_STATUS_CLASS[pkg.status]
+                          )}
+                        >
+                          {OUTDATED_STATUS_LABEL[pkg.status]}
+                        </span>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+          <p className="border-t border-line px-3 py-2 text-[10px] text-faint">
+            Compares lockfile-resolved direct versions with the current registry
+            latest release (npm <code className="font-mono">latest</code> tag;
+            crates.io highest stable version when reported, otherwise newest
+            version). It does not check whether the declared requirement accepts
+            that release, installed packages, or advisories, and it does not
+            change project files.
+          </p>
+        </Panel>
+      ) : null}
+
       <Panel title="Inventory boundary" flush>
         <p className="p-3 text-[10.5px] leading-relaxed text-muted-foreground">
           This inventory lists direct declarations from supported manifests and
           resolved versions from root-level package-lock.json and Cargo.lock.
-          It does not verify installed packages, detect outdated releases, or
-          query registries. Advisory checks run only after confirmation and send
-          just package names, versions, and ecosystems to OSV.dev. Other
+          It does not verify installed packages or query registries on load.
+          Latest-version checks and advisory checks run only after confirmation:
+          latest-version checks send direct registry-identified package names to
+          registry.npmjs.org or crates.io and compare the lockfile-resolved
+          version with the current latest release; advisory checks send package
+          names, versions, and ecosystems to OSV.dev. Neither proves installed
+          state or whether declared ranges accept the latest release. Other
           lockfile formats are not parsed. Cargo.lock packages without a
           registry source, such as workspace members and path dependencies, are
           marked local.

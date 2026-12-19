@@ -117,10 +117,12 @@ resolved version, and source file.
 
 **Current:** environment profiles compare declared requirements with versions
 on `PATH`, and dependency inventory links direct declarations with resolved
-versions. Installed-package verification, registry metadata, outdated releases,
+versions. Installed-package verification, declared-range compatibility,
 automatic advisory feeds, runtime installation, and version switching are not
-implemented. Resolved entries with a confirmed registry identity can be checked
-against OSV.dev after explicit confirmation.
+implemented. Direct registry-identified resolved versions can be compared with
+current npm and crates.io latest releases after explicit confirmation, and
+resolved entries with a confirmed registry identity can be checked against
+OSV.dev after separate explicit confirmation.
 
 ### Step 3 — Run and monitor services
 
@@ -182,9 +184,10 @@ verification. Findings identify rule, file, and line without showing the matched
 value.
 
 **Current:** available as a limited pattern scan. The resolved dependency
-inventory can be exported as a CycloneDX 1.5 SBOM and checked against OSV.dev
-on an explicit, confirmed action; package reachability analysis and broader
-advisory intelligence are planned.
+inventory can be exported as a CycloneDX 1.5 SBOM, direct resolved versions can
+be compared with current npm and crates.io latest releases, and registry-identified
+entries can be checked against OSV.dev, each on an explicit, confirmed action;
+package reachability analysis and broader advisory intelligence are planned.
 
 ## 5. Capability areas
 
@@ -192,7 +195,7 @@ advisory intelligence are planned.
 | --- | --- | --- |
 | Project Intelligence | Available | Dashboard, diagnostics, engine-collected git state, activity, health score, project views |
 | Environment Inspector | Available | Toolchain probes with declared-requirement comparison, manifests, npm scripts per workspace; no install or switch |
-| Dependency Inventory | Available | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`; direct, local, and transitive markers; CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup; no installed-state, outdated, or fix data |
+| Dependency Inventory | Available | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`; direct, local, and transitive markers; CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup; explicit npm/crates.io latest-release comparison for direct resolved versions; no installed-state, declared-range compatibility, or fix data |
 | Services & Process Output | Available | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr, opt-in bounded local persisted logs with retention/clear controls, restart, exit status, exact-PID listener health display, and read-only Docker container inspection with exact Compose working-directory attribution; no HTTP probes or container controls |
 | Cross-project Search | Available | Bounded local in-memory index over project metadata, diagnostics, declared and resolved dependencies, local TCP listeners, and desktop actions, with truncation/failure reporting and project links; source files are not indexed |
 | Local Ports | Available | TCP listeners with process metadata and exact-PID managed-service correlation |
@@ -231,12 +234,14 @@ manager. It reads direct declarations from supported manifests, labels their
 scope, and links them to resolved versions from `package-lock.json` and
 `Cargo.lock`. The resolved snapshot can be exported as a CycloneDX 1.5 JSON
 SBOM to a new local file; package URLs are derived from lockfile entries and the
-export carries no license, hash, installed-state, or advisory data. On a
-separate explicit action, the desktop asks for confirmation and checks
-registry-identified entries against OSV.dev, sending only package names,
-versions, and ecosystems. Installed-package verification, other lockfile
-formats, registry metadata, automated advisory feeds, reachability, fix
-guidance, and outdated checks remain future work.
+export carries no license, hash, installed-state, or advisory data. On separate
+explicit actions, the desktop asks for confirmation and either compares direct
+registry-identified resolved versions with current npm and crates.io latest
+releases, sending only package names, or checks registry-identified entries
+against OSV.dev, sending only package names, versions, and ecosystems.
+Installed-package verification, declared-range compatibility, other lockfile
+formats, automated advisory feeds, reachability, and fix guidance remain future
+work.
 
 ### 5.3 Services and logs
 
@@ -315,11 +320,13 @@ The current scanner is a local pattern scan. It is useful for catching obvious
 credential material and disabled TLS verification, and it must not be presented
 as a full audit.
 
-Dependency inventory, CycloneDX SBOM export, and an explicit, confirmed OSV.dev
-advisory check are available from the dependency view. Reachability analysis,
-automatic advisory feeds, and fix guidance are planned. Any advisory lookup that
-requires a network connection stays an explicit, documented action that sends
-only registry-identified package names, versions, and ecosystems.
+Dependency inventory, CycloneDX SBOM export, explicit npm/crates.io
+latest-release comparison, and an explicit, confirmed OSV.dev advisory check are
+available from the dependency view. Reachability analysis, automatic advisory
+feeds, and fix guidance are planned. Any registry or advisory lookup that
+requires a network connection stays an explicit, documented action: latest-release
+checks send only direct registry-identified package names, and advisory checks
+send only registry-identified package names, versions, and ecosystems.
 
 ### 5.7 AI integration
 

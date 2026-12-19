@@ -15,6 +15,7 @@ use developaa_database::{
     DatabaseConnectionProfile, DatabaseQueryResult, DatabaseSecretStatus, DatabaseWorkspaceState,
 };
 use developaa_core::advisory::{self, AdvisoryDetail, AdvisoryReport};
+use developaa_core::outdated::{self, OutdatedFailure, OutdatedPackage, OutdatedReport};
 use developaa_core::{open_core, Core, DependencyInventory};
 use developaa_ipc::{IpcListener, IpcServer, IpcServerConfig};
 use developaa_plugins::{
@@ -660,6 +661,149 @@ async fn fetch_advisory_detail(client: &reqwest::Client, id: String) -> Option<A
     .ok()?;
     let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     Some(advisory::parse_vulnerability(&id, &value))
+}
+
+const REGISTRY_TIMEOUT_SECONDS: u64 = 10;
+const REGISTRY_BUDGET_SECONDS: u64 = 30;
+const REGISTRY_MAX_RESPONSE_BYTES: usize = 2 * 1_048_576;
+const REGISTRY_CONCURRENCY: usize = 4;
+
+#[tauri::command]
+async fn check_dependency_updates(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+) -> Result<OutdatedReport, String> {
+    let id = WorkspaceId::from_string(workspace_id);
+    let inventory = state
+        .core
+        .dependencies(&id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let prepared = outdated::prepare_queries(&inventory.locked);
+    if prepared.targets.is_empty() {
+        return Ok(OutdatedReport {
+            checked_at: now(),
+            checked_packages: 0,
+            skipped_packages: prepared.skipped,
+            truncated: prepared.truncated,
+            packages: Vec::new(),
+            failures: Vec::new(),
+        });
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(REGISTRY_TIMEOUT_SECONDS))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(format!(
+            "Developaa/{} (mwactac@gmail.com)",
+            env!("CARGO_PKG_VERSION")
+        ))
+        .build()
+        .map_err(|error| format!("Could not prepare the registry request: {error}"))?;
+    let fetched = fetch_latest_versions(&client, &prepared.targets).await;
+
+    Ok(OutdatedReport {
+        checked_at: now(),
+        checked_packages: fetched.attempted,
+        skipped_packages: prepared.skipped,
+        truncated: prepared.truncated || fetched.budget_exceeded,
+        packages: fetched.packages,
+        failures: fetched.failures,
+    })
+}
+
+struct LatestFetch {
+    packages: Vec<OutdatedPackage>,
+    failures: Vec<OutdatedFailure>,
+    attempted: usize,
+    budget_exceeded: bool,
+}
+
+async fn fetch_latest_versions(
+    client: &reqwest::Client,
+    targets: &[outdated::OutdatedTarget],
+) -> LatestFetch {
+    let mut fetched = LatestFetch {
+        packages: Vec::new(),
+        failures: Vec::new(),
+        attempted: 0,
+        budget_exceeded: false,
+    };
+    let mut completed = vec![false; targets.len()];
+    let mut responses = stream::iter(
+        targets
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(index, target)| async move {
+                (index, fetch_latest_version(client, target).await)
+            }),
+    )
+    .buffer_unordered(REGISTRY_CONCURRENCY);
+    let deadline = Instant::now() + std::time::Duration::from_secs(REGISTRY_BUDGET_SECONDS);
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            fetched.budget_exceeded = true;
+            break;
+        }
+        match tokio::time::timeout(remaining, responses.next()).await {
+            Ok(Some((index, Ok(package)))) => {
+                completed[index] = true;
+                fetched.attempted += 1;
+                fetched.packages.push(package);
+            }
+            Ok(Some((index, Err(failure)))) => {
+                completed[index] = true;
+                fetched.attempted += 1;
+                fetched.failures.push(failure);
+            }
+            Ok(None) => break,
+            Err(_) => {
+                fetched.budget_exceeded = true;
+                break;
+            }
+        }
+    }
+    if fetched.budget_exceeded {
+        for (index, target) in targets.iter().enumerate() {
+            if !completed[index] {
+                fetched.failures.push(outdated::budget_failure(target));
+            }
+        }
+    }
+    outdated::sort_packages(&mut fetched.packages);
+    outdated::sort_failures(&mut fetched.failures);
+    fetched
+}
+
+async fn fetch_latest_version(
+    client: &reqwest::Client,
+    target: outdated::OutdatedTarget,
+) -> Result<OutdatedPackage, OutdatedFailure> {
+    let Some(url) = outdated::latest_url(&target) else {
+        return Err(outdated::lookup_failure(&target));
+    };
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|_| outdated::lookup_failure(&target))?;
+    if !response.status().is_success() {
+        return Err(outdated::lookup_failure(&target));
+    }
+    let bytes = read_response_body(
+        response,
+        REGISTRY_MAX_RESPONSE_BYTES,
+        "2 MB registry",
+    )
+    .await
+    .map_err(|_| outdated::lookup_failure(&target))?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|_| outdated::lookup_failure(&target))?;
+    let latest = outdated::parse_latest(&target, &value)
+        .map_err(|_| outdated::lookup_failure(&target))?;
+    Ok(outdated::build_package(&target, latest))
 }
 
 fn annotate_managed_ports(
@@ -2809,6 +2953,7 @@ pub fn run() {
             inspect_dependencies,
             export_dependency_sbom,
             check_dependency_advisories,
+            check_dependency_updates,
             inspect_environment,
             list_listening_ports,
             build_workspace_index,

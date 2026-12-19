@@ -86,7 +86,7 @@ offline without an account.
 | Diagnostics | Normalization, deduplication, severity filtering, health score, priority queue |
 | Git | Engine-side status collection with local git; connector publications |
 | Environment | Git, Node.js, npm, Python, Rust, and Docker probes; declared-requirement comparison; manifests; npm scripts |
-| Dependencies | Direct declarations from seven manifest formats; resolved versions from `package-lock.json` and `Cargo.lock`; CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup |
+| Dependencies | Direct declarations from seven manifest formats; resolved versions from `package-lock.json` and `Cargo.lock`; CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup; explicit npm/crates.io latest-release comparison |
 | Services | Declared npm scripts, duplicate-start guard, bounded session output, restart, process-tree stop, session exit status, and liveness/exact-PID listener display |
 | Ports | Local TCP listeners with process metadata and exact-PID service correlation |
 | API inspector | HTTP/HTTPS requests, collections, environments, redacted history, keyring secrets, import/export |
@@ -134,10 +134,12 @@ These are not hidden defects; they are the remaining scope.
 - Environment inspection does not install, switch, or pin runtimes.
 - Dependency inventory reads direct declarations and resolved versions from
   root-level `package-lock.json` and `Cargo.lock`, can export a CycloneDX 1.5
-  SBOM of that resolved snapshot, and can check registry-identified resolved
-  versions against OSV.dev on an explicit, confirmed action. Installed-package
-  verification, other lockfile formats, outdated checks, and automatic advisory
-  feeds are not implemented.
+  SBOM of that resolved snapshot, can compare direct registry-identified
+  resolved versions with current npm and crates.io latest releases on an
+  explicit, confirmed action, and can check registry-identified resolved
+  versions against OSV.dev on a separate explicit, confirmed action.
+  Installed-package verification, declared-range compatibility, other lockfile
+  formats, and automatic advisory feeds are not implemented.
 - Git is read-only. Staging, committing, branch switching, and full history
   views are not implemented.
 - Listening-port correlation is exact-PID only. Child processes may listen under
@@ -389,7 +391,7 @@ surfaces land before credential-backed persistence and new network actions.
 | 1 | First-run onboarding and truthful empty states | 7 | Complete |
 | 2 | Git workspace depth: history, changed-file details, and branch visibility; no staging or committing | 6 | Complete |
 | 3 | Environment profiles: expected runtime compared with what is installed, with actionable guidance and no silent installation | 4 | Complete |
-| 4 | Dependency intelligence: declared, installed, and resolved state; explicit advisory check; SBOM export | 5 | In progress — resolved versions, CycloneDX 1.5 SBOM export, and the explicit OSV.dev advisory check are complete; outdated declarations and installed-state verification remain |
+| 4 | Dependency intelligence: declared, installed, and resolved state; explicit advisory check; SBOM export | 5 | In progress — resolved versions, CycloneDX 1.5 SBOM export, the explicit OSV.dev advisory check, and the explicit npm/crates.io latest-release comparison for direct resolved versions are complete; installed-state verification and declared-range compatibility remain |
 | 5 | API inspector persistence: collections, environments, history, keyring secrets, import/export, and redaction | 1 | Complete |
 | 6 | Database inspector depth: keyring profiles, schema tree, history, cancellation, result export, and additional drivers | 2 | Complete — PostgreSQL, MySQL, and SQLite drivers with keyring profiles, schema tree, bounded history, explicit query cancellation, and CSV/JSON result export |
 | 7 | Services reliability: opt-in persisted logs with retention, restart, health checks, and bounded container integration | 3 | In progress — duplicate-start guard, bounded output lines, restart controls, session exit status, liveness/exact-PID listener display, opt-in persisted logs with bounded retention, and read-only container inspection are complete; HTTP health probes and container lifecycle controls remain |
@@ -442,10 +444,12 @@ surfaces land before credential-backed persistence and new network actions.
 5. **Dependency intelligence.**
    Read resolved versions from lockfiles (`package-lock.json` and `Cargo.lock`
    are implemented), export a CycloneDX 1.5 SBOM of the resolved snapshot
-   (implemented), show outdated declarations on an explicit network action, check
+   (implemented), compare direct resolved versions with current npm and
+   crates.io latest releases on an explicit network action (implemented), check
    advisories through an explicit, confirmed OSV.dev lookup (implemented), and
    distinguish declared, resolved, and installed states. Installed-state checks
    require reading dependency directories and remain a separate decision.
+   Declared-range compatibility with the latest release is not checked.
 
 6. **Git workspace depth.**
    Add commit history, changed-file details, and branch visibility. Decide
@@ -866,9 +870,9 @@ process.
 
 1. **Dependency advisory intelligence.**
    Extend the explicit OSV.dev advisory check with broader advisory coverage,
-   outdated-declaration checks, fix guidance, and reachability context on top of
-   the existing resolved inventory and CycloneDX SBOM export. Any network lookup
-   must stay explicit, documented, and removable.
+   declared-range compatibility checks, fix guidance, and reachability context
+   on top of the existing resolved inventory and CycloneDX SBOM export. Any
+   network lookup must stay explicit, documented, and removable.
 
 2. **Trend history.**
    Record diagnostics, health, dependency, and service trends with a bounded

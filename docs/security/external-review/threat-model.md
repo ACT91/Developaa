@@ -13,8 +13,10 @@ displays IDE diagnostics and Git state, runs declared npm scripts, saves API
 collections and environments and database connection profiles, sends HTTP
 requests using OS credential-store secrets, queries saved PostgreSQL and MySQL
 profiles in read-only transactions or local SQLite files read-only, lists Docker
-containers read-only on explicit action, scans project text for credential
-patterns, previews source files, and runs local `.dap` plugins.
+containers read-only on explicit action, compares direct registry-identified
+resolved dependency versions with current npm/crates.io latest releases and
+checks resolved versions against OSV.dev on explicit actions, scans project text
+for credential patterns, previews source files, and runs local `.dap` plugins.
 
 The review covers the repository at `0.1.0`, including:
 
@@ -63,6 +65,10 @@ any registered Tauri command. Therefore:
   import/export destinations, and secret variable/profile declarations;
 - container inspection accepts no webview-supplied input, must keep its `docker
   ps` arguments fixed, and must stay read-only and bounded;
+- registry latest-release checks accept no webview-supplied URL and must keep
+  endpoints fixed, send only direct registry-identified package names, and stay
+  bounded; a compromised webview can invoke them and the OSV.dev advisory check
+  without the UI confirmation step;
 - a compromised webview can overwrite or delete credential-store entries for
   variables declared as secret in saved API metadata or password-bearing
   PostgreSQL/MySQL profiles declared in saved database metadata, just as it can
@@ -214,6 +220,18 @@ handler reading atomic flags. A user-cancelled attempt is recorded in history as
 transaction, query limits, and 15 second timeout unchanged. Writes and
 migrations remain unimplemented.
 
+The registry latest-release check compares direct registry-identified resolved
+versions with current latest releases only after a confirmation step in the
+desktop UI. It validates package names, builds fixed `registry.npmjs.org` and
+`crates.io` URLs, sends only package names for at most 100 distinct direct
+package versions, disables redirects, and bounds concurrency, time, timeouts,
+and response size. Transitive entries are not requested, and local, git,
+unconfirmed, and rejected-name direct entries are skipped. Results are
+session-only and reflect third-party registry state; they do not establish
+installed state, declared-range compatibility, advisories, or fixes. The Rust
+command accepts no URL, but a compromised webview could invoke it without the
+UI confirmation step.
+
 The OSV.dev advisory check sends a fixed-schema query to `api.osv.dev` only
 after a confirmation step in the desktop UI. It sends the names, versions, and
 ecosystems of registry-identified lockfile entries, never project paths, file
@@ -237,16 +255,18 @@ commit SHA, which is a supply-chain hardening opportunity.
 | A2 | Malicious plugin | Controls a `.dap` package the developer installs | host escape, capability bypass, resource exhaustion, audit tampering |
 | A3 | Compromised webview | Runs script in the webview through a dependency or content bug | invoking commands with arbitrary paths, URLs, queries, or export destinations |
 | A4 | Same-user process | Runs as the developer on the same machine | reading the IPC token, database, logs, and project files; calling IPC methods |
-| A5 | Malicious network peer | Controls an HTTP, PostgreSQL, or MySQL endpoint, a Docker daemon/context target, or an OSV.dev response the developer contacts | response parsing, resource exhaustion, error leakage, query side effects, untrusted advisory or container text |
+| A5 | Malicious network peer | Controls an HTTP, PostgreSQL, or MySQL endpoint, a Docker daemon/context target, an npm/crates.io registry response, or an OSV.dev response the developer contacts | response parsing, resource exhaustion, error leakage, query side effects, untrusted registry, advisory, or container text |
 | A6 | Compromised dependency or build | Controls a crate, npm package, action, or build step | code execution in the app or release artifact |
 | A7 | Release attacker | Can alter artifacts, tags, or release metadata | unsigned or substituted installers, checksum mismatch, provenance mismatch |
 
 ## Security goals
 
 1. No source contents, telemetry, credentials, project paths, or lockfile
-   contents are uploaded by Developaa. The only outbound dependency action is
-   the confirmed OSV.dev advisory check, which sends registry-identified package
-   names, versions, and ecosystems.
+   contents are uploaded by Developaa. The outbound dependency actions are the
+   confirmed registry latest-release check, which sends direct
+   registry-identified package names only, and the confirmed OSV.dev advisory
+   check, which sends registry-identified package names, versions, and
+   ecosystems.
 2. The source viewer cannot read outside a registered project root, and
    sensitive files are denied even inside it.
 3. Exports write only new files outside application data and never overwrite
@@ -279,6 +299,11 @@ commit SHA, which is a supply-chain hardening opportunity.
     dependency files, and local TCP listeners, stays bounded, reports partial
     results and failures, never indexes source contents, never persists its
     index, and contacts no network service.
+13. Registry latest-release checks use fixed npm/crates.io endpoints, validate
+    package names, send only direct registry-identified package names, disable
+    redirects, stay bounded, report attempted, skipped, truncated, and
+    per-package failure state honestly, keep results session-only, and never
+    claim to verify installed state or declared-range compatibility.
 
 ## Severity guidance
 
@@ -328,6 +353,11 @@ unless the reviewer can show a higher-impact consequence:
   state, status, ports, and Compose labels are displayed as untrusted daemon
   text, and container labels can influence attribution only through exact
   Compose working-directory matching;
+- a compromised webview can invoke the fixed npm/crates.io latest-release check
+  or OSV.dev advisory lookup without UI confirmation; the latest-release check
+  sends only direct registry-identified package names within documented bounds,
+  results reflect third-party registry state, and neither check establishes
+  installed state, reachability, fixes, or declared-range compatibility;
 - `style-src 'unsafe-inline'` remains in the CSP;
 - plugin guests share the desktop process and a slow host handler can block the
   guest timeout;
@@ -373,6 +403,10 @@ unless the reviewer can show a higher-impact consequence:
     action without the same boundary as the existing desktop commands? Are
     truncation, unavailable projects, and inspection failures reported
     honestly?
+13. Can registry latest-release checks be pointed at arbitrary hosts, send
+    versions or project metadata, exceed direct-only/query/time/response bounds,
+    follow redirects, or present third-party registry answers as installed-state,
+    declared-range, advisory, or fix verification?
 
 ## Out of scope
 

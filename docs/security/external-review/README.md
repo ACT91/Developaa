@@ -36,7 +36,8 @@ In scope:
 - the embedded Rust engine, local storage, and local IPC server;
 - the VS Code connector and its JSON-RPC client;
 - the source viewer, security scanner, dependency inventory, environment probes,
-  port inspection, HTTP inspector, API collections/environments/history and API
+  explicit npm/crates.io latest-release and OSV.dev dependency lookups, port
+  inspection, HTTP inspector, API collections/environments/history and API
   and database OS credential-store secret handling, the read-only PostgreSQL,
   MySQL, and SQLite database inspector, and import/export boundaries;
 - managed project-script launch and process-tree termination;
@@ -151,7 +152,7 @@ Ranked by expected risk:
 
 1. **Webview-to-Rust boundary.** Can a compromised or buggy webview invoke a
    command with a path, URL, query, script name, plugin package, or export
-   destination that crosses a boundary? All 55 commands are listed in
+   destination that crosses a boundary? All 56 commands are listed in
    [attack-surface.md](attack-surface.md). For `build_workspace_index`, check
    that indexing stays bounded, local, in-memory, and metadata-only with no
    source file reads or network access, and reports truncation and failures.
@@ -169,19 +170,23 @@ Ranked by expected risk:
    action is reachable, and Compose attribution requires an exact canonicalized
    working-directory match while remembering the configured Docker
    daemon/context may be remote.
-4. **HTTP, API secrets, database, and advisory lookups.** Check URL and header
-   validation, type restriction, redirects, response limits, template and
-   authentication-helper handling, header and URL redaction, history and export
-   boundaries, API and database credential-store account scoping and cleanup,
-   profile URL validation across PostgreSQL, MySQL, and SQLite (including SQLite
-   path and read-only opening rules), import bounds and merge behavior, read-only
-   enforcement, keyword and single-statement gates, timeouts, explicit
-   cancellation scope and permissions for `pg_cancel_backend`, `KILL QUERY`,
-   and SQLite interrupts, and error leakage. SSRF is an
-   accepted local-tool behavior, but a bypass of the documented limits is not.
-   For the OSV.dev advisory check, check the fixed endpoints, query and detail
-   caps, and that no paths or file contents leave the machine; the UI
-   confirmation is not enforced in Rust.
+4. **HTTP, API secrets, database, registry, and advisory lookups.** Check URL
+   and header validation, type restriction, redirects, response limits, template
+   and authentication-helper handling, header and URL redaction, history and
+   export boundaries, API and database credential-store account scoping and
+   cleanup, profile URL validation across PostgreSQL, MySQL, and SQLite
+   (including SQLite path and read-only opening rules), import bounds and merge
+   behavior, read-only enforcement, keyword and single-statement gates,
+   timeouts, explicit cancellation scope and permissions for
+   `pg_cancel_backend`, `KILL QUERY`, and SQLite interrupts, and error leakage.
+   SSRF is an accepted local-tool behavior, but a bypass of the documented
+   limits is not. For the npm/crates.io latest-release check, check the fixed
+   endpoints, package-name validation and encoding, redirect policy, direct-only
+   selection, query and response caps, time budget, and that only package names
+   leave the machine; the UI confirmation is not enforced in Rust. For the
+   OSV.dev advisory check, check the fixed endpoints, query and detail caps, and
+   that no paths or file contents leave the machine; the UI confirmation is not
+   enforced in Rust.
 5. **Local IPC.** Check token generation, constant-time comparison, handshake
    ordering, framing limits, connection limits, runtime-file permissions, and
    Windows ACL handling.
@@ -217,6 +222,10 @@ treated as new findings unless the reviewer can show a boundary crossing:
   credential-store entries for declared variables, and can aim API requests at
   arbitrary reachable HTTP/HTTPS targets;
 - the HTTP inspector can reach localhost and private networks;
+- a compromised webview can invoke the fixed npm/crates.io latest-release check
+  without the UI confirmation step, sending only direct registry-identified
+  package names within the documented bounds, and the results are third-party
+  registry state rather than installed-state or declared-range verification;
 - a compromised webview can invoke the fixed OSV.dev advisory lookup without the
   UI confirmation step, sending registry package names, versions, and
   ecosystems only;

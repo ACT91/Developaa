@@ -14,6 +14,7 @@ import type {
   DependencyInventory,
   EnvironmentSnapshot,
   ListeningPort,
+  OutdatedReport,
   SecurityFinding,
   DatabaseCancelOutcome,
   DatabaseConnectionProfile,
@@ -59,6 +60,7 @@ export interface ApiClient {
   inspectDependencies(id: string): Promise<DependencyInventory>;
   exportDependencySbom(id: string, destination: string): Promise<number>;
   checkDependencyAdvisories(id: string): Promise<AdvisoryReport>;
+  checkDependencyUpdates(id: string): Promise<OutdatedReport>;
   inspectEnvironment(id: string): Promise<EnvironmentSnapshot>;
   listListeningPorts(): Promise<ListeningPort[]>;
   buildWorkspaceIndex(): Promise<WorkspaceIndex>;
@@ -211,6 +213,12 @@ class BrowserApi implements ApiClient {
     );
   }
 
+  async checkDependencyUpdates(_id: string): Promise<OutdatedReport> {
+    throw new Error(
+      "Registry latest-version checks are available in the desktop application."
+    );
+  }
+
   async listListeningPorts(): Promise<ListeningPort[]> {
     return [];
   }
@@ -302,6 +310,13 @@ class TauriApi implements ApiClient {
   async checkDependencyAdvisories(id: string): Promise<AdvisoryReport> {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<AdvisoryReport>("check_dependency_advisories", {
+      workspaceId: id,
+    });
+  }
+
+  async checkDependencyUpdates(id: string): Promise<OutdatedReport> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<OutdatedReport>("check_dependency_updates", {
       workspaceId: id,
     });
   }

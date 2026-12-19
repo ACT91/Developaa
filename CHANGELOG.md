@@ -23,12 +23,19 @@ stable release exists yet.
 - Dependency inventory links direct declarations with resolved versions from
   root-level package-lock.json and Cargo.lock, marking direct, local, and
   transitive packages. Other lockfile formats are reported but not parsed.
-  Installed packages, registries, and automatic advisory feeds are not read.
+  Installed packages and automatic advisory feeds are not read.
 - Export the resolved dependency snapshot as a CycloneDX 1.5 JSON SBOM to a new
   local file chosen by the developer. Package URLs are derived conservatively
   from lockfile entries, unparsed or truncated lockfiles are marked in the BOM,
   the export contains no license, hash, installed-state, or advisory data, and
   existing files are never overwritten.
+- Compare direct registry-identified resolved versions with current npm and
+  crates.io latest releases only after explicit confirmation. The check sends
+  only package names to fixed endpoints for at most 100 distinct direct package
+  versions with bounded concurrency, timeouts, redirects, and response sizes;
+  local, transitive, unconfirmed, and rejected-name entries are not requested,
+  results stay in the session, and installed state, declared-range
+  compatibility, advisories, and fixes are not checked.
 - Check registry-identified resolved packages against OSV.dev only after
   explicit confirmation. The check sends only package names, versions, and
   ecosystems to fixed endpoints with bounded queries, timeouts, concurrency, and

@@ -5,6 +5,7 @@ pub mod identity;
 pub mod inventory;
 pub mod lockfile;
 pub mod manager;
+pub mod outdated;
 mod registry;
 pub mod sbom;
 
