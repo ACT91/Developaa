@@ -24,7 +24,8 @@ pipeline.
     `refresh_project`, `read_project_source`;
   - cross-project search: `build_workspace_index`;
   - environment and inventory: `inspect_environment`, `inspect_dependencies`,
-    `export_dependency_sbom`, `check_dependency_advisories`;
+    `export_dependency_sbom`, `check_dependency_advisories`,
+    `check_dependency_updates`;
   - services, ports, and containers: `start_project_script`,
     `restart_project_script`, `stop_project_script`,
     `dismiss_orphaned_service`, `list_managed_services`,
@@ -81,12 +82,15 @@ a `cancelled` history entry; the query operation itself is not serialized
 behind the mutation lock. The security scan reads
 bounded text files under a registered root; dependency SBOM, API metadata, and
 database result exports write new local files chosen by the developer; the
-OSV.dev advisory check sends only registry-identified package names, versions,
-and ecosystems to fixed endpoints after UI confirmation; and project removal
-stops managed processes before unregistering metadata. None of them runs from an
-IDE event. Apart from explicit network actions the developer initiates (API
-requests, database connections and queries, and the confirmed advisory check),
-nothing uploads data. See [security/privacy.md](../security/privacy.md).
+npm/crates.io latest-release check sends only direct registry-identified package
+names to fixed registry endpoints after UI confirmation; the OSV.dev advisory
+check sends only registry-identified package names, versions, and ecosystems to
+fixed endpoints after UI confirmation; and project removal stops managed
+processes before unregistering metadata. None of them runs from an IDE event.
+Apart from explicit network actions the developer initiates (API requests,
+database connections and queries, the confirmed latest-release check, and the
+confirmed advisory check), nothing uploads data. See
+[security/privacy.md](../security/privacy.md).
 
 The desktop presentation layer has no CDN dependency: fonts, icons, and Monaco
 are bundled by Vite. The React UI presents results; it does not reimplement
@@ -102,9 +106,9 @@ The core is a library, not an HTTP service. It owns:
 - git status snapshots (`developaa-git`), collected by the engine with the
   installed git executable, including file-level state codes and a bounded
   recent-commit sample, and optionally refreshed by connector publications;
-- direct dependency inventory parsing, CycloneDX SBOM generation, and OSV.dev
-  query preparation and response parsing (`developaa-projects`; no network access
-  in the core);
+- direct dependency inventory parsing, CycloneDX SBOM generation, npm/crates.io
+  latest-version query preparation, and OSV.dev query preparation and response
+  parsing (`developaa-projects`; no network access in the core);
 - API collections, environment metadata, redacted request history, template and
   authentication-helper resolution, and import/export validation (`developaa-api`
   pure crate and core workspace data; no credential-store or network access in
@@ -123,8 +127,8 @@ forwarders can share it cheaply.
 
 The core does not crawl source trees or read arbitrary source files. It reads
 the supported manifests and lockfiles at a registered project root when
-dependency inventory is requested, a dependency SBOM is exported, or an
-advisory check runs, and runs
+dependency inventory is requested, a dependency SBOM is exported, or a
+latest-release or advisory check runs, and runs
 `git status` in that root when git state is refreshed or a project is
 registered. Its other input is metadata pushed by connectors; its output is
 normalized state, analysis, and events.
@@ -171,9 +175,10 @@ collection:
 - environment probing for common toolchains, with declared-requirement
   comparison and requirement-driven package-manager probes;
 - dependency inventory from direct manifest declarations and supported
-  root-level lockfiles, plus CycloneDX 1.5 SBOM export to a new local file and
-  an explicit OSV.dev advisory lookup of registry-identified resolved versions
-  after UI confirmation;
+  root-level lockfiles, CycloneDX 1.5 SBOM export to a new local file, an
+  explicit npm/crates.io latest-release lookup for direct registry-identified
+  resolved versions, and an explicit OSV.dev advisory lookup of
+  registry-identified resolved versions, both after UI confirmation;
 - npm script start/restart/stop with bounded per-line stdout/stderr capture,
   session exit status, and process-tree termination;
 - local TCP listener inspection with exact-PID managed-service correlation;
@@ -336,7 +341,7 @@ password. Schema snapshots and query result rows are not persisted.
 | Sled persistence | Current | Versioned migrations, pre-migration backup, duplicate-path reconciliation |
 | VS Code connector | Current | Metadata only; no source contents |
 | Environment inspector | Current | Base toolchain probes, requirement-driven package-manager probes, declared-version comparison, manifests, and npm scripts per workspace. Read-only: no install or switch |
-| Dependency inventory | Current | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`. Direct, local, and transitive entries are marked; the resolved snapshot can be exported as CycloneDX 1.5 JSON, and registry-identified entries can be checked against OSV.dev on explicit action. No installed-state, outdated, or fix data |
+| Dependency inventory | Current | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`. Direct, local, and transitive entries are marked; the resolved snapshot can be exported as CycloneDX 1.5 JSON, direct registry-identified resolved versions can be compared with current npm/crates.io latest releases on explicit action, and registry-identified entries can be checked against OSV.dev on explicit action. No installed-state, declared-range compatibility, or fix data |
 | Service manager | Current | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr (8 KiB lines with truncation marker), opt-in bounded local persisted logs with retention/clear controls and project-removal cleanup, restart, session exit status, and process-tree stop; no HTTP probes or container lifecycle controls |
 | Local port inspection | Current | TCP listeners with process metadata; exact-PID correlation to managed services |
 | Container inspection | Current | Explicit read-only Docker CLI `docker ps` query (latest 100 containers, fixed arguments, 10-second timeout, bounded output) with exact Compose working-directory project attribution and session-only results; no lifecycle controls, container logs, or Compose launch |
@@ -349,7 +354,7 @@ password. Schema snapshots and query result rows are not persisted.
 | Plugin host and Rust SDK | Current | Local Wasmtime host and minimal workspace SDK; unsigned packages and public SDK release remain |
 | Extension marketplace | Planned | No registry, publisher verification, reviews, downloads, or update service |
 | Runtime switching and environment installation | Planned | Profiles compare declarations with installed versions; no install or switch workflow |
-| Dependency advisory intelligence | Partial | Explicit OSV.dev lookup for registry-identified resolved versions; no installed-state, outdated, reachability, or automatic advisory feed |
+| Dependency intelligence | Partial | Explicit OSV.dev advisory lookup and fixed npm/crates.io latest-release comparison for registry-identified resolved versions; no installed-state, declared-range compatibility, reachability, or automatic advisory feed |
 | AI development assistant integration | Planned | No AI provider or context assembly |
 | JetBrains and Neovim connectors | Planned | No connector code |
 | SQLite engine storage | Planned | Engine workspace persistence remains Sled only; opt-in bounded service logs are local JSONL files, and the read-only SQLite driver opens user database files without storing application data |
@@ -383,10 +388,12 @@ password. Schema snapshots and query result rows are not persisted.
   Developaa never installs, upgrades, or switches tools.
 - Dependency inventory reads direct declarations plus supported root-level
   lockfiles. It does not read dependency directories, verify installed packages,
-  or contact registries. Advisory checks are a separate explicit action: the
-  desktop confirms first, then sends only registry-identified package names,
-  versions, and ecosystems to fixed OSV.dev endpoints with bounded queries,
-  responses, and time.
+  or contact registries. Registry latest-release and advisory checks are separate
+  explicit actions: the desktop confirms first, then the latest-release check
+  sends only direct registry-identified package names to fixed npm/crates.io
+  endpoints, while the advisory check sends registry-identified package names,
+  versions, and ecosystems to fixed OSV.dev endpoints, both with bounded
+  requests, responses, and time.
 - The security scan reads bounded text files only when the developer starts a
   scan, and never returns matched values.
 - Read-only container inspection runs only fixed `docker ps` arguments through
@@ -401,8 +408,8 @@ password. Schema snapshots and query result rows are not persisted.
   and truncation/failure reporting. It never indexes source files, never
   persists, and never contacts the network.
 - API and database adapters open connections only for a submitted request,
-  schema inspection, or query, and the advisory adapter connects only after UI
-  confirmation. They are not background network activity. Saved API
+  schema inspection, or query, and the registry and advisory adapters connect
+  only after UI confirmation. They are not background network activity. Saved API
   collections, environment metadata, redacted request history, database profile
   metadata, and bounded database query history are workspace-scoped engine data;
   API secret values and database passwords live in the operating system

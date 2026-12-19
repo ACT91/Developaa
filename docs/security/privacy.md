@@ -24,12 +24,17 @@ no background upload of workspace data. Its implemented data paths are:
    Managed-service output is also session-scoped unless the developer explicitly
    enables opt-in local service log persistence; persisted service logs stay in
    local app data, are sanitized before writing, bounded, and clearable.
-5. **Explicit OSV.dev advisory check.** After a confirmation step in the
+5. **Explicit registry latest-release check.** After a confirmation step in the
+   desktop, package names of direct registry-identified lockfile entries are
+   requested from fixed `registry.npmjs.org` and `crates.io` endpoints described
+   below. Versions, project names, paths, file contents, and the SBOM are not
+   sent, and results are session-scoped.
+6. **Explicit OSV.dev advisory check.** After a confirmation step in the
    desktop, package names, versions, and ecosystems of registry-identified
    lockfile entries are sent to the fixed `api.osv.dev` endpoint described
    below. Project names, paths, file contents, and the SBOM are not sent, and
    results are session-scoped.
-6. **Cross-project search.** Opening or refreshing the desktop search view
+7. **Cross-project search.** Opening or refreshing the desktop search view
    assembles a bounded in-memory index from existing project metadata and
    diagnostics, the supported manifests and lockfiles read by the dependency
    inventory for at most 50 available projects, and the local TCP listener
@@ -126,9 +131,10 @@ completed a report.
 
 These workflows are separate from IDE metadata collection. Each runs on the
 local machine; environment probes, dependency inventory, port inspection,
-service launch, requests, queries, scans, and the confirmed OSV.dev advisory
-lookup start from an explicit action. Git collection also runs automatically
-when a project is registered or refreshed.
+service launch, requests, queries, scans, the confirmed registry
+latest-release check, and the confirmed OSV.dev advisory lookup start from an
+explicit action. Git collection also runs automatically when a project is
+registered or refreshed.
 
 ### Environment inspection
 
@@ -162,6 +168,32 @@ registry metadata, and unparsed or truncated lockfiles are marked in the BOM.
 The export contains no license, hash, signature, installed-state, or advisory
 data and uploads nothing. The resulting file is outside Developaa's control once
 saved.
+
+A separate explicit action compares direct registry-identified resolved
+versions with current npm and crates.io latest releases. The desktop asks for
+confirmation before sending anything, and the confirmation names the endpoints.
+Only the package name of direct entries with a confirmed npm or crates.io
+registry identity is sent, at most 100 distinct direct package versions per
+check; transitive entries are not requested, and direct local, git, and
+unconfirmed entries are skipped and counted in the report, as are entries whose
+package names fail validation. Requests go to the
+fixed `https://registry.npmjs.org/{name}/latest` (with scoped npm names encoding
+the slash) and `https://crates.io/api/v1/crates/{name}` endpoints after package
+name validation. Package versions, the project name, project path, file
+contents, lockfile contents, and the SBOM are not sent. Each request times out
+after 10 seconds, at most 4 requests are in flight, the batch has a 30 second
+budget, each response is capped at 2 MB, and redirects are disabled. The
+desktop sends a `Developaa` user agent with the maintainer contact address
+`mwactac@gmail.com`. Results show the lockfile-resolved version, current latest
+registry release, and a comparison status (current, update available, ahead of
+latest, or cannot compare) based on strict semantic versions, plus attempted
+and skipped counts, truncation, and per-package failure identities (lookup
+failed or not attempted within the time budget); they stay in the desktop
+session and are not persisted. npm's `latest` distribution tag and crates.io's
+highest reported stable version (falling back to newest or max version when no
+stable release is reported) are third-party registry state at lookup time. The
+check does not verify installed packages, whether the declared requirement
+accepts the latest release, advisories, or fixes.
 
 A separate explicit action checks resolved versions against OSV.dev. The
 desktop asks for confirmation before sending anything, and the confirmation
@@ -384,8 +416,8 @@ private key blocks, likely credential assignments, cloud credential markers, and
 disabled TLS verification. It returns rule, file, line, and a description, never
 the matched value. Results are capped and remain in the desktop session; they are
 not persisted. The scanner is pattern-based and does not query a vulnerability
-database. SBOM export and the confirmed OSV.dev advisory check are separate
-dependency actions.
+database. SBOM export, the confirmed registry latest-release check, and the
+confirmed OSV.dev advisory check are separate dependency actions.
 
 ### Local logs and reviewed export
 
@@ -459,8 +491,8 @@ defend a machine against a compromised local account.
 The desktop tools add explicit local surfaces: file reads (source viewer and
 security scan), process execution (npm scripts), read-only container inspection
 through the Docker CLI, and outbound connections (API, PostgreSQL, MySQL, the
-configured Docker daemon/context, and the confirmed OSV.dev advisory check) as
-well as local SQLite file reads. Their containment, read-only, script allowlist,
+configured Docker daemon/context, the confirmed registry latest-release check,
+and the confirmed OSV.dev advisory check) as well as local SQLite file reads. Their containment, read-only, script allowlist,
 credential-store, and storage rules are the relevant controls. A compromised
 desktop webview could invoke the registered Tauri commands, so validation must be
 enforced in Rust rather than relying on the React UI. The CSP limits remote
@@ -504,10 +536,10 @@ below.
 - Developer signing keys created by `plugin keygen` are unencrypted files at the
   path the developer chose. Private key bytes are never copied into `.dap`
   packages or the plugin store.
-- Source-viewer contents, dependency inventory results, advisory results,
-  listening-port results, container inspection results, cross-project search
-  indexes, database schema snapshots, and database query result snapshots are
-  not stored in the database or in Developaa logs. API request and
+- Source-viewer contents, dependency inventory results, latest-release results,
+  advisory results, listening-port results, container inspection results,
+  cross-project search indexes, database schema snapshots, and database query
+  result snapshots are not stored in the database or in Developaa logs. API request and
   response headers, bodies, and secret values are not stored in Sled or in
   Developaa logs; saved API exports exclude secrets and history. Database query
   history stores the developer's SQL text and redacted errors locally; literal
@@ -567,6 +599,11 @@ The desktop command surface is deliberately bounded:
   resolved versions from root-level lockfiles in a registered workspace;
 - `export_dependency_sbom` — an explicit CycloneDX 1.5 JSON export of the
   resolved dependency snapshot to a new local file outside application data;
+- `check_dependency_updates` — an explicit npm/crates.io latest-release lookup
+  for direct registry-identified resolved package names; the UI asks for
+  confirmation first, endpoints are fixed, package names are validated, redirects
+  are disabled, requests and responses are bounded, no versions, paths, or
+  contents are sent, and results are session-only;
 - `check_dependency_advisories` — an explicit OSV.dev lookup of
   registry-identified resolved package names, versions, and ecosystems; the UI
   asks for confirmation first, endpoints are fixed, requests and responses are

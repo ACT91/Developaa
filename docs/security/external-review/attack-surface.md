@@ -20,6 +20,7 @@ model.
 | `refresh_project` | `workspace_id` | Runs local Git status in the registered root. | core/Git tests |
 | `inspect_dependencies` | `workspace_id` | Reads supported manifests and root-level `package-lock.json`/`Cargo.lock`; bounded file sizes and entry counts; other lockfile formats are reported without parsing. No registry, installed-package, or advisory access. | core tests |
 | `export_dependency_sbom` | `workspace_id`, destination | Re-reads the resolved dependency inventory and writes CycloneDX 1.5 JSON only to a new file outside application data; never overwrites; syncs before success and removes partial output on failure. Package URLs are derived conservatively from lockfile entries, and unparsed or truncated lockfiles are marked. No network, license, hash, installed-state, or advisory access. | `sbom` tests; `sbom_export_writes_new_cyclonedx_json_and_refuses_reuse` |
+| `check_dependency_updates` | `workspace_id` | Re-reads the resolved inventory and selects at most 100 distinct direct package versions with confirmed npm or crates.io registry identities; transitive entries are not requested and direct local, git, unconfirmed, and rejected-name entries are skipped. Validates package names and sends only the package name to fixed `registry.npmjs.org/{name}/latest` (scoped npm slash encoded) and `crates.io/api/v1/crates/{name}` endpoints. Redirects disabled; 10 s per-request timeout, 30 s total budget, concurrency 4, 2 MB response cap. Parses only strict semantic versions, reports attempted and skipped counts, truncation, and per-package failure identities (lookup failed or not attempted within the time budget), and keeps results session-only. Does not send versions, project metadata, or lockfile contents. The Rust command does not enforce UI confirmation. | `outdated` tests; desktop HTTP response-cap test |
 | `check_dependency_advisories` | `workspace_id` | Re-reads the resolved inventory and queries fixed OSV.dev endpoints only for registry-identified entries; local, git, and unconfirmed entries are skipped. Caps at 500 queries, 40 detail IDs, and 6 concurrent detail requests; 20 s batch timeout, 8 s per-detail timeout, 30 s detail budget; 4 MB batch and 512 KB detail response caps. Sends only package name, version, and ecosystem; no path, lockfile contents, or SBOM. Reports advisory IDs, summaries, aliases, and severity only when OSV supplies it; results are session-only. The Rust command does not enforce the UI confirmation step. | `advisory` tests; desktop HTTP response-cap test |
 | `inspect_environment` | `workspace_id` | Reads root-level manifests and version files, then runs fixed version probes for Git, Node, npm, Python, Rust, Docker, plus pnpm/Yarn/Bun/Go when declared. Comparisons are advisory and never install or switch tools. | desktop tests |
 | `list_listening_ports` | none | Runs `netstat`/`tasklist` or `lsof`/`ss`; parses local TCP listeners and labels only exact-PID matches to tracked managed services; never attributes child PIDs. | `port_tests`; `attributes_ports_only_to_exact_managed_pid` |
@@ -101,6 +102,12 @@ model.
   that secret values never enter Sled, history, exports, errors, or logs. The
   database query history deliberately stores local SQL text and may contain
   literal values the developer typed; check bounds, redaction, and cleanup.
+- `check_dependency_updates` accepts no URL and sends only bounded package names
+  of direct registry-identified dependencies to fixed npm/crates.io endpoints,
+  but a compromised webview can invoke it without the UI confirmation step.
+  Check URL construction, package-name validation and scoped-name encoding,
+  redirect policy, response and time bounds, and that no versions, paths, or
+  lockfile contents leave the machine.
 - `check_dependency_advisories` accepts no URL and sends only bounded package
   identities to fixed OSV.dev endpoints, but a compromised webview can invoke it
   without the UI confirmation step. Check whether the endpoint, query shape, and
@@ -234,6 +241,11 @@ Tests: `crates/developaa-storage` migration and preservation tests.
   `cancel_database_query`, and `export_database_result` in the desktop crate
   (workspace-scoped PostgreSQL/MySQL profiles with keyring passwords, and local
   read-only SQLite files).
+- Dependency registry check: `check_dependency_updates` in the desktop crate
+  uses fixed npm and crates.io endpoints with direct package names only.
+- Dependency advisory check: `check_dependency_advisories` in the desktop crate
+  uses fixed OSV.dev endpoints with package names, versions, and ecosystems of
+  registry-identified entries.
 - No telemetry endpoint, account system, or upload path.
 - The desktop loads local bundled assets only; the development server is
   confined to `devCsp`.

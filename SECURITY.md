@@ -2,8 +2,9 @@
 
 Developaa is a local-first desktop application. It has no account system, no
 telemetry endpoint, and no background upload path. Explicit developer-initiated
-actions (HTTP requests, database queries, and the confirmed OSV.dev advisory
-lookup) send only what their documentation describes. The security model
+actions (HTTP requests, database queries, registry latest-release checks, and the
+confirmed OSV.dev advisory lookup) send only what their documentation describes.
+The security model
 and accepted residual risks are documented in
 [docs/security/review.md](docs/security/review.md) and
 [docs/security/privacy.md](docs/security/privacy.md).
@@ -49,7 +50,8 @@ In scope:
 - source-viewer path containment and sensitive-file handling;
 - HTTP inspector and read-only PostgreSQL, MySQL, and SQLite database
   inspectors;
-- the OSV.dev advisory lookup and its package-identity data boundary;
+- the OSV.dev advisory lookup, the npm/crates.io latest-release lookup, and
+  their package-identity data boundaries;
 - project-script launch and managed-service lifecycle;
 - application-log and plugin-audit export;
 - plugin package validation, capability grants, and WASM host limits;

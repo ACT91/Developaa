@@ -215,6 +215,41 @@ export interface AdvisoryReport {
   detailsTruncated: boolean;
 }
 
+export type OutdatedStatus =
+  | "current"
+  | "updateAvailable"
+  | "aheadOfLatest"
+  | "incomparable";
+
+export type OutdatedFailureKind = "lookupFailed" | "budgetExceeded";
+
+export interface OutdatedFailure {
+  name: string;
+  version: string;
+  ecosystem: string;
+  source: string;
+  kind: OutdatedFailureKind;
+}
+
+export interface OutdatedPackage {
+  name: string;
+  version: string;
+  latestVersion: string;
+  ecosystem: string;
+  source: string;
+  scope?: DependencyKind;
+  status: OutdatedStatus;
+}
+
+export interface OutdatedReport {
+  checkedAt: string;
+  checkedPackages: number;
+  skippedPackages: number;
+  truncated: boolean;
+  packages: OutdatedPackage[];
+  failures: OutdatedFailure[];
+}
+
 export interface ListeningPort {
   address: string;
   port: number;
