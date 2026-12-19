@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Scope | Developaa `0.1.0` desktop, embedded engine, local IPC, VS Code connector, local plugin preview, and release baseline |
+| Scope | Developaa `0.1.0` desktop, embedded engine, local IPC, read-only task-oriented CLI, VS Code connector, local plugin preview, and release baseline |
 | Review date | 2026-12-13 |
 | Readiness update | 2026-12-19 |
 | Review type | Maintainer self-review of code, tests, and configuration |
@@ -52,6 +52,9 @@ the dependency audit configuration, the Tauri bundle configuration, and the
 release workflow. It focused on the boundaries named in the M2 plan:
 
 - IPC authentication and transport;
+- read-only task-oriented CLI IPC client, workspace resolution, JSON output, and
+  exit codes;
+- shared read-only environment and port provider (`developaa-environment`);
 - Tauri command validation and webview capabilities;
 - content security policy and remote-content exposure;
 - path containment for source preview and project registration;
@@ -134,6 +137,18 @@ The following automated checks support the control summary:
 - IPC authentication, invalid token, protocol mismatch, frame limit, registration,
   diagnostics, Git publication, dashboard read, and removal:
   `node tests/ipc-smoke.mjs`.
+- Task-oriented CLI: `node tests/cli-e2e.mjs` exercises real engine status,
+  projects, project selector resolution (ID, unique name, path), diagnostics and
+  severity filtering, dependency inventory plus local npm installed-state check,
+  ports, environment inspection, doctor, JSON output, token non-disclosure, and
+  exit codes 0, 2, 3, and 4. Client notification skipping, RPC error mapping, and
+  request timeout: `crates/developaa-ipc` `client` tests
+  (`skips_notifications_and_maps_rpc_errors`,
+  `bounds_request_wait_with_a_timeout`).
+- Shared environment and port provider: requirement parsing/evaluation, version
+  extraction, manifest requirement collection, socket address parsing, platform
+  listener parser fixtures, and a live loopback listener within the refresh
+  budget: `crates/developaa-environment` `environment` and `ports` tests.
 - IPC transport permissions and constant-time comparison:
   `crates/developaa-ipc` transport/server tests.
 - Runtime handshake file permissions and Windows ACL checks:

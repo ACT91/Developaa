@@ -88,16 +88,22 @@ allows the Vite WebSocket on `localhost:1420`.
 
 ### Local IPC peers
 
-The VS Code connector and the headless daemon authenticate with a random token
-written to a per-user runtime file. On Unix the file and socket are mode `0600`;
-on Windows the runtime-file ACL is tested. The token is compared in constant
-time, `initialize` must be the first frame, frames are capped at 8 MiB, and
-connections are capped and timed out.
+The VS Code connector, the read-only task-oriented CLI, and other local IPC
+clients authenticate to the IPC server (embedded in the desktop or headless
+daemon) with a random token written to a per-user runtime file. On Unix the file
+and socket are mode `0600`; on Windows the runtime-file ACL is tested. The token
+is compared in constant time, `initialize` must be the first frame, frames are
+capped at 8 MiB, and connections are capped and timed out.
 
-The IPC surface exposes project registration, diagnostics, Git, activity, and
-dashboard reads. It does not expose arbitrary file reads, command execution, or
-the Tauri command surface. A same-user process can still read the token and use
-the documented IPC methods.
+The IPC surface exposes project registration, diagnostics, Git, activity,
+dashboard reads, and read-only metadata methods: dependency inventory, the local
+npm installed-state metadata check, environment inspection and fixed version
+probes, and local listening ports. It does not expose arbitrary file reads,
+source-file reads, command execution, mutations beyond registration and
+publication, or the Tauri command surface. A same-user process can still read
+the token and use the documented IPC methods. The task-oriented CLI is a client
+of this surface: it sends only read-only requests, never prints the token, and
+makes no network requests or engine writes.
 
 ### Project content
 
@@ -330,6 +336,11 @@ commit SHA, which is a supply-chain hardening opportunity.
     truncation honestly, make no network request or write, keep results
     session-only, and never claim Cargo, transitive, or declared-range
     verification.
+15. The task-oriented CLI connects only to the authenticated local IPC endpoint,
+    calls only documented read-only methods, bounds handshake and request waits,
+    never prints the runtime token, makes no network request, and does not write
+    engine data; plugin subcommands keep their local lifecycle behavior and
+    reject `--json`.
 
 ## Severity guidance
 

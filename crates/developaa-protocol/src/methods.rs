@@ -18,6 +18,11 @@ pub mod method {
     pub const PROJECT_GET: &str = "project/get";
     pub const PROJECT_LIST: &str = "project/list";
     pub const DASHBOARD_GET: &str = "dashboard/get";
+    pub const DEPENDENCIES_GET: &str = "dependencies/get";
+    pub const DEPENDENCIES_INSTALLED: &str = "dependencies/installed";
+    pub const PORTS_LIST: &str = "ports/list";
+    pub const ENVIRONMENT_INSPECT: &str = "environment/inspect";
+    pub const ENVIRONMENT_TOOLS: &str = "environment/tools";
 
     pub const PROJECT_UPDATED: &str = "project/updated";
     pub const PROJECTS_CHANGED: &str = "projects/changed";

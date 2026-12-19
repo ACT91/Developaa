@@ -435,6 +435,55 @@ async fn dispatch(
             Ok(serde_json::to_value(core.dashboard().await).map_err(internal_error)?)
         }
 
+        method::DEPENDENCIES_GET => {
+            let params: ProjectGetParams = parse_params(params)?;
+            let inventory = core
+                .dependencies(&params.workspace_id)
+                .await
+                .map_err(core_error)?;
+            Ok(serde_json::to_value(inventory).map_err(internal_error)?)
+        }
+
+        method::DEPENDENCIES_INSTALLED => {
+            let params: ProjectGetParams = parse_params(params)?;
+            let report = core
+                .installed_dependencies(&params.workspace_id)
+                .await
+                .map_err(core_error)?;
+            Ok(serde_json::to_value(report).map_err(internal_error)?)
+        }
+
+        method::PORTS_LIST => {
+            let ports = spawn_blocking_task("port inspection", || {
+                developaa_environment::ports::collect_listening_ports()
+            })
+            .await?
+            .map_err(|message| RpcErrorObject::new(error_codes::INTERNAL_ERROR, message))?;
+            Ok(serde_json::to_value(ports).map_err(internal_error)?)
+        }
+
+        method::ENVIRONMENT_INSPECT => {
+            let params: ProjectGetParams = parse_params(params)?;
+            let snapshot = core
+                .snapshot(&params.workspace_id)
+                .await
+                .map_err(core_error)?;
+            let root = std::path::PathBuf::from(&snapshot.project.root_path);
+            let inspected = spawn_blocking_task("environment inspection", move || {
+                developaa_environment::environment::inspect_project(&root)
+            })
+            .await?;
+            Ok(serde_json::to_value(inspected).map_err(internal_error)?)
+        }
+
+        method::ENVIRONMENT_TOOLS => {
+            let tools = spawn_blocking_task("environment tool inspection", || {
+                developaa_environment::environment::default_tools()
+            })
+            .await?;
+            Ok(serde_json::to_value(tools).map_err(internal_error)?)
+        }
+
         _ => Err(RpcErrorObject::new(
             error_codes::METHOD_NOT_FOUND,
             format!("unknown method: {method_name}"),
@@ -537,6 +586,19 @@ where
             break;
         }
     }
+}
+
+async fn spawn_blocking_task<T, F>(label: &str, task: F) -> std::result::Result<T, RpcErrorObject>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    tokio::task::spawn_blocking(task).await.map_err(|error| {
+        RpcErrorObject::new(
+            error_codes::INTERNAL_ERROR,
+            format!("{label} task failed: {error}"),
+        )
+    })
 }
 
 fn parse_params<T: DeserializeOwned>(params: Value) -> std::result::Result<T, RpcErrorObject> {

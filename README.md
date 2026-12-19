@@ -32,6 +32,22 @@ A second desktop launch focuses the existing window instead of opening another
 engine. A registered project whose folder is deleted or disconnected is shown as
 `Path unavailable`; its stored metadata remains and it can still be removed.
 
+The same crate builds the `developaa` CLI, which connects to the running desktop
+or headless engine over authenticated local IPC for read-only commands:
+
+```sh
+cargo run -p developaa-daemon --bin developaa -- --help
+cargo run -p developaa-daemon --bin developaa -- status
+cargo run -p developaa-daemon --bin developaa -- projects --json
+```
+
+Engine commands cover `status`, `projects`, `project`, `diagnostics`,
+`dependencies` (with `--installed` for the local npm metadata check), `ports`,
+`environment`, and `doctor`. They support JSON output, `--runtime-file` or
+`DEVELOPAA_RUNTIME_FILE`, and stable exit codes, and never write engine data or
+contact the network. A running engine is required. Local `developaa plugin`
+commands remain unchanged and reject `--json`.
+
 ## Plugin development
 
 The repository includes a Rust guest SDK, a plugin template, a local plugin CLI,

@@ -14,6 +14,9 @@ pub enum Error {
     #[error("authentication failed")]
     Unauthorized,
 
+    #[error("request failed ({code}): {message}")]
+    Rpc { code: i64, message: String },
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
