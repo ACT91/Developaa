@@ -18,6 +18,8 @@ use developaa_core::advisory::{self, AdvisoryDetail, AdvisoryReport};
 use developaa_core::installed::InstalledReport;
 use developaa_core::outdated::{self, OutdatedFailure, OutdatedPackage, OutdatedReport};
 use developaa_core::{open_core, Core, DependencyInventory};
+use developaa_environment::environment::{self, EnvironmentSnapshot};
+use developaa_environment::ports::{collect_listening_ports, ListeningPort};
 use developaa_ipc::{IpcListener, IpcServer, IpcServerConfig};
 use developaa_plugins::{
     append_audit_event, install_package_with_grants, is_plugin_active, is_plugin_enabled,
@@ -37,7 +39,6 @@ use tokio::sync::watch;
 mod api;
 mod containers;
 mod database;
-mod environment;
 mod log_redaction;
 mod search;
 mod service_logs;
@@ -165,58 +166,6 @@ struct SourceFile {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct EnvironmentSnapshot {
-    tools: Vec<EnvironmentTool>,
-    requirements: Vec<environment::EnvironmentRequirement>,
-    scripts: Vec<EnvironmentScript>,
-    manifests: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-struct EnvironmentTool {
-    name: String,
-    version: Option<String>,
-    available: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-struct EnvironmentScript {
-    name: String,
-    command: String,
-}
-
-#[derive(Clone, Copy)]
-struct EnvironmentProbe {
-    key: &'static str,
-    name: &'static str,
-    executable: &'static str,
-    args: &'static [&'static str],
-}
-
-const DEFAULT_ENVIRONMENT_PROBES: &[EnvironmentProbe] = &[
-    EnvironmentProbe { key: "git", name: "Git", executable: "git", args: &["--version"] },
-    EnvironmentProbe { key: "node", name: "Node.js", executable: "node", args: &["--version"] },
-    EnvironmentProbe { key: "npm", name: "npm", executable: "npm", args: &["--version"] },
-    EnvironmentProbe { key: "python", name: "Python", executable: "python", args: &["--version"] },
-    EnvironmentProbe { key: "rust", name: "Rust", executable: "rustc", args: &["--version"] },
-    EnvironmentProbe { key: "docker", name: "Docker", executable: "docker", args: &["--version"] },
-];
-
-/// Probe package managers and toolchains only when project metadata declares
-/// them, so the extra process spawns match a real requirement.
-fn required_environment_probe(key: &str) -> Option<EnvironmentProbe> {
-    let probe = match key {
-        "pnpm" => EnvironmentProbe { key: "pnpm", name: "pnpm", executable: "pnpm", args: &["--version"] },
-        "yarn" => EnvironmentProbe { key: "yarn", name: "Yarn", executable: "yarn", args: &["--version"] },
-        "bun" => EnvironmentProbe { key: "bun", name: "Bun", executable: "bun", args: &["--version"] },
-        "go" => EnvironmentProbe { key: "go", name: "Go", executable: "go", args: &["version"] },
-        _ => return None,
-    };
-    Some(probe)
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 struct HttpResponse {
     status: u16,
     status_text: String,
@@ -233,21 +182,6 @@ struct SecurityFinding {
     rule: String,
     severity: String,
     message: String,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-struct ListeningPort {
-    address: String,
-    port: u16,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pid: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    process: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    workspace_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    script: Option<String>,
 }
 
 const MAX_SOURCE_BYTES: u64 = 1_048_576;
@@ -892,230 +826,6 @@ async fn list_containers(
         .map_err(|error| format!("Container inspection task failed: {error}"))?
 }
 
-#[cfg(windows)]
-fn collect_listening_ports() -> Result<Vec<ListeningPort>, String> {
-    let output = Command::new("netstat")
-        .args(["-ano", "-p", "tcp"])
-        .output()
-        .map_err(|error| format!("Could not run netstat: {error}"))?;
-    if !output.status.success() {
-        return Err("netstat could not list local TCP listeners.".into());
-    }
-    let mut ports = parse_netstat_output(&String::from_utf8_lossy(&output.stdout));
-
-    let names = Command::new("tasklist")
-        .args(["/FO", "CSV", "/NH"])
-        .output()
-        .ok()
-        .filter(|result| result.status.success())
-        .map(|result| parse_tasklist_output(&String::from_utf8_lossy(&result.stdout)))
-        .unwrap_or_default();
-    for port in &mut ports {
-        port.process = port.pid.and_then(|pid| names.get(&pid).cloned());
-    }
-    Ok(ports)
-}
-
-#[cfg(not(windows))]
-fn collect_listening_ports() -> Result<Vec<ListeningPort>, String> {
-    if let Ok(output) = Command::new("lsof")
-        .args(["-nP", "-iTCP", "-sTCP:LISTEN", "-FpcPn"])
-        .output()
-    {
-        if output.status.success() {
-            let ports = parse_lsof_output(&String::from_utf8_lossy(&output.stdout));
-            if !ports.is_empty() {
-                return Ok(ports);
-            }
-        }
-    }
-    if let Ok(output) = Command::new("ss").args(["-ltnp"]).output() {
-        if output.status.success() {
-            let ports = parse_ss_output(&String::from_utf8_lossy(&output.stdout));
-            if !ports.is_empty() {
-                return Ok(ports);
-            }
-        }
-    }
-    Err("Port inspection requires the lsof or ss command on this platform.".into())
-}
-
-#[cfg(windows)]
-fn parse_netstat_output(output: &str) -> Vec<ListeningPort> {
-    let mut ports = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    for line in output.lines() {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        if fields.len() < 5 || !fields[0].eq_ignore_ascii_case("tcp") {
-            continue;
-        }
-        let listening = fields
-            .iter()
-            .any(|field| field.eq_ignore_ascii_case("LISTENING"))
-            || fields
-                .get(2)
-                .and_then(|value| value.rsplit_once(':'))
-                .is_some_and(|(_, port)| port == "0");
-        if !listening {
-            continue;
-        }
-        let Some((address, port)) = parse_socket_address(fields[1]) else {
-            continue;
-        };
-        let pid = fields.last().and_then(|value| value.parse::<u32>().ok());
-        if seen.insert((address.clone(), port, pid)) {
-            ports.push(ListeningPort {
-                address,
-                port,
-                pid,
-                process: None,
-                workspace_id: None,
-                script: None,
-            });
-        }
-    }
-    sort_ports(ports)
-}
-
-#[cfg(windows)]
-fn parse_tasklist_output(output: &str) -> HashMap<u32, String> {
-    let mut processes = HashMap::new();
-    for line in output.lines() {
-        let fields = parse_csv_fields(line);
-        if fields.len() < 2 {
-            continue;
-        }
-        if let Ok(pid) = fields[1].trim().parse::<u32>() {
-            processes.insert(pid, fields[0].trim().to_string());
-        }
-    }
-    processes
-}
-
-#[cfg(windows)]
-fn parse_csv_fields(line: &str) -> Vec<String> {
-    let mut fields = Vec::new();
-    let mut current = String::new();
-    let mut quoted = false;
-    let mut characters = line.chars().peekable();
-    while let Some(character) = characters.next() {
-        match character {
-            '"' if quoted && characters.peek() == Some(&'"') => {
-                current.push('"');
-                characters.next();
-            }
-            '"' => quoted = !quoted,
-            ',' if !quoted => {
-                fields.push(std::mem::take(&mut current));
-            }
-            other => current.push(other),
-        }
-    }
-    fields.push(current);
-    fields
-}
-
-#[cfg(not(windows))]
-fn parse_lsof_output(output: &str) -> Vec<ListeningPort> {
-    let mut ports = Vec::new();
-    let mut pid = None;
-    let mut process = None;
-    for line in output.lines() {
-        let mut characters = line.chars();
-        let Some(tag) = characters.next() else {
-            continue;
-        };
-        let value = characters.as_str();
-        match tag {
-            'p' => {
-                pid = value.parse::<u32>().ok();
-                process = None;
-            }
-            'c' => process = Some(value.to_string()),
-            'n' => {
-                if let Some((address, port)) = parse_socket_address(value) {
-                    ports.push(ListeningPort {
-                        address,
-                        port,
-                        pid,
-                        process: process.clone(),
-                        workspace_id: None,
-                        script: None,
-                    });
-                }
-            }
-            _ => {}
-        }
-    }
-    sort_ports(ports)
-}
-
-#[cfg(not(windows))]
-fn parse_ss_output(output: &str) -> Vec<ListeningPort> {
-    let mut ports = Vec::new();
-    for line in output.lines() {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        if fields.len() < 4 || !fields[0].eq_ignore_ascii_case("LISTEN") {
-            continue;
-        }
-        let Some((address, port)) = parse_socket_address(fields[3]) else {
-            continue;
-        };
-        let details = fields[4..].join(" ");
-        let pid = details.find("pid=").and_then(|index| {
-            details[index + 4..]
-                .split(|character: char| !character.is_ascii_digit())
-                .next()
-                .and_then(|value| value.parse::<u32>().ok())
-        });
-        let process = details
-            .split('"')
-            .nth(1)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string);
-        ports.push(ListeningPort {
-            address,
-            port,
-            pid,
-            process,
-            workspace_id: None,
-            script: None,
-        });
-    }
-    sort_ports(ports)
-}
-
-fn parse_socket_address(value: &str) -> Option<(String, u16)> {
-    let value = value.trim();
-    let (host, port) = value.rsplit_once(':')?;
-    let port = port.parse::<u16>().ok()?;
-    if port == 0 {
-        return None;
-    }
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    Some((
-        if host.is_empty() || host == "::" {
-            "*".to_string()
-        } else {
-            host.to_string()
-        },
-        port,
-    ))
-}
-
-fn sort_ports(mut ports: Vec<ListeningPort>) -> Vec<ListeningPort> {
-    ports.sort_by(|left, right| {
-        left.port
-            .cmp(&right.port)
-            .then_with(|| left.address.cmp(&right.address))
-            .then_with(|| left.pid.cmp(&right.pid))
-    });
-    ports.dedup_by(|left, right| {
-        left.address == right.address && left.port == right.port && left.pid == right.pid
-    });
-    ports
-}
-
 #[tauri::command]
 async fn get_project(
     state: State<'_, DesktopState>,
@@ -1136,84 +846,10 @@ async fn inspect_environment(
 ) -> Result<EnvironmentSnapshot, String> {
     let id = WorkspaceId::from_string(workspace_id);
     let snapshot = state.core.snapshot(&id).await.map_err(|error| error.to_string())?;
-    let root = Path::new(&snapshot.project.root_path);
-    let mut manifests = Vec::new();
-    for name in ["package.json", "Cargo.toml", "pyproject.toml", "requirements.txt", "go.mod", "pom.xml", "build.gradle", "composer.json", "Gemfile", "docker-compose.yml", "compose.yaml", "Dockerfile"] {
-        if root.join(name).is_file() { manifests.push(name.to_string()); }
-    }
-    let scripts = std::fs::read(root.join("package.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|json| json.get("scripts").and_then(serde_json::Value::as_object).cloned())
-        .map(|items| items.into_iter().map(|(name, command)| EnvironmentScript { name, command: command.as_str().unwrap_or("").to_string() }).collect())
-        .unwrap_or_default();
-
-    let expected = environment::collect_requirements(root);
-    let mut probes = DEFAULT_ENVIRONMENT_PROBES.to_vec();
-    for requirement in &expected {
-        if !probes.iter().any(|probe| probe.key == requirement.tool_key) {
-            if let Some(probe) = required_environment_probe(&requirement.tool_key) {
-                probes.push(probe);
-            }
-        }
-    }
-
-    // Probes run with fixed arguments and the ambient PATH. They are read-only
-    // version checks; nothing is installed, upgraded, or fetched.
-    let results: HashMap<&'static str, (&'static str, Option<String>)> = probes
-        .iter()
-        .map(|probe| {
-            let output = Command::new(probe.executable).args(probe.args).output().ok();
-            let version = output
-                .as_ref()
-                .filter(|result| result.status.success())
-                .map(|result| {
-                    let stdout = String::from_utf8_lossy(&result.stdout).trim().to_string();
-                    if stdout.is_empty() {
-                        String::from_utf8_lossy(&result.stderr).trim().to_string()
-                    } else {
-                        stdout
-                    }
-                })
-                .filter(|value| !value.is_empty());
-            (probe.key, (probe.name, version))
-        })
-        .collect();
-
-    let tools = probes
-        .iter()
-        .map(|probe| {
-            let version = results.get(probe.key).and_then(|(_, version)| version.clone());
-            EnvironmentTool { name: probe.name.to_string(), available: version.is_some(), version }
-        })
-        .collect();
-
-    let mut requirements: Vec<environment::EnvironmentRequirement> = expected
-        .into_iter()
-        .map(|item| {
-            let (display, output) = results
-                .get(item.tool_key.as_str())
-                .map(|(name, version)| (*name, version.as_deref()))
-                .unwrap_or((item.tool_key.as_str(), None));
-            let evaluation = environment::evaluate_requirement(display, &item.expected, output);
-            environment::EnvironmentRequirement {
-                tool: display.to_string(),
-                expected: item.expected,
-                source: item.source,
-                actual: evaluation.actual,
-                status: evaluation.status,
-                guidance: evaluation.guidance,
-            }
-        })
-        .collect();
-    requirements.sort_by(|left, right| {
-        left.status
-            .rank()
-            .cmp(&right.status.rank())
-            .then_with(|| left.tool.cmp(&right.tool))
-    });
-
-    Ok(EnvironmentSnapshot { tools, requirements, scripts, manifests })
+    let root = PathBuf::from(&snapshot.project.root_path);
+    tokio::task::spawn_blocking(move || environment::inspect_project(&root))
+        .await
+        .map_err(|error| format!("Environment inspection task failed: {error}"))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -3908,108 +3544,6 @@ mod log_export_tests {
         );
 
         std::fs::remove_dir_all(root).expect("remove SBOM fixture");
-    }
-}
-
-#[cfg(test)]
-mod port_tests {
-    use super::*;
-
-    #[test]
-    fn parses_socket_addresses() {
-        assert_eq!(
-            parse_socket_address("127.0.0.1:3000"),
-            Some(("127.0.0.1".to_string(), 3000))
-        );
-        assert_eq!(
-            parse_socket_address("[::1]:5173"),
-            Some(("::1".to_string(), 5173))
-        );
-        assert_eq!(
-            parse_socket_address("[::]:8080"),
-            Some(("*".to_string(), 8080))
-        );
-        assert_eq!(parse_socket_address("0.0.0.0:0"), None);
-        assert_eq!(parse_socket_address("not-a-socket"), None);
-    }
-
-    #[test]
-    fn finds_a_live_loopback_listener_within_the_port_refresh_budget() {
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
-            .expect("bind controlled TCP listener");
-        let port = listener.local_addr().expect("read test port").port();
-        let started = Instant::now();
-        let ports = collect_listening_ports().expect("collect listening ports");
-        let elapsed = started.elapsed();
-
-        assert!(
-            ports.iter().any(|item| item.port == port),
-            "collector did not report the live listener on port {port}"
-        );
-        assert!(
-            elapsed < std::time::Duration::from_secs(10),
-            "port refresh exceeded the 10 second budget: {elapsed:?}"
-        );
-        eprintln!("M1 port refresh: {} ms", elapsed.as_millis());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn parses_netstat_and_tasklist_output() {
-        let ports = parse_netstat_output(
-            "  TCP    0.0.0.0:3000           0.0.0.0:0              LISTENING       4321\n\
-             \x20 TCP    [::]:3000              [::]:0                 LISTENING       4321\n\
-             \x20 TCP    127.0.0.1:5173         0.0.0.0:0              LISTENING       9876\n\
-             \x20 TCP    127.0.0.1:55000        127.0.0.1:3000         ESTABLISHED     4321\n\
-             \x20 TCP    0.0.0.0:8080           0.0.0.0:0              ABHÖREN         1111\n",
-        );
-        assert_eq!(ports.len(), 4);
-        assert!(ports.iter().any(|port| port.port == 8080));
-        let ipv4 = ports
-            .iter()
-            .find(|port| port.address == "0.0.0.0")
-            .expect("ipv4 listener");
-        assert_eq!(ipv4.port, 3000);
-        assert_eq!(ipv4.pid, Some(4321));
-        let ipv6 = ports
-            .iter()
-            .find(|port| port.address == "*")
-            .expect("ipv6 listener");
-        assert_eq!(ipv6.port, 3000);
-        assert!(ports.iter().any(|port| port.port == 5173));
-
-        let processes = parse_tasklist_output(
-            "\"node.exe\",\"4321\",\"Console\",\"1\",\"120,000 K\"\n\
-             \"vite.exe\",\"9876\",\"Console\",\"1\",\"80,000 K\"\n",
-        );
-        assert_eq!(processes.get(&4321).map(String::as_str), Some("node.exe"));
-        assert_eq!(processes.get(&9876).map(String::as_str), Some("vite.exe"));
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn parses_lsof_and_ss_output() {
-        let lsof = parse_lsof_output(
-            "p4321\ncnode\nPTCP\nn127.0.0.1:3000\nn[::1]:5173\np9876\ncvite\nn*:8080\n",
-        );
-        assert_eq!(lsof.len(), 3);
-        assert!(lsof.iter().any(|item| {
-            item.port == 3000 && item.pid == Some(4321) && item.process.as_deref() == Some("node")
-        }));
-        assert!(lsof.iter().any(|item| item.address == "::1" && item.port == 5173));
-        assert!(lsof.iter().any(|item| item.address == "*" && item.port == 8080));
-
-        let ss = parse_ss_output(
-            "State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n\
-             LISTEN 0 128 127.0.0.1:3000 0.0.0.0:* users:((\"node\",pid=4321,fd=18))\n\
-             LISTEN 0 128 [::1]:5173 [::]:* users:((\"vite\",pid=9876,fd=19))\n\
-             ESTAB 0 0 127.0.0.1:40000 127.0.0.1:3000 users:((\"node\",pid=4321,fd=20))\n",
-        );
-        assert_eq!(ss.len(), 2);
-        assert!(ss.iter().any(|item| {
-            item.port == 3000 && item.pid == Some(4321) && item.process.as_deref() == Some("node")
-        }));
-        assert!(ss.iter().any(|item| item.address == "::1" && item.port == 5173));
     }
 }
 

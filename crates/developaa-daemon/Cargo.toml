@@ -15,8 +15,10 @@ path = "src/bin/developaa.rs"
 [dependencies]
 developaa-common = { path = "../developaa-common" }
 developaa-core = { path = "../developaa-core" }
+developaa-environment = { path = "../developaa-environment" }
 developaa-ipc = { path = "../developaa-ipc" }
 developaa-protocol = { path = "../developaa-protocol" }
+developaa-projects = { path = "../developaa-projects" }
 developaa-plugins = { path = "../developaa-plugins" }
 
 anyhow = "1.0"
@@ -25,5 +27,6 @@ tokio = { version = "1.35", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1.6", features = ["v4"] }
+serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 semver = "1.0"

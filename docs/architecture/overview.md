@@ -1,10 +1,11 @@
 # Architecture overview
 
-Developaa is split into a presentation layer, a local analysis engine, and
-stateless IDE connectors. The engine is the only component that persists project
-data; the desktop is the only component that renders it. The desktop also owns
-the scoped, read-only source viewer, which is separate from the core's metadata
-pipeline.
+Developaa is split into a presentation layer, a local analysis engine, a
+read-only task-oriented CLI, and stateless IDE connectors. The engine is the only
+component that persists project data; the desktop is the only component that
+renders it. The CLI connects to the running desktop or headless engine over
+authenticated local IPC. The desktop also owns the scoped, read-only source
+viewer, which is separate from the core's metadata pipeline.
 
 ## Components
 
@@ -151,10 +152,46 @@ until the next explicit refresh.
 - Requires an `initialize` handshake with the runtime token within 15 seconds.
 - Limits connections to 32 and frames to 8 MiB.
 - Forwards core events to connected clients as JSON-RPC notifications.
-- Does not expose file reads, command execution, or arbitrary methods. The
-  desktop source command is not part of this protocol.
+- Exposes read-only metadata methods for the task-oriented CLI: dependency
+  inventory, the local npm installed-state metadata check, environment
+  inspection and default fixed tool probes, and local listening ports. The
+  environment and port provider lives in the shared read-only
+  `developaa-environment` crate.
+- Includes a reusable authenticated client (`crates/developaa-ipc/src/client.rs`)
+  that skips live-update notifications while awaiting a matching response ID and
+  bounds handshake/request waits.
+- Does not expose arbitrary file reads, source-file reads, command execution, or
+  arbitrary methods. The desktop source command is not part of this protocol.
+
+`ports/list` returns the raw listener snapshot without the desktop's
+managed-service `workspaceId`/`script` annotations; those annotations remain in
+the desktop host and are applied only for exact tracked managed PIDs.
 
 See [docs/protocol/ipc.md](../protocol/ipc.md).
+
+### Task-oriented CLI (`crates/developaa-daemon/src/bin/developaa.rs`)
+
+The `developaa` binary provides two command groups:
+
+- **Read-only engine commands:** `status`, `projects`, `project`,
+  `diagnostics`, `dependencies` (with `--installed` for the local npm metadata
+  check), `ports`, `environment`, and `doctor`. They locate the running desktop
+  or headless engine through the runtime handshake file (default, `--runtime-file`,
+  or `DEVELOPAA_RUNTIME_FILE`), complete the authenticated `initialize`
+  handshake with `kind: "cli"`, and call only documented read-only IPC methods.
+  `--json` prints machine-readable JSON; exit codes are stable: 0 success, 1
+  command/doctor failure, 2 usage or unsupported option combination, 3 workspace
+  selector not found or ambiguous, 4 engine unavailable or handshake failure.
+  Workspace selectors resolve read-only by exact ID, canonicalized path, or
+  unique case-insensitive name. The CLI never prints the runtime token, writes
+  no engine data, and makes no network requests.
+- **Local plugin commands:** the existing `developaa plugin` lifecycle commands
+  operate on the local plugin store and reject `--json`.
+
+The CLI does not implement the Tauri command surface, source viewing, network
+latest-release or advisory checks, service/API/database operations, or an `open`
+command. It requires a running engine for engine commands; there is no second
+engine implementation.
 
 ### Connectors (`extensions/vscode`)
 
@@ -197,22 +234,29 @@ collection:
 - project removal, which stops managed processes for that project before
   unregistering its metadata.
 
-These adapters are invoked only by explicit user action. They do not extend the
-IPC protocol and do not give IDE connectors additional capabilities.
+These adapters are invoked only by explicit user action. The read-only
+environment, dependency inventory, local npm installed-state, and raw port
+subset is also exposed through the documented local IPC methods to the task-
+oriented CLI and other authenticated local clients; the desktop command surface,
+source viewing, network checks, services, HTTP, database tools, and desktop-only
+managed-service port annotations are not available to IDE connectors.
 
 ### Local plugin platform
 
 The desktop can install local `.dap` packages, display requested capabilities,
 persist user grants, run plugins through the Wasmtime host, and enable, disable,
-and uninstall installed versions. The CLI provides the same local developer
-lifecycle. Two internal WASM plugins exercise project/diagnostic reads and Git
-status/notification/UI contributions.
+and uninstall installed versions. The `developaa plugin` CLI provides the same
+local developer lifecycle plus key generation and signing. Two internal WASM
+plugins exercise project/diagnostic reads and Git status/notification/UI
+contributions.
 
 The WASI context has no filesystem preopens, inherited streams, environment,
 arguments, TCP, or UDP access. Runtime fuel, memory, instance/table, and payload
-limits are enforced. Plugin packages remain unsigned, and the runtime executes
-inside the application process. Publisher verification, audit logs,
-update/rollback, external security review, and marketplace services are not
+limits are enforced. Local packages may be side-loaded unsigned for a first
+version or signed with local Ed25519 keys; signatures prove package integrity,
+not publisher identity. Local lifecycle audit logs and update/rollback exist,
+while trusted publisher verification, process-level isolation, host-handler
+deadlines, external security review, and marketplace services are not
 implemented. See [plugins.md](plugins.md) and [plugin-adrs.md](plugin-adrs.md)
 for the v1 contract and security gates.
 ## Data flow
@@ -253,13 +297,20 @@ build.
 
 ## Local tools flow
 
-These workflows bypass the connector protocol and are owned by the desktop:
+The local tool workflows are explicit actions. Desktop-only tools are invoked by
+React through a specific Tauri command; the read-only environment, dependency
+inventory, local npm installed-state check, and raw port subset can also be
+requested by the CLI through the documented local IPC methods back to the same
+engine:
 
-1. React invokes a specific Tauri command from an explicit user action.
+1. React invokes a specific Tauri command from an explicit user action, or the
+   CLI sends one documented read-only IPC request to the running engine.
 2. The shell resolves the registered project root or validates the submitted
    connection details, API workspace metadata, or database profile metadata;
    container inspection takes no input and resolves registered project roots
-   only for exact Compose working-directory attribution.
+   only for exact Compose working-directory attribution. The engine resolves the
+   workspace for IPC metadata requests and runs environment/port work in blocking
+   tasks.
 3. The adapter performs one bounded operation: probe a toolchain, read direct
    dependency declarations and local npm installed-state metadata, spawn a
    declared script, list local TCP listeners,
@@ -357,7 +408,9 @@ password. Schema snapshots and query result rows are not persisted.
 | Database inspector | Current | Workspace-scoped PostgreSQL and MySQL profiles with keyring passwords plus read-only SQLite file profiles, schema tree, bounded history, read-only SELECT/WITH/EXPLAIN through a single-statement gate with explicit cancellation, and CSV/JSON result export |
 | Security inspection | Current | Local pattern scan only; advisory lookup is a separate dependency action |
 | Headless daemon | Current | Same core and IPC server as the desktop |
-| Plugin development CLI | Current | Scaffold, build, pack, validate, install, list, run, enable, disable, uninstall |
+| Shared environment and ports | Current | `developaa-environment`: read-only requirement evaluation, fixed tool probes, and local TCP listener collection used by desktop and IPC; no writes, installs, or network |
+| Task-oriented CLI | Current | Read-only `status`, `projects`, `project`, `diagnostics`, `dependencies [--installed]`, `ports`, `environment`, and `doctor` over authenticated local IPC with JSON output and stable exit codes; requires a running engine; no service/API/database mutations, `open`, or network checks; `ports` omits desktop managed-service annotations |
+| Plugin development CLI | Current | Scaffold, build, pack, validate, keygen, sign, install, update, rollback, list, run, enable, disable, uninstall, audit; rejects `--json` and remains local |
 | Plugin host and Rust SDK | Current | Local Wasmtime host and minimal workspace SDK; unsigned packages and public SDK release remain |
 | Extension marketplace | Planned | No registry, publisher verification, reviews, downloads, or update service |
 | Runtime switching and environment installation | Planned | Profiles compare declarations with installed versions; no install or switch workflow |
@@ -374,8 +427,13 @@ password. Schema snapshots and query result rows are not persisted.
   application is launched again.
 - **Headless mode:** `developaa-daemon` runs the same core and IPC server
   without a UI.
-- Both open the same Sled database, so they are mutually exclusive. A second
-  process fails to acquire the database lock rather than corrupting state.
+- **CLI mode:** `developaa` is a short-lived client. Its read-only engine commands
+  connect to whichever desktop or headless engine owns the runtime handshake
+  (exit code 4 when none is reachable) and never open Sled directly. Its plugin
+  subcommands work locally against the plugin store.
+- Both engine hosts open the same Sled database, so they are mutually exclusive.
+  A second engine process fails to acquire the database lock rather than
+  corrupting state.
 
 ## Design constraints
 
@@ -435,7 +493,13 @@ password. Schema snapshots and query result rows are not persisted.
   local SQL text and redacted errors until cleared. Listening-port and container
   inspection results are session-scoped.
 - Cross-platform paths and transports are isolated behind
-  `developaa-common::paths` and `developaa-ipc::transport`.
+  `developaa-common::paths` and `developaa-ipc::transport`. The task-oriented CLI
+  uses `developaa-ipc::IpcClient`; it reads no engine database directly and calls
+  only documented read-only methods.
+- Environment requirement evaluation/probes and listening-port collection live in
+  the shared read-only `developaa-environment` crate used by the desktop and the
+  IPC server. The desktop applies managed-service port annotations around that
+  shared result; the raw IPC/CLI result stays annotation-free.
 - New connectors implement the same JSON-RPC surface; no core changes should be
   required for another editor.
 - New capability adapters must define their data contract, storage policy, and

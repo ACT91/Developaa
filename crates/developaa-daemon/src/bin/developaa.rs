@@ -1,12 +1,19 @@
 use std::collections::BTreeSet;
+use std::fmt;
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
-use std::process::Command as ProcessCommand;
+use std::process::{Command as ProcessCommand, ExitCode};
+use std::time::Duration;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 use developaa_common::paths;
-use developaa_core::Core;
+use developaa_common::version::{PROTOCOL_VERSION, SERVER_VERSION};
+use developaa_core::installed::InstalledReport;
+use developaa_core::{Core, DependencyInventory};
+use developaa_environment::environment::{EnvironmentSnapshot, EnvironmentTool};
+use developaa_environment::ports::ListeningPort;
+use developaa_ipc::{Error as IpcError, IpcClient};
 use developaa_plugins::{
     append_audit_event, audit_log_path, create_developer_key, install_package_with_grants,
     installed_plugin_versions, is_plugin_active, is_plugin_enabled, list_installed,
@@ -16,9 +23,28 @@ use developaa_plugins::{
     AuditEvent, CapabilityRouter, PluginManifest, PluginPermissions, ValidatedPackage,
     WasmPluginHost,
 };
+use developaa_protocol::error_codes;
+use developaa_protocol::methods::{method, ClientInfo, InitializeResult, Pong};
+use developaa_protocol::runtime::RuntimeInfo;
+use developaa_protocol::types::{DashboardSnapshot, ProjectSnapshot, ProjectSummary, Severity};
+use serde::Serialize;
+use serde_json::json;
 
 #[derive(Debug, Parser)]
-#[command(name = "developaa", version, about = "Developaa developer tools")]
+#[command(
+    name = "developaa",
+    version,
+    about = "Developaa developer tools",
+    after_help = "Read-only engine commands connect to the running Developaa desktop app or headless engine\n\
+through the local runtime handshake file. They never mutate project data or contact the network.\n\
+\n\
+Exit codes:\n\
+  0  success\n\
+  1  command failed (including a failed doctor check)\n\
+  2  invalid arguments or unsupported option combination\n\
+  3  workspace selector was not found or was ambiguous\n\
+  4  local engine is unavailable, unreachable, or rejected the runtime handshake"
+)]
 struct Args {
     /// Override the local plugin store directory.
     #[arg(long, global = true, value_name = "DIRECTORY")]
@@ -26,6 +52,17 @@ struct Args {
     /// Override the local application data directory.
     #[arg(long, global = true, value_name = "DIRECTORY")]
     data_dir: Option<PathBuf>,
+    /// Print machine-readable JSON for engine read commands.
+    #[arg(long, global = true)]
+    json: bool,
+    /// Override the runtime handshake file used to locate the running engine.
+    #[arg(
+        long,
+        global = true,
+        env = "DEVELOPAA_RUNTIME_FILE",
+        value_name = "FILE"
+    )]
+    runtime_file: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -37,6 +74,57 @@ enum Command {
         #[command(subcommand)]
         command: PluginCommand,
     },
+    /// Show engine and registered-project summary.
+    Status,
+    /// List registered projects.
+    Projects,
+    /// Show one registered project by workspace ID, unique name, or path.
+    Project { workspace: String },
+    /// List stored diagnostics across projects or for one project.
+    Diagnostics {
+        /// Workspace ID, unique name, or path. Omit to include all projects.
+        workspace: Option<String>,
+        /// Only show diagnostics with this severity.
+        #[arg(long, value_enum)]
+        severity: Option<SeverityFilter>,
+    },
+    /// Inspect declared and resolved dependencies for one project.
+    Dependencies {
+        /// Workspace ID, unique name, or path.
+        workspace: String,
+        /// Also compare direct npm lockfile entries with local node_modules metadata (local only).
+        #[arg(long)]
+        installed: bool,
+    },
+    /// List local TCP listening ports.
+    Ports,
+    /// Inspect local tool versions and declared project tool requirements.
+    Environment {
+        /// Workspace ID, unique name, or path.
+        workspace: String,
+    },
+    /// Check engine connectivity, runtime handshake, projects, and local tools.
+    Doctor,
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum SeverityFilter {
+    Error,
+    Warning,
+    Information,
+    Hint,
+}
+
+impl SeverityFilter {
+    fn matches(self, severity: Severity) -> bool {
+        matches!(
+            (self, severity),
+            (SeverityFilter::Error, Severity::Error)
+                | (SeverityFilter::Warning, Severity::Warning)
+                | (SeverityFilter::Information, Severity::Information)
+                | (SeverityFilter::Hint, Severity::Hint)
+        )
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -127,15 +215,1005 @@ enum PluginCommand {
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() -> ExitCode {
     let args = Args::parse();
+    match run(args).await {
+        Ok(code) => code,
+        Err(failure) => {
+            eprintln!("error: {failure}");
+            ExitCode::from(failure.exit_code())
+        }
+    }
+}
+
+async fn run(args: Args) -> std::result::Result<ExitCode, CliFailure> {
+    let json = args.json;
+    let runtime_file = args.runtime_file;
     let data_dir = args.data_dir.unwrap_or_else(paths::data_dir);
     let store = args
         .plugin_store
         .unwrap_or_else(|| data_dir.join("plugins"));
     match args.command {
-        Command::Plugin { command } => run_plugin_command(command, &store, &data_dir).await,
+        Command::Plugin { command } => {
+            if json {
+                return Err(CliFailure::Usage(
+                    "--json is not supported for plugin commands".to_string(),
+                ));
+            }
+            run_plugin_command(command, &store, &data_dir)
+                .await
+                .map_err(CliFailure::Failed)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        command => run_engine_command(command, json, runtime_file).await,
     }
+}
+
+#[derive(Debug)]
+enum CliFailure {
+    Usage(String),
+    NotFound(String),
+    EngineUnavailable(String),
+    Failed(anyhow::Error),
+}
+
+impl CliFailure {
+    fn exit_code(&self) -> u8 {
+        match self {
+            CliFailure::Usage(_) => 2,
+            CliFailure::NotFound(_) => 3,
+            CliFailure::EngineUnavailable(_) => 4,
+            CliFailure::Failed(_) => 1,
+        }
+    }
+}
+
+impl fmt::Display for CliFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CliFailure::Usage(message)
+            | CliFailure::NotFound(message)
+            | CliFailure::EngineUnavailable(message) => f.write_str(message),
+            CliFailure::Failed(error) => write!(f, "{error:#}"),
+        }
+    }
+}
+
+impl From<anyhow::Error> for CliFailure {
+    fn from(error: anyhow::Error) -> Self {
+        CliFailure::Failed(error)
+    }
+}
+
+struct Engine {
+    client: IpcClient,
+    initialized: InitializeResult,
+    runtime: RuntimeInfo,
+    endpoint: String,
+}
+
+impl Engine {
+    async fn request<T: serde::de::DeserializeOwned>(
+        &mut self,
+        method_name: &str,
+        params: serde_json::Value,
+    ) -> std::result::Result<T, CliFailure> {
+        self.client
+            .request(method_name, params)
+            .await
+            .map_err(map_request_error)
+    }
+}
+
+fn map_request_error(error: IpcError) -> CliFailure {
+    match error {
+        IpcError::Rpc { code, message } if code == error_codes::NOT_FOUND => {
+            CliFailure::NotFound(message)
+        }
+        other => CliFailure::Failed(anyhow!("engine request failed: {other}")),
+    }
+}
+
+async fn connect_engine(runtime_file: Option<PathBuf>) -> std::result::Result<Engine, CliFailure> {
+    let runtime_path = runtime_file.unwrap_or_else(paths::runtime_info_path);
+    let runtime = RuntimeInfo::read(&runtime_path).map_err(|error| {
+        CliFailure::EngineUnavailable(format!(
+            "could not read runtime handshake at {}: {error}. Start the Developaa desktop app or headless engine first, or pass --runtime-file.",
+            runtime_path.display()
+        ))
+    })?;
+    let endpoint = runtime.endpoint.clone();
+    let client_info = ClientInfo {
+        name: "developaa-cli".to_string(),
+        version: SERVER_VERSION.to_string(),
+        kind: "cli".to_string(),
+    };
+    let connected = tokio::time::timeout(
+        Duration::from_secs(25),
+        IpcClient::connect(endpoint.clone(), &runtime.token, client_info),
+    )
+    .await
+    .map_err(|_| {
+        CliFailure::EngineUnavailable(format!(
+            "timed out connecting to the local engine at {endpoint}"
+        ))
+    })?
+    .map_err(|error| engine_connect_failure(error, &endpoint))?;
+    let (client, initialized) = connected;
+    Ok(Engine {
+        client,
+        initialized,
+        runtime,
+        endpoint,
+    })
+}
+
+fn engine_connect_failure(error: IpcError, endpoint: &str) -> CliFailure {
+    match error {
+        IpcError::Rpc { code, .. } if code == error_codes::UNAUTHORIZED => {
+            CliFailure::EngineUnavailable(format!(
+                "the engine at {endpoint} rejected the runtime token; the runtime handshake may be stale or from another run"
+            ))
+        }
+        IpcError::Rpc { code, message } if code == error_codes::UNSUPPORTED_VERSION => {
+            CliFailure::EngineUnavailable(format!(
+                "the engine at {endpoint} does not support this CLI protocol version: {message}"
+            ))
+        }
+        other => CliFailure::EngineUnavailable(format!(
+            "could not connect to the local engine at {endpoint}: {other}. Start the Developaa desktop app or headless engine first."
+        )),
+    }
+}
+
+async fn run_engine_command(
+    command: Command,
+    json_output: bool,
+    runtime_file: Option<PathBuf>,
+) -> std::result::Result<ExitCode, CliFailure> {
+    match command {
+        Command::Status => {
+            let mut engine = connect_engine(runtime_file).await?;
+            status_command(&mut engine, json_output).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Projects => {
+            let mut engine = connect_engine(runtime_file).await?;
+            projects_command(&mut engine, json_output).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Project { workspace } => {
+            let mut engine = connect_engine(runtime_file).await?;
+            project_command(&mut engine, &workspace, json_output).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Diagnostics {
+            workspace,
+            severity,
+        } => {
+            let mut engine = connect_engine(runtime_file).await?;
+            diagnostics_command(&mut engine, workspace.as_deref(), severity, json_output).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Dependencies {
+            workspace,
+            installed,
+        } => {
+            let mut engine = connect_engine(runtime_file).await?;
+            dependencies_command(&mut engine, &workspace, installed, json_output).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Ports => {
+            let mut engine = connect_engine(runtime_file).await?;
+            ports_command(&mut engine, json_output).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Environment { workspace } => {
+            let mut engine = connect_engine(runtime_file).await?;
+            environment_command(&mut engine, &workspace, json_output).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Doctor => doctor_command(runtime_file, json_output).await,
+        Command::Plugin { .. } => Err(CliFailure::Usage(
+            "plugin commands do not use the engine connection".to_string(),
+        )),
+    }
+}
+
+fn print_json<T: Serialize>(value: &T) -> std::result::Result<(), CliFailure> {
+    let encoded = serde_json::to_string_pretty(value)
+        .map_err(|error| CliFailure::Failed(anyhow!("could not encode JSON output: {error}")))?;
+    println!("{encoded}");
+    Ok(())
+}
+
+async fn resolve_workspace(
+    engine: &mut Engine,
+    selector: &str,
+) -> std::result::Result<ProjectSummary, CliFailure> {
+    let projects: Vec<ProjectSummary> = engine.request(method::PROJECT_LIST, json!({})).await?;
+    if let Some(project) = projects
+        .iter()
+        .find(|project| project.id.as_str() == selector)
+    {
+        return Ok(project.clone());
+    }
+
+    let path_matches: Vec<&ProjectSummary> = projects
+        .iter()
+        .filter(|project| selector_matches_path(selector, &project.root_path))
+        .collect();
+    if path_matches.len() == 1 {
+        return Ok(path_matches[0].clone());
+    }
+    if path_matches.len() > 1 {
+        return Err(CliFailure::NotFound(format!(
+            "workspace path '{selector}' matches more than one registered project; use a workspace ID"
+        )));
+    }
+
+    let name_matches: Vec<&ProjectSummary> = projects
+        .iter()
+        .filter(|project| project.name.eq_ignore_ascii_case(selector))
+        .collect();
+    match name_matches.len() {
+        1 => Ok(name_matches[0].clone()),
+        0 => Err(CliFailure::NotFound(format!(
+            "no registered project matches '{selector}'; run `developaa projects` to list workspace IDs"
+        ))),
+        _ => Err(CliFailure::NotFound(format!(
+            "project name '{selector}' is ambiguous; use a workspace ID: {}",
+            name_matches
+                .iter()
+                .map(|project| project.id.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+    }
+}
+
+fn selector_matches_path(selector: &str, root_path: &str) -> bool {
+    if developaa_projects::same_path(selector, root_path) {
+        return true;
+    }
+    match (
+        std::fs::canonicalize(selector),
+        std::fs::canonicalize(root_path),
+    ) {
+        (Ok(selected), Ok(root)) => {
+            developaa_projects::same_path(&selected.to_string_lossy(), &root.to_string_lossy())
+        }
+        _ => false,
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EngineReport {
+    server_version: String,
+    protocol_version: String,
+    uptime_seconds: u64,
+    endpoint: String,
+    pid: u32,
+    started_at: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StatusSummary {
+    total_projects: usize,
+    available_projects: usize,
+    unavailable_projects: usize,
+    total_errors: usize,
+    total_warnings: usize,
+    average_health: u8,
+    generated_at: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StatusReport {
+    engine: EngineReport,
+    summary: StatusSummary,
+}
+
+async fn status_command(
+    engine: &mut Engine,
+    json_output: bool,
+) -> std::result::Result<(), CliFailure> {
+    let pong: Pong = engine.request(method::PING, json!({})).await?;
+    let dashboard: DashboardSnapshot = engine.request(method::DASHBOARD_GET, json!({})).await?;
+    let available_projects = dashboard
+        .projects
+        .iter()
+        .filter(|project| project.available)
+        .count();
+    let report = StatusReport {
+        engine: EngineReport {
+            server_version: engine.initialized.server_version.clone(),
+            protocol_version: engine.initialized.protocol_version.clone(),
+            uptime_seconds: pong.uptime_seconds,
+            endpoint: engine.endpoint.clone(),
+            pid: engine.runtime.pid,
+            started_at: engine.runtime.started_at.clone(),
+        },
+        summary: StatusSummary {
+            total_projects: dashboard.total_projects,
+            available_projects,
+            unavailable_projects: dashboard.total_projects.saturating_sub(available_projects),
+            total_errors: dashboard.total_errors,
+            total_warnings: dashboard.total_warnings,
+            average_health: dashboard.average_health,
+            generated_at: dashboard.generated_at.clone(),
+        },
+    };
+    if json_output {
+        return print_json(&report);
+    }
+    println!(
+        "Engine: connected (Developaa {}, protocol {})",
+        report.engine.server_version, report.engine.protocol_version
+    );
+    println!("Endpoint: {}", report.engine.endpoint);
+    println!(
+        "Uptime: {}s (pid {}, started {})",
+        report.engine.uptime_seconds, report.engine.pid, report.engine.started_at
+    );
+    println!(
+        "Projects: {} ({} available, {} unavailable)",
+        report.summary.total_projects,
+        report.summary.available_projects,
+        report.summary.unavailable_projects
+    );
+    println!(
+        "Diagnostics: {} errors, {} warnings, average health {}/100",
+        report.summary.total_errors, report.summary.total_warnings, report.summary.average_health
+    );
+    Ok(())
+}
+
+async fn projects_command(
+    engine: &mut Engine,
+    json_output: bool,
+) -> std::result::Result<(), CliFailure> {
+    let projects: Vec<ProjectSummary> = engine.request(method::PROJECT_LIST, json!({})).await?;
+    if json_output {
+        return print_json(&projects);
+    }
+    if projects.is_empty() {
+        println!("No projects registered.");
+        return Ok(());
+    }
+    for project in projects {
+        let framework = project
+            .framework
+            .as_deref()
+            .map(|framework| format!(" / {framework}"))
+            .unwrap_or_default();
+        let branch = project
+            .git
+            .as_ref()
+            .filter(|git| git.is_repository)
+            .and_then(|git| git.branch.as_deref())
+            .map(|branch| format!("  branch {branch}"))
+            .unwrap_or_default();
+        println!(
+            "{}  {}  {}{}  health {}/100  {} errors, {} warnings  {}  {}{}",
+            project.id,
+            project.name,
+            project.language,
+            framework,
+            project.analysis.health_score,
+            project.analysis.errors,
+            project.analysis.warnings,
+            if project.available {
+                "available"
+            } else {
+                "path unavailable"
+            },
+            project.root_path,
+            branch
+        );
+    }
+    Ok(())
+}
+
+async fn project_command(
+    engine: &mut Engine,
+    selector: &str,
+    json_output: bool,
+) -> std::result::Result<(), CliFailure> {
+    let summary = resolve_workspace(engine, selector).await?;
+    let snapshot: ProjectSnapshot = engine
+        .request(
+            method::PROJECT_GET,
+            json!({ "workspaceId": summary.id.as_str() }),
+        )
+        .await?;
+    if json_output {
+        return print_json(&snapshot);
+    }
+    let project = &snapshot.project;
+    println!("Project: {}", project.name);
+    println!("ID: {}", project.id);
+    println!("Path: {}", project.root_path);
+    println!(
+        "Status: {}",
+        if project.available {
+            "available"
+        } else {
+            "path unavailable"
+        }
+    );
+    let framework = project
+        .framework
+        .as_deref()
+        .map(|framework| format!(" ({framework})"))
+        .unwrap_or_default();
+    println!("Language: {}{}", project.language, framework);
+    println!(
+        "Health: {}/100  {} errors, {} warnings, {} information, {} hints ({} diagnostics)",
+        snapshot.analysis.health_score,
+        snapshot.analysis.errors,
+        snapshot.analysis.warnings,
+        snapshot.analysis.information,
+        snapshot.analysis.hints,
+        snapshot.analysis.total_diagnostics
+    );
+    if let Some(git) = snapshot.git.as_ref().filter(|git| git.is_repository) {
+        println!(
+            "Git: branch {}  ahead {}, behind {}, staged {}, modified {}, untracked {}, deleted {}, renamed {}",
+            git.branch.as_deref().unwrap_or("(detached)"),
+            git.ahead,
+            git.behind,
+            git.staged,
+            git.modified,
+            git.untracked,
+            git.deleted,
+            git.renamed
+        );
+    }
+    if let Some(activity) = &snapshot.activity {
+        if let Some(active_file) = &activity.active_file {
+            println!("Active file: {active_file}");
+        }
+    }
+    println!("Updated: {}", snapshot.updated_at);
+    Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DiagnosticEntry {
+    workspace_id: String,
+    project_name: String,
+    file: String,
+    severity: Severity,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
+    message: String,
+    line: usize,
+    column: usize,
+}
+
+async fn diagnostics_command(
+    engine: &mut Engine,
+    workspace: Option<&str>,
+    severity: Option<SeverityFilter>,
+    json_output: bool,
+) -> std::result::Result<(), CliFailure> {
+    let mut entries = Vec::new();
+    let snapshots: Vec<ProjectSnapshot> = match workspace {
+        Some(selector) => {
+            let summary = resolve_workspace(engine, selector).await?;
+            let snapshot: ProjectSnapshot = engine
+                .request(
+                    method::PROJECT_GET,
+                    json!({ "workspaceId": summary.id.as_str() }),
+                )
+                .await?;
+            vec![snapshot]
+        }
+        None => {
+            let projects: Vec<ProjectSummary> =
+                engine.request(method::PROJECT_LIST, json!({})).await?;
+            let mut collected = Vec::with_capacity(projects.len());
+            for project in projects {
+                let snapshot: ProjectSnapshot = engine
+                    .request(
+                        method::PROJECT_GET,
+                        json!({ "workspaceId": project.id.as_str() }),
+                    )
+                    .await?;
+                collected.push(snapshot);
+            }
+            collected
+        }
+    };
+    for snapshot in snapshots {
+        for diagnostic in snapshot.diagnostics {
+            if let Some(filter) = severity {
+                if !filter.matches(diagnostic.severity) {
+                    continue;
+                }
+            }
+            entries.push(DiagnosticEntry {
+                workspace_id: snapshot.project.id.to_string(),
+                project_name: snapshot.project.name.clone(),
+                file: diagnostic.file,
+                severity: diagnostic.severity,
+                code: diagnostic.code,
+                source: diagnostic.source,
+                message: diagnostic.message,
+                line: diagnostic.line,
+                column: diagnostic.column,
+            });
+        }
+    }
+    entries.sort_by(|left, right| {
+        left.severity
+            .cmp(&right.severity)
+            .then_with(|| left.project_name.cmp(&right.project_name))
+            .then_with(|| left.file.cmp(&right.file))
+            .then_with(|| left.line.cmp(&right.line))
+            .then_with(|| left.column.cmp(&right.column))
+            .then_with(|| left.message.cmp(&right.message))
+    });
+    if json_output {
+        return print_json(&entries);
+    }
+    if entries.is_empty() {
+        println!("No diagnostics found.");
+        return Ok(());
+    }
+    for entry in entries {
+        let code = entry
+            .code
+            .as_deref()
+            .map(|code| format!(" [{code}]"))
+            .unwrap_or_default();
+        println!(
+            "{}  {}  {}:{}:{}  {}{}",
+            entry.severity.as_str(),
+            entry.project_name,
+            entry.file,
+            entry.line,
+            entry.column,
+            entry.message,
+            code
+        );
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DependenciesReport {
+    workspace_id: String,
+    project_name: String,
+    inventory: DependencyInventory,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    installed: Option<InstalledReport>,
+}
+
+async fn dependencies_command(
+    engine: &mut Engine,
+    selector: &str,
+    include_installed: bool,
+    json_output: bool,
+) -> std::result::Result<(), CliFailure> {
+    let summary = resolve_workspace(engine, selector).await?;
+    let workspace_id = summary.id.as_str().to_string();
+    let inventory: DependencyInventory = engine
+        .request(
+            method::DEPENDENCIES_GET,
+            json!({ "workspaceId": workspace_id }),
+        )
+        .await?;
+    let installed: Option<InstalledReport> = if include_installed {
+        Some(
+            engine
+                .request(
+                    method::DEPENDENCIES_INSTALLED,
+                    json!({ "workspaceId": workspace_id }),
+                )
+                .await?,
+        )
+    } else {
+        None
+    };
+    let report = DependenciesReport {
+        workspace_id,
+        project_name: summary.name.clone(),
+        inventory,
+        installed,
+    };
+    if json_output {
+        return print_json(&report);
+    }
+    println!("Project: {} ({})", report.project_name, report.workspace_id);
+    println!("Manifests: {}", join_or_none(&report.inventory.manifests));
+    if report.inventory.dependencies.is_empty() {
+        println!("Declared dependencies: none");
+    } else {
+        println!("Declared dependencies:");
+        for dependency in &report.inventory.dependencies {
+            println!(
+                "  {} {} {} ({})",
+                dependency.kind.as_str(),
+                dependency.name,
+                dependency.requirement,
+                dependency.manifest
+            );
+        }
+    }
+    if report.inventory.locked.is_empty() {
+        println!("Resolved versions: none");
+    } else {
+        println!("Resolved versions:");
+        for entry in &report.inventory.locked {
+            let mut tags = vec![if entry.direct { "direct" } else { "transitive" }];
+            if entry.local {
+                tags.push("local");
+            }
+            let scope = entry
+                .scope
+                .map(|scope| format!(" {}", scope.as_str()))
+                .unwrap_or_default();
+            println!(
+                "  {} {} {}{} ({})",
+                tags.join("/"),
+                entry.name,
+                entry.version,
+                scope,
+                entry.source
+            );
+        }
+    }
+    if !report.inventory.lockfiles.is_empty() {
+        println!("Lockfiles:");
+        for lockfile in &report.inventory.lockfiles {
+            let note = lockfile
+                .note
+                .as_deref()
+                .map(|note| format!(" — {note}"))
+                .unwrap_or_default();
+            println!(
+                "  {} ({}, {} packages{}){}",
+                lockfile.path,
+                lockfile.ecosystem,
+                lockfile.packages,
+                if lockfile.truncated {
+                    ", truncated"
+                } else {
+                    ""
+                },
+                note
+            );
+        }
+    }
+    if report.inventory.truncated {
+        println!("Inventory truncated at a safety limit.");
+    }
+    if let Some(installed) = &report.installed {
+        println!(
+            "Installed state (local npm metadata only; Cargo installed state and declared-range compatibility are not checked):"
+        );
+        if installed.packages.is_empty() {
+            println!("  No direct npm packages were checked.");
+        }
+        for package in &installed.packages {
+            let installed_version = package
+                .installed_version
+                .as_deref()
+                .map(|version| format!(" (installed {version})"))
+                .unwrap_or_default();
+            println!(
+                "  {} {} {}{} ({})",
+                installed_status_label(package.status),
+                package.name,
+                package.resolved_version,
+                installed_version,
+                package.source
+            );
+        }
+        println!(
+            "  Checked {} package(s), skipped {} direct entry/entries{}",
+            installed.checked_packages,
+            installed.skipped_packages,
+            if installed.truncated {
+                ", truncated"
+            } else {
+                ""
+            }
+        );
+    }
+    Ok(())
+}
+
+fn installed_status_label(status: developaa_core::installed::InstalledStatus) -> &'static str {
+    match status {
+        developaa_core::installed::InstalledStatus::Match => "match",
+        developaa_core::installed::InstalledStatus::Mismatch => "mismatch",
+        developaa_core::installed::InstalledStatus::Missing => "missing",
+        developaa_core::installed::InstalledStatus::Unverified => "unverified",
+    }
+}
+
+fn join_or_none(items: &[String]) -> String {
+    if items.is_empty() {
+        "none".to_string()
+    } else {
+        items.join(", ")
+    }
+}
+
+async fn ports_command(
+    engine: &mut Engine,
+    json_output: bool,
+) -> std::result::Result<(), CliFailure> {
+    let ports: Vec<ListeningPort> = engine.request(method::PORTS_LIST, json!({})).await?;
+    if json_output {
+        return print_json(&ports);
+    }
+    if ports.is_empty() {
+        println!("No local TCP listeners reported.");
+        return Ok(());
+    }
+    for port in ports {
+        println!(
+            "{}\t{}\t{}\t{}",
+            port.port,
+            port.address,
+            port.pid
+                .map(|pid| pid.to_string())
+                .unwrap_or_else(|| "-".to_string()),
+            port.process.as_deref().unwrap_or("-")
+        );
+    }
+    Ok(())
+}
+
+async fn environment_command(
+    engine: &mut Engine,
+    selector: &str,
+    json_output: bool,
+) -> std::result::Result<(), CliFailure> {
+    let summary = resolve_workspace(engine, selector).await?;
+    let snapshot: EnvironmentSnapshot = engine
+        .request(
+            method::ENVIRONMENT_INSPECT,
+            json!({ "workspaceId": summary.id.as_str() }),
+        )
+        .await?;
+    if json_output {
+        return print_json(&snapshot);
+    }
+    println!("Project: {} ({})", summary.name, summary.id);
+    println!("Tools:");
+    for tool in &snapshot.tools {
+        match &tool.version {
+            Some(version) => println!("  {}: {}", tool.name, version),
+            None => println!("  {}: unavailable", tool.name),
+        }
+    }
+    if snapshot.requirements.is_empty() {
+        println!("Requirements: none declared");
+    } else {
+        println!("Requirements:");
+        for requirement in &snapshot.requirements {
+            let actual = requirement
+                .actual
+                .as_deref()
+                .map(|actual| format!(" (actual {actual})"))
+                .unwrap_or_default();
+            println!(
+                "  {} {} {}{} [{}]",
+                requirement_status_label(requirement.status),
+                requirement.tool,
+                requirement.expected,
+                actual,
+                requirement.source
+            );
+            if !requirement.guidance.is_empty() {
+                println!("    {}", requirement.guidance);
+            }
+        }
+    }
+    if snapshot.scripts.is_empty() {
+        println!("Scripts: none declared");
+    } else {
+        println!("Scripts:");
+        for script in &snapshot.scripts {
+            println!("  {}: {}", script.name, script.command);
+        }
+    }
+    println!("Manifests: {}", join_or_none(&snapshot.manifests));
+    Ok(())
+}
+
+fn requirement_status_label(
+    status: developaa_environment::environment::RequirementStatus,
+) -> &'static str {
+    use developaa_environment::environment::RequirementStatus;
+    match status {
+        RequirementStatus::Satisfied => "satisfied",
+        RequirementStatus::Missing => "missing",
+        RequirementStatus::Mismatch => "mismatch",
+        RequirementStatus::Unknown => "unknown",
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DoctorCheck {
+    name: &'static str,
+    status: &'static str,
+    detail: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DoctorReport {
+    status: &'static str,
+    checks: Vec<DoctorCheck>,
+}
+
+async fn doctor_command(
+    runtime_file: Option<PathBuf>,
+    json_output: bool,
+) -> std::result::Result<ExitCode, CliFailure> {
+    let mut engine = connect_engine(runtime_file).await?;
+    let mut checks = Vec::new();
+
+    let ping: Pong = engine.request(method::PING, json!({})).await?;
+    checks.push(DoctorCheck {
+        name: "engine",
+        status: "ok",
+        detail: format!(
+            "connected to Developaa {} at {} (uptime {}s)",
+            ping.version, engine.endpoint, ping.uptime_seconds
+        ),
+    });
+
+    let runtime_matches = engine.runtime.protocol_version == engine.initialized.protocol_version
+        && engine.runtime.server_version == engine.initialized.server_version;
+    checks.push(if runtime_matches {
+        DoctorCheck {
+            name: "runtime",
+            status: "ok",
+            detail: format!(
+                "runtime handshake matches the running engine (pid {})",
+                engine.runtime.pid
+            ),
+        }
+    } else {
+        DoctorCheck {
+            name: "runtime",
+            status: "failed",
+            detail: format!(
+                "runtime handshake reports server {} protocol {}, engine reports server {} protocol {}; it may be stale",
+                engine.runtime.server_version,
+                engine.runtime.protocol_version,
+                engine.initialized.server_version,
+                engine.initialized.protocol_version
+            ),
+        }
+    });
+
+    let protocol_matches = engine.initialized.protocol_version == PROTOCOL_VERSION;
+    checks.push(if protocol_matches {
+        DoctorCheck {
+            name: "protocol",
+            status: "ok",
+            detail: format!(
+                "protocol {} is compatible with this CLI",
+                engine.initialized.protocol_version
+            ),
+        }
+    } else {
+        DoctorCheck {
+            name: "protocol",
+            status: "failed",
+            detail: format!(
+                "engine protocol {} does not match CLI protocol {}",
+                engine.initialized.protocol_version, PROTOCOL_VERSION
+            ),
+        }
+    });
+
+    let projects: Vec<ProjectSummary> = engine.request(method::PROJECT_LIST, json!({})).await?;
+    let unavailable: Vec<&ProjectSummary> = projects
+        .iter()
+        .filter(|project| !project.available)
+        .collect();
+    checks.push(if unavailable.is_empty() {
+        DoctorCheck {
+            name: "projects",
+            status: "ok",
+            detail: format!("{} registered project(s) available", projects.len()),
+        }
+    } else {
+        DoctorCheck {
+            name: "projects",
+            status: "warning",
+            detail: format!(
+                "{} of {} project path(s) unavailable: {}",
+                unavailable.len(),
+                projects.len(),
+                unavailable
+                    .iter()
+                    .map(|project| project.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
+    });
+
+    let tools: Vec<EnvironmentTool> = engine.request(method::ENVIRONMENT_TOOLS, json!({})).await?;
+    let missing: Vec<&EnvironmentTool> = tools.iter().filter(|tool| !tool.available).collect();
+    checks.push(if missing.is_empty() {
+        DoctorCheck {
+            name: "tools",
+            status: "ok",
+            detail: format!("all {} default tools are available", tools.len()),
+        }
+    } else {
+        DoctorCheck {
+            name: "tools",
+            status: "warning",
+            detail: format!(
+                "{}/{} default tools available; missing: {}",
+                tools.len() - missing.len(),
+                tools.len(),
+                missing
+                    .iter()
+                    .map(|tool| tool.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
+    });
+
+    match engine
+        .request::<Vec<ListeningPort>>(method::PORTS_LIST, json!({}))
+        .await
+    {
+        Ok(ports) => checks.push(DoctorCheck {
+            name: "ports",
+            status: "ok",
+            detail: format!("{} local TCP listener(s) reported", ports.len()),
+        }),
+        Err(error) => checks.push(DoctorCheck {
+            name: "ports",
+            status: "warning",
+            detail: format!("listener inspection unavailable: {error}"),
+        }),
+    }
+
+    let status = if checks.iter().any(|check| check.status == "failed") {
+        "failed"
+    } else if checks.iter().any(|check| check.status == "warning") {
+        "warning"
+    } else {
+        "ok"
+    };
+    let report = DoctorReport { status, checks };
+    if json_output {
+        print_json(&report)?;
+    } else {
+        println!("Overall: {}", report.status);
+        for check in &report.checks {
+            println!("[{}] {}: {}", check.status, check.name, check.detail);
+        }
+    }
+    Ok(if status == "failed" {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    })
 }
 
 async fn run_plugin_command(

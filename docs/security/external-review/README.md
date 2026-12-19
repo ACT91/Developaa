@@ -34,6 +34,9 @@ In scope:
 
 - the Tauri 2 desktop shell and its Rust command surface;
 - the embedded Rust engine, local storage, and local IPC server;
+- the read-only task-oriented CLI (`developaa` engine commands), its local IPC
+  client, workspace selector resolution, JSON output, and exit codes, plus the
+  shared read-only `developaa-environment` environment/port provider;
 - the VS Code connector and its JSON-RPC client;
 - the source viewer, security scanner, dependency inventory, explicit local npm
   installed-state metadata check, environment probes, explicit npm/crates.io
@@ -91,8 +94,9 @@ Developaa has five trust zones:
 2. **Webview.** The React UI and Monaco viewer. It is less trusted than the Rust
    host because a dependency or content bug could run script there. Rust
    commands must enforce their own validation.
-3. **Local IPC peers.** The VS Code connector and the headless daemon. They
-   authenticate with a per-run token stored in a user-only runtime file.
+3. **Local IPC peers.** The VS Code connector, the read-only task-oriented CLI,
+   and local IPC clients authenticate with a per-run token stored in a user-only
+   runtime file.
 4. **Project and plugin content.** Source files, manifests, `package.json`
    scripts, and `.dap` plugin packages. Project content is untrusted until the
    developer acts on it; project scripts are explicitly trusted when launched.
@@ -127,6 +131,7 @@ npm run compile --prefix extensions/vscode
 # End-to-end local checks
 cargo build -p developaa-daemon --locked
 node tests/ipc-smoke.mjs
+node tests/cli-e2e.mjs
 node scripts/build-internal-plugins.mjs
 node tests/plugin-cli-e2e.mjs
 ```
@@ -191,9 +196,15 @@ Ranked by expected risk:
    OSV.dev advisory check, check the fixed endpoints, query and detail caps, and
    that no paths or file contents leave the machine; the UI confirmation is not
    enforced in Rust.
-5. **Local IPC.** Check token generation, constant-time comparison, handshake
-   ordering, framing limits, connection limits, runtime-file permissions, and
-   Windows ACL handling.
+5. **Local IPC and task-oriented CLI.** Check token generation, constant-time
+   comparison, handshake ordering, framing limits, connection limits, runtime-file
+   permissions, and Windows ACL handling. For the CLI, check that engine commands
+   use only the documented read-only methods, skip notifications safely while
+   waiting for matching response IDs, bound connect/handshake/request waits, never
+   print or log the runtime token, resolve workspace selectors read-only, make no
+   network requests or engine writes, and do not expose desktop-only
+   managed-service port annotations; plugin subcommands must keep their existing
+   local lifecycle behavior and reject `--json`.
 6. **Plugin host.** Check package/manifest validation, hash coverage, signature
    verification, capability routing, fuel/memory/time/output limits, host
    handler behavior, and whether a guest can reach ambient capabilities.

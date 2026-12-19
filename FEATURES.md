@@ -59,6 +59,42 @@ projects and does not include sample workspaces or fabricated results.
   reports truncation and unavailable stages, never indexes source files, never
   persists, and never contacts the network.
 
+## Task-oriented CLI
+
+The `developaa` binary provides read-only engine commands over authenticated
+local IPC to the running desktop app or headless engine:
+
+```sh
+cargo run -p developaa-daemon --bin developaa -- --help
+cargo run -p developaa-daemon --bin developaa -- status
+cargo run -p developaa-daemon --bin developaa -- projects --json
+cargo run -p developaa-daemon --bin developaa -- doctor
+```
+
+- Commands: `status`, `projects`, `project <workspace>`, `diagnostics
+  [workspace] [--severity]`, `dependencies <workspace> [--installed]`, `ports`,
+  `environment <workspace>`, and `doctor`. Workspace selectors accept an exact
+  workspace ID, a path, or a unique name.
+- `--json` prints machine-readable JSON for engine commands and is rejected for
+  plugin commands. `--runtime-file` or `DEVELOPAA_RUNTIME_FILE` selects a
+  non-default runtime handshake file.
+- Stable exit codes: 0 success, 1 command/doctor failure, 2 usage or unsupported
+  option combination, 3 workspace selector not found or ambiguous, 4 engine
+  unavailable, unreachable, or handshake failure.
+- Engine commands are read-only: they never print the runtime token, write
+  engine data, or contact the network. `dependencies --installed` runs the same
+  local npm-only metadata check available in the desktop; the network latest-
+  release and advisory checks remain desktop-only. `ports` returns raw local TCP
+  listeners without the desktop's managed-service `workspaceId`/`script`
+  annotations. Service, API, database, source viewing, and `open` workflows are
+  not available through the CLI.
+- A running desktop or headless engine is required; the CLI is not a second
+  engine implementation. Local `developaa plugin` commands remain unchanged and
+  do not use the engine connection.
+- Shared read-only environment requirement evaluation/probes and listening-port
+  collection live in `crates/developaa-environment`, used by both the desktop
+  and the IPC server.
+
 ## Developer tools
 
 - Inspect installed Git, Node.js, npm, Python, Rust, and Docker versions, plus
@@ -169,7 +205,10 @@ registry or marketplace.
   local workflows; only one engine can own a storage directory at a time. A
   second desktop launch focuses the running window.
 - IDE communication uses authenticated JSON-RPC over a Windows named pipe or
-  Unix domain socket.
+  Unix domain socket. The read-only task-oriented CLI uses the same authenticated
+  local IPC surface to request status, project, diagnostic, dependency,
+  environment, and port reads from the running engine; it never prints the
+  runtime token, writes engine data, or contacts the network.
 - Project data stays local. There is no account, telemetry endpoint, or
   background upload path.
 - API requests, database connections, and read-only container inspection happen
@@ -190,17 +229,18 @@ npm ci
 npm run tauri:dev
 ```
 
-For the headless engine:
+For the headless engine and CLI:
 
 ```sh
 cargo run -p developaa-daemon
+cargo run -p developaa-daemon --bin developaa -- --help
 ```
 
 ## Current release gates
 
 Hosted CI runs formatting, Clippy, Rust and desktop tests, the connector build,
-IPC smoke tests, plugin platform tests, and the M1 performance gate on Windows,
-macOS, and Linux. It also builds unsigned MSI/NSIS, DMG, and DEB packages and
+IPC and CLI smoke tests, plugin platform tests, and the M1 performance gate on
+Windows, macOS, and Linux. It also builds unsigned MSI/NSIS, DMG, and DEB packages and
 runs clean-install smoke jobs that install, launch, authenticate, register and
 remove a temporary project, then uninstall. The MSI, DMG, and DEB smoke jobs
 pass on all three platforms.
