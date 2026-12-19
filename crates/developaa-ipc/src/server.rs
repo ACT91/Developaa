@@ -1,13 +1,14 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use developaa_common::version::{is_compatible, PROTOCOL_VERSION, SERVER_VERSION};
+use developaa_common::version::{
+    negotiate_protocol_version, SERVER_VERSION, SUPPORTED_PROTOCOL_VERSIONS,
+};
 use developaa_core::{Core, CoreEvent, Error as CoreError};
-use developaa_protocol::error_codes;
 use developaa_protocol::message::{
-    parse_incoming, IncomingMessage, RequestId, RpcErrorObject, RpcNotification, RpcRequest,
-    RpcResponse,
+    error_codes, error_kinds, parse_incoming, IncomingMessage, RequestId, RpcErrorObject,
+    RpcNotification, RpcRequest, RpcResponse,
 };
 use developaa_protocol::methods::*;
 use serde::de::DeserializeOwned;
@@ -21,10 +22,43 @@ use crate::transport::{encode_frame, read_frame, write_frame, IpcListener, IpcSt
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const WRITE_QUEUE: usize = 256;
+const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_QUEUE_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_CONSECUTIVE_RATE_LIMITED: u32 = 20;
+const DEFAULT_RATE_LIMIT_BURST: u32 = 80;
+const DEFAULT_RATE_LIMIT_PER_SECOND: u32 = 40;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RateLimitConfig {
+    pub burst: u32,
+    pub requests_per_second: u32,
+}
+
+impl Default for RateLimitConfig {
+    fn default() -> Self {
+        Self {
+            burst: DEFAULT_RATE_LIMIT_BURST,
+            requests_per_second: DEFAULT_RATE_LIMIT_PER_SECOND,
+        }
+    }
+}
+
+impl RateLimitConfig {
+    pub fn new(burst: u32, requests_per_second: u32) -> Self {
+        Self {
+            burst: burst.max(1),
+            requests_per_second: requests_per_second.max(1),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct IpcServerConfig {
     pub token: String,
     pub max_connections: usize,
+    pub rate_limit: RateLimitConfig,
+    pub queue_timeout: Duration,
+    pub write_timeout: Duration,
 }
 
 impl IpcServerConfig {
@@ -32,7 +66,21 @@ impl IpcServerConfig {
         Self {
             token: token.into(),
             max_connections: 32,
+            rate_limit: RateLimitConfig::default(),
+            queue_timeout: DEFAULT_QUEUE_TIMEOUT,
+            write_timeout: DEFAULT_WRITE_TIMEOUT,
         }
+    }
+
+    pub fn with_rate_limit(mut self, burst: u32, requests_per_second: u32) -> Self {
+        self.rate_limit = RateLimitConfig::new(burst, requests_per_second);
+        self
+    }
+
+    pub fn with_timeouts(mut self, queue_timeout: Duration, write_timeout: Duration) -> Self {
+        self.queue_timeout = queue_timeout;
+        self.write_timeout = write_timeout;
+        self
     }
 }
 
@@ -78,14 +126,14 @@ impl IpcServer {
                                 continue;
                             }
                             let core = self.core.clone();
-                            let token = self.config.token.clone();
+                            let config = self.config.clone();
                             let active = self.active.clone();
                             let connection_shutdown = shutdown.clone();
                             tokio::spawn(async move {
                                 if let Err(error) = handle_connection(
                                     stream,
                                     core,
-                                    token,
+                                    config,
                                     active,
                                     connection_shutdown,
                                 )
@@ -112,17 +160,18 @@ impl IpcServer {
 async fn handle_connection(
     stream: IpcStream,
     core: Arc<Core>,
-    token: String,
+    config: IpcServerConfig,
     active: Arc<AtomicUsize>,
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<()> {
     active.fetch_add(1, Ordering::Relaxed);
     let _guard = ActiveGuard(active);
+    let queue_timeout = config.queue_timeout;
 
     let (read_half, write_half) = tokio::io::split(stream);
     let mut reader = BufReader::new(read_half);
     let (writer_tx, writer_rx) = mpsc::channel::<String>(WRITE_QUEUE);
-    let writer_task = tokio::spawn(writer_loop(write_half, writer_rx));
+    let mut writer_task = tokio::spawn(writer_loop(write_half, writer_rx, config.write_timeout));
 
     let handshake = tokio::time::timeout(HANDSHAKE_TIMEOUT, read_frame(&mut reader)).await;
     let frame = match handshake {
@@ -134,8 +183,15 @@ async fn handle_connection(
                 &writer_tx,
                 RpcResponse::failure(
                     RequestId::Null,
-                    RpcErrorObject::new(error_codes::INVALID_REQUEST, "handshake timed out"),
+                    structured_error(
+                        error_codes::INVALID_REQUEST,
+                        error_kinds::HANDSHAKE_TIMEOUT,
+                        "handshake timed out",
+                        false,
+                        serde_json::json!({}),
+                    ),
                 ),
+                queue_timeout,
             )
             .await;
             return Ok(());
@@ -149,11 +205,15 @@ async fn handle_connection(
                 &writer_tx,
                 RpcResponse::failure(
                     RequestId::Null,
-                    RpcErrorObject::new(
+                    structured_error(
                         error_codes::NOT_INITIALIZED,
+                        error_kinds::NOT_INITIALIZED,
                         "initialize must be the first message",
+                        false,
+                        serde_json::json!({}),
                     ),
                 ),
+                queue_timeout,
             )
             .await;
             return Ok(());
@@ -163,8 +223,15 @@ async fn handle_connection(
                 &writer_tx,
                 RpcResponse::failure(
                     RequestId::Null,
-                    RpcErrorObject::new(error_codes::PARSE_ERROR, error.to_string()),
+                    structured_error(
+                        error_codes::PARSE_ERROR,
+                        error_kinds::PARSE_ERROR,
+                        error.to_string(),
+                        false,
+                        serde_json::json!({}),
+                    ),
                 ),
+                queue_timeout,
             )
             .await;
             return Ok(());
@@ -176,11 +243,15 @@ async fn handle_connection(
             &writer_tx,
             RpcResponse::failure(
                 request.id,
-                RpcErrorObject::new(
+                structured_error(
                     error_codes::NOT_INITIALIZED,
+                    error_kinds::NOT_INITIALIZED,
                     "initialize must be the first request",
+                    false,
+                    serde_json::json!({}),
                 ),
             ),
+            queue_timeout,
         )
         .await;
         return Ok(());
@@ -189,52 +260,75 @@ async fn handle_connection(
     let params: InitializeParams = match parse_params(request.params) {
         Ok(params) => params,
         Err(error) => {
-            let _ = send_response(&writer_tx, RpcResponse::failure(request.id, error)).await;
+            let _ = send_response(
+                &writer_tx,
+                RpcResponse::failure(request.id, error),
+                queue_timeout,
+            )
+            .await;
             return Ok(());
         }
     };
 
-    if !constant_time_eq(&params.token, &token) {
+    if !constant_time_eq(&params.token, &config.token) {
         let _ = send_response(
             &writer_tx,
             RpcResponse::failure(
                 request.id,
-                RpcErrorObject::new(error_codes::UNAUTHORIZED, "invalid runtime token"),
+                structured_error(
+                    error_codes::UNAUTHORIZED,
+                    error_kinds::UNAUTHORIZED,
+                    "invalid runtime token",
+                    false,
+                    serde_json::json!({}),
+                ),
             ),
+            queue_timeout,
         )
         .await;
         return Ok(());
     }
 
-    if !is_compatible(&params.protocol_version) {
+    let Some(negotiated_version) = negotiate_protocol_version(
+        &params.protocol_version,
+        &params.supported_protocol_versions,
+    ) else {
         let _ = send_response(
             &writer_tx,
             RpcResponse::failure(
                 request.id,
-                RpcErrorObject::with_data(
+                structured_error(
                     error_codes::UNSUPPORTED_VERSION,
+                    error_kinds::UNSUPPORTED_VERSION,
                     "protocol version mismatch",
+                    false,
                     serde_json::json!({
-                        "expected": PROTOCOL_VERSION,
-                        "actual": params.protocol_version,
+                        "supportedVersions": SUPPORTED_PROTOCOL_VERSIONS,
+                        "requestedVersion": params.protocol_version,
                     }),
                 ),
             ),
+            queue_timeout,
         )
         .await;
         return Ok(());
-    }
+    };
 
     let connection_id = uuid::Uuid::new_v4().to_string();
+    let rate_limit = RateLimitConfig::new(
+        config.rate_limit.burst,
+        config.rate_limit.requests_per_second,
+    );
     info!(
         connection_id = %connection_id,
         client = %params.client.name,
         kind = %params.client.kind,
+        negotiated_protocol = negotiated_version,
         "client initialized"
     );
 
     let initialized = InitializeResult {
-        protocol_version: PROTOCOL_VERSION.to_string(),
+        protocol_version: negotiated_version.to_string(),
         server_version: SERVER_VERSION.to_string(),
         capabilities: ServerCapabilities {
             diagnostics: true,
@@ -242,13 +336,25 @@ async fn handle_connection(
             activity: true,
             analysis: true,
             live_updates: true,
+            supported_methods: method::SUPPORTED
+                .iter()
+                .map(|name| (*name).to_string())
+                .collect(),
+            rate_limit: Some(RateLimitCapability {
+                burst: rate_limit.burst,
+                requests_per_second: rate_limit.requests_per_second,
+            }),
         },
         connection_id,
     };
 
-    if send_response(&writer_tx, RpcResponse::success(request.id, initialized))
-        .await
-        .is_err()
+    if send_response(
+        &writer_tx,
+        RpcResponse::success(request.id, initialized),
+        queue_timeout,
+    )
+    .await
+    .is_err()
     {
         writer_task.abort();
         return Ok(());
@@ -258,17 +364,38 @@ async fn handle_connection(
     let broadcast_tx = writer_tx.clone();
     let broadcast_core = core.clone();
     let mut broadcast_shutdown = shutdown.clone();
-    let broadcast_task = tokio::spawn(async move {
+    let broadcast_queue_timeout = config.queue_timeout;
+    let mut broadcast_task = tokio::spawn(async move {
         broadcast_loop(
             broadcast_core,
             &mut events,
             broadcast_tx,
             &mut broadcast_shutdown,
+            broadcast_queue_timeout,
         )
         .await;
     });
 
-    let read_result = read_loop(&mut reader, &writer_tx, &core, &mut shutdown).await;
+    let read_result = {
+        let mut read_future = Box::pin(read_loop(
+            &mut reader,
+            &writer_tx,
+            &core,
+            &mut shutdown,
+            &config,
+        ));
+        tokio::select! {
+            result = &mut read_future => result,
+            _ = &mut writer_task => {
+                debug!("connection writer stopped; closing connection");
+                Ok(())
+            }
+            _ = &mut broadcast_task => {
+                debug!("live update stream stopped; closing connection");
+                Ok(())
+            }
+        }
+    };
 
     broadcast_task.abort();
     writer_task.abort();
@@ -281,7 +408,11 @@ async fn read_loop(
     writer: &mpsc::Sender<String>,
     core: &Arc<Core>,
     shutdown: &mut watch::Receiver<bool>,
+    config: &IpcServerConfig,
 ) -> Result<()> {
+    let mut limiter = TokenBucket::new(&config.rate_limit);
+    let mut consecutive_limited = 0u32;
+
     loop {
         let frame = tokio::select! {
             changed = shutdown.changed() => {
@@ -300,17 +431,60 @@ async fn read_loop(
             continue;
         }
 
+        if let Err(retry_after_ms) = limiter.acquire(Instant::now()) {
+            consecutive_limited += 1;
+            let parsed = parse_incoming(&frame);
+            let (request_id, is_notification) = match &parsed {
+                Ok(IncomingMessage::Request(request)) => (request.id.clone(), false),
+                Ok(IncomingMessage::Notification(_)) => (RequestId::Null, true),
+                Err(_) => (RequestId::Null, false),
+            };
+            if !is_notification {
+                let error = rate_limited_error(retry_after_ms, &config.rate_limit);
+                if send_response(
+                    writer,
+                    RpcResponse::failure(request_id, error),
+                    config.queue_timeout,
+                )
+                .await
+                .is_err()
+                {
+                    break;
+                }
+            }
+            if consecutive_limited >= MAX_CONSECUTIVE_RATE_LIMITED {
+                debug!(
+                    consecutive_limited,
+                    "closing connection after sustained rate limiting"
+                );
+                break;
+            }
+            continue;
+        }
+        consecutive_limited = 0;
+
         let incoming = match parse_incoming(&frame) {
             Ok(incoming) => incoming,
             Err(error) => {
-                let _ = send_response(
+                if send_response(
                     writer,
                     RpcResponse::failure(
                         RequestId::Null,
-                        RpcErrorObject::new(error_codes::PARSE_ERROR, error.to_string()),
+                        structured_error(
+                            error_codes::PARSE_ERROR,
+                            error_kinds::PARSE_ERROR,
+                            error.to_string(),
+                            false,
+                            serde_json::json!({}),
+                        ),
                     ),
+                    config.queue_timeout,
                 )
-                .await;
+                .await
+                .is_err()
+                {
+                    break;
+                }
                 continue;
             }
         };
@@ -318,7 +492,7 @@ async fn read_loop(
         match incoming {
             IncomingMessage::Request(request) => {
                 let response = handle_request(core, &request).await;
-                if let Err(error) = send_response(writer, response).await {
+                if let Err(error) = send_response(writer, response, config.queue_timeout).await {
                     debug!(error = %error, "failed to write response");
                     break;
                 }
@@ -350,9 +524,12 @@ async fn handle_notification(
             dispatch(core, &notification.method, notification.params.clone()).await?;
             Ok(())
         }
-        _ => Err(RpcErrorObject::new(
+        _ => Err(structured_error(
             error_codes::METHOD_NOT_FOUND,
+            error_kinds::METHOD_NOT_FOUND,
             format!("unknown notification: {}", notification.method),
+            false,
+            serde_json::json!({}),
         )),
     }
 }
@@ -369,9 +546,12 @@ async fn dispatch(
         })
         .map_err(internal_error)?),
 
-        method::INITIALIZE => Err(RpcErrorObject::new(
+        method::INITIALIZE => Err(structured_error(
             error_codes::INVALID_REQUEST,
+            error_kinds::INVALID_REQUEST,
             "connection is already initialized",
+            false,
+            serde_json::json!({}),
         )),
 
         method::WORKSPACE_REGISTER => {
@@ -458,7 +638,15 @@ async fn dispatch(
                 developaa_environment::ports::collect_listening_ports()
             })
             .await?
-            .map_err(|message| RpcErrorObject::new(error_codes::INTERNAL_ERROR, message))?;
+            .map_err(|message| {
+                structured_error(
+                    error_codes::INTERNAL_ERROR,
+                    error_kinds::INTERNAL_ERROR,
+                    message,
+                    false,
+                    serde_json::json!({}),
+                )
+            })?;
             Ok(serde_json::to_value(ports).map_err(internal_error)?)
         }
 
@@ -484,9 +672,12 @@ async fn dispatch(
             Ok(serde_json::to_value(tools).map_err(internal_error)?)
         }
 
-        _ => Err(RpcErrorObject::new(
+        _ => Err(structured_error(
             error_codes::METHOD_NOT_FOUND,
+            error_kinds::METHOD_NOT_FOUND,
             format!("unknown method: {method_name}"),
+            false,
+            serde_json::json!({}),
         )),
     }
 }
@@ -496,6 +687,7 @@ async fn broadcast_loop(
     events: &mut broadcast::Receiver<CoreEvent>,
     writer: mpsc::Sender<String>,
     shutdown: &mut watch::Receiver<bool>,
+    queue_timeout: Duration,
 ) {
     loop {
         tokio::select! {
@@ -513,6 +705,7 @@ async fn broadcast_loop(
                             ProjectUpdatedParams {
                                 snapshot: *snapshot,
                             },
+                            queue_timeout,
                         )
                         .await
                         .is_err()
@@ -525,6 +718,7 @@ async fn broadcast_loop(
                             &writer,
                             method::PROJECTS_CHANGED,
                             ProjectsChangedParams { projects },
+                            queue_timeout,
                         )
                         .await
                         .is_err()
@@ -538,6 +732,7 @@ async fn broadcast_loop(
                             &writer,
                             method::PROJECTS_CHANGED,
                             ProjectsChangedParams { projects },
+                            queue_timeout,
                         )
                         .await
                         .is_err()
@@ -556,34 +751,48 @@ async fn send_notification<T: serde::Serialize>(
     writer: &mpsc::Sender<String>,
     method_name: &str,
     params: T,
-) -> std::result::Result<(), ()> {
+    queue_timeout: Duration,
+) -> Result<()> {
     let notification = RpcNotification {
         jsonrpc: developaa_protocol::JSONRPC_VERSION.to_string(),
         method: method_name.to_string(),
-        params: serde_json::to_value(params).map_err(|_| ())?,
+        params: serde_json::to_value(params)?,
     };
-    let encoded = encode_frame(&notification).map_err(|_| ())?;
-    writer.send(encoded).await.map_err(|_| ())
+    let encoded = encode_frame(&notification)?;
+    enqueue_frame(writer, encoded, queue_timeout).await
 }
 
 async fn send_response(
     writer: &mpsc::Sender<String>,
     response: RpcResponse,
-) -> std::result::Result<(), Error> {
+    queue_timeout: Duration,
+) -> Result<()> {
     let encoded = encode_frame(&response)?;
-    writer
-        .send(encoded)
-        .await
-        .map_err(|_| Error::Transport("connection writer closed".to_string()))
+    enqueue_frame(writer, encoded, queue_timeout).await
 }
 
-async fn writer_loop<W>(mut writer: W, mut queue: mpsc::Receiver<String>)
+async fn enqueue_frame(
+    writer: &mpsc::Sender<String>,
+    encoded: String,
+    queue_timeout: Duration,
+) -> Result<()> {
+    match tokio::time::timeout(queue_timeout, writer.send(encoded)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(_)) => Err(Error::Transport("connection writer closed".to_string())),
+        Err(_) => Err(Error::Transport(
+            "connection write queue full; closing slow client".to_string(),
+        )),
+    }
+}
+
+async fn writer_loop<W>(mut writer: W, mut queue: mpsc::Receiver<String>, write_timeout: Duration)
 where
     W: tokio::io::AsyncWrite + Unpin,
 {
     while let Some(frame) = queue.recv().await {
-        if write_frame(&mut writer, &frame).await.is_err() {
-            break;
+        match tokio::time::timeout(write_timeout, write_frame(&mut writer, &frame)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) | Err(_) => break,
         }
     }
 }
@@ -594,39 +803,137 @@ where
     F: FnOnce() -> T + Send + 'static,
 {
     tokio::task::spawn_blocking(task).await.map_err(|error| {
-        RpcErrorObject::new(
+        structured_error(
             error_codes::INTERNAL_ERROR,
+            error_kinds::INTERNAL_ERROR,
             format!("{label} task failed: {error}"),
+            false,
+            serde_json::json!({}),
         )
     })
 }
 
 fn parse_params<T: DeserializeOwned>(params: Value) -> std::result::Result<T, RpcErrorObject> {
     serde_json::from_value(params).map_err(|error| {
-        RpcErrorObject::with_data(
+        structured_error(
             error_codes::INVALID_PARAMS,
+            error_kinds::INVALID_PARAMS,
             "invalid method parameters",
+            false,
             serde_json::json!({ "details": error.to_string() }),
         )
     })
 }
 
 fn internal_error(error: serde_json::Error) -> RpcErrorObject {
-    RpcErrorObject::new(error_codes::INTERNAL_ERROR, error.to_string())
+    structured_error(
+        error_codes::INTERNAL_ERROR,
+        error_kinds::INTERNAL_ERROR,
+        error.to_string(),
+        false,
+        serde_json::json!({}),
+    )
 }
 
 fn core_error(error: CoreError) -> RpcErrorObject {
     match error {
-        CoreError::NotFound(id) => {
-            RpcErrorObject::new(error_codes::NOT_FOUND, format!("workspace not found: {id}"))
+        CoreError::NotFound(id) => structured_error(
+            error_codes::NOT_FOUND,
+            error_kinds::NOT_FOUND,
+            format!("workspace not found: {id}"),
+            false,
+            serde_json::json!({}),
+        ),
+        CoreError::InvalidRequest(message) => structured_error(
+            error_codes::INVALID_PARAMS,
+            error_kinds::INVALID_PARAMS,
+            message,
+            false,
+            serde_json::json!({}),
+        ),
+        CoreError::Project(_) | CoreError::Diagnostics(_) => structured_error(
+            error_codes::INVALID_PARAMS,
+            error_kinds::INVALID_PARAMS,
+            error.to_string(),
+            false,
+            serde_json::json!({}),
+        ),
+        other => structured_error(
+            error_codes::INTERNAL_ERROR,
+            error_kinds::INTERNAL_ERROR,
+            other.to_string(),
+            false,
+            serde_json::json!({}),
+        ),
+    }
+}
+
+fn structured_error(
+    code: i64,
+    kind: &str,
+    message: impl Into<String>,
+    retryable: bool,
+    extra: Value,
+) -> RpcErrorObject {
+    let mut data = serde_json::Map::new();
+    if let Value::Object(extra) = extra {
+        data.extend(extra);
+    }
+    data.insert("kind".to_string(), Value::String(kind.to_string()));
+    data.insert("retryable".to_string(), Value::Bool(retryable));
+    RpcErrorObject::with_data(code, message, Value::Object(data))
+}
+
+fn rate_limited_error(retry_after_ms: u64, config: &RateLimitConfig) -> RpcErrorObject {
+    structured_error(
+        error_codes::RATE_LIMITED,
+        error_kinds::RATE_LIMITED,
+        format!("rate limit exceeded; retry in {retry_after_ms} ms"),
+        true,
+        serde_json::json!({
+            "retryAfterMs": retry_after_ms,
+            "burst": config.burst,
+            "requestsPerSecond": config.requests_per_second,
+        }),
+    )
+}
+
+#[derive(Debug)]
+struct TokenBucket {
+    capacity: f64,
+    refill_per_second: f64,
+    tokens: f64,
+    last_refill: Instant,
+}
+
+impl TokenBucket {
+    fn new(config: &RateLimitConfig) -> Self {
+        Self::new_at(config, Instant::now())
+    }
+
+    fn new_at(config: &RateLimitConfig, now: Instant) -> Self {
+        let capacity = f64::from(config.burst.max(1));
+        Self {
+            capacity,
+            refill_per_second: f64::from(config.requests_per_second.max(1)),
+            tokens: capacity,
+            last_refill: now,
         }
-        CoreError::InvalidRequest(message) => {
-            RpcErrorObject::new(error_codes::INVALID_PARAMS, message)
+    }
+
+    fn acquire(&mut self, now: Instant) -> std::result::Result<(), u64> {
+        if now > self.last_refill {
+            let elapsed = now.duration_since(self.last_refill).as_secs_f64();
+            self.tokens = (self.tokens + elapsed * self.refill_per_second).min(self.capacity);
+            self.last_refill = now;
         }
-        CoreError::Project(_) | CoreError::Diagnostics(_) => {
-            RpcErrorObject::new(error_codes::INVALID_PARAMS, error.to_string())
+        if self.tokens >= 1.0 {
+            self.tokens -= 1.0;
+            Ok(())
+        } else {
+            let wait_ms = ((1.0 - self.tokens) / self.refill_per_second * 1000.0).ceil();
+            Err((wait_ms as u64).max(1))
         }
-        other => RpcErrorObject::new(error_codes::INTERNAL_ERROR, other.to_string()),
     }
 }
 
@@ -660,5 +967,55 @@ mod tests {
         assert!(constant_time_eq("abc", "abc"));
         assert!(!constant_time_eq("abc", "abd"));
         assert!(!constant_time_eq("abc", "ab"));
+    }
+
+    #[test]
+    fn token_bucket_bounds_bursts_and_reports_retry_delay() {
+        let start = Instant::now();
+        let config = RateLimitConfig::new(2, 10);
+        let mut bucket = TokenBucket::new_at(&config, start);
+
+        assert!(bucket.acquire(start).is_ok());
+        assert!(bucket.acquire(start).is_ok());
+        assert_eq!(bucket.acquire(start), Err(100));
+        assert!(bucket.acquire(start + Duration::from_millis(100)).is_ok());
+        assert_eq!(bucket.acquire(start + Duration::from_millis(100)), Err(100));
+        assert!(bucket.acquire(start + Duration::from_secs(10)).is_ok());
+        assert!(bucket.acquire(start + Duration::from_secs(10)).is_ok());
+        assert_eq!(bucket.acquire(start + Duration::from_secs(10)), Err(100));
+    }
+
+    #[test]
+    fn structured_errors_and_rate_limits_carry_machine_readable_data() {
+        let error = rate_limited_error(125, &RateLimitConfig::new(80, 40));
+        assert_eq!(error.code, error_codes::RATE_LIMITED);
+        let data = error.data.expect("rate limit data");
+        assert_eq!(data["kind"], "rate_limited");
+        assert_eq!(data["retryable"], true);
+        assert_eq!(data["retryAfterMs"], 125);
+        assert_eq!(data["burst"], 80);
+        assert_eq!(data["requestsPerSecond"], 40);
+
+        let invalid = parse_params::<InitializeParams>(serde_json::json!({}))
+            .expect_err("missing initialize params must fail");
+        let data = invalid.data.expect("invalid params data");
+        assert_eq!(data["kind"], "invalid_params");
+        assert_eq!(data["retryable"], false);
+        assert!(data["details"].as_str().is_some());
+    }
+
+    #[tokio::test]
+    async fn enqueue_times_out_when_the_write_queue_is_full() {
+        let (writer, _receiver) = mpsc::channel::<String>(1);
+        enqueue_frame(&writer, "first".to_string(), Duration::from_secs(1))
+            .await
+            .expect("first frame fits");
+        let error = enqueue_frame(&writer, "second".to_string(), Duration::from_millis(10))
+            .await
+            .expect_err("full queue must time out");
+        assert!(
+            matches!(&error, Error::Transport(message) if message.contains("write queue full")),
+            "unexpected error: {error:?}"
+        );
     }
 }

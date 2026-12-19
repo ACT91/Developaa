@@ -1,5 +1,8 @@
 export const PROTOCOL_VERSION = "1.0";
 
+/** Protocol versions this connector can speak, in preference order. */
+export const SUPPORTED_PROTOCOL_VERSIONS: string[] = [PROTOCOL_VERSION];
+
 export interface IdeInfo {
   name: string;
   version: string;
@@ -45,15 +48,50 @@ export interface RuntimeInfo {
   startedAt: string;
 }
 
+export interface RateLimitCapability {
+  burst: number;
+  requestsPerSecond: number;
+}
+
+export interface ServerCapabilities {
+  diagnostics: boolean;
+  git: boolean;
+  activity: boolean;
+  analysis: boolean;
+  liveUpdates: boolean;
+  /** Methods dispatchable after initialize. Empty means "not advertised". */
+  supportedMethods: string[];
+  rateLimit?: RateLimitCapability;
+}
+
+export interface InitializeResult {
+  protocolVersion: string;
+  serverVersion: string;
+  capabilities: ServerCapabilities;
+  connectionId: string;
+}
+
+export interface RpcErrorData {
+  kind?: string;
+  retryable?: boolean;
+  retryAfterMs?: number;
+  supportedVersions?: string[];
+  requestedVersion?: string;
+  details?: string;
+  [key: string]: unknown;
+}
+
+export interface RpcErrorPayload {
+  code: number;
+  message: string;
+  data?: RpcErrorData;
+}
+
 export interface RpcResponse {
   jsonrpc: "2.0";
   id: number | string | null;
   result?: unknown;
-  error?: {
-    code: number;
-    message: string;
-    data?: unknown;
-  };
+  error?: RpcErrorPayload;
 }
 
 export interface RpcNotification {

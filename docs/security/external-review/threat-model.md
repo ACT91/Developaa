@@ -92,8 +92,20 @@ The VS Code connector, the read-only task-oriented CLI, and other local IPC
 clients authenticate to the IPC server (embedded in the desktop or headless
 daemon) with a random token written to a per-user runtime file. On Unix the file
 and socket are mode `0600`; on Windows the runtime-file ACL is tested. The token
-is compared in constant time, `initialize` must be the first frame, frames are
-capped at 8 MiB, and connections are capped and timed out.
+is compared in constant time, `initialize` must be the first frame, and the
+handshake negotiates a mutually supported protocol version from the requested
+version and optional ordered `supportedProtocolVersions` list, returning
+capability discovery (`supportedMethods`, `rateLimit`) and structured errors.
+Frames are capped at 8 MiB, connections at 32, and handshakes time out after
+15 seconds. After initialization a per-connection token bucket (default burst
+80 requests, 40 per second) returns `-32006` with `kind: "rate_limited"` and
+`retryAfterMs`; 20 consecutive rate-limited frames close the connection. Each
+connection has a bounded 256-frame write queue with a 5-second enqueue timeout
+and a 10-second per-frame write timeout. The VS Code connector checks
+capabilities before sending, retries a `rate_limited` request at most twice
+after the advertised bounded delay, bounds its outgoing buffer at 8 MiB, and
+reconnects with bounded backoff after handshake rejection or timeout, heartbeat
+failure, socket close, or an oversized frame.
 
 The IPC surface exposes project registration, diagnostics, Git, activity,
 dashboard reads, and read-only metadata methods: dependency inventory, the local
@@ -304,8 +316,13 @@ commit SHA, which is a supply-chain hardening opportunity.
    limits, timeouts, read-only transactions or read-only SQLite opens, and
    credential-store boundaries, and secret values remain in the OS credential
    store.
-6. The IPC token is not exposed to the webview or plugin guests, and handshake
-   ordering and framing are enforced.
+6. The IPC token is not exposed to the webview or plugin guests; handshake
+   ordering, protocol negotiation, capability discovery, structured error
+   fields, framing, per-connection rate limits, and the bounded write queue are
+   enforced. A connector checks advertised capabilities before sending, bounds
+   its own outbound buffering, retries only structured `rate_limited` errors
+   within a bounded budget, and reconnects with bounded backoff after protocol,
+   heartbeat, or socket failures.
 7. Plugin guests cannot reach ambient filesystem, network, environment, or
    process capabilities, and capability grants are checked on every call.
 8. Application logs and exports do not contain source contents, HTTP bodies,
@@ -341,6 +358,13 @@ commit SHA, which is a supply-chain hardening opportunity.
     never prints the runtime token, makes no network request, and does not write
     engine data; plugin subcommands keep their local lifecycle behavior and
     reject `--json`.
+16. Connector clients negotiate protocol versions and capabilities, check the
+    engine's advertised methods before sending, preserve structured error data,
+    retry only structured `rate_limited` errors within a bounded budget, enforce
+    the 8 MiB frame/outbound-buffer limit, and reconnect with bounded backoff
+    after handshake, heartbeat, or socket failures. The conformance kit is a
+    local test harness, not evidence of independent review or security
+    certification.
 
 ## Severity guidance
 
@@ -422,8 +446,10 @@ unless the reviewer can show a higher-impact consequence:
    errors/history/exports, read or write an unintended SQLite path, cancel
    another workspace/profile's query or an arbitrary backend, or exceed schema,
    result, history, or export bounds?
-6. Can an IPC peer bypass the handshake, replay a token, exceed framing or
-   connection limits, or reach an unintended method?
+6. Can an IPC peer bypass the handshake, replay a token, exceed framing,
+   connection, rate-limit, or write-queue limits, or reach an unintended
+   method? Can a connector misread negotiated versions or capabilities, retry
+   beyond the bounded budget, or leak the runtime token through logs or errors?
 7. Can a malicious plugin package pass validation with a manifest/hash mismatch,
    reach a capability it was not granted, or block the host indefinitely?
 8. Logs, history, or exports contain source contents, credentials, database rows,

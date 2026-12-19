@@ -110,9 +110,13 @@ impl RpcResponse {
             },
             Err(error) => Self::failure(
                 id,
-                RpcErrorObject::new(
+                RpcErrorObject::with_data(
                     error_codes::INTERNAL_ERROR,
                     format!("failed to serialize response: {error}"),
+                    serde_json::json!({
+                        "kind": error_kinds::INTERNAL_ERROR,
+                        "retryable": false,
+                    }),
                 ),
             ),
         }
@@ -209,6 +213,22 @@ pub mod error_codes {
     pub const UNSUPPORTED_VERSION: i64 = -32002;
     pub const NOT_FOUND: i64 = -32004;
     pub const NOT_INITIALIZED: i64 = -32005;
+    pub const RATE_LIMITED: i64 = -32006;
+}
+
+/// Stable machine-readable labels carried in error `data.kind`.
+pub mod error_kinds {
+    pub const PARSE_ERROR: &str = "parse_error";
+    pub const INVALID_REQUEST: &str = "invalid_request";
+    pub const METHOD_NOT_FOUND: &str = "method_not_found";
+    pub const INVALID_PARAMS: &str = "invalid_params";
+    pub const INTERNAL_ERROR: &str = "internal_error";
+    pub const UNAUTHORIZED: &str = "unauthorized";
+    pub const UNSUPPORTED_VERSION: &str = "unsupported_version";
+    pub const NOT_FOUND: &str = "not_found";
+    pub const NOT_INITIALIZED: &str = "not_initialized";
+    pub const RATE_LIMITED: &str = "rate_limited";
+    pub const HANDSHAKE_TIMEOUT: &str = "handshake_timeout";
 }
 
 #[cfg(test)]

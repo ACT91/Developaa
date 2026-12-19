@@ -512,17 +512,28 @@ host design, API, and remaining security gates.
 - A random 256-bit-equivalent token is written to `runtime.json` for the current
   user and required during the `initialize` handshake.
 - On Unix, `runtime.json` is written with mode `0600`.
+- The handshake negotiates a mutually supported protocol version, returns
+  capability metadata (supported methods and the per-connection rate limit),
+  and returns structured errors with machine-readable `kind` and `retryable`
+  data.
 - Frames are capped at 8 MiB; connections are capped at 32; handshakes time out
-  after 15 seconds.
+  after 15 seconds. After initialization each connection has a token bucket
+  (default burst 80 requests, 40 per second); sustained over-budget frames (20
+  consecutive) close the connection. Each connection has a bounded 256-frame
+  write queue with 5-second enqueue and 10-second per-frame write timeouts, so a
+  slow client cannot grow server memory without bound.
 
 The JSON-RPC surface serves IDE connectors, the read-only task-oriented CLI, and
 other authenticated local clients. It does not expose source-file reads,
 arbitrary file reads, command execution, or arbitrary methods. It includes
 read-only metadata methods for dependency inventory, local npm installed-state
-metadata, environment probes, and local listening ports. The method table is
-documented in [docs/protocol/ipc.md](../protocol/ipc.md). The desktop's
-`read_project_source` command is a separate Tauri command and is not part of
-that protocol.
+metadata, environment probes, and local listening ports. The method table and
+structured-error, negotiation, rate-limit, and backpressure behavior are
+documented in [docs/protocol/ipc.md](../protocol/ipc.md). The VS Code connector
+uses only this metadata surface, validates negotiated capabilities, logs no
+runtime token, bounds outgoing buffering, and reconnects with bounded backoff.
+The desktop's `read_project_source` command is a separate Tauri command and is
+not part of that protocol.
 
 ### Threat model and limits
 

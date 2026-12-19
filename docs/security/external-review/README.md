@@ -37,7 +37,10 @@ In scope:
 - the read-only task-oriented CLI (`developaa` engine commands), its local IPC
   client, workspace selector resolution, JSON output, and exit codes, plus the
   shared read-only `developaa-environment` environment/port provider;
-- the VS Code connector and its JSON-RPC client;
+- the VS Code connector and its JSON-RPC client, including protocol version
+  negotiation, capability checks, structured error handling, rate-limit retry,
+  bounded buffering, and reconnect behavior, plus the local connector
+  conformance kit;
 - the source viewer, security scanner, dependency inventory, explicit local npm
   installed-state metadata check, environment probes, explicit npm/crates.io
   latest-release and OSV.dev dependency lookups, port

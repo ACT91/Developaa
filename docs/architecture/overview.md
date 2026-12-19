@@ -149,8 +149,21 @@ until the next explicit refresh.
 
 - Binds a Windows named pipe (`\\.\pipe\developaa`) or a Unix domain socket.
 - Speaks newline-delimited JSON-RPC 2.0.
-- Requires an `initialize` handshake with the runtime token within 15 seconds.
+- Requires an `initialize` handshake with the runtime token within 15 seconds,
+  negotiates a mutually supported version from `protocolVersion` and optional
+  `supportedProtocolVersions`, and returns capability discovery
+  (`supportedMethods` and advertised `rateLimit`) as additive protocol 1.0
+  fields.
 - Limits connections to 32 and frames to 8 MiB.
+- Applies a per-connection token bucket after initialization (default burst 80,
+  40 requests/s); over-budget requests receive `-32006` with `kind:
+  "rate_limited"`, `retryable: true`, and `retryAfterMs`, and 20 consecutive
+  rate-limited frames close the connection.
+- Uses a bounded 256-frame outbound write queue with a 5-second enqueue timeout
+  and 10-second per-frame write timeout; a full queue, write timeout, or writer
+  failure closes the connection.
+- Returns structured JSON-RPC errors whose `data` object carries stable `kind`
+  and `retryable` fields plus error-specific details.
 - Forwards core events to connected clients as JSON-RPC notifications.
 - Exposes read-only metadata methods for the task-oriented CLI: dependency
   inventory, the local npm installed-state metadata check, environment
@@ -158,8 +171,9 @@ until the next explicit refresh.
   environment and port provider lives in the shared read-only
   `developaa-environment` crate.
 - Includes a reusable authenticated client (`crates/developaa-ipc/src/client.rs`)
-  that skips live-update notifications while awaiting a matching response ID and
-  bounds handshake/request waits.
+  that sends `supportedProtocolVersions`, validates the negotiated version,
+  skips live-update notifications while awaiting a matching response ID,
+  preserves structured error data, and bounds handshake/request waits.
 - Does not expose arbitrary file reads, source-file reads, command execution, or
   arbitrary methods. The desktop source command is not part of this protocol.
 
@@ -199,14 +213,27 @@ Connectors are deliberately thin. The VS Code extension:
 
 - discovers `runtime.json` in the platform-specific runtime directory;
 - connects with `net.connect` (works for named pipes and Unix sockets);
-- registers the primary workspace folder;
+- sends `protocolVersion` and `supportedProtocolVersions`, validates the
+  negotiated version and required capabilities, and checks `supportedMethods`
+  before sending requests or notifications;
+- surfaces structured JSON-RPC errors (`code`, `kind`, `retryable`,
+  `retryAfterMs`) and retries a `rate_limited` request at most twice after the
+  advertised bounded delay;
+- registers the primary workspace folder and uses the returned project ID;
 - debounces and publishes diagnostics (700 ms), git state (1.5 s), and active
   editor activity (350 ms);
-- reconnects with backoff and pings the core;
+- bounds outgoing buffered data at the 8 MiB protocol limit, closes and
+  reconnects when a frame or buffer limit is exceeded, and pings every 30 s
+  with a 5 s timeout;
+- reconnects with exponential backoff (2 s to 10 s) after a socket close,
+  handshake rejection or timeout, heartbeat failure, or limit violation, then
+  re-registers and republishes the workspace state;
 - exposes enable/disable and per-signal capture settings.
 
 It never reads file contents, terminals, or environment files. JetBrains and
-Neovim connectors are planned; none exists today.
+Neovim connectors are planned; none exists today. See the
+[connector guide](../protocol/connectors.md) for the contract, conformance
+checklist, and local conformance kit.
 
 ### Desktop tool adapters (available)
 
@@ -397,7 +424,8 @@ password. Schema snapshots and query result rows are not persisted.
 | Read-only source viewer | Current | Monaco, lazy-loaded; scoped `read_project_source`; no persistence or upload |
 | Rust core, IPC, diagnostics, git, projects, analysis | Current | Local intelligence foundation |
 | Sled persistence | Current | Versioned migrations, pre-migration backup, duplicate-path reconciliation |
-| VS Code connector | Current | Metadata only; no source contents |
+| VS Code connector | Current | Metadata only; no source contents; protocol/capability negotiation, structured errors, bounded rate-limit retry, 8 MiB frame/outbound-buffer bound, and backoff reconnect |
+| Connector conformance | Current | Reusable local kit (`tests/connector-kit.mjs`) and CI suite (`tests/connector-conformance.mjs`) for wire protocol 1.0 and the compiled VS Code client; guide and checklist in `docs/protocol/connectors.md`; JetBrains and Neovim connectors absent |
 | Environment inspector | Current | Base toolchain probes, requirement-driven package-manager probes, declared-version comparison, manifests, and npm scripts per workspace. Read-only: no install or switch |
 | Dependency inventory | Current | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`. Direct, local, and transitive entries are marked; the resolved snapshot can be exported as CycloneDX 1.5 JSON, direct registry-identified resolved versions can be compared with current npm/crates.io latest releases on explicit action, registry-identified entries can be checked against OSV.dev on explicit action, and direct registry-identified npm entries can be compared with local `node_modules` metadata on explicit local action with no network access. Cargo installed state, declared-range compatibility, and fix data are not checked |
 | Service manager | Current | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr (8 KiB lines with truncation marker), opt-in bounded local persisted logs with retention/clear controls and project-removal cleanup, restart, session exit status, and process-tree stop; no HTTP probes or container lifecycle controls |
@@ -500,8 +528,9 @@ password. Schema snapshots and query result rows are not persisted.
   the shared read-only `developaa-environment` crate used by the desktop and the
   IPC server. The desktop applies managed-service port annotations around that
   shared result; the raw IPC/CLI result stays annotation-free.
-- New connectors implement the same JSON-RPC surface; no core changes should be
-  required for another editor.
+- New connectors implement the same JSON-RPC surface and follow the
+  [connector guide](../protocol/connectors.md) and local conformance kit; no
+  core changes should be required for another editor.
 - New capability adapters must define their data contract, storage policy, and
   privacy boundary before they are added.
 - Planned plugins go through the Plugin Host and versioned capabilities. They do

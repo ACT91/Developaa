@@ -26,6 +26,24 @@ pub mod method {
 
     pub const PROJECT_UPDATED: &str = "project/updated";
     pub const PROJECTS_CHANGED: &str = "projects/changed";
+
+    /// Methods an initialized connection can call, advertised in capabilities.
+    pub const SUPPORTED: &[&str] = &[
+        PING,
+        WORKSPACE_REGISTER,
+        WORKSPACE_UNREGISTER,
+        DIAGNOSTICS_PUBLISH,
+        GIT_PUBLISH,
+        ACTIVITY_PUBLISH,
+        PROJECT_GET,
+        PROJECT_LIST,
+        DASHBOARD_GET,
+        DEPENDENCIES_GET,
+        DEPENDENCIES_INSTALLED,
+        PORTS_LIST,
+        ENVIRONMENT_INSPECT,
+        ENVIRONMENT_TOOLS,
+    ];
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -42,7 +60,17 @@ pub struct ClientInfo {
 pub struct InitializeParams {
     pub token: String,
     pub protocol_version: String,
+    /// Optional ordered list of other protocol versions the client can speak.
+    #[serde(default)]
+    pub supported_protocol_versions: Vec<String>,
     pub client: ClientInfo,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RateLimitCapability {
+    pub burst: u32,
+    pub requests_per_second: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -53,6 +81,23 @@ pub struct ServerCapabilities {
     pub activity: bool,
     pub analysis: bool,
     pub live_updates: bool,
+    /// Request and notification methods this server dispatches after the
+    /// handshake. Older engines may omit this list.
+    #[serde(default)]
+    pub supported_methods: Vec<String>,
+    /// Per-connection token-bucket limit, when the engine advertises one.
+    #[serde(default)]
+    pub rate_limit: Option<RateLimitCapability>,
+}
+
+impl ServerCapabilities {
+    pub fn supports_method(&self, method_name: &str) -> bool {
+        self.supported_methods.is_empty()
+            || self
+                .supported_methods
+                .iter()
+                .any(|supported| supported == method_name)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

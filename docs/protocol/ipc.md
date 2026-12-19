@@ -49,10 +49,17 @@ handshake arrives within **15 seconds**.
   "params": {
     "token": "7b0c…",
     "protocolVersion": "1.0",
+    "supportedProtocolVersions": ["1.0"],
     "client": { "name": "developaa-vscode", "version": "0.1.0", "kind": "ide" }
   }
 }
 ```
+
+`protocolVersion` is the client's preferred version. `supportedProtocolVersions`
+is an optional ordered list of protocol versions the client can also speak; it
+is additive within protocol 1.0. The server picks `protocolVersion` when it
+supports it, otherwise the first version in `supportedProtocolVersions` that it
+supports. The client must reject a selected version it does not support.
 
 Success:
 
@@ -68,15 +75,44 @@ Success:
       "git": true,
       "activity": true,
       "analysis": true,
-      "liveUpdates": true
+      "liveUpdates": true,
+      "supportedMethods": [
+        "ping",
+        "workspace/register",
+        "workspace/unregister",
+        "diagnostics/publish",
+        "git/publish",
+        "activity/publish",
+        "project/get",
+        "project/list",
+        "dashboard/get",
+        "dependencies/get",
+        "dependencies/installed",
+        "ports/list",
+        "environment/inspect",
+        "environment/tools"
+      ],
+      "rateLimit": { "burst": 80, "requestsPerSecond": 40 }
     },
     "connectionId": "…"
   }
 }
 ```
 
-Failures use `-32001` (unauthorized) or `-32002` (unsupported version) and the
-connection is closed.
+`capabilities` is the discovery surface for connectors. The five feature flags
+advertise diagnostics, Git, activity, analysis, and live-update notifications.
+`supportedMethods` lists the request and notification methods dispatchable
+after `initialize`. An empty or omitted `supportedMethods` (an older engine that
+omits this additive field) means "not advertised" and clients treat it as
+allowing documented protocol 1.0 methods; a non-empty list must include every
+method the client calls. `rateLimit` advertises the connection's token-bucket
+budget when present.
+
+Failures use structured JSON-RPC errors (see
+[Errors](#errors)) and the connection is closed. This includes `-32001`
+(unauthorized), `-32002` (unsupported protocol version, with
+`supportedVersions` and `requestedVersion`), `-32005` (initialize was not the
+first request), and `-32602` (invalid initialize parameters).
 
 ## Methods
 
@@ -85,7 +121,7 @@ Parameters and results use camelCase JSON except where noted; `ping` returns
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `initialize` | `token`, `protocolVersion`, `client` | `InitializeResult` |
+| `initialize` | `token`, `protocolVersion`, optional `supportedProtocolVersions`, `client` | `InitializeResult` |
 | `ping` | `{}` | `{ version, uptime_seconds }` |
 | `workspace/register` | `workspaceId`, `path`, optional `ide`, `language`, `framework` | `ProjectInfo` |
 | `workspace/unregister` | `workspaceId` | `null` |
@@ -218,41 +254,127 @@ above: `ping`, `project/list`, `project/get`, `dashboard/get`,
 `dependencies/get`, `dependencies/installed`, `ports/list`,
 `environment/inspect`, and `environment/tools`.
 
-The reusable `developaa-ipc` client skips live-update notifications while waiting
-for the response with the matching request ID, applies a 15-second handshake
-timeout and a 30-second request timeout, and never logs or prints the runtime
-token. The CLI bounds connect plus handshake at 25 seconds. Engine commands are
+The reusable `developaa-ipc` client sends `supportedProtocolVersions`, validates
+the negotiated version, skips live-update notifications while waiting for the
+response with the matching request ID, applies a 15-second handshake timeout and
+a 30-second request timeout, and never logs or prints the runtime token. Its
+errors retain RPC error `data` (`kind`, `retryable`, `retryAfterMs`). The CLI
+bounds connect plus handshake at 25 seconds; an unsupported-version response is
+reported with the engine's advertised `supportedVersions`. Engine commands are
 read-only: they do not write engine data and do not expose the latest-release,
 advisory, service, API, or database actions. Plugin lifecycle subcommands stay
 local to the plugin store and reject `--json`.
 
+## Connector behavior
+
+A conforming connector performs the version and capability negotiation above,
+uses the `id` returned by `workspace/register`, and keeps every call within the
+documented metadata surface. The reference VS Code connector
+(`extensions/vscode/src/client.ts`):
+
+- sends `supportedProtocolVersions`, validates the negotiated version, and
+  rejects a result that lacks `diagnostics`, `git`, `activity`, or a required
+  advertised method with an actionable message;
+- checks `supportedMethods` before sending a request or notification and
+  surfaces JSON-RPC errors with their structured `code`, `kind`, `retryable`,
+  and `retryAfterMs` fields;
+- retries a `rate_limited` request at most twice, after waiting the advertised
+  `retryAfterMs` clamped to 10 ms–5 s, and logs each retry; other errors are
+  returned to the caller;
+- bounds outgoing buffered data and frame size at the 8 MiB protocol limit,
+  closes the connection instead of buffering without bound, and reconnects with
+  exponential backoff from 2 s to 10 s;
+- pings every 30 seconds with a 5 s timeout and reconnects if a heartbeat fails
+  or the connection drops, then re-registers the workspace and republishes
+  state after the next successful handshake;
+- treats inbound server frames above 8 MiB as a protocol violation and
+  reconnects.
+
+A version mismatch must produce an actionable error naming the engine's
+supported versions and the connector's supported versions. See the
+[connector guide](connectors.md) for the implementation checklist and the
+conformance kit.
+
 ## Errors
 
-| Code | Meaning |
-| --- | --- |
-| `-32700` | Parse error |
-| `-32600` | Invalid request |
-| `-32601` | Method not found |
-| `-32602` | Invalid params |
-| `-32603` | Internal error |
-| `-32001` | Unauthorized (bad token/handshake) |
-| `-32002` | Unsupported protocol version |
-| `-32004` | Workspace or project not found |
-| `-32005` | Not initialized |
+Every server error carries a `data` object with at least stable machine-readable
+`kind` and boolean `retryable` fields. Additional fields are error-specific.
+
+```json
+{
+  "code": -32006,
+  "message": "rate limit exceeded; retry in 25 ms",
+  "data": {
+    "kind": "rate_limited",
+    "retryable": true,
+    "retryAfterMs": 25,
+    "burst": 80,
+    "requestsPerSecond": 40
+  }
+}
+```
+
+| Code | `kind` | `retryable` | Extra `data` | Meaning |
+| --- | --- | --- | --- | --- |
+| `-32700` | `parse_error` | `false` | — | Parse error |
+| `-32600` | `invalid_request` | `false` | — | Invalid request, or repeated `initialize` |
+| `-32601` | `method_not_found` | `false` | — | Unknown method |
+| `-32602` | `invalid_params` | `false` | `details` | Invalid params or invalid request payload |
+| `-32603` | `internal_error` | `false` | — | Internal error |
+| `-32001` | `unauthorized` | `false` | — | Unauthorized (bad token/handshake) |
+| `-32002` | `unsupported_version` | `false` | `supportedVersions`, `requestedVersion` | Unsupported protocol version |
+| `-32004` | `not_found` | `false` | — | Workspace or project not found |
+| `-32005` | `not_initialized` | `false` | — | `initialize` was not the first request |
+| `-32006` | `rate_limited` | `true` | `retryAfterMs`, `burst`, `requestsPerSecond` | Per-connection rate limit exceeded |
+| `-32600` | `handshake_timeout` | `false` | — | No valid handshake within 15 s (sent before closing) |
+
+A parse error or malformed frame received after initialization returns `-32700`
+without closing the connection. Unknown notifications are ignored (no response
+is sent for a notification); unknown requests receive `-32601`.
 
 ## Versioning
 
-`PROTOCOL_VERSION` is currently `1.0`. The server requires an exact match and
-returns `-32002` otherwise. Breaking wire changes bump the version; additive
-fields are allowed within a version.
+`PROTOCOL_VERSION` is currently `1.0`, and `SUPPORTED_PROTOCOL_VERSIONS` is
+`["1.0"]`. The server selects the requested version when supported, otherwise
+the first mutually supported version from the client's ordered
+`supportedProtocolVersions`, and returns `-32002` with its supported versions
+when none match. Breaking wire changes bump the major/minor protocol version;
+additive fields are allowed within a version and older implementations ignore
+unknown fields. Capability flags, `supportedMethods`, and `rateLimit` are
+additive fields within `1.0`.
+
+## Rate limits and backpressure
+
+- Each connection gets a token bucket after initialization, advertised in
+  `capabilities.rateLimit` (default burst 80 requests, refill 40 per second).
+  Requests and notifications share the bucket.
+- A request over budget receives `-32006` with `kind: "rate_limited"`,
+  `retryable: true`, `retryAfterMs`, `burst`, and `requestsPerSecond`; the
+  connection stays open. Over-budget notifications are dropped without a
+  response, because notifications never have responses. After 20 consecutive
+  over-budget frames the connection is closed.
+- Each connection has a bounded outbound write queue of 256 frames. Enqueueing
+  a frame waits at most 5 s, each frame write has a 10 s timeout, and the first
+  timeout or write error closes the connection instead of growing memory. A
+  live-update broadcast that cannot be enqueued within the bound also closes
+  the connection.
+- Inbound frames are limited to 8 MiB; exceeding the limit closes the
+  connection before buffering an unbounded frame.
 
 ## Operational limits
 
 - 32 concurrent connections.
-- 8 MiB per frame.
+- 8 MiB per frame in both directions.
 - 15 s handshake deadline.
 - 2,000 diagnostics per update by default in the VS Code connector, capped at
   5,000 and clamped by the core's diagnostics manager.
 - A 200-file cap on changed paths reported by the VS Code connector.
+- 256-frame outbound queue per connection, 5 s enqueue timeout, 10 s per-frame
+  write timeout.
+- Per-connection rate limit: burst 80, 40 requests per second; 20 consecutive
+  rate-limited frames close the connection.
 - The task-oriented CLI bounds connect plus handshake at 25 seconds, requests
   at 30 seconds, and workspace selection to the engine's project list.
+- The VS Code connector uses an 8 s handshake and request timeout by default,
+  30 s ping interval with a 5 s ping timeout, 2 s–10 s exponential reconnect
+  backoff, at most two rate-limit retries, and an 8 MiB outbound buffer bound.

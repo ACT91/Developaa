@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use developaa_common::version::PROTOCOL_VERSION;
+use developaa_common::version::{is_compatible, PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS};
 use developaa_protocol::message::{RequestId, RpcRequest, RpcResponse, JSONRPC_VERSION};
 use developaa_protocol::methods::{method, ClientInfo, InitializeParams, InitializeResult};
 use serde::de::DeserializeOwned;
@@ -46,11 +46,21 @@ impl IpcClient {
         let params = serde_json::to_value(InitializeParams {
             token: token.to_string(),
             protocol_version: PROTOCOL_VERSION.to_string(),
+            supported_protocol_versions: SUPPORTED_PROTOCOL_VERSIONS
+                .iter()
+                .map(|version| (*version).to_string())
+                .collect(),
             client,
         })?;
         let initialized: InitializeResult = instance
             .request_with_timeout(method::INITIALIZE, params, Some(HANDSHAKE_TIMEOUT))
             .await?;
+        if !is_compatible(&initialized.protocol_version) {
+            return Err(Error::Protocol(format!(
+                "server selected unsupported protocol version {}",
+                initialized.protocol_version
+            )));
+        }
         Ok((instance, initialized))
     }
 
@@ -106,6 +116,7 @@ impl IpcClient {
                     return Err(Error::Rpc {
                         code: error.code,
                         message: error.message,
+                        data: error.data,
                     });
                 }
                 let result = response.result.unwrap_or(Value::Null);
@@ -149,7 +160,9 @@ mod tests {
                     "git": true,
                     "activity": true,
                     "analysis": true,
-                    "liveUpdates": true
+                    "liveUpdates": true,
+                    "supportedMethods": ["ping", "project/list", "project/get"],
+                    "rateLimit": { "burst": 80, "requestsPerSecond": 40 }
                 },
                 "connectionId": "test-connection"
             }
@@ -175,6 +188,10 @@ mod tests {
             assert_eq!(init["method"], "initialize");
             assert_eq!(init["params"]["token"], "secret-token");
             assert_eq!(init["params"]["protocolVersion"], "1.0");
+            assert_eq!(
+                init["params"]["supportedProtocolVersions"],
+                serde_json::json!(["1.0"])
+            );
             let init_id = init["id"].as_i64().expect("initialize id");
 
             // A notification arriving before the response must be skipped.
@@ -231,7 +248,11 @@ mod tests {
                 serde_json::json!({
                     "jsonrpc": "2.0",
                     "id": missing_id,
-                    "error": { "code": -32004, "message": "workspace not found" }
+                    "error": {
+                        "code": -32004,
+                        "message": "workspace not found",
+                        "data": { "kind": "not_found", "retryable": false }
+                    }
                 }),
             )
             .await;
@@ -247,6 +268,14 @@ mod tests {
             .expect("connect and initialize");
         assert_eq!(initialized.protocol_version, "1.0");
         assert_eq!(initialized.connection_id, "test-connection");
+        assert!(initialized.capabilities.supports_method("project/get"));
+        assert_eq!(
+            initialized.capabilities.rate_limit,
+            Some(developaa_protocol::methods::RateLimitCapability {
+                burst: 80,
+                requests_per_second: 40,
+            })
+        );
 
         let pong: Pong = client
             .request(method::PING, serde_json::json!({}))
@@ -262,13 +291,23 @@ mod tests {
             )
             .await
             .expect_err("missing workspace must fail");
-        match error {
-            Error::Rpc { code, message } => {
-                assert_eq!(code, -32004);
+        match &error {
+            Error::Rpc {
+                code,
+                message,
+                data,
+            } => {
+                assert_eq!(*code, -32004);
                 assert_eq!(message, "workspace not found");
+                assert_eq!(
+                    data.as_ref().and_then(|value| value.get("kind")),
+                    Some(&Value::String("not_found".to_string()))
+                );
             }
             other => panic!("unexpected error: {other:?}"),
         }
+        assert_eq!(error.rpc_kind(), Some("not_found"));
+        assert_eq!(error.retryable(), Some(false));
 
         server.await.expect("server task");
     }

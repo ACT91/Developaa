@@ -142,7 +142,7 @@ named pipe or a Unix domain socket; there is no TCP listener.
 
 | Method | Input | Controls |
 | --- | --- | --- |
-| `initialize` | token, protocol version, client info | Must be the first frame; token compared in constant time; incompatible versions rejected; 15 s handshake timeout. |
+| `initialize` | token, protocol version, optional supported versions, client info | Must be the first frame; token compared in constant time; negotiates the requested version or the first mutually supported fallback, else returns `-32002` with `supportedVersions` and `requestedVersion`; returns capability discovery (`supportedMethods`, `rateLimit`); 15 s handshake timeout; failures use structured errors and close the connection. |
 | `ping` | none | Requires an initialized connection. |
 | `workspace/register` | workspace ID, path, optional IDE/language/framework | Registers a project path in the engine. The desktop command has its own canonicalization; check the IPC path too. |
 | `workspace/unregister` | workspace ID | Removes project data. |
@@ -162,23 +162,42 @@ Relevant code:
 
 - `crates/developaa-ipc/src/transport.rs` — endpoint binding, permissions.
 - `crates/developaa-ipc/src/connection.rs` — framing and connection state.
-- `crates/developaa-ipc/src/server.rs` — handshake, limits, method dispatch.
-- `crates/developaa-ipc/src/client.rs` — reusable authenticated client for the read-only CLI; skips notifications and bounds waits.
+- `crates/developaa-ipc/src/server.rs` — handshake, protocol negotiation, capability discovery, structured errors, rate limits, bounded write queue, method dispatch.
+- `crates/developaa-ipc/src/client.rs` — reusable authenticated client for the read-only CLI; sends `supportedProtocolVersions`, preserves structured error data, skips notifications, and bounds waits.
 - `crates/developaa-protocol/src/runtime.rs` — runtime handshake file and token.
+- `crates/developaa-protocol/src/methods.rs` and `message.rs` — method/capability schemas, negotiated `initialize` shape, and structured error kinds/codes.
 - `crates/developaa-core/src/server.rs` — method handlers.
 - `crates/developaa-environment/src/environment.rs` and `ports.rs` — shared read-only environment and port inspection used by the desktop and IPC.
 - `crates/developaa-daemon/src/bin/developaa.rs` — plugin lifecycle CLI and read-only engine commands.
-- `extensions/vscode/src/client.ts` and `runtime.ts` — connector side.
+- `extensions/vscode/src/client.ts`, `runtime.ts`, and `runtime-info.ts` — connector side (protocol negotiation/capabilities, structured errors, rate-limit retry, bounded outbound buffer, reconnect/backoff).
 
 Tests: `crates/developaa-ipc` transport/server/client tests,
-`tests/ipc-smoke.mjs`, `tests/cli-e2e.mjs`.
+`crates/developaa-common` protocol-version tests, `tests/ipc-smoke.mjs`,
+`tests/cli-e2e.mjs`, `tests/connector-kit.mjs`,
+`tests/connector-conformance.mjs`.
+
+Once initialized, each connection is additionally bounded by a per-connection
+token bucket (default burst 80 requests, 40 per second): over-budget requests
+receive `-32006` with `data.kind: "rate_limited"`, `data.retryable: true`,
+`retryAfterMs`, `burst`, and `requestsPerSecond`, and 20 consecutive
+rate-limited frames close the connection. Every connection has a 256-frame
+outbound write queue with a 5-second enqueue timeout and 10-second per-frame
+write timeout; a full queue or writer failure closes it. Errors during and after
+the handshake carry `data.kind` and `data.retryable` plus error-specific fields
+(for example `supportedVersions`/`requestedVersion` for `-32002`, `details` for
+`-32602`, and `retryAfterMs` for `-32006`). The VS Code connector checks
+capabilities before sending, retries at most two `rate_limited` requests after
+a bounded `retryAfterMs` clamp, bounds its own buffered output at 8 MiB, and
+reconnects with 2–10 s backoff after handshake rejection/timeout, heartbeat
+failure, socket close, or an oversized frame.
 
 ## Task-oriented CLI
 
 `developaa` has two command groups. Engine commands (`status`, `projects`,
 `project`, `diagnostics`, `dependencies [--installed]`, `ports`, `environment`,
 `doctor`) read the runtime handshake file, connect only to the local IPC
-endpoint, and call only the read-only methods listed above. They never print the
+endpoint, negotiate a supported protocol version, preserve structured error
+data, and call only the read-only methods listed above. They never print the
 runtime token, write engine data, or make network requests. Workspace selectors
 resolve read-only against `project/list` by exact ID, canonicalized path, or
 case-insensitive unique name; missing or ambiguous selectors exit with code 3,

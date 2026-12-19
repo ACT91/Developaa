@@ -307,7 +307,7 @@ impl Engine {
 
 fn map_request_error(error: IpcError) -> CliFailure {
     match error {
-        IpcError::Rpc { code, message } if code == error_codes::NOT_FOUND => {
+        IpcError::Rpc { code, message, .. } if code == error_codes::NOT_FOUND => {
             CliFailure::NotFound(message)
         }
         other => CliFailure::Failed(anyhow!("engine request failed: {other}")),
@@ -355,9 +355,31 @@ fn engine_connect_failure(error: IpcError, endpoint: &str) -> CliFailure {
                 "the engine at {endpoint} rejected the runtime token; the runtime handshake may be stale or from another run"
             ))
         }
-        IpcError::Rpc { code, message } if code == error_codes::UNSUPPORTED_VERSION => {
+        IpcError::Rpc {
+            code,
+            message,
+            data,
+        } if code == error_codes::UNSUPPORTED_VERSION => {
+            let supported = data
+                .as_ref()
+                .and_then(|value| value.get("supportedVersions"))
+                .and_then(|value| value.as_array())
+                .map(|versions| {
+                    versions
+                        .iter()
+                        .filter_map(|version| version.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .filter(|versions| !versions.is_empty());
+            let detail = match supported {
+                Some(supported) => {
+                    format!("{message}; engine supports protocol {supported}")
+                }
+                None => message,
+            };
             CliFailure::EngineUnavailable(format!(
-                "the engine at {endpoint} does not support this CLI protocol version: {message}"
+                "the engine at {endpoint} does not support this CLI protocol version: {detail}"
             ))
         }
         other => CliFailure::EngineUnavailable(format!(

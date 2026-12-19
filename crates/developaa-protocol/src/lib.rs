@@ -6,8 +6,8 @@ pub mod types;
 
 pub use error::{Error, Result};
 pub use message::{
-    error_codes, parse_incoming, IncomingMessage, RequestId, RpcErrorObject, RpcNotification,
-    RpcRequest, RpcResponse, JSONRPC_VERSION,
+    error_codes, error_kinds, parse_incoming, IncomingMessage, RequestId, RpcErrorObject,
+    RpcNotification, RpcRequest, RpcResponse, JSONRPC_VERSION,
 };
 pub use runtime::RuntimeInfo;
 pub use types::{
