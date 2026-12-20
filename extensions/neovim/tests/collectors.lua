@@ -30,6 +30,17 @@ helpers.run(function()
     expected_workspace_id,
     "workspace ID matches Rust/Node normalization"
   )
+  if util.is_windows then
+    helpers.assert_eq(
+      util.relative_path("C:\\", "C:\\src\\app.ts"),
+      "src/app.ts",
+      "relative path from drive root"
+    )
+    helpers.assert_eq(util.relative_path("C:\\", "C:\\"), nil, "drive root has no relative path")
+  else
+    helpers.assert_eq(util.relative_path("/", "/src/app.ts"), "src/app.ts", "relative path from filesystem root")
+    helpers.assert_eq(util.relative_path("/", "/"), nil, "filesystem root has no relative path")
+  end
 
   local metadata = workspace.detect_metadata(root)
   helpers.assert_eq(metadata.language, "TypeScript", "detected language")

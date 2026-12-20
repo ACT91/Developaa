@@ -158,31 +158,32 @@ function M.to_forward_slashes(path)
   return (path or ""):gsub("\\", "/")
 end
 
+--- Resolve symlinks when possible so platform aliases such as macOS /var and
+--- /private/var compare consistently; fall back to the normalized logical path.
+local function canonical_path(path)
+  local normalized = M.display_path(path)
+  local real = uv.fs_realpath(normalized)
+  if type(real) == "string" and #real > 0 then
+    return M.display_path(real)
+  end
+  return normalized
+end
+
 --- Return a workspace-relative path using forward slashes, or nil when the
 --- candidate is outside the workspace root or is the root itself.
 function M.relative_path(root, file)
   if type(root) ~= "string" or type(file) ~= "string" or #root == 0 or #file == 0 then
     return nil
   end
-  local root_norm = M.to_forward_slashes(M.display_path(root))
-  local file_norm = M.to_forward_slashes(M.display_path(file))
-  if root_norm == "/" then
-    if file_norm:sub(1, 1) ~= "/" or #file_norm <= 1 then
-      return nil
-    end
-    return file_norm:sub(2)
-  end
+  local root_norm = M.to_forward_slashes(canonical_path(root))
+  local file_norm = M.to_forward_slashes(canonical_path(file))
   local root_cmp = M.is_windows and string.lower(root_norm) or root_norm
   local file_cmp = M.is_windows and string.lower(file_norm) or file_norm
-  local prefix = root_cmp .. "/"
-  if file_cmp:sub(1, #prefix) ~= prefix then
+  local prefix = root_cmp:sub(-1) == "/" and root_cmp or (root_cmp .. "/")
+  if #file_cmp <= #prefix or file_cmp:sub(1, #prefix) ~= prefix then
     return nil
   end
-  local relative = file_norm:sub(#root_norm + 2)
-  if relative == nil or #relative == 0 then
-    return nil
-  end
-  return relative
+  return file_norm:sub(#prefix + 1)
 end
 
 function M.is_inside(root, file)
