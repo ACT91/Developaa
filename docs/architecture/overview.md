@@ -214,12 +214,12 @@ latest-release or advisory checks, service/API/database operations, or an `open`
 command. It requires a running engine for engine commands; there is no second
 engine implementation.
 
-### Connectors (`extensions/vscode`)
+### Connectors (`extensions/vscode`, `extensions/jetbrains`, `extensions/neovim`)
 
-Connectors are deliberately thin. The VS Code extension:
+Connectors are deliberately thin metadata-only clients. They all:
 
-- discovers `runtime.json` in the platform-specific runtime directory;
-- connects with `net.connect` (works for named pipes and Unix sockets);
+- discover `runtime.json` in the platform-specific runtime directory;
+- connects over the local named pipe or Unix domain socket from `runtime.json`;
 - sends `protocolVersion` and `supportedProtocolVersions`, validates the
   negotiated version and required capabilities, and checks `supportedMethods`
   before sending requests or notifications;
@@ -237,9 +237,17 @@ Connectors are deliberately thin. The VS Code extension:
   re-registers and republishes the workspace state;
 - exposes enable/disable and per-signal capture settings.
 
-It never reads file contents, terminals, or environment files. JetBrains and
-Neovim connectors are planned; none exists today. See the
-[connector guide](../protocol/connectors.md) for the contract, conformance
+They never read source contents, terminals, or environment files. The VS Code
+extension is TypeScript over `net.connect`; the Neovim connector is pure Lua
+(`vim.uv` pipes, `vim.diagnostic`, fixed read-only `git status`, pure-Lua
+SHA-1); and the JetBrains connector is a Java 21 core plus an IntelliJ Platform
+2024.3+ plugin, using `SocketChannel` with `UnixDomainSocketAddress` on Unix
+and an `AsynchronousFileChannel` over the Windows named pipe. All three allow at
+most one fixed read-only
+`git --no-optional-locks -C <root> status --porcelain=v2 --branch
+--untracked-files=normal` invocation without a shell for git metadata; no
+connector launches shells or arbitrary processes or modifies project files. See
+the [connector guide](../protocol/connectors.md) for the contract, conformance
 checklist, and local conformance kit.
 
 ### Desktop tool adapters (available)
@@ -298,9 +306,9 @@ for the v1 contract and security gates.
 1. The core starts and binds the endpoint.
 2. It writes `runtime.json` containing the endpoint, a random per-run token,
    PID, protocol version, and server version.
-3. The extension reads the handshake, opens the socket, and sends
+3. A connector reads the handshake, opens the socket, and sends
    `initialize` with the token.
-4. The extension sends `workspace/register` plus `diagnostics/publish`,
+4. The connector sends `workspace/register` plus `diagnostics/publish`,
    `git/publish`, and `activity/publish`.
 5. Registration normalizes the project path, derives a stable workspace ID,
    reuses an existing record for the same path, and attempts an engine-side git
@@ -435,7 +443,9 @@ password. Schema snapshots and query result rows are not persisted.
 | Rust core, IPC, diagnostics, git, projects, analysis | Current | Local intelligence foundation |
 | Sled persistence | Current | Versioned migrations, pre-migration backup, duplicate-path reconciliation |
 | VS Code connector | Current | Metadata only; no source contents; protocol/capability negotiation, structured errors, bounded rate-limit retry, 8 MiB frame/outbound-buffer bound, and backoff reconnect |
-| Connector conformance | Current | Reusable local kit (`tests/connector-kit.mjs`) and CI suite (`tests/connector-conformance.mjs`) for wire protocol 1.0 and the compiled VS Code client; guide and checklist in `docs/protocol/connectors.md`; JetBrains and Neovim connectors absent |
+| JetBrains connector | Current | Metadata only; IntelliJ Platform 2024.3+ plugin over a dependency-free Java 21 core; Unix socket or `AsynchronousFileChannel` named pipe; same protocol limits and retry/reconnect behavior; builds against the IntelliJ Platform SDK |
+| Neovim connector | Current | Metadata only; pure Lua over `vim.uv` pipes; same protocol limits and retry/reconnect behavior; headless conformance checks |
+| Connector conformance | Current | Reusable local kit (`tests/connector-kit.mjs`) and suite (`tests/connector-conformance.mjs`) for wire protocol 1.0, the compiled VS Code client, the headless Neovim connector, and the Java JetBrains core via its probe; guide and checklist in `docs/protocol/connectors.md` |
 | Environment inspector | Current | Base toolchain probes, requirement-driven package-manager probes, declared-version comparison, manifests, and npm scripts per workspace. Read-only: no install or switch |
 | Dependency inventory | Current | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`. Direct, local, and transitive entries are marked; the resolved snapshot can be exported as CycloneDX 1.5 JSON, direct registry-identified resolved versions can be compared with current npm/crates.io latest releases on explicit action, registry-identified entries can be checked against OSV.dev on explicit action, and direct registry-identified npm entries can be compared with local `node_modules` metadata on explicit local action with no network access. Cargo installed state, declared-range compatibility, and fix data are not checked |
 | Service manager | Current | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr (8 KiB lines with truncation marker), opt-in bounded local persisted logs with retention/clear controls and project-removal cleanup, restart, session exit status, and process-tree stop; explicit HTTP health probes send one bounded GET and report status/timing metadata for the session without changing listener health labels |
@@ -455,7 +465,6 @@ password. Schema snapshots and query result rows are not persisted.
 | Runtime switching and environment installation | Planned | Profiles compare declarations with installed versions; no install or switch workflow |
 | Dependency intelligence | Partial | Explicit OSV.dev advisory lookup, fixed npm/crates.io latest-release comparison for registry-identified resolved versions, and an explicit local npm-only installed-state metadata check; no Cargo installed-state, declared-range compatibility, reachability, or automatic advisory feed |
 | AI development assistant integration | Planned | No AI provider or context assembly |
-| JetBrains and Neovim connectors | Planned | No connector code |
 | SQLite engine storage | Planned | Engine workspace persistence remains Sled only; opt-in bounded service logs are local JSONL files, and the read-only SQLite driver opens user database files without storing application data |
 | Release automation | Partial | Cross-platform CI and a Windows signed-release workflow are configured; no signed release has been published |
 
@@ -482,7 +491,9 @@ password. Schema snapshots and query result rows are not persisted.
   not crawl source trees or read arbitrary project files on its own. It reads
   supported manifests and lockfiles for dependency inventory and runs
   `git status` for git collection, both against a registered project root and
-  only on registration, refresh, or an explicit inventory request.
+  only on registration, refresh, or an explicit inventory request. Connectors
+  may run only one fixed, read-only `git status` command without a shell for
+  git metadata; they never modify project files.
 - Project identity is derived from the normalized path, so the desktop and a
   connector converge on one workspace record for the same folder.
 - Source-file reads for display use only the scoped `read_project_source`

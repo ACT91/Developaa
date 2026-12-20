@@ -4,8 +4,9 @@ IDE connectors are thin, metadata-only local IPC clients. This guide is for a
 connector author implementing the Developaa protocol without reading core
 internals. The protocol is documented in [ipc.md](ipc.md).
 
-Current connectors: VS Code (`extensions/vscode`) is implemented and passes the
-conformance suite. JetBrains and Neovim connectors are planned.
+Current connectors: VS Code (`extensions/vscode`), JetBrains
+(`extensions/jetbrains`), and Neovim (`extensions/neovim`) are implemented and
+pass the connector conformance suite.
 
 ## Contract
 
@@ -14,9 +15,15 @@ conformance suite. JetBrains and Neovim connectors are planned.
   terminal output, `.env` files, credentials, or clipboard data.
 - **Local only.** Connect to the endpoint in the runtime handshake file. There
   is no TCP or network transport for connectors.
-- **Explicit and bounded.** Publish on editor events with debouncing, keep
-  diagnostics and changed-file lists within the documented caps, and never
-  launch processes or modify project files.
+- **Explicit and bounded.** Publish on editor events with debouncing and keep
+  diagnostics and changed-file lists within the documented caps. Do not launch
+  shells, editors, build tools, or arbitrary processes, and never modify project
+  files. Git metadata may be collected with one fixed, read-only
+  `git --no-optional-locks -C <root> status --porcelain=v2 --branch
+  --untracked-files=normal` invocation without a shell, with a timeout and
+  bounded output; no other process execution is permitted. If git is
+  unavailable or the folder is not a repository, publish a non-repository
+  status instead.
 
 ## 1. Discovery and authentication
 
@@ -72,8 +79,9 @@ Validate the handshake result before using the connection:
   `supportedMethods` means the engine did not advertise a method list; treat
   documented protocol 1.0 methods as allowed. A non-empty list is authoritative.
 
-The handshake deadline is 15 s. Bound the client-side exchange and close the
-socket on timeout.
+The engine handshake deadline is 15 s. Bound the client-side exchange and close
+the socket on timeout; the reference connectors use an 8 s client-side
+handshake deadline, within the engine's 15 s window.
 
 ## 3. Registration and publication
 
@@ -157,7 +165,8 @@ Use this checklist when adding an editor connector:
 - [ ] Reads the runtime handshake file and never logs or persists the token.
 - [ ] Connects over the local named pipe / Unix socket only.
 - [ ] Sends `initialize` first with `protocolVersion` and
-      `supportedProtocolVersions` within the 15 s deadline.
+      `supportedProtocolVersions` within the bounded handshake deadline (10 s or
+      less in the client; engine deadline 15 s).
 - [ ] Validates the negotiated `protocolVersion`, `serverVersion`,
       `connectionId`, and required capabilities.
 - [ ] Checks `supportedMethods` before sending a method.
@@ -177,8 +186,10 @@ Use this checklist when adding an editor connector:
 - [ ] Supports deactivation without leaking timers, sockets, or pending
       requests.
 - [ ] Passes `node tests/connector-conformance.mjs` (after
-      `npm run compile` in `extensions/vscode`), or passes the reusable
-      wire-level checks in `tests/connector-kit.mjs` against the connector.
+      `npm run compile` in `extensions/vscode`, and with the JetBrains probe
+      built via `:probe:installDist` and `DEVELOPAA_NVIM` set for the Neovim
+      checks), or passes the reusable wire-level checks in
+      `tests/connector-kit.mjs` against the connector.
 
 ## 8. Conformance kit
 
@@ -197,9 +208,17 @@ Use this checklist when adding an editor connector:
   client against the engine and local fault-injection servers for actionable
   version errors, capability validation, rate-limit retry and retry cap,
   handshake timeout reconnect, and heartbeat-failure reconnect.
+- `runNeovimConnectorChecks(engine)` (`tests/neovim-conformance.mjs`) drives the
+  real Neovim connector headlessly through the same engine and fault scenarios,
+  including collector parity, service publication, frame limits, and clean
+  deactivation.
+- `runJetbrainsConnectorChecks(engine)` (`tests/jetbrains-conformance.mjs`) runs
+  the Java connector core through the standalone conformance probe against the
+  same engine and fault scenarios, including collector parity, service
+  publication, frame limits, and clean deactivation.
 
 The runner `tests/connector-conformance.mjs` starts the temporary engine, runs
-both suites, and cleans up. It makes no network requests and leaves no
-persistent data. `tests/connector-kit.mjs` is also the model for a connector
-author's own harness: implement the same exchange over the connector's client
-and assert the same fields and behavior.
+the protocol, VS Code, Neovim, and JetBrains suites, and cleans up. It makes no
+network requests and leaves no persistent data. `tests/connector-kit.mjs` is
+also the model for a connector author's own harness: implement the same
+exchange over the connector's client and assert the same fields and behavior.

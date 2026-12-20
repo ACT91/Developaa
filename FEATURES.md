@@ -18,9 +18,9 @@ projects and does not include sample workspaces or fabricated results.
 - Report a registered folder that was deleted, moved, or disconnected as
   `Path unavailable`. Stored metadata is retained, and the workspace can be
   removed without treating the missing folder as healthy.
-- Collect IDE diagnostics and activity through the authenticated VS Code
-  connector; normalize and deduplicate diagnostics and group them by project,
-  severity, file, and rule.
+- Collect IDE diagnostics and activity through the authenticated VS Code,
+  JetBrains, and Neovim connectors; normalize and deduplicate diagnostics and
+  group them by project, severity, file, and rule.
 - Read local Git branch, upstream, ahead/behind counts, file-level staged and
   worktree states, and a bounded recent-commit sample. Git is read-only:
   staging, committing, checkout, and history changes remain in the IDE or
@@ -61,12 +61,18 @@ projects and does not include sample workspaces or fabricated results.
 
 ## IDE connector protocol
 
-- The VS Code connector and engine negotiate protocol version and capabilities
-  during `initialize`, report incompatible versions with actionable structured
-  errors, check advertised methods before sending, preserve structured JSON-RPC
-  error details, retry `rate_limited` requests within a bounded budget, enforce
-  the 8 MiB frame/outbound-buffer limit, and reconnect and republish metadata
-  after handshake, heartbeat, or socket failures.
+- The VS Code, JetBrains, and Neovim connectors and the engine negotiate
+  protocol version and capabilities during `initialize`, report incompatible
+  versions with actionable structured errors, check advertised methods before
+  sending, preserve structured JSON-RPC error details, retry `rate_limited`
+  requests within a bounded budget, enforce the 8 MiB frame/outbound-buffer
+  limit, and reconnect and republish metadata after handshake, heartbeat, or
+  socket failures. Connectors send metadata only and never source contents,
+  diffs, terminal output, `.env` files, clipboard data, or credentials.
+- Each connector may run only one fixed, read-only
+  `git --no-optional-locks -C <root> status --porcelain=v2 --branch
+  --untracked-files=normal` invocation without a shell for git metadata; no
+  other process execution, shell, or project-file modification is allowed.
 - The engine applies a per-connection token bucket (default burst 80, 40
   requests/s), returns `-32006` with `retryAfterMs` when over budget, closes
   connections after 20 consecutive rate-limited frames, and bounds the outbound
@@ -76,7 +82,8 @@ projects and does not include sample workspaces or fabricated results.
   [`docs/protocol/connectors.md`](docs/protocol/connectors.md), and run the
   reusable local conformance kit (`tests/connector-kit.mjs`) through
   `tests/connector-conformance.mjs`. The suite covers the wire protocol and the
-  compiled VS Code client; JetBrains and Neovim connectors are not implemented.
+  compiled VS Code client, headless Neovim connector, and Java JetBrains core
+  via its conformance probe.
 
 ## Task-oriented CLI
 
@@ -270,9 +277,11 @@ cargo run -p developaa-daemon --bin developaa -- --help
 
 ## Current release gates
 
-Hosted CI runs formatting, Clippy, Rust and desktop tests, the connector build,
-IPC/CLI smoke tests and connector conformance suite, plugin platform tests, and
-the M1 performance gate on Windows, macOS, and Linux. It also builds unsigned MSI/NSIS, DMG, and DEB packages and
+Hosted CI runs formatting, Clippy, Rust and desktop tests, the connector
+builds (VS Code extension and JetBrains core/probe), IPC/CLI smoke tests, the
+connector conformance suite (VS Code, Neovim, and JetBrains core/probe), plugin
+platform tests, and the M1 performance gate on Windows, macOS, and Linux. It
+also builds unsigned MSI/NSIS, DMG, and DEB packages and
 runs clean-install smoke jobs that install, launch, authenticate, register and
 remove a temporary project, then uninstall. The MSI, DMG, and DEB smoke jobs
 pass on all three platforms.

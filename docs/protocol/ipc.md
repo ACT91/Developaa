@@ -269,8 +269,9 @@ local to the plugin store and reject `--json`.
 
 A conforming connector performs the version and capability negotiation above,
 uses the `id` returned by `workspace/register`, and keeps every call within the
-documented metadata surface. The reference VS Code connector
-(`extensions/vscode/src/client.ts`):
+documented metadata surface. The reference connectors — VS Code
+(`extensions/vscode/src/client.ts`), Neovim (`extensions/neovim/lua/developaa`),
+and JetBrains (`extensions/jetbrains/core`) — share this behavior:
 
 - sends `supportedProtocolVersions`, validates the negotiated version, and
   rejects a result that lacks `diagnostics`, `git`, `activity`, or a required
@@ -366,15 +367,15 @@ additive fields within `1.0`.
 - 32 concurrent connections.
 - 8 MiB per frame in both directions.
 - 15 s handshake deadline.
-- 2,000 diagnostics per update by default in the VS Code connector, capped at
-  5,000 and clamped by the core's diagnostics manager.
-- A 200-file cap on changed paths reported by the VS Code connector.
+- 2,000 diagnostics per update by default in the connectors, capped at 5,000
+  and clamped by the core's diagnostics manager.
+- A 200-file cap on changed paths reported by the connectors.
 - 256-frame outbound queue per connection, 5 s enqueue timeout, 10 s per-frame
   write timeout.
 - Per-connection rate limit: burst 80, 40 requests per second; 20 consecutive
   rate-limited frames close the connection.
 - The task-oriented CLI bounds connect plus handshake at 25 seconds, requests
   at 30 seconds, and workspace selection to the engine's project list.
-- The VS Code connector uses an 8 s handshake and request timeout by default,
+- The reference connectors use an 8 s handshake and request timeout by default,
   30 s ping interval with a 5 s ping timeout, 2 s–10 s exponential reconnect
   backoff, at most two rate-limit retries, and an 8 MiB outbound buffer bound.

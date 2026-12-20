@@ -2,7 +2,8 @@
 
 Developaa is a local-first developer workspace for inspecting project state and
 using common development tools from one desktop application. It uses a Rust
-engine, a Tauri 2 desktop shell, and an authenticated VS Code connector.
+engine, a Tauri 2 desktop shell, and authenticated metadata connectors for
+VS Code, JetBrains, and Neovim.
 
 It operates on real local projects. There are no sample workspaces, fabricated
 results, accounts, telemetry endpoints, or background uploads.
@@ -18,8 +19,9 @@ npm ci
 npm run tauri:dev
 ```
 
-Build the VS Code connector from `extensions/vscode`, then open a project in
-VS Code to publish local workspace metadata to Developaa.
+Build a connector from `extensions/vscode`, `extensions/jetbrains`, or
+`extensions/neovim` (each directory has a README), then open a project in that
+editor to publish local workspace metadata to Developaa.
 
 ## Headless engine
 

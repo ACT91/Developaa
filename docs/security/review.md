@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Scope | Developaa `0.1.0` desktop, embedded engine, local IPC, read-only task-oriented CLI, VS Code connector, local plugin preview, explicit HTTP health probes, confirmed container lifecycle controls, and release baseline |
+| Scope | Developaa `0.1.0` desktop, embedded engine, local IPC, read-only task-oriented CLI, VS Code, JetBrains, and Neovim connectors, local plugin preview, explicit HTTP health probes, confirmed container lifecycle controls, and release baseline |
 | Review date | 2026-12-13 |
 | Readiness update | 2026-12-20 |
 | Review type | Maintainer self-review of code, tests, and configuration |
@@ -53,7 +53,10 @@ release workflow. It focused on the boundaries named in the M2 plan:
 
 - IPC authentication and transport, including protocol version negotiation,
   capability discovery, structured errors, per-connection rate limits, bounded
-  backpressure, and VS Code connector reconnect/retry behavior;
+  backpressure, and VS Code, JetBrains, and Neovim connector
+  retry/backoff/reconnect behavior;
+- connector process boundary: metadata-only collection and at most one fixed,
+  read-only `git status` command without a shell;
 - read-only task-oriented CLI IPC client, workspace resolution, JSON output, and
   exit codes;
 - shared read-only environment and port provider (`developaa-environment`);
@@ -77,7 +80,7 @@ release workflow. It focused on the boundaries named in the M2 plan:
 | --- | --- | --- |
 | IPC authentication | A 256-bit random token is written to the runtime handshake file. `initialize` must be the first request, the token is compared in constant time, and incompatible protocol versions are rejected with `-32002` carrying the engine's `supportedVersions` and the client's `requestedVersion`; mutually supported fallback versions are negotiated from `supportedProtocolVersions`. Handshake results advertise capabilities (`supportedMethods`, `rateLimit`). | A process running as the same OS user can read the runtime file and use the token. The OS user account is the trust boundary. |
 | IPC transport | Named pipe on Windows, Unix socket on Unix-like systems. Unix socket mode is `0600`; runtime file mode is `0600`; Windows runtime-file ACLs are tested for broad write access. Handshake timeout, 8 MiB frame limit, connection cap, and structured error data (`kind`, `retryable`) apply on every path. After initialization a per-connection token bucket (default burst 80, 40 requests/s) returns `-32006` with `retryAfterMs` and closes the connection after 20 consecutive rate-limited frames. The outbound queue is bounded to 256 frames with a 5 s enqueue timeout and 10 s per-frame write timeout; overflow or writer failure closes the connection. | The local endpoint is not an authorization boundary by itself. All requests still require the runtime token. Rate limits and backpressure bound resource use per connection; they are not a sandbox against the same OS user. |
-| Connector conformance | The VS Code client validates the negotiated protocol and required capabilities, checks `supportedMethods`, preserves structured errors, retries `rate_limited` requests at most twice with a clamped `retryAfterMs`, bounds outgoing buffering at 8 MiB, pings on an interval, and reconnects with 2–10 s backoff (including after handshake rejection/timeout, heartbeat failure, oversized frames, and socket close) before re-registering and republishing. The local kit and CI suite (`tests/connector-conformance.mjs`) verify negotiation/fallback, capability discovery, structured errors, rate-limit recovery, and the engine's oversized-frame close, plus VS Code client handshake, capability rejection, rate-limit retry and retry cap, handshake-timeout/version-error reconnect, and heartbeat reconnect against the headless engine and local fault-injection servers. | The suite exercises the wire protocol and reference VS Code client only; JetBrains and Neovim connectors do not exist, and passing local checks is not a security certification or independent review. |
+| Connector conformance | The VS Code, Neovim, and JetBrains connectors validate the negotiated protocol and required capabilities, check `supportedMethods`, preserve structured errors, retry `rate_limited` requests at most twice with a clamped `retryAfterMs`, bound outgoing buffering at 8 MiB, ping on an interval, and reconnect with 2–10 s backoff (including after handshake rejection/timeout, heartbeat failure, oversized frames, and socket close) before re-registering and republishing. The local kit and suite (`tests/connector-conformance.mjs`) verify negotiation/fallback, capability discovery, structured errors, rate-limit recovery, and the engine's oversized-frame close, plus the compiled VS Code client, headless Neovim connector, and Java JetBrains core via its conformance probe (collectors, service publication, faults, and deactivation) against the headless engine and local fault-injection servers. | The suite exercises the shared Java core through a probe and the editor headless/service paths; IntelliJ Platform UI glue (settings, actions, listeners, highlight collection) is compiled locally against the IDE SDK (the hosted matrix builds the core/probe only) and is not driven by an IDE UI test, and Neovim/JetBrains checks are configured in the hosted CI connector matrix. Passing local checks is not a security certification or independent review. |
 | Tauri command surface | Commands are registered explicitly in `invoke_handler`; the webview loads local bundled assets only; dialog capability is limited to open/save; no shell, HTTP, or filesystem plugin is exposed to the webview. | Any script running in the webview can invoke registered commands. CSP, local-only content, and dependency review are the protections against that. |
 | CSP | Production CSP allows `self`, Tauri IPC, data images, and inline styles only. The development-server WebSocket is confined to `devCsp`. | `style-src 'unsafe-inline'` remains because the UI uses inline style attributes. There is no nonce-based style policy. |
 | Path containment | Source preview canonicalizes the project root and candidate, rejects absolute paths, traversal, symlink/reparse escapes, sensitive names and suffixes, non-regular files, oversized files, binary data, and dependency/build directories. Registration canonicalizes the selected directory and requires a directory. | A project can still contain secrets under ordinary source names or inside an allowed file. The deny list is heuristic. |
@@ -144,10 +147,13 @@ The following automated checks support the control summary:
   diagnostics, Git publication, dashboard read, and removal:
   `node tests/ipc-smoke.mjs`.
 - Connector protocol negotiation, capability discovery, structured errors,
-  per-connection rate limits and recovery, frame limits, and VS Code client
-  handshake/capability/rate-limit/heartbeat behavior:
+  per-connection rate limits and recovery, frame limits, plus VS Code client,
+  headless Neovim connector, and Java JetBrains core probe handshake,
+  capability, rate-limit, collector, service, fault, and deactivation behavior:
   `node tests/connector-conformance.mjs` (after compiling
-  `extensions/vscode`) using the reusable `tests/connector-kit.mjs`.
+  `extensions/vscode`, running `./gradlew :probe:installDist` in
+  `extensions/jetbrains` with JDK 21, and making Neovim 0.10+ available) using
+  the reusable `tests/connector-kit.mjs`.
 - Protocol version selection/fallback/rejection and structured server/client
   errors, token-bucket bounds, and full-queue timeout:
   `crates/developaa-common` `version` tests and `crates/developaa-ipc`

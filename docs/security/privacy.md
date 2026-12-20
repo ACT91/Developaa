@@ -3,9 +3,9 @@
 Developaa is a local-first tool. There is no account, no telemetry endpoint, and
 no background upload of workspace data. Its implemented data paths are:
 
-1. **IDE metadata collection.** The VS Code connector sends project metadata to
-   the local engine over an authenticated local socket. It never sends source
-   contents.
+1. **IDE metadata collection.** The VS Code, JetBrains, and Neovim connectors
+   send project metadata to the local engine over an authenticated local socket.
+   They never send source contents.
 2. **Local repository and process inspection.** Git state is collected by
    running the developer's installed git executable in a registered project
    root. Dependency inventory reads supported manifests and lockfiles at that
@@ -50,7 +50,7 @@ no background upload of workspace data. Its implemented data paths are:
    table. It never reads source files, never persists the index, and contacts no
    network service.
 
-The distinction matters. The extension is not a source collector, and the
+The distinction matters. The connectors are not source collectors, and the
 desktop source viewer is not a protocol feature available to IDE connectors.
 The read-only task-oriented CLI and other authenticated local IPC clients can
 request dependency inventory, the local npm installed-state metadata check,
@@ -58,9 +58,9 @@ environment inspection/tool probes, and the raw listening-port snapshot through
 the documented read-only methods; they do not receive source contents, the
 desktop command surface, or the desktop-only managed-service port annotations.
 
-## What the VS Code extension collects
+## What IDE connectors collect
 
-The connector and the core exchange metadata only:
+The connectors and the core exchange metadata only:
 
 | Category | Fields |
 | --- | --- |
@@ -76,7 +76,7 @@ The engine can also collect git state directly with the local git executable, so
 a registered project has repository status even when no connector is attached.
 The connector's publication remains a faster path for editor-driven changes.
 
-## What the extension never collects
+## What connectors never collect
 
 - Source file contents or diffs
 - Terminal history, commands, or output
@@ -84,16 +84,21 @@ The connector's publication remains a faster path for editor-driven changes.
 - Clipboard, browser history, or screen contents
 - Keystrokes or telemetry
 
-The connector does not walk the source tree. It listens to VS Code diagnostic
-events and shells out to `git status`. It has no API for reading source buffers
-and does not receive source text from the desktop viewer.
+The connectors do not walk the source tree. Each listens to its editor's
+diagnostic events (VS Code diagnostics, JetBrains highlight info, or
+`vim.diagnostic`) and runs at most one fixed, read-only
+`git --no-optional-locks -C <root> status --porcelain=v2 --branch
+--untracked-files=normal` command without a shell for git metadata. They have
+no API for reading source buffers and do not receive source text from the
+desktop viewer. The runtime token is used only for the `initialize` handshake
+and is never logged, printed, or persisted by a connector.
 
 ## Desktop read-only source viewer
 
 The desktop includes a read-only Monaco source viewer. The only path that reads
 source contents is the scoped `read_project_source` Tauri command. The command
-is not exposed over JSON-RPC and is not available to the VS Code extension or
-any other connector.
+is not exposed over JSON-RPC and is not available to the VS Code, JetBrains, or
+Neovim connectors.
 
 ### Access model
 
@@ -567,11 +572,11 @@ arbitrary file reads, command execution, or arbitrary methods. It includes
 read-only metadata methods for dependency inventory, local npm installed-state
 metadata, environment probes, and local listening ports. The method table and
 structured-error, negotiation, rate-limit, and backpressure behavior are
-documented in [docs/protocol/ipc.md](../protocol/ipc.md). The VS Code connector
-uses only this metadata surface, validates negotiated capabilities, logs no
-runtime token, bounds outgoing buffering, and reconnects with bounded backoff.
-The desktop's `read_project_source` command is a separate Tauri command and is
-not part of that protocol.
+documented in [docs/protocol/ipc.md](../protocol/ipc.md). The VS Code,
+JetBrains, and Neovim connectors use only this metadata surface, validate
+negotiated capabilities, log no runtime token, bound outgoing buffering, and
+reconnect with bounded backoff. The desktop's `read_project_source` command is a
+separate Tauri command and is not part of that protocol.
 
 ### Threat model and limits
 
@@ -665,8 +670,12 @@ below.
 
 The VS Code extension declares limited support for untrusted workspaces and only
 activates where workspace trust is granted, because it reads project metadata and
-git state. The desktop source viewer is a separate desktop action and is not
-triggered by the extension.
+git state. The JetBrains plugin is configured in IDE settings and connects only
+for a non-default open project; the Neovim connector is enabled through its
+explicit `setup()` call. Each connector runs one fixed read-only `git status`
+command without a shell and treats git unavailability as non-repository
+metadata. The desktop source viewer is a separate desktop action and is not
+triggered by any connector.
 
 ## Configuration controls
 
@@ -678,6 +687,12 @@ Each signal can be disabled independently:
 - `developaa.captureActivity`
 - `developaa.maxDiagnostics`
 - `developaa.runtimeFile` for non-standard installations
+
+The JetBrains plugin exposes equivalent enable, auto-connect, runtime-file,
+per-signal capture, and diagnostic-cap settings under Settings → Tools →
+Developaa; the Neovim connector exposes the corresponding `setup()` options.
+Connector logs and status are local and bounded in memory; connectors do not
+persist workspace data or the runtime token.
 
 There is no background source collection to disable. The desktop viewer reads a
 file only when invoked, and the deny list and containment checks apply to every

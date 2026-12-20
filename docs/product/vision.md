@@ -5,8 +5,8 @@
 > **Document status:** Product direction and current scope. The application has a
 > working local foundation: project intelligence, environment inspection, npm
 > service management, HTTP and database inspectors, a local security scan, a
-> read-only source viewer, and a VS Code metadata connector. Items marked
-> **planned** are not implemented. No dates, delivery commitments, benchmarks,
+> read-only source viewer, and metadata connectors for VS Code, JetBrains, and
+> Neovim. Items marked **planned** are not implemented. No dates, delivery commitments, benchmarks,
 > screenshots, or demo data are implied.
 
 ## 1. Position
@@ -101,8 +101,8 @@ the connector converge on one record for the same folder. The engine collects
 git state with the local git executable when a project is registered or
 refreshed, even if no IDE is attached.
 
-**Current:** available through the VS Code connector. Manual registration,
-refresh, and removal from the desktop are also supported. Removal stops managed
+**Current:** available through the VS Code, JetBrains, and Neovim connectors.
+Manual registration, refresh, and removal from the desktop are also supported. Removal stops managed
 processes for that project before deleting its engine records; project files are
 not touched.
 
@@ -183,8 +183,7 @@ IDE connectors publish diagnostics, git status, workspace metadata, and active
 file identity over authenticated local IPC. The desktop consolidates this into a
 dashboard, project views, diagnostics, and git activity.
 
-**Current:** VS Code only, metadata only. JetBrains and Neovim connectors are
-planned.
+**Current:** VS Code, JetBrains, and Neovim connectors; metadata only.
 
 ### Step 7 — Inspect security problems
 
@@ -219,7 +218,7 @@ intelligence are planned.
 | Extension Platform | Planned | Plugin host, SDK, permissions, signing, sandbox, marketplace |
 | AI Integration | Planned | No provider or context assembly surface |
 | CLI | Available (read-only) | Read-only engine commands (`status`, `projects`, `project`, `diagnostics`, `dependencies`, `ports`, `environment`, `doctor`) over authenticated local IPC with JSON output and stable exit codes, plus local plugin lifecycle commands; requires a running desktop or headless engine; no service/API/database mutations, `open`, or network dependency checks; `ports` omits desktop managed-service annotations |
-| Additional IDE connectors | Planned | JetBrains and Neovim |
+| Additional IDE connectors | Available | JetBrains (IntelliJ Platform 2024.3+) and Neovim (0.10+) metadata connectors |
 
 ### 5.1 Project intelligence
 
@@ -408,7 +407,7 @@ boundary and outstanding gates.
 ## 8. Architecture
 
 ```text
-Experience          Desktop (available) · read-only CLI (available) · plugin CLI (available) · IDE connectors (VS Code available)
+Experience          Desktop (available) · read-only CLI (available) · plugin CLI (available) · IDE connectors (VS Code, JetBrains, Neovim available)
                     │
 Interface           Tauri command surface · authenticated local JSON-RPC
                     │
@@ -435,8 +434,8 @@ service controls, HTTP, and database tools remain desktop-only.
 | VS Code connector | Available | Metadata-only project registration and collection |
 | Headless daemon | Available | Engine without the desktop window |
 | Task-oriented CLI | Available (read-only) | Scriptable local status, diagnostics, dependencies, ports, environment, and doctor over authenticated local IPC; requires a running engine; plugin lifecycle commands remain local |
-| JetBrains connector | Planned | Same metadata model, native distribution |
-| Neovim connector | Planned | Same metadata model, Lua-based connector |
+| JetBrains connector | Available | Metadata-only project registration and collection for IntelliJ Platform 2024.3+ |
+| Neovim connector | Available | Metadata-only project registration and collection for Neovim 0.10+ |
 | Plugin platform | Planned | Third-party capabilities behind a permissioned host |
 
 ## 10. Local-first and privacy
@@ -475,15 +474,16 @@ The full policy is in [security and privacy](../security/privacy.md).
 
 No dates or delivery commitments are implied.
 
-1. **Foundation — current.** Project intelligence, VS Code connector, environment
+1. **Foundation — current.** Project intelligence, VS Code, JetBrains, and
+   Neovim connectors, environment
    and dependency inspection, npm service management, local port inspection,
    explicit HTTP health probes, API and database inspectors, container
    inspection and confirmed lifecycle controls, local security scan, source
    preview, and headless engine.
 2. **Hardening — in progress.** Process lifecycle tests, network and database
    limits, packaging, accessibility, and documentation accuracy.
-3. **Reach.** Read-only task-oriented CLI is implemented; remaining additional
-   IDE connectors and environment profiles.
+3. **Reach.** Read-only task-oriented CLI and the JetBrains and Neovim
+   connectors are implemented; remaining environment profiles.
 4. **Data and services.** Saved API collections, read-only database
    profiles/schema/history for PostgreSQL, MySQL, and SQLite, explicit query
    cancellation, explicit HTTP health probes, and confirmed container
@@ -508,8 +508,9 @@ No dates or delivery commitments are implied.
 
 ## 13. Current status
 
-The desktop application, Rust engine, read-only task-oriented CLI, VS Code
-connector, project intelligence, developer tool views, plugin host, local Rust
+The desktop application, Rust engine, read-only task-oriented CLI, VS Code,
+JetBrains, and Neovim connectors, project intelligence, developer tool views,
+plugin host, local Rust
 SDK, plugin CLI, template, in-process adversarial runtime fixtures, and two
 internal plugins are implemented. The read-only CLI covers engine status,
 projects, project details, diagnostics, dependency inventory plus the local npm
