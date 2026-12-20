@@ -177,10 +177,14 @@ Ranked by expected risk:
 3. **Command and process execution.** `start_project_script` accepts only a
    script declared in the project's `package.json`; check argument injection,
    shell behavior on Windows, process-tree termination, and output handling.
-   Read-only `list_containers` accepts no input; check that its `docker ps`
-   arguments stay fixed with no shell, timeout/output bounds hold, no lifecycle
-   action is reachable, and Compose attribution requires an exact canonicalized
-   working-directory match while remembering the configured Docker
+   `list_containers` accepts no input; check that its `docker ps` arguments stay
+   fixed with no shell, timeout/output bounds hold, listing stays separate from
+   lifecycle actions, and Compose attribution requires an exact canonicalized
+   working-directory match. `control_container` must accept only
+   `start`/`stop`/`restart` plus a 12–64-character hex container ID, run fixed
+   Docker CLI arguments without a shell, enforce the 20-second timeout and
+   output bounds, never read logs or run `exec`/`rm`/Compose, and remember UI
+   confirmation is not enforced in Rust and the configured Docker
    daemon/context may be remote.
 4. **HTTP, API secrets, database, registry, and advisory lookups.** Check URL
    and header validation, type restriction, redirects, response limits, template
@@ -192,7 +196,14 @@ Ranked by expected risk:
    timeouts, explicit cancellation scope and permissions for
    `pg_cancel_backend`, `KILL QUERY`, and SQLite interrupts, and error leakage.
    SSRF is an accepted local-tool behavior, but a bypass of the documented
-   limits is not. For the npm/crates.io latest-release check, check the fixed
+   limits is not. For the explicit HTTP health probe (`probe_service_http`),
+   check URL validation (HTTP/HTTPS only, host required, 2,048-character cap,
+   embedded credentials rejected), GET-only behavior, disabled redirects,
+   5-second total and 3-second connect timeouts, the 64 KiB discarded body-read
+   bound, generic errors that omit the URL and query, and that response headers
+   and bodies are not returned, persisted, or logged; probes can reach
+   localhost, private networks, and remote hosts, and no separate confirmation
+   is enforced in Rust. For the npm/crates.io latest-release check, check the fixed
    endpoints, package-name validation and encoding, redirect policy, direct-only
    selection, query and response caps, time budget, and that only package names
    leave the machine; the UI confirmation is not enforced in Rust. For the
@@ -239,7 +250,10 @@ treated as new findings unless the reviewer can show a boundary crossing:
 - a compromised webview can invoke the API secret commands to overwrite or delete
   credential-store entries for declared variables, and can aim API requests at
   arbitrary reachable HTTP/HTTPS targets;
-- the HTTP inspector can reach localhost and private networks;
+- the HTTP inspector and explicit HTTP health probes can reach localhost,
+  private networks, and remote hosts; a probe is one GET that may cause side
+  effects on a non-idempotent endpoint and can be invoked by a compromised
+  webview without UI confirmation;
 - a compromised webview can invoke the fixed npm/crates.io latest-release check
   without the UI confirmation step, sending only direct registry-identified
   package names within the documented bounds, and the results are third-party
@@ -253,10 +267,14 @@ treated as new findings unless the reviewer can show a boundary crossing:
   transitive installed state, hoisted/pnpm layouts, declared-range compatibility,
   advisories, and fixes are not checked;
 - project scripts run with the developer's privileges and are not sandboxed;
-- read-only container inspection contacts the Docker daemon/context configured
-  in the developer's Docker CLI (which may be remote) and displays daemon-provided
-  container fields and Compose labels as untrusted text, with project attribution
-  limited to an exact canonicalized Compose working-directory match;
+- container inspection and confirmed lifecycle controls contact the Docker
+  daemon/context configured in the developer's Docker CLI (which may be remote)
+  and display daemon-provided container fields and Compose labels as untrusted
+  text, with project attribution limited to an exact canonicalized Compose
+  working-directory match; a compromised webview can invoke `control_container`
+  without UI confirmation, but only for a valid hex ID and fixed
+  start/stop/restart action, and Docker's own authorization is the real
+  boundary;
 - `style-src 'unsafe-inline'` remains in the CSP;
 - plugin guests share the desktop process and a slow host handler can block the
   guest timeout;

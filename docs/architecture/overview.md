@@ -32,7 +32,8 @@ viewer, which is separate from the core's metadata pipeline.
     `dismiss_orphaned_service`, `list_managed_services`,
     `get_service_log_settings`, `set_service_log_persistence`,
     `list_persisted_service_logs`, `clear_persisted_service_logs`,
-    `list_listening_ports`, `list_containers`;
+    `list_listening_ports`, `probe_service_http`, `list_containers`,
+    `control_container`;
   - network and data tools: `get_api_workspace`, `save_api_workspace`,
     `send_api_request`, `set_api_secret`, `clear_api_secret`,
     `get_api_secret_status`, `clear_api_history`, `import_api_workspace`,
@@ -65,11 +66,16 @@ project script; output is emitted to the desktop session and, only when local
 persistence is explicitly enabled, sanitized and appended to bounded
 per-workspace JSONL files under the application data directory; restart stops
 the tracked process tree and relaunches the same declared script; port
-inspection reads the operating system's listener table; container inspection
+inspection reads the operating system's listener table; explicit HTTP health
+probes send one GET from the URL entered in the service view (HTTP/HTTPS only,
+no embedded credentials, disabled redirects, bounded time and discarded body)
+and return only status/timing metadata for the session; container inspection
 runs a fixed read-only `docker ps` query through the installed Docker CLI
 against its configured daemon/context, with bounded time and output and exact
 Compose working-directory project attribution, and keeps results session-only;
-the API inspector opens an HTTP connection using workspace-scoped collections,
+confirmed container start, stop, and restart actions validate the action and hex
+ID, run fixed Docker CLI arguments without a shell with bounded time and output,
+and keep results session-only; the API inspector opens an HTTP connection using workspace-scoped collections,
 environment metadata, and secrets resolved from the operating system credential
 store; the database inspector uses saved workspace-scoped PostgreSQL, MySQL, or
 SQLite profiles. PostgreSQL and MySQL use a credential-store password (never
@@ -90,7 +96,8 @@ check sends only registry-identified package names, versions, and ecosystems to
 fixed endpoints after UI confirmation; and project removal stops managed
 processes before unregistering metadata. None of them runs from an IDE event.
 Apart from explicit network actions the developer initiates (API requests,
-database connections and queries, the confirmed latest-release check, and the
+health probes, database connections and queries, Docker daemon listing or
+confirmed lifecycle actions, the confirmed latest-release check, and the
 confirmed advisory check), nothing uploads data. See
 [security/privacy.md](../security/privacy.md).
 
@@ -333,15 +340,16 @@ engine:
 1. React invokes a specific Tauri command from an explicit user action, or the
    CLI sends one documented read-only IPC request to the running engine.
 2. The shell resolves the registered project root or validates the submitted
-   connection details, API workspace metadata, or database profile metadata;
-   container inspection takes no input and resolves registered project roots
-   only for exact Compose working-directory attribution. The engine resolves the
-   workspace for IPC metadata requests and runs environment/port work in blocking
-   tasks.
+   connection details, API workspace metadata, database profile metadata, HTTP
+   health-probe URL, or container action and hex ID; container listing takes no
+   input and resolves registered project roots only for exact Compose
+   working-directory attribution. The engine resolves the workspace for IPC
+   metadata requests and runs environment/port work in blocking tasks.
 3. The adapter performs one bounded operation: probe a toolchain, read direct
    dependency declarations and local npm installed-state metadata, spawn a
-   declared script, list local TCP listeners,
-   list Docker containers read-only, assemble a bounded in-memory
+   declared script, list local TCP listeners, send one explicit HTTP health
+   probe, list Docker containers or perform a confirmed fixed-argument
+   start/stop/restart action, assemble a bounded in-memory
    cross-project index from existing local tool data, send one HTTP request,
    inspect a read-only schema, run one read-only query, scan bounded files, or
    read one source file. API secrets and database passwords are read from the
@@ -356,8 +364,9 @@ engine:
    the tool records persisted in Sled; opt-in persisted service logs are stored
    outside Sled as bounded JSONL files. API secret values and database passwords
    stay in the operating system credential store. Database schema snapshots,
-   query results, container inspection results, cross-project search indexes,
-   session exit records, and other session tool results are not persisted.
+   query results, container inspection and control results, HTTP health probe
+   results, cross-project search indexes, session exit records, and other
+   session tool results are not persisted.
 
 ## Analysis
 
@@ -403,7 +412,8 @@ workspace when they exceed twice the limit. The service log setting, retention
 display, and clear controls are explicit, and workspace removal deletes its
 persisted log file. Persisted service logs are excluded from the application log
 export. Source-viewer contents are never written to Sled. Container inspection
-results are session-only and not persisted. Cross-project search indexes are
+and control results and HTTP health probe results are session-only and not
+persisted. Cross-project search indexes are
 assembled in memory per request and never persisted. The `api` record contains
 collections, environment metadata (secret variables keep only their name and
 flag), and redacted history; API secret values are stored only in the operating
@@ -428,9 +438,10 @@ password. Schema snapshots and query result rows are not persisted.
 | Connector conformance | Current | Reusable local kit (`tests/connector-kit.mjs`) and CI suite (`tests/connector-conformance.mjs`) for wire protocol 1.0 and the compiled VS Code client; guide and checklist in `docs/protocol/connectors.md`; JetBrains and Neovim connectors absent |
 | Environment inspector | Current | Base toolchain probes, requirement-driven package-manager probes, declared-version comparison, manifests, and npm scripts per workspace. Read-only: no install or switch |
 | Dependency inventory | Current | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`. Direct, local, and transitive entries are marked; the resolved snapshot can be exported as CycloneDX 1.5 JSON, direct registry-identified resolved versions can be compared with current npm/crates.io latest releases on explicit action, registry-identified entries can be checked against OSV.dev on explicit action, and direct registry-identified npm entries can be compared with local `node_modules` metadata on explicit local action with no network access. Cargo installed state, declared-range compatibility, and fix data are not checked |
-| Service manager | Current | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr (8 KiB lines with truncation marker), opt-in bounded local persisted logs with retention/clear controls and project-removal cleanup, restart, session exit status, and process-tree stop; no HTTP probes or container lifecycle controls |
+| Service manager | Current | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr (8 KiB lines with truncation marker), opt-in bounded local persisted logs with retention/clear controls and project-removal cleanup, restart, session exit status, and process-tree stop; explicit HTTP health probes send one bounded GET and report status/timing metadata for the session without changing listener health labels |
 | Local port inspection | Current | TCP listeners with process metadata; exact-PID correlation to managed services |
-| Container inspection | Current | Explicit read-only Docker CLI `docker ps` query (latest 100 containers, fixed arguments, 10-second timeout, bounded output) with exact Compose working-directory project attribution and session-only results; no lifecycle controls, container logs, or Compose launch |
+| HTTP health probe | Current | Explicit one-shot GET to a validated HTTP/HTTPS URL with no embedded credentials, no redirect following, 5-second total and 3-second connect timeouts, 64 KiB discarded body-read bound, URL-omitting errors, and session-only status/timing output; no response headers/bodies, persistence, or automatic probing |
+| Container inspection and controls | Current | Explicit Docker CLI `docker ps` listing (latest 100 containers, fixed arguments, 10-second timeout, bounded output) with exact Compose working-directory project attribution and session-only results; separate confirmed `start`/`stop`/`restart` actions validate a 12–64-character hex ID, use fixed Docker CLI arguments without a shell (20-second timeout, bounded output), and keep results session-only; no container logs, `exec`/`rm`, or Compose launch |
 | Cross-project search | Current | On-demand bounded in-memory index over registered project metadata, diagnostics, declared and resolved dependencies, local TCP listeners, and desktop actions; local filtering, project links, truncation/failure reporting, no source indexing, persistence, or network access |
 | API inspector | Current | HTTP/HTTPS requests, headers, bodies, response inspection, timing, collections, environments, redacted history, keyring secrets, and local import/export |
 | Database inspector | Current | Workspace-scoped PostgreSQL and MySQL profiles with keyring passwords plus read-only SQLite file profiles, schema tree, bounded history, read-only SELECT/WITH/EXPLAIN through a single-statement gate with explicit cancellation, and CSV/JSON result export |
@@ -495,12 +506,19 @@ password. Schema snapshots and query result rows are not persisted.
   requests, responses, and time.
 - The security scan reads bounded text files only when the developer starts a
   scan, and never returns matched values.
-- Read-only container inspection runs only fixed `docker ps` arguments through
-  the installed Docker CLI on explicit action, without a shell, with a 10-second
-  timeout and bounded output; it never starts, stops, restarts, or modifies
-  containers, never reads container logs, and never runs Compose. It contacts the
-  configured Docker daemon/context, which may be remote, and keeps results
-  session-only.
+- Container listing runs only fixed `docker ps` arguments through the installed
+  Docker CLI on explicit action, without a shell, with a 10-second timeout and
+  bounded output; confirmed start, stop, and restart actions accept only a
+  validated action and 12–64-character hex container ID, use fixed Docker CLI
+  arguments without a shell with a 20-second timeout and bounded output, and
+  require confirmation in the UI (not enforced in Rust). Neither reads container
+  logs or runs `exec`/`rm`/Compose, and results stay session-only. Both contact
+  the configured Docker daemon/context, which may be remote.
+- Explicit HTTP health probes accept one validated HTTP/HTTPS URL without
+  embedded credentials, send one GET without following redirects, bind total and
+  connect time and discard at most 64 KiB of body, return only status and timing
+  metadata for the session, omit the URL from errors, and never alter
+  managed-service listener health.
 - Cross-project search indexes existing in-memory metadata and diagnostics, the
   supported dependency inventory for at most 50 available projects, and local
   TCP listeners, with project, diagnostic, dependency, port, and field limits
@@ -518,8 +536,8 @@ password. Schema snapshots and query result rows are not persisted.
   connection and query metadata and never overwrite existing files.
 - Service output is session-scoped and is not written to Sled. Database schema
   snapshots and result rows are session-scoped; database query history stores
-  local SQL text and redacted errors until cleared. Listening-port and container
-  inspection results are session-scoped.
+  local SQL text and redacted errors until cleared. Listening-port, HTTP health
+  probe, and container inspection and control results are session-scoped.
 - Cross-platform paths and transports are isolated behind
   `developaa-common::paths` and `developaa-ipc::transport`. The task-oriented CLI
   uses `developaa-ipc::IpcClient`; it reads no engine database directly and calls

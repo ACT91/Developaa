@@ -14,7 +14,9 @@ import { Panel } from "../components/Panel";
 import { StatStrip } from "../components/StatStrip";
 import { relativeTime } from "../lib/format";
 import type {
+  ContainerAction,
   ContainerInfo,
+  HttpHealthResult,
   PersistedServiceLogLine,
   ServiceLogSettings,
   View,
@@ -69,6 +71,14 @@ export function ServicesView({
   const [containers, setContainers] = useState<ContainerInfo[] | null>(null);
   const [containersBusy, setContainersBusy] = useState(false);
   const [containersError, setContainersError] = useState<string | null>(null);
+  const [containerNotice, setContainerNotice] = useState<string | null>(null);
+  const [containerActionBusy, setContainerActionBusy] = useState<string | null>(
+    null
+  );
+  const [probeUrl, setProbeUrl] = useState("");
+  const [probeBusy, setProbeBusy] = useState(false);
+  const [probeError, setProbeError] = useState<string | null>(null);
+  const [probeResult, setProbeResult] = useState<HttpHealthResult | null>(null);
 
   const projects = dashboard?.projects ?? [];
   const normalized = query.trim().toLowerCase();
@@ -223,6 +233,65 @@ export function ServicesView({
       );
     } finally {
       setContainersBusy(false);
+    }
+  };
+
+  const probeHealth = async () => {
+    if (!api?.live) {
+      return;
+    }
+    const url = probeUrl.trim();
+    if (!url) {
+      setProbeError("Enter an HTTP or HTTPS health URL.");
+      setProbeResult(null);
+      return;
+    }
+    setProbeBusy(true);
+    setProbeError(null);
+    setProbeResult(null);
+    try {
+      setProbeResult(await api.probeServiceHttp(url));
+    } catch (caught) {
+      setProbeError(
+        caught instanceof Error ? caught.message : String(caught)
+      );
+    } finally {
+      setProbeBusy(false);
+    }
+  };
+
+  const runContainerAction = async (
+    container: ContainerInfo,
+    action: ContainerAction
+  ) => {
+    if (!api?.live) {
+      return;
+    }
+    const confirmation =
+      action === "stop"
+        ? `Stop container ${container.name} (${container.id})? Docker will request a graceful stop with a 10-second timeout. This contacts the configured Docker daemon/context, which may be remote, and changes runtime state.`
+        : action === "restart"
+          ? `Restart container ${container.name} (${container.id})? Docker will stop it with a 10-second timeout and start it again. This contacts the configured Docker daemon/context, which may be remote, and changes runtime state.`
+          : `Start container ${container.name} (${container.id})? This contacts the configured Docker daemon/context, which may be remote, and changes runtime state.`;
+    if (!window.confirm(confirmation)) {
+      return;
+    }
+    const key = `${action}:${container.id}`;
+    setContainerActionBusy(key);
+    setContainersError(null);
+    setContainerNotice(null);
+    try {
+      const result = await api.controlContainer(action, container.id);
+      setContainerNotice(
+        `Docker accepted ${result.action} for ${container.name} (${result.containerId}). Refreshing the container snapshot.`
+      );
+      await loadContainers();
+    } catch (caught) {
+      setContainersError(
+        caught instanceof Error ? caught.message : String(caught)
+      );
+    } finally {
+      setContainerActionBusy(null);
     }
   };
 
@@ -395,8 +464,9 @@ export function ServicesView({
           </h1>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
             Start declared project scripts, monitor or restart managed
-            processes, and read session or opt-in persisted output. Containers
-            are inspect-only.
+            processes, read session or opt-in persisted output, run explicit
+            HTTP health probes, and inspect or control containers with
+            confirmation.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -1037,11 +1107,91 @@ export function ServicesView({
       </Panel>
 
       <Panel
+        title="HTTP health probe"
+        meta="explicit · one request · session-only"
+        flush
+      >
+        <div className="border-b border-line bg-raised/30 px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
+          Sends one explicit HTTP GET to the exact URL below. Redirects are not
+          followed, the connection times out after 5 seconds, and at most 64 KiB
+          of the response body is read and discarded. Nothing is persisted,
+          logged, or probed automatically. The URL must not contain credentials.
+        </div>
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
+          <input
+            type="url"
+            aria-label="HTTP health URL"
+            className="h-7 min-w-[260px] flex-1 rounded-[4px] border border-line bg-surface px-2 font-mono text-[10.5px] text-foreground outline-none placeholder:text-faint focus:border-info/60"
+            placeholder="http://127.0.0.1:3000/health"
+            value={probeUrl}
+            disabled={probeBusy || !api?.live}
+            onChange={(event) => setProbeUrl(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void probeHealth();
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="inline-flex h-7 items-center gap-1.5 rounded-[4px] border border-line bg-surface px-2.5 text-[10.5px] text-muted-foreground hover:bg-raised hover:text-foreground disabled:opacity-50"
+            disabled={probeBusy || !api?.live}
+            onClick={() => void probeHealth()}
+          >
+            <Activity
+              size={11}
+              className={probeBusy ? "animate-pulse" : undefined}
+            />
+            {probeBusy ? "Probing…" : "Send GET probe"}
+          </button>
+        </div>
+        {probeError ? (
+          <p role="alert" className="px-3 pb-2 text-[10.5px] text-destructive">
+            {probeError}
+          </p>
+        ) : null}
+        {probeResult ? (
+          <div
+            role="status"
+            className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2 text-[10.5px]"
+          >
+            <span
+              className={cn(
+                "rounded-[3px] border px-1.5 py-px font-mono text-[9px]",
+                probeResult.healthy
+                  ? "border-success/30 bg-success/10 text-success"
+                  : probeResult.status >= 300 && probeResult.status < 400
+                    ? "border-warning/30 bg-warning/10 text-warning"
+                    : "border-destructive/30 bg-destructive/10 text-destructive"
+              )}
+            >
+              {probeResult.healthy
+                ? "HEALTHY"
+                : probeResult.status >= 300 && probeResult.status < 400
+                  ? "REDIRECT NOT FOLLOWED"
+                  : "UNHEALTHY"}
+            </span>
+            <span className="font-mono text-foreground">
+              HTTP {probeResult.status}
+              {probeResult.statusText ? ` ${probeResult.statusText}` : ""}
+            </span>
+            <span className="text-muted-foreground">
+              {probeResult.durationMs} ms
+            </span>
+            <span className="text-faint">
+              checked {relativeTime(probeResult.checkedAt)}
+            </span>
+          </div>
+        ) : null}
+      </Panel>
+
+      <Panel
         title="Containers"
         meta={
           containers === null
-            ? "read-only · not inspected"
-            : `${visibleContainers.length} shown · read-only snapshot`
+            ? "not inspected"
+            : `${visibleContainers.length} shown · session snapshot`
         }
         action={
           <button
@@ -1060,16 +1210,27 @@ export function ServicesView({
         flush
       >
         <div className="border-b border-line bg-raised/30 px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
-          Explicit read-only check using the installed Docker CLI and its
-          configured daemon; Developaa never starts, stops, or changes
-          containers. Queries the latest 100 containers. Compose attribution
-          requires the compose working directory to match a registered project
-          root exactly; other containers are shown unassigned. If your Docker
-          context points to a remote daemon, this action contacts it.
+          Explicit inspection uses the installed Docker CLI and its configured
+          daemon; Developaa never runs containers automatically. Listing queries
+          the latest 100 containers. Start, stop, and restart appear only for
+          the inspected container and require confirmation; they run fixed
+          Docker CLI arguments with no shell, a 20-second wait, no container
+          logs, and no Compose launch. Compose attribution requires the compose
+          working directory to match a registered project root exactly; other
+          containers are shown unassigned. If your Docker context points to a
+          remote daemon, these actions contact it.
         </div>
         {containersError ? (
           <p role="alert" className="px-3 py-2 text-[10.5px] text-destructive">
             {containersError}
+          </p>
+        ) : null}
+        {containerNotice ? (
+          <p
+            role="status"
+            className="border-t border-line px-3 py-2 text-[10.5px] text-muted-foreground"
+          >
+            {containerNotice}
           </p>
         ) : null}
         {containers === null && !containersError ? (
@@ -1083,7 +1244,7 @@ export function ServicesView({
               Containers are not inspected automatically.
             </p>
             <p className="mt-1 text-[10px] text-faint">
-              Run the read-only check to list Docker containers and match
+              Run the explicit check to list Docker containers and match
               Compose working directories to registered projects.
             </p>
           </div>
@@ -1104,6 +1265,15 @@ export function ServicesView({
               const transitioning =
                 container.state === "paused" ||
                 container.state === "restarting";
+              const canStart = ["created", "exited", "dead"].includes(
+                container.state
+              );
+              const canStop = ["running", "paused", "restarting"].includes(
+                container.state
+              );
+              const canRestart = running;
+              const actionsDisabled =
+                containerActionBusy !== null || containersBusy || !api?.live;
               return (
                 <li
                   key={container.id}
@@ -1175,6 +1345,58 @@ export function ServicesView({
                       ) : null}
                     </div>
                   </div>
+                  {canStart || canStop || canRestart ? (
+                    <div className="flex shrink-0 flex-col gap-1">
+                      {canStart ? (
+                        <button
+                          type="button"
+                          className="inline-flex h-6 items-center justify-center gap-1 rounded-[4px] border border-line px-2 text-[10px] text-muted-foreground hover:border-success/40 hover:text-success disabled:opacity-50"
+                          disabled={actionsDisabled}
+                          title="Confirm before starting this container with the Docker CLI."
+                          onClick={() =>
+                            void runContainerAction(container, "start")
+                          }
+                        >
+                          <Play size={10} />
+                          {containerActionBusy === `start:${container.id}`
+                            ? "Starting…"
+                            : "Start"}
+                        </button>
+                      ) : null}
+                      {canRestart ? (
+                        <button
+                          type="button"
+                          className="inline-flex h-6 items-center justify-center gap-1 rounded-[4px] border border-line px-2 text-[10px] text-muted-foreground hover:bg-raised hover:text-foreground disabled:opacity-50"
+                          disabled={actionsDisabled}
+                          title="Confirm before restarting this container with the Docker CLI."
+                          onClick={() =>
+                            void runContainerAction(container, "restart")
+                          }
+                        >
+                          <RotateCcw size={10} />
+                          {containerActionBusy === `restart:${container.id}`
+                            ? "Restarting…"
+                            : "Restart"}
+                        </button>
+                      ) : null}
+                      {canStop ? (
+                        <button
+                          type="button"
+                          className="inline-flex h-6 items-center justify-center gap-1 rounded-[4px] border border-line px-2 text-[10px] text-muted-foreground hover:border-destructive/40 hover:text-destructive disabled:opacity-50"
+                          disabled={actionsDisabled}
+                          title="Confirm before stopping this container with the Docker CLI."
+                          onClick={() =>
+                            void runContainerAction(container, "stop")
+                          }
+                        >
+                          <CircleStop size={10} />
+                          {containerActionBusy === `stop:${container.id}`
+                            ? "Stopping…"
+                            : "Stop"}
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </li>
               );
             })}

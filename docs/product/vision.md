@@ -141,13 +141,19 @@ the service view derives listener health from that exact-PID correlation.
 **Current:** npm scripts only. Output stays in memory by default, with optional
 local persistence that is off by default, stores sanitized bounded logs per
 workspace, and is clearable and removed with the project. Process-exit records
-remain session-only. Docker containers can be inspected read-only on explicit
-action through the installed Docker CLI (latest 100, 10-second timeout, bounded
+remain session-only. Docker containers can be inspected on explicit action
+through the installed Docker CLI (latest 100, 10-second timeout, bounded
 output); matching to registered projects uses exact Compose working-directory
-labels, and results stay in the session. Application-level HTTP health probes,
-container lifecycle controls, Compose launch, arbitrary commands, and
-cross-session exit history are not implemented. A Docker context pointing at a
-remote daemon means the inspection action contacts that daemon. A broken script
+labels, and results stay in the session. Separate confirmed start, stop, and
+restart controls validate the action and a 12–64-character hex container ID, use
+fixed Docker CLI arguments without a shell (20-second timeout, bounded output),
+and keep results session-only. Explicit HTTP health probes send one GET to a
+validated HTTP/HTTPS URL without embedded credentials, disable redirects, time
+out after 5 seconds, discard at most 64 KiB of body, and show only session
+status/timing metadata without changing listener health. Container logs,
+`exec`/`rm`, Compose launch, arbitrary commands, and cross-session exit history
+are not implemented. A Docker context pointing at a remote daemon means explicit
+listing and control actions contact that daemon. A broken script
 can be investigated beside its output, its listeners, and project metadata.
 Child processes that listen under a different PID are not attributed.
 
@@ -203,7 +209,7 @@ intelligence are planned.
 | Project Intelligence | Available | Dashboard, diagnostics, engine-collected git state, activity, health score, project views |
 | Environment Inspector | Available | Toolchain probes with declared-requirement comparison, manifests, npm scripts per workspace; no install or switch |
 | Dependency Inventory | Available | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`; direct, local, and transitive markers; explicit local npm-only installed-state check for direct registry-identified entries (no network or writes); CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup; explicit npm/crates.io latest-release comparison for direct resolved versions; Cargo installed state, declared-range compatibility, and fix data not checked |
-| Services & Process Output | Available | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr, opt-in bounded local persisted logs with retention/clear controls, restart, exit status, exact-PID listener health display, and read-only Docker container inspection with exact Compose working-directory attribution; no HTTP probes or container controls |
+| Services & Process Output | Available | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr, opt-in bounded local persisted logs with retention/clear controls, restart, exit status, exact-PID listener health display, explicit HTTP health probes, and Docker container inspection with confirmed start/stop/restart controls and exact Compose working-directory attribution; no container logs, `exec`/`rm`, or Compose launch |
 | Cross-project Search | Available | Bounded local in-memory index over project metadata, diagnostics, declared and resolved dependencies, local TCP listeners, and desktop actions, with truncation/failure reporting and project links; source files are not indexed |
 | Local Ports | Available | TCP listeners with process metadata and exact-PID managed-service correlation |
 | API Inspector | Available | HTTP/HTTPS requests, collections, environments, keyring secrets, redacted history, import/export |
@@ -277,19 +283,27 @@ retained per workspace, compacted at twice the limit). The view displays these
 retention limits with clear controls; disabling persistence stops new writes
 without deleting existing logs, and project removal deletes that workspace's
 persisted logs. Persisted logs are not merged into the application log export
-and are not uploaded. Docker container inspection is read-only and explicit:
-the desktop runs `docker ps` with fixed arguments through the installed Docker
-CLI (latest 100 containers, 10-second timeout, bounded output), shows name,
-image, state, status, ports, and Compose labels, and attributes containers to
-registered projects only when the Compose working-directory label matches the
-project root. It never starts, stops, restarts, or modifies containers, does
-not read container logs, and keeps results in memory. If the Docker CLI context
-points to a remote daemon, this explicit action contacts it. Application-level
-HTTP health probes and container lifecycle controls are planned.
+and are not uploaded. Docker container inspection is explicit: the desktop runs
+`docker ps` with fixed arguments through the installed Docker CLI (latest 100
+containers, 10-second timeout, bounded output), shows name, image, state,
+status, ports, and Compose labels, and attributes containers to registered
+projects only when the Compose working-directory label matches the project root.
+The listing is read-only, does not read container logs, and keeps results in
+memory. Separate start, stop, and restart controls require UI confirmation,
+validate a 12–64-character hex container ID, run fixed Docker CLI arguments
+without a shell with a 20-second timeout and bounded output, and keep results
+session-only. If the Docker CLI context points to a remote daemon, these
+explicit listing and control actions contact it. Container logs, `exec`/`rm`,
+and Compose launch are not implemented. Explicit HTTP health probes send one GET
+to a validated HTTP/HTTPS URL without embedded credentials, disable redirects,
+time out after 5 seconds, discard at most 64 KiB of body, and show session
+status/timing metadata without changing the listener health below.
 
 Listener health in the service view is derived only from tracked process
 liveness and the local port inspection exact-PID correlation below; when port
-inspection is unavailable, the view says so instead of guessing. Local port
+inspection is unavailable, the view says so instead of guessing. Explicit HTTP
+health probes are point-in-time checks and do not change those labels. Local
+port
 inspection complements the service list with the operating system's listening
 TCP sockets. It reports address, port, process name, and PID, and labels a
 listener only when its PID exactly matches a service started by Developaa. It
@@ -462,18 +476,19 @@ The full policy is in [security and privacy](../security/privacy.md).
 No dates or delivery commitments are implied.
 
 1. **Foundation — current.** Project intelligence, VS Code connector, environment
-   and dependency inspection, npm service management, local port inspection, API
-   and database inspectors, read-only container inspection, local security scan,
-   source preview, and headless engine.
+   and dependency inspection, npm service management, local port inspection,
+   explicit HTTP health probes, API and database inspectors, container
+   inspection and confirmed lifecycle controls, local security scan, source
+   preview, and headless engine.
 2. **Hardening — in progress.** Process lifecycle tests, network and database
    limits, packaging, accessibility, and documentation accuracy.
 3. **Reach.** Read-only task-oriented CLI is implemented; remaining additional
    IDE connectors and environment profiles.
-4. **Data and services.** Service history, writable container lifecycle
-   controls, and remaining
-   cross-tool depth; saved API collections, read-only database
-   profiles/schema/history for PostgreSQL, MySQL, and SQLite, and explicit query
-   cancellation are implemented. Additional database features are not
+4. **Data and services.** Saved API collections, read-only database
+   profiles/schema/history for PostgreSQL, MySQL, and SQLite, explicit query
+   cancellation, explicit HTTP health probes, and confirmed container
+   start/stop/restart controls are implemented. Service history and remaining
+   cross-tool depth are ongoing; additional database features are not
    committed.
 5. **Extension platform.** Plugin host, SDK, signed local installation, and a
    reviewed marketplace.

@@ -7,10 +7,15 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 const CONTAINER_INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
+const CONTAINER_ACTION_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_CONTAINERS: usize = 100;
 const MAX_CONTAINER_STDOUT_BYTES: usize = 1024 * 1024;
 const MAX_CONTAINER_STDERR_BYTES: usize = 16 * 1024;
+const MAX_CONTAINER_ACTION_STDOUT_BYTES: usize = 16 * 1024;
+const MAX_CONTAINER_ACTION_STDERR_BYTES: usize = 8 * 1024;
 const MAX_FIELD_CHARS: usize = 512;
+const MIN_CONTAINER_ID_CHARS: usize = 12;
+const MAX_CONTAINER_ID_CHARS: usize = 64;
 
 // Fixed Go template with tab-separated fields. Docker escapes nothing here, so
 // the parser treats any line without exactly nine fields as malformed and skips
@@ -38,13 +43,7 @@ pub(crate) fn inspect_containers(
     roots: &[(String, PathBuf)],
 ) -> Result<Vec<ContainerInfo>, String> {
     let mut command = Command::new("docker");
-    command.args([
-        "ps",
-        "--last",
-        "100",
-        "--format",
-        DOCKER_PS_TEMPLATE,
-    ]);
+    command.args(["ps", "--last", "100", "--format", DOCKER_PS_TEMPLATE]);
     let output = run_bounded_command(
         &mut command,
         CONTAINER_INSPECT_TIMEOUT,
@@ -89,6 +88,128 @@ pub(crate) fn inspect_containers(
     Ok(parse_containers(&stdout, roots))
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ContainerActionResult {
+    pub action: String,
+    pub container_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ContainerAction {
+    Start,
+    Stop,
+    Restart,
+}
+
+impl ContainerAction {
+    fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "start" => Ok(Self::Start),
+            "stop" => Ok(Self::Stop),
+            "restart" => Ok(Self::Restart),
+            _ => Err("Unsupported container action. Use start, stop, or restart.".into()),
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Stop => "stop",
+            Self::Restart => "restart",
+        }
+    }
+}
+
+fn validate_container_id(raw: &str) -> Result<&str, String> {
+    let id = raw.trim();
+    if id.len() < MIN_CONTAINER_ID_CHARS || id.len() > MAX_CONTAINER_ID_CHARS {
+        return Err(format!(
+            "Container ID must be {MIN_CONTAINER_ID_CHARS} to {MAX_CONTAINER_ID_CHARS} hexadecimal characters."
+        ));
+    }
+    if !id.chars().all(|character| character.is_ascii_hexdigit()) {
+        return Err("Container ID must contain only hexadecimal characters.".into());
+    }
+    Ok(id)
+}
+
+fn container_action_args(action: ContainerAction, container_id: &str) -> Vec<String> {
+    match action {
+        ContainerAction::Start => vec!["start".into(), container_id.to_string()],
+        ContainerAction::Stop => vec![
+            "stop".into(),
+            "--time".into(),
+            "10".into(),
+            container_id.to_string(),
+        ],
+        ContainerAction::Restart => vec![
+            "restart".into(),
+            "--time".into(),
+            "10".into(),
+            container_id.to_string(),
+        ],
+    }
+}
+
+/// Run one explicit Docker lifecycle action against a validated container ID.
+/// Arguments are fixed and contain no shell; Docker contacts its configured
+/// daemon/context, which may be remote. Other containers are never addressed.
+pub(crate) fn run_container_action(
+    action: &str,
+    container_id: &str,
+) -> Result<ContainerActionResult, String> {
+    let action = ContainerAction::parse(action)?;
+    let container_id = validate_container_id(container_id)?;
+    let args = container_action_args(action, container_id);
+    let mut command = Command::new("docker");
+    command.args(&args);
+    let output = run_bounded_command(
+        &mut command,
+        CONTAINER_ACTION_TIMEOUT,
+        MAX_CONTAINER_ACTION_STDOUT_BYTES,
+        MAX_CONTAINER_ACTION_STDERR_BYTES,
+    )
+    .map_err(|error| match error {
+        CommandRunError::NotFound => {
+            "Docker CLI is not available on PATH. Install Docker or make the docker command available to Developaa."
+                .to_string()
+        }
+        CommandRunError::Timeout(duration) => format!(
+            "Docker did not confirm the {} action within {} seconds. The daemon may have accepted it; refresh containers to check. The Docker CLI was stopped.",
+            action.as_str(),
+            duration.as_secs()
+        ),
+        CommandRunError::Spawn(message) => {
+            format!("Could not start the Docker CLI: {message}")
+        }
+        CommandRunError::Wait(message) => format!("Docker {} failed: {message}", action.as_str()),
+    })?;
+
+    if !output.success {
+        let detail = clip(&String::from_utf8_lossy(&output.stderr), MAX_FIELD_CHARS);
+        return Err(if detail.is_empty() {
+            match output.code {
+                Some(code) => format!(
+                    "Docker could not {} the container (exit code {code}).",
+                    action.as_str()
+                ),
+                None => format!("Docker could not {} the container.", action.as_str()),
+            }
+        } else {
+            format!(
+                "Docker could not {} the container: {detail}",
+                action.as_str()
+            )
+        });
+    }
+
+    Ok(ContainerActionResult {
+        action: action.as_str().to_string(),
+        container_id: container_id.to_string(),
+    })
+}
+
 fn parse_containers(output: &str, roots: &[(String, PathBuf)]) -> Vec<ContainerInfo> {
     let normalized_roots: Vec<(String, String)> = roots
         .iter()
@@ -109,7 +230,10 @@ fn parse_container_line(
     if fields.len() != 9 {
         return None;
     }
-    if fields[0].is_empty() || !fields[0].chars().all(|character| character.is_ascii_hexdigit())
+    if fields[0].is_empty()
+        || !fields[0]
+            .chars()
+            .all(|character| character.is_ascii_hexdigit())
     {
         return None;
     }
@@ -349,10 +473,8 @@ mod tests {
 
     #[test]
     fn parses_containers_and_maps_compose_working_directory() {
-        let root = std::env::temp_dir().join(format!(
-            "developaa-containers-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("developaa-containers-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).expect("create container fixture root");
         let other = std::env::temp_dir().join(format!(
             "developaa-containers-other-{}",
@@ -371,10 +493,7 @@ mod tests {
              zzzzzz\tbad-id\timage\trunning\tUp\t\t\t\t\n"
         );
 
-        let containers = parse_containers(
-            &output,
-            &[("ws-one".to_string(), PathBuf::from(&root))],
-        );
+        let containers = parse_containers(&output, &[("ws-one".to_string(), PathBuf::from(&root))]);
 
         assert_eq!(containers.len(), 3);
         assert_eq!(containers[0].id, "abc123def456");
@@ -383,7 +502,10 @@ mod tests {
         assert_eq!(containers[0].state, "running");
         assert_eq!(containers[0].status, "Up 2 minutes");
         assert_eq!(containers[0].ports, "0.0.0.0:3000->3000/tcp");
-        assert_eq!(containers[0].compose_project.as_deref(), Some("fixture-stack"));
+        assert_eq!(
+            containers[0].compose_project.as_deref(),
+            Some("fixture-stack")
+        );
         assert_eq!(containers[0].compose_service.as_deref(), Some("web"));
         assert_eq!(containers[0].workspace_id.as_deref(), Some("ws-one"));
 
@@ -451,13 +573,51 @@ mod tests {
             "developaa-missing-command-{}",
             uuid::Uuid::new_v4()
         ));
-        let error = run_bounded_command(
-            &mut missing,
-            Duration::from_secs(1),
-            1024,
-            1024,
-        )
-        .expect_err("missing command must fail to spawn");
+        let error = run_bounded_command(&mut missing, Duration::from_secs(1), 1024, 1024)
+            .expect_err("missing command must fail to spawn");
         assert!(matches!(error, CommandRunError::NotFound));
+    }
+
+    #[test]
+    fn validates_container_ids_and_builds_fixed_lifecycle_arguments() {
+        let id = "abc123def456";
+        assert_eq!(
+            container_action_args(ContainerAction::Start, id),
+            vec!["start".to_string(), id.to_string()]
+        );
+        assert_eq!(
+            container_action_args(ContainerAction::Stop, id),
+            vec![
+                "stop".to_string(),
+                "--time".to_string(),
+                "10".to_string(),
+                id.to_string()
+            ]
+        );
+        assert_eq!(
+            container_action_args(ContainerAction::Restart, id),
+            vec![
+                "restart".to_string(),
+                "--time".to_string(),
+                "10".to_string(),
+                id.to_string()
+            ]
+        );
+
+        assert_eq!(validate_container_id(id), Ok(id));
+        for invalid in [
+            "",
+            "abc123",
+            "--privileged",
+            "abc123def456;rm",
+            "abc123def45g",
+            "abc123def4567890abc123def4567890abc123def4567890abc123def4567890x",
+        ] {
+            assert!(validate_container_id(invalid).is_err(), "{invalid:?}");
+        }
+        assert!(ContainerAction::parse("rm").is_err());
+        assert!(ContainerAction::parse("exec").is_err());
+        assert!(run_container_action("rm", id).is_err());
+        assert!(run_container_action("stop", "--privileged").is_err());
     }
 }

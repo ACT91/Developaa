@@ -11,9 +11,11 @@ Developaa is a local-first desktop workspace built with Rust, Tauri 2, React,
 and a local WebAssembly plugin host. It inspects registered project folders,
 displays IDE diagnostics and Git state, runs declared npm scripts, saves API
 collections and environments and database connection profiles, sends HTTP
-requests using OS credential-store secrets, queries saved PostgreSQL and MySQL
-profiles in read-only transactions or local SQLite files read-only, lists Docker
-containers read-only on explicit action, compares direct registry-identified
+requests using OS credential-store secrets, runs explicit HTTP health probes,
+queries saved PostgreSQL and MySQL profiles in read-only transactions or local
+SQLite files read-only, lists Docker containers and performs confirmed
+start/stop/restart lifecycle actions on explicit action, compares direct
+registry-identified
 resolved dependency versions with current npm/crates.io latest releases, checks
 resolved versions against OSV.dev on explicit actions, and compares direct
 registry-identified npm entries resolved in `package-lock.json` with local
@@ -65,8 +67,18 @@ any registered Tauri command. Therefore:
 - the Rust command layer must validate paths, URLs, queries, script names,
   plugin packages, API workspace metadata, database profiles and secrets,
   import/export destinations, and secret variable/profile declarations;
-- container inspection accepts no webview-supplied input, must keep its `docker
-  ps` arguments fixed, and must stay read-only and bounded;
+- container listing accepts no webview-supplied input, must keep its `docker ps`
+  arguments fixed, and must stay read-only and bounded; container lifecycle
+  actions accept an action and container ID, must restrict the action to
+  `start`/`stop`/`restart`, require a 12–64-character ASCII hexadecimal ID, use
+  fixed Docker CLI arguments without a shell, and bound time and output; UI
+  confirmation is not enforced in Rust, so a compromised webview can invoke an
+  action for any valid hex ID;
+- explicit HTTP health probes accept one URL, must allow only `http`/`https`
+  URLs with a host and no embedded credentials, send one GET without following
+  redirects, enforce time and discarded-body bounds, return only status/timing
+  metadata, omit the URL from errors, and persist nothing; a compromised webview
+  can invoke a probe without UI confirmation;
 - registry latest-release checks accept no webview-supplied URL and must keep
   endpoints fixed, send only direct registry-identified package names, and stay
   bounded; a compromised webview can invoke them and the OSV.dev advisory check
@@ -147,14 +159,43 @@ Read-only container inspection is a separate explicit action that accepts no
 input. It runs the installed Docker CLI with fixed arguments (`docker ps --last
 100 --format <fixed tab-separated template>`) without a shell, with a 10-second
 timeout, 1 MiB stdout cap, 16 KiB stderr cap, and 512-character field clipping.
-Malformed lines and empty or non-hex IDs are skipped. It never starts, stops,
-restarts, or modifies containers, never reads container logs, and never runs
-Compose. The daemon response is untrusted display input: fields are clipped and
-rendered as text, and workspace attribution requires the Compose
-working-directory label to canonicalize to exactly a registered project root
-(case-insensitive on Windows). The action contacts the Docker daemon/context
-configured in the developer's Docker CLI, which may be remote; results are
-session-only and never written to Sled or logs.
+Malformed lines and empty or non-hex IDs are skipped. It never modifies
+containers, never reads container logs, and never runs Compose. The daemon
+response is untrusted display input: fields are clipped and rendered as text,
+and workspace attribution requires the Compose working-directory label to
+canonicalize to exactly a registered project root (case-insensitive on Windows).
+The action contacts the Docker daemon/context configured in the developer's
+Docker CLI, which may be remote; results are session-only and never written to
+Sled or logs.
+
+Container start, stop, and restart are separate confirmed actions in the
+service view (`control_container`). The Rust command accepts only `start`,
+`stop`, or `restart` and a trimmed 12–64-character ASCII hexadecimal container
+ID, then runs fixed arguments without a shell (`docker start <id>`, `docker stop
+--time 10 <id>`, or `docker restart --time 10 <id>`) through the Docker CLI on
+PATH with a 20-second timeout, 16 KiB stdout cap, 8 KiB stderr cap, and
+512-character clipped error detail. The UI asks for confirmation naming the
+container and noting the configured daemon/context may be remote, then refreshes
+the snapshot; the Rust command does not enforce confirmation, so a compromised
+webview can invoke it for any valid hex ID. The controls never read container
+logs, run `exec`/`rm`, or run Compose, and results are session-only. They contact
+the daemon/context configured in the developer's Docker CLI, which may be
+remote; a timeout reports that the daemon may have accepted the action before
+the CLI was stopped.
+
+An explicit HTTP health probe (`probe_service_http`) accepts one URL up to 2,048
+characters, requires an absolute `http`/`https` URL with a host, and rejects
+embedded username/password credentials. It sends one GET using reqwest's
+default TLS verification and a fixed Developaa user agent, with a 5-second total
+timeout, 3-second connect timeout, and redirects disabled; it drains and
+discards at most 64 KiB of response body and returns only the status code,
+reason phrase, 2xx `healthy` flag, duration, and timestamp. The UI does not ask
+for a separate confirmation before a probe, a compromised webview can invoke the
+command directly, and the URL need not belong to a managed service. Probing can
+reach localhost, private networks, and remote hosts, and a GET may cause side
+effects on a non-idempotent endpoint. Errors use generic categories and never
+echo the URL or query string; results are session-only and are never logged or
+persisted.
 
 Cross-project search (`build_workspace_index`) accepts no input and assembles a
 bounded, session-only index from existing project summaries and diagnostics, the
@@ -315,7 +356,9 @@ commit SHA, which is a supply-chain hardening opportunity.
 5. The HTTP and database inspectors enforce their documented methods, schemes,
    limits, timeouts, read-only transactions or read-only SQLite opens, and
    credential-store boundaries, and secret values remain in the OS credential
-   store.
+   store. Explicit HTTP health probes send only one GET to a validated
+   HTTP/HTTPS URL without embedded credentials, do not follow redirects, bound
+   time and discarded body bytes, and return only status/timing metadata.
 6. The IPC token is not exposed to the webview or plugin guests; handshake
    ordering, protocol negotiation, capability discovery, structured error
    fields, framing, per-connection rate limits, and the bounded write queue are
@@ -335,30 +378,39 @@ commit SHA, which is a supply-chain hardening opportunity.
 9. Release artifacts are attributable to a workflow and commit, checksums match
    the published assets, and the signed workflow fails closed.
 10. Dependency advisories are visible and exceptions are narrow and justified.
-11. Read-only container inspection runs only fixed `docker ps` arguments without
-    a shell, bounds time and output, never modifies containers, persists nothing,
-    and contacts only the Docker daemon/context configured by the developer.
-12. Cross-project search indexes only local metadata, diagnostics, supported
+11. Container listing runs only fixed `docker ps` arguments without a shell,
+    bounds time and output, never modifies containers, persists nothing, and
+    contacts only the Docker daemon/context configured by the developer.
+    Container lifecycle actions accept only `start`/`stop`/`restart` and a
+    12–64-character ASCII hexadecimal ID, use fixed Docker CLI arguments without
+    a shell, require UI confirmation (not enforced in Rust), bound time and
+    output, never read logs or run `exec`/`rm`/Compose, and persist nothing.
+12. Explicit HTTP health probes send one GET to a validated `http`/`https` URL
+    without embedded credentials, do not follow redirects, bound total and
+    connect time and discarded body bytes, return only status/timing metadata,
+    omit URLs from errors, persist nothing, and never alter managed-service
+    health labels.
+13. Cross-project search indexes only local metadata, diagnostics, supported
     dependency files, and local TCP listeners, stays bounded, reports partial
     results and failures, never indexes source contents, never persists its
     index, and contacts no network service.
-13. Registry latest-release checks use fixed npm/crates.io endpoints, validate
+14. Registry latest-release checks use fixed npm/crates.io endpoints, validate
     package names, send only direct registry-identified package names, disable
     redirects, stay bounded, report attempted, skipped, truncated, and
     per-package failure state honestly, keep results session-only, and never
     claim to verify installed state or declared-range compatibility.
-14. Local npm installed-state checks read only bounded `node_modules` metadata
+15. Local npm installed-state checks read only bounded `node_modules` metadata
     under the canonical registered root, reject symlinks and platform reparse
     points, report match, mismatch, missing, or unverified plus skipped and
     truncation honestly, make no network request or write, keep results
     session-only, and never claim Cargo, transitive, or declared-range
     verification.
-15. The task-oriented CLI connects only to the authenticated local IPC endpoint,
+16. The task-oriented CLI connects only to the authenticated local IPC endpoint,
     calls only documented read-only methods, bounds handshake and request waits,
     never prints the runtime token, makes no network request, and does not write
     engine data; plugin subcommands keep their local lifecycle behavior and
     reject `--json`.
-16. Connector clients negotiate protocol versions and capabilities, check the
+17. Connector clients negotiate protocol versions and capabilities, check the
     engine's advertised methods before sending, preserve structured error data,
     retry only structured `rate_limited` errors within a bounded budget, enforce
     the 8 MiB frame/outbound-buffer limit, and reconnect with bounded backoff
@@ -407,13 +459,19 @@ unless the reviewer can show a higher-impact consequence:
   system credential store, and a compromised webview can invoke the secret
   commands for declared API variables or saved password-bearing database
   profiles;
-- the HTTP inspector can reach localhost and private networks;
+- the HTTP inspector and explicit HTTP health probes can reach localhost,
+  private networks, and remote hosts; a health probe is a single GET that may
+  have side effects on a non-idempotent endpoint, and a compromised webview can
+  invoke it without UI confirmation;
 - project scripts run with the developer's privileges and are not sandboxed;
-- read-only container inspection contacts the Docker daemon/context configured
-  in the developer's Docker CLI, which may be remote; container names, images,
-  state, status, ports, and Compose labels are displayed as untrusted daemon
-  text, and container labels can influence attribution only through exact
-  Compose working-directory matching;
+- container inspection and confirmed lifecycle controls contact the Docker
+  daemon/context configured in the developer's Docker CLI, which may be remote;
+  container names, images, state, status, ports, and Compose labels are
+  displayed as untrusted daemon text, and container labels can influence
+  attribution only through exact Compose working-directory matching; a
+  compromised webview can invoke `control_container` directly without UI
+  confirmation, but only for a validated hex ID and fixed start/stop/restart
+  arguments, and Docker's own authorization is the real boundary;
 - a compromised webview can invoke the fixed npm/crates.io latest-release check
   or OSV.dev advisory lookup without UI confirmation; the latest-release check
   sends only direct registry-identified package names within documented bounds,
@@ -464,8 +522,11 @@ unless the reviewer can show a higher-impact consequence:
 11. Can malicious container names, images, status, ports, or Compose labels
     inject content, misattribute a container to a registered project beyond the
     exact working-directory match, or bypass the timeout and output limits in
-    read-only container inspection? Does the command stay fixed-argument and
-    read-only regardless of Docker CLI configuration?
+    container listing? Can `control_container` be made to run arbitrary Docker
+    commands, address an invalid identifier, use a shell, bypass validation or
+    timeout bounds, or affect anything beyond the confirmed start/stop/restart
+    action? Do listing and lifecycle actions contact only the configured Docker
+    daemon/context?
 12. Can cross-project search read source contents or arbitrary files, exceed its
     item or field bounds, persist its index, contact the network, or run an
     action without the same boundary as the existing desktop commands? Are
@@ -480,6 +541,11 @@ unless the reviewer can show a higher-impact consequence:
     file, or byte limits, return unvalidated metadata, perform writes or network
     access, or present its results as Cargo, transitive, or declared-range
     verification?
+15. Can an explicit HTTP health probe be made to use a non-HTTP scheme, follow a
+    redirect, send embedded credentials, exceed its URL, time, or body-read
+    bounds, return or persist response headers or bodies, echo the URL in
+    errors, or present a single status snapshot as continuous monitoring or
+    managed-service health?
 
 ## Out of scope
 

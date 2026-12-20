@@ -93,12 +93,21 @@ stable release exists yet.
   workspace, compacted at twice the limit, 8 KiB line cap) in local app data,
   with retention display and clear controls, credential-pattern redaction before
   writing, and workspace cleanup on project removal. Exit records remain
-  session-only. Read-only container inspection runs a fixed `docker ps` query
-  only on explicit action (latest 100 containers, 10-second timeout, 1 MiB output
-  cap), displays container identity, state, status, ports, and Compose labels,
-  and maps a container to a registered project only when its Compose
+  session-only. Explicit HTTP health probes send one GET to a validated
+  HTTP/HTTPS URL (2,048-character cap, host required, embedded credentials
+  rejected), disable redirects, time out after 5 seconds, discard at most
+  64 KiB of response body, omit the URL from errors, and report only status and
+  timing metadata for the session. Container inspection runs a fixed `docker ps`
+  query only on explicit action (latest 100 containers, 10-second timeout, 1 MiB
+  output cap), displays container identity, state, status, ports, and Compose
+  labels, and maps a container to a registered project only when its Compose
   working-directory label matches a registered project root. Container start,
-  stop, restart, logs, and Compose launch remain unimplemented.
+  stop, and restart are separate explicit controls that require UI confirmation,
+  validate the action and a 12–64-character hex container ID, use fixed Docker
+  CLI arguments without a shell (20-second timeout, bounded output), and keep
+  results session-only. Listing and controls contact the configured Docker
+  daemon/context, which may be remote. Container logs, `exec`/`rm`, and Compose
+  launch remain unimplemented.
 - Cross-project search over registered project metadata, bounded diagnostics,
   declared and resolved dependencies, local TCP listening ports, and desktop
   actions. The index is assembled on demand in the desktop host with project,
