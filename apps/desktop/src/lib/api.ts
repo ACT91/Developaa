@@ -8,12 +8,15 @@ import type {
   ApiSecretStatus,
   ApiSendResult,
   ApiWorkspaceState,
+  ContainerAction,
+  ContainerActionResult,
   ContainerInfo,
   CoreEventPayload,
   DashboardSnapshot,
   DependencyInventory,
   EnvironmentSnapshot,
   InstalledReport,
+  HttpHealthResult,
   ListeningPort,
   OutdatedReport,
   SecurityFinding,
@@ -67,6 +70,8 @@ export interface ApiClient {
   listListeningPorts(): Promise<ListeningPort[]>;
   buildWorkspaceIndex(): Promise<WorkspaceIndex>;
   listContainers(): Promise<ContainerInfo[]>;
+  controlContainer(action: ContainerAction, containerId: string): Promise<ContainerActionResult>;
+  probeServiceHttp(url: string): Promise<HttpHealthResult>;
   getApiWorkspace(workspaceId: string): Promise<ApiWorkspaceState>;
   saveApiWorkspace(workspaceId: string, collections: ApiCollection[], environments: ApiEnvironment[]): Promise<ApiWorkspaceState>;
   sendApiRequest(workspaceId: string, environmentId: string | null, request: ApiRequestSpec, requestName?: string): Promise<ApiSendResult>;
@@ -241,6 +246,14 @@ class BrowserApi implements ApiClient {
     return [];
   }
 
+  async controlContainer(): Promise<ContainerActionResult> {
+    throw new Error("Container controls require the desktop application.");
+  }
+
+  async probeServiceHttp(): Promise<HttpHealthResult> {
+    throw new Error("HTTP health probes require the desktop application.");
+  }
+
   async getRuntimeStatus(): Promise<RuntimeStatus> {
     throw new Error(
       "The Developaa desktop runtime is required to inspect runtime status."
@@ -354,6 +367,22 @@ class TauriApi implements ApiClient {
   async listContainers(): Promise<ContainerInfo[]> {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<ContainerInfo[]>("list_containers");
+  }
+
+  async controlContainer(
+    action: ContainerAction,
+    containerId: string
+  ): Promise<ContainerActionResult> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ContainerActionResult>("control_container", {
+      action,
+      containerId,
+    });
+  }
+
+  async probeServiceHttp(url: string): Promise<HttpHealthResult> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<HttpHealthResult>("probe_service_http", { url });
   }
 
   async getApiWorkspace(workspaceId: string): Promise<ApiWorkspaceState> {

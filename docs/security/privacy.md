@@ -12,17 +12,19 @@ no background upload of workspace data. Its implemented data paths are:
    root, and an explicit local npm installed-state check reads
    `node_modules/<package>/package.json` metadata at that root. Listening port
    inspection reads the operating system's TCP listener
-   and process tables. None of these paths contacts a remote service. Read-only
-   container inspection is a separate explicit action that asks the developer's
-   configured Docker CLI/daemon to list containers, as described below.
+   and process tables. None of these paths contacts a remote service. Docker
+   container inspection and confirmed start/stop/restart controls are separate
+   explicit actions that ask the developer's configured Docker CLI/daemon, as
+   described below.
 3. **Desktop source viewing.** The read-only Monaco viewer reads one local source
    file on demand. The file must be inside a registered project root, and its
    contents are never persisted or uploaded.
 4. **Desktop and CLI tool actions.** Environment probes, dependency
-   installed-state metadata checks, npm script launch, read-only container
-   inspection, HTTP requests, PostgreSQL, MySQL, and SQLite schema inspection
-   and queries, and the pattern-based security scan run only when the developer
-   explicitly invokes them. The task-oriented CLI can invoke only the read-only
+   installed-state metadata checks, npm script launch, explicit HTTP health
+   probes, container inspection and confirmed start/stop/restart controls, HTTP
+   requests, PostgreSQL, MySQL, and SQLite schema inspection and queries, and the
+   pattern-based security scan run only when the developer explicitly invokes
+   them. The task-oriented CLI can invoke only the read-only
    subset through the local engine (dependency inventory, local npm
    installed-state metadata, environment inspection/tool probes, and listening
    ports); it makes no network request and writes no engine data. Results are
@@ -309,10 +311,30 @@ and its process group on Unix-like systems; restart then launches the same
 declared script again. Removing a project first stops every managed process
 started from that project. Listener health in the service view is derived from
 tracked process liveness and exact-PID local TCP listener correlation, not from
-application-level HTTP probes. Container lifecycle controls and arbitrary shell
-commands are outside this boundary.
+application-level HTTP probes. Application-level HTTP health probes are a
+separate explicit action described below. Container start, stop, and restart are
+separate confirmed actions described under Container inspection and controls.
+Arbitrary shell commands are outside this boundary.
 
-### Container inspection
+### HTTP health probes
+
+An explicit HTTP health probe uses the URL entered in the service view and runs
+only when the developer submits it. The URL must be an absolute `http` or
+`https` URL of at most 2,048 characters with a host and without embedded
+username or password credentials. The desktop creates a reqwest client with a
+5-second total timeout, a 3-second connect timeout, redirects disabled, and a
+fixed `Developaa/<version>` user agent, then sends one GET directly (there is no
+proxy service). It reads and discards at most 64 KiB of response body. Only the
+HTTP status code, reason phrase, a point-in-time `healthy` flag for 2xx status,
+elapsed milliseconds, and a timestamp return to the desktop session; response
+headers and bodies are not shown, stored, logged, or uploaded. Failure messages
+are generic and do not include the URL or query string. The target receives the
+entered URL and query string, can be on localhost or a private network, and may
+receive a GET with side effects on a non-idempotent endpoint. Probing is not
+continuous monitoring and does not change managed-service listener health or
+associate a URL with a managed process. Probe results are session-only.
+
+### Container inspection and controls
 
 Read-only container inspection runs only when the developer invokes it. The
 desktop executes the installed Docker CLI with fixed arguments (`docker ps
@@ -323,12 +345,28 @@ Compose project, service, and working-directory labels into a session-only list;
 fields are clipped to 512 characters and malformed lines are skipped. A
 container is attributed to a registered project only when its Compose
 working-directory label canonicalizes to exactly that project root (compared
-case-insensitively on Windows); otherwise it is shown unassigned. The view
-never starts, stops, restarts, or modifies containers, never reads container
-logs, and never runs Compose files. The command contacts the Docker daemon
-selected by the developer's Docker CLI configuration; if that context points to
-a remote daemon, the explicit inspection action contacts that daemon. Results
-are not persisted, written to Sled, or uploaded.
+case-insensitively on Windows); otherwise it is shown unassigned. The inspection
+action never reads container logs and never runs Compose. The command contacts
+the Docker daemon selected by the developer's Docker CLI configuration; if that
+context points to a remote daemon, the explicit inspection action contacts that
+daemon. Results are not persisted, written to Sled, or uploaded.
+
+Container start, stop, and restart are separate explicit controls available on an
+inspected container after the developer confirms a dialog naming the container
+and noting that the configured Docker daemon/context may be remote and that
+runtime state will change. The desktop accepts only `start`, `stop`, or
+`restart` and a trimmed 12–64-character ASCII hexadecimal container ID, then
+runs fixed Docker CLI arguments without a shell (`docker start <id>`, `docker
+stop --time 10 <id>`, or `docker restart --time 10 <id>`) with a 20-second
+timeout, 16 KiB stdout cap, and 8 KiB stderr cap. The action result returns only
+the action and container ID to the session; the view then refreshes the
+container snapshot. A timeout error states that the daemon may have accepted the
+action before the CLI was stopped. These controls never read container logs, run
+`docker exec`/`rm`, or run Compose. The Rust command validates the action and ID
+but does not enforce the UI confirmation step, so a compromised webview could
+invoke it directly within those limits. Docker's own authorization is the real
+boundary for what the CLI can change on the configured daemon, which may be
+remote. Control results are session-only.
 
 ### Cross-project search
 
@@ -547,8 +585,9 @@ request or engine write.
 
 The desktop tools add explicit local surfaces: file reads (source viewer,
 security scan, and local npm installed-state metadata check), process execution
-(npm scripts), read-only container inspection through the Docker CLI, and
-outbound connections (API, PostgreSQL, MySQL, the configured Docker
+(npm scripts), explicit HTTP health probes, container inspection and confirmed
+lifecycle controls through the Docker CLI, and outbound connections (API,
+PostgreSQL, MySQL, probed HTTP/HTTPS targets, the configured Docker
 daemon/context, the confirmed registry latest-release check, and the confirmed
 OSV.dev advisory check) as well as local SQLite file reads. Their containment,
 read-only, script allowlist, credential-store, and storage rules are the
@@ -600,8 +639,9 @@ below.
   packages or the plugin store.
 - Source-viewer contents, dependency inventory results, installed-state results,
   latest-release results,
-  advisory results, listening-port results, container inspection results,
-  cross-project search indexes, database schema snapshots, and database query
+  advisory results, listening-port results, container inspection and control
+  results, HTTP health probe results, cross-project search indexes, database
+  schema snapshots, and database query
   result snapshots are not stored in the database or in Developaa logs. API request and
   response headers, bodies, and secret values are not stored in Sled or in
   Developaa logs; saved API exports exclude secrets and history. Database query
@@ -690,9 +730,18 @@ The desktop command surface is deliberately bounded:
   excluded from the application log export;
 - `list_listening_ports` — local TCP listeners with exact-PID managed-service
   correlation;
-- `list_containers` — explicit read-only Docker CLI container listing (latest
-  100 containers, fixed arguments, 10-second timeout, bounded output) with
+- `list_containers` — explicit Docker CLI container listing (latest 100
+  containers, fixed read-only arguments, 10-second timeout, bounded output) with
   session-only results and exact Compose working-directory project attribution;
+- `control_container` — explicit confirmed Docker CLI `start`, `stop`, or
+  `restart` for a validated 12–64-character hex container ID, using fixed
+  arguments without a shell and a 20-second timeout with bounded output;
+  results are session-only and contact the configured Docker daemon/context,
+  which may be remote;
+- `probe_service_http` — explicit one-shot GET to a validated `http`/`https`
+  URL without embedded credentials, no redirect following, 5-second timeout, at
+  most 64 KiB discarded body, URL-omitting errors, and session-only status and
+  timing output; headers and bodies are not returned, logged, or persisted;
 - `build_workspace_index` — explicit local in-memory cross-project index over
   existing project metadata, diagnostics, supported manifests/lockfiles (up to
   50 available projects), and local TCP listeners; bounded and field-clipped,

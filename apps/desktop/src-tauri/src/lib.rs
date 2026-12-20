@@ -39,6 +39,7 @@ use tokio::sync::watch;
 mod api;
 mod containers;
 mod database;
+mod health_probe;
 mod log_redaction;
 mod search;
 mod service_logs;
@@ -824,6 +825,21 @@ async fn list_containers(
     tokio::task::spawn_blocking(move || containers::inspect_containers(&roots))
         .await
         .map_err(|error| format!("Container inspection task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn probe_service_http(url: String) -> Result<health_probe::HttpHealthResult, String> {
+    health_probe::probe_http_health(&url).await
+}
+
+#[tauri::command]
+async fn control_container(
+    action: String,
+    container_id: String,
+) -> Result<containers::ContainerActionResult, String> {
+    tokio::task::spawn_blocking(move || containers::run_container_action(&action, &container_id))
+        .await
+        .map_err(|error| format!("Container action task failed: {error}"))?
 }
 
 #[tauri::command]
@@ -2627,6 +2643,8 @@ pub fn run() {
             list_persisted_service_logs,
             clear_persisted_service_logs,
             list_containers,
+            control_container,
+            probe_service_http,
             preview_logs,
             export_logs,
             discard_log_export_preview,

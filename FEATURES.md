@@ -132,18 +132,27 @@ cargo run -p developaa-daemon --bin developaa -- doctor
   retained per workspace, compacted at twice the limit), with visible retention
   and clear controls and cleanup when a project is removed. Exit records remain
   session-only.
-- Inspect Docker containers read-only on explicit action using the installed
-  Docker CLI and its configured daemon (latest 100 containers, 10-second
-  timeout, bounded output). The snapshot displays container name, image, state,
-  status, ports, and Compose project/service labels, and attributes a container
-  to a registered project only when the Compose working-directory label matches
-  that project root. Developaa does not start, stop, restart, or modify
-  containers and does not run Compose files; results stay in memory for the
-  session.
+- Run an explicit HTTP health probe from the service view. The URL must be an
+  absolute HTTP/HTTPS URL without embedded credentials; the probe sends one GET,
+  does not follow redirects, times out after 5 seconds, reads and discards at
+  most 64 KiB of body, and reports only the HTTP status, timing, and timestamp
+  for the session. Response headers and bodies are not shown, stored, or
+  logged, and probe results do not change managed-service listener health.
+- Inspect Docker containers on explicit action using the installed Docker CLI
+  and its configured daemon (latest 100 containers, 10-second timeout, bounded
+  output). The snapshot displays container name, image, state, status, ports,
+  and Compose project/service labels, and attributes a container to a registered
+  project only when the Compose working-directory label matches that project
+  root. Separate confirmed start, stop, and restart controls validate the action
+  and a 12–64-character hex container ID, run fixed Docker CLI arguments without
+  a shell with a 20-second timeout and bounded output, and keep results
+  session-only. Developaa does not read container logs, run `exec`/`rm`, or run
+  Compose files; listing and controls contact the configured Docker daemon,
+  which may be remote.
 - Inspect local TCP listeners and correlate services by exact process ID. The
   service view reports listener state only from exact-PID local TCP
-  correlation, shows when listener inspection is unavailable, and does not
-  perform application-level HTTP health probes.
+  correlation and shows when listener inspection is unavailable; explicit HTTP
+  health probes are separate point-in-time checks.
 - Save API requests in collections and folders, define environments with
   non-secret variables and secret variable names, and inspect a bounded request
   history of redacted URLs, status, timing, and redacted errors. Secret values
@@ -232,12 +241,14 @@ registry or marketplace.
   prints the runtime token, writes engine data, or contacts the network.
 - Project data stays local. There is no account, telemetry endpoint, or
   background upload path.
-- API requests, database connections, and read-only container inspection happen
-  only after an explicit action. Service output is in-memory for the session by
-  default; opt-in persisted service logs stay in local app data, are stored
-  unencrypted, sanitized before writing, bounded and clearable. Container
-  inspection results are session-only. Database connection details remain
-  session-only. Logs remain local unless the developer exports and shares them.
+- API requests, database connections, explicit HTTP health probes, and container
+  inspection or confirmed lifecycle controls happen only after an explicit
+  action. Service output is in-memory for the session by default; opt-in
+  persisted service logs stay in local app data, are stored unencrypted,
+  sanitized before writing, bounded and clearable. Container inspection/control
+  results and health-probe results are session-only. Database connection details
+  remain session-only. Logs remain local unless the developer exports and shares
+  them.
 
 ## Build and run
 

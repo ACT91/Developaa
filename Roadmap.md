@@ -123,15 +123,21 @@ These are not hidden defects; they are the remaining scope.
   limit, 8 KiB per line) with visible retention and clear controls; turning it
   off only stops new writes, and project removal deletes that workspace's
   persisted logs. Process-exit records remain session-only. Container inspection
-  is read-only: on explicit action it runs a fixed `docker ps` query against the
-  Docker CLI's configured daemon (latest 100 containers, 10-second timeout,
-  bounded output), shows name, image, state, status, ports, and Compose labels,
-  and attributes containers to registered projects only by exact Compose
-  working-directory match. Container controls, container logs, and Compose
-  launch are not implemented; a Docker context pointing at a remote daemon
-  means this explicit action contacts that daemon. Application-level HTTP health
-  probes are not implemented. Service health shows tracked process liveness plus
-  exact-PID local TCP listener correlation.
+  runs a fixed `docker ps` query against the Docker CLI's configured daemon on
+  explicit action (latest 100 containers, 10-second timeout, bounded output),
+  shows name, image, state, status, ports, and Compose labels, and attributes
+  containers to registered projects only by exact Compose working-directory
+  match. Container start, stop, and restart are separate confirmed actions that
+  validate the action and a 12–64-character hex container ID, use fixed Docker
+  CLI arguments without a shell (20-second timeout, bounded output), and keep
+  results session-only. Container logs, `exec`/`rm`, and Compose launch are not
+  implemented; a Docker context pointing at a remote daemon means these explicit
+  actions contact that daemon. Service health shows tracked process liveness plus
+  exact-PID local TCP listener correlation. Explicit HTTP health probes send one
+  GET to a validated HTTP/HTTPS URL without embedded credentials, disable
+  redirects, time out after 5 seconds, discard at most 64 KiB of response body,
+  omit the URL from errors, and report only session status/timing metadata
+  without changing listener health.
 - Environment inspection does not install, switch, or pin runtimes.
 - Dependency inventory reads direct declarations and resolved versions from
   root-level `package-lock.json` and `Cargo.lock`, can export a CycloneDX 1.5
@@ -182,7 +188,7 @@ These are not hidden defects; they are the remaining scope.
 | Data safety | Additional ordered migrations; broader corruption recovery | M1 |
 | Runtime reliability | Cross-platform process-tree verification, performance budgets | M1 |
 | Release engineering | Hosted CI and clean-install smoke confirmed; publish signed packages; updater; independent security review | M2 |
-| Daily workflows | HTTP health probes and writable container controls; remaining dependency intelligence; runtime profiles, database drivers/profiles/schema/history/export/cancellation, first-run onboarding, API persistence, service restart/lifecycle/listener reliability, persisted service logs, read-only container inspection, and cross-project search are complete | M3 |
+| Daily workflows | Remaining dependency intelligence; runtime profiles, database drivers/profiles/schema/history/export/cancellation, first-run onboarding, API persistence, service restart/lifecycle/listener reliability, persisted service logs, explicit HTTP health probes, container inspection and confirmed lifecycle controls, and cross-project search are complete | M3 |
 | Reach | Read-only task-oriented CLI, connector protocol hardening, conformance kit, and connector guide implemented; JetBrains and Neovim connectors not started | M4 |
 | Plugin contracts | ADRs and v1 manifest/capability schemas exist; external threat-model review remains | M5 |
 | Plugin runtime | WASM host, capability router, package validation, resource limits, guest wall-clock timeout, local lifecycle, permission UI, local signatures, audit log, update/rollback, and in-process adversarial runtime fixtures; trusted publisher keys, process-level isolation, host-handler deadlines, and external review remain | M6 |
@@ -395,7 +401,9 @@ security mistake.
 
 ### Milestone 3 — Daily-driver completeness
 
-**Status:** In progress — slices 1–3, 5, 6, and 8 complete; slices 4 and 7 partially complete
+**Status:** Complete — all eight delivery slices implemented. Explicit
+exclusions: Cargo installed-state and declared-range compatibility checks,
+container logs, container `exec`/`rm`, and Compose launch are not implemented.
 **Relative size:** XL, split into smaller releases
 **Depends on:** M1 and M2 for safe storage and releases
 **Why it matters:** Plugins should extend a complete product, not compensate for
@@ -415,7 +423,7 @@ surfaces land before credential-backed persistence and new network actions.
 | 4 | Dependency intelligence: declared, installed, and resolved state; explicit advisory check; SBOM export | 5 | Complete — resolved versions, CycloneDX 1.5 SBOM export, the explicit OSV.dev advisory check, the explicit npm/crates.io latest-release comparison for direct resolved versions, and the explicit local npm-only installed-state check for direct registry-identified entries are complete; Cargo installed state and declared-range compatibility are not checked |
 | 5 | API inspector persistence: collections, environments, history, keyring secrets, import/export, and redaction | 1 | Complete |
 | 6 | Database inspector depth: keyring profiles, schema tree, history, cancellation, result export, and additional drivers | 2 | Complete — PostgreSQL, MySQL, and SQLite drivers with keyring profiles, schema tree, bounded history, explicit query cancellation, and CSV/JSON result export |
-| 7 | Services reliability: opt-in persisted logs with retention, restart, health checks, and bounded container integration | 3 | In progress — duplicate-start guard, bounded output lines, restart controls, session exit status, liveness/exact-PID listener display, opt-in persisted logs with bounded retention, and read-only container inspection are complete; HTTP health probes and container lifecycle controls remain |
+| 7 | Services reliability: opt-in persisted logs with retention, restart, health checks, and bounded container integration | 3 | Complete — duplicate-start guard, bounded output lines, restart controls, session exit status, liveness/exact-PID listener display, opt-in persisted logs with bounded retention, explicit HTTP health probes, and Docker inspection plus confirmed start/stop/restart controls are implemented; container logs, `exec`/`rm`, and Compose launch are out of scope |
 | 8 | Cross-project search and commands over metadata, diagnostics, dependencies, ports, and actions; source indexing stays out of scope | 8 | Complete — bounded in-memory desktop index with local filtering, project links, and runnable commands; no source indexing, persistence, or network access |
 
 #### Work
@@ -451,11 +459,18 @@ surfaces land before credential-backed persistence and new network actions.
    redact credential-like values before writing, keep bounded per-workspace
    retention (500 lines / 256 KiB retained, compacted at twice the limit), expose
    retention and clear controls, are removed with their project, and remain
-   excluded from the application log export, and read-only container inspection
-   that runs a fixed `docker ps` query only on explicit action (latest 100
+   excluded from the application log export, and container inspection that runs a
+   fixed read-only `docker ps` query only on explicit action (latest 100
    containers, 10-second timeout, bounded output) and attributes Compose
    containers by exact working-directory match. Process exit records stay
-   session-only. HTTP health probes and container lifecycle controls remain.
+   session-only. Explicit HTTP health probes send one GET to a validated
+   HTTP/HTTPS URL (no embedded credentials, no redirects, 5-second timeout,
+   64 KiB discarded body-read bound) and report only status/timing metadata for
+   the session. Confirmed container start, stop, and restart actions validate
+   the action and a 12–64-character hex container ID, use fixed Docker CLI
+   arguments without a shell (20-second timeout, bounded output), and keep
+   results session-only; container logs, `exec`/`rm`, and Compose launch are not
+   implemented.
 
 4. **Environment profiles and runtime management.**
    Associate a project with an expected runtime/toolchain profile, compare it to

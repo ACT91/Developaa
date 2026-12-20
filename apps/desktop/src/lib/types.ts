@@ -378,6 +378,21 @@ export interface ContainerInfo {
   workspaceId?: string;
 }
 
+export type ContainerAction = "start" | "stop" | "restart";
+
+export interface ContainerActionResult {
+  action: ContainerAction;
+  containerId: string;
+}
+
+export interface HttpHealthResult {
+  status: number;
+  statusText: string;
+  healthy: boolean;
+  durationMs: number;
+  checkedAt: string;
+}
+
 export interface ManagedService {
   pid: number;
   workspaceId: string;

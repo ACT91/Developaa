@@ -25,7 +25,9 @@ model.
 | `check_dependency_advisories` | `workspace_id` | Re-reads the resolved inventory and queries fixed OSV.dev endpoints only for registry-identified entries; local, git, and unconfirmed entries are skipped. Caps at 500 queries, 40 detail IDs, and 6 concurrent detail requests; 20 s batch timeout, 8 s per-detail timeout, 30 s detail budget; 4 MB batch and 512 KB detail response caps. Sends only package name, version, and ecosystem; no path, lockfile contents, or SBOM. Reports advisory IDs, summaries, aliases, and severity only when OSV supplies it; results are session-only. The Rust command does not enforce the UI confirmation step. | `advisory` tests; desktop HTTP response-cap test |
 | `inspect_environment` | `workspace_id` | Reads root-level manifests and version files, then runs fixed version probes for Git, Node, npm, Python, Rust, Docker, plus pnpm/Yarn/Bun/Go when declared. Comparisons are advisory and never install or switch tools. Uses the shared `developaa-environment` crate. | `developaa-environment` `environment` tests |
 | `list_listening_ports` | none | Runs `netstat`/`tasklist` or `lsof`/`ss` through the shared `developaa-environment` collector; parses local TCP listeners and labels only exact-PID matches to tracked managed services; never attributes child PIDs. | `developaa-environment` `ports` tests (`parses_socket_addresses`, `finds_a_live_loopback_listener_within_the_port_refresh_budget`, platform parser tests); `attributes_ports_only_to_exact_managed_pid` |
-| `list_containers` | none | Runs fixed read-only `docker ps --last 100 --format <tab-separated Go template>` through the Docker CLI on PATH, without a shell; 10-second timeout, 1 MiB stdout cap, 16 KiB stderr cap, and 512-character field clipping. Skips malformed lines and empty or non-hex IDs; never starts, stops, restarts, or reads logs from containers, and does not run Compose. Workspace attribution is only a canonicalized exact match between the Compose working-directory label and a registered project root (case-insensitive on Windows); results are session-only. Contacts the Docker daemon/context configured in the developer's Docker CLI, which may be remote. | `containers` tests (`parses_containers_and_maps_compose_working_directory`, `bounded_runner_reports_success_failure_truncation_and_timeout`, `container_runner_fixture`) |
+| `list_containers` | none | Runs fixed `docker ps --last 100 --format <tab-separated Go template>` through the Docker CLI on PATH, without a shell; 10-second timeout, 1 MiB stdout cap, 16 KiB stderr cap, and 512-character field clipping. Skips malformed lines and empty or non-hex IDs; never modifies containers, reads container logs, or runs Compose. Workspace attribution is only a canonicalized exact match between the Compose working-directory label and a registered project root (case-insensitive on Windows); results are session-only. Contacts the Docker daemon/context configured in the developer's Docker CLI, which may be remote. | `containers` tests (`parses_containers_and_maps_compose_working_directory`, `bounded_runner_reports_success_failure_truncation_and_timeout`, `container_runner_fixture`) |
+| `control_container` | `action`, `container_id` | Accepts only `start`, `stop`, or `restart` and a trimmed 12–64-character ASCII hexadecimal container ID. Runs fixed `docker start <id>`, `docker stop --time 10 <id>`, or `docker restart --time 10 <id>` arguments through the Docker CLI on PATH without a shell; 20-second timeout, 16 KiB stdout cap, 8 KiB stderr cap, and 512-character clipped error detail. The UI asks for confirmation (not enforced in Rust) and refreshes the snapshot; never reads container logs, runs `exec`/`rm`, or runs Compose. Results are session-only. Contacts the configured Docker daemon/context, which may be remote; timeout reports that the daemon may have accepted the action. | `validates_container_ids_and_builds_fixed_lifecycle_arguments`; `container_runner_fixture` |
+| `probe_service_http` | `url` | Requires a non-empty trimmed `http`/`https` URL of at most 2,048 characters with a host and no embedded username/password credentials. Sends one GET with redirects disabled, 5-second total timeout, 3-second connect timeout, and fixed Developaa user agent; drains and discards at most 64 KiB of body. Returns only status, reason phrase, 2xx `healthy` flag, duration, and timestamp; generic error categories do not echo the URL; results are session-only and not persisted or logged. The Rust command does not enforce a UI confirmation step, and the URL can target localhost, private networks, or remote hosts. | `health_probe` tests (`sends_one_get_and_reports_status_without_returning_the_body`, `reports_non_success_status_and_does_not_follow_redirects`, `rejects_unsupported_targets_and_embedded_credentials`, `timeout_errors_omit_the_target_url`) |
 | `get_api_workspace` | `workspace_id` | Reads stored API collections, environment metadata (secret variables keep only name and flag), and redacted history for a registered workspace. Never returns secret values. | core API tests; desktop `api` tests |
 | `save_api_workspace` | `workspace_id`, collections, environments | Validates IDs, counts, names, templates, headers, URL credential rejection, and payload size before persisting; preserves history; stores secret variables as `value: null`; removes stale credential-store entries for removed or renamed secret variables. | core API tests; `removes_stale_and_workspace_credentials_when_metadata_changes` |
 | `send_api_request` | `workspace_id`, optional `environment_id`, request spec, optional request name | Allows `http`/`https`; limits methods to GET/POST/PUT/PATCH/DELETE/HEAD; validates header names/values and requires placeholders for sensitive raw headers; caps body at 1 MB and response at 5 MB; 60 s timeout. Resolves environment variables and credential-store secrets only at send time; records redacted URL and error history without headers, bodies, or secrets. Local/private targets and redirects are accepted risk. | `api_model` tests; `api_send_resolves_secrets_and_records_redacted_history`; HTTP adapter tests |
@@ -124,9 +126,24 @@ model.
 - `list_containers` accepts no input and runs a fixed read-only `docker ps`
   command with bounded output and a timeout. A Docker CLI context can point at a
   remote daemon, so the explicit action can contact a remote endpoint; check that
-  no lifecycle action is reachable, the arguments stay fixed, malformed or
-  oversized output is handled safely, and workspace attribution requires an
-  exact canonicalized working-directory match.
+  listing stays separate from lifecycle actions, the arguments stay fixed,
+  malformed or oversized output is handled safely, and workspace attribution
+  requires an exact canonicalized working-directory match.
+- `control_container` accepts only an action and container ID. Check that the
+  action is restricted to `start`/`stop`/`restart`, the ID is validated as
+  12–64 ASCII hexadecimal characters, Docker arguments stay fixed with no shell,
+  timeout and output bounds hold, and logs, `exec`, `rm`, and Compose are
+  unreachable. UI confirmation is not enforced in Rust, so a compromised webview
+  can invoke the command for any valid hex ID; Docker's own authorization is the
+  real boundary, and the configured daemon/context may be remote.
+- `probe_service_http` accepts one URL. Check scheme/host/credential/length
+  validation, GET-only and no-redirect behavior, total/connect timeouts, the
+  64 KiB discarded body-read bound, generic errors that omit the URL and query
+  string, and that headers and bodies are never returned, persisted, or logged.
+  There is no separate UI confirmation step beyond submitting the probe, and the
+  URL can target localhost, private networks, or remote hosts; check that the
+  UI does not present a single 2xx snapshot as continuous monitoring or
+  managed-service health.
 - `build_workspace_index` accepts no input and assembles a bounded, session-only
   index from already-registered project metadata and diagnostics, the existing
   dependency inventory of supported root manifests and lockfiles for at most 50
@@ -226,17 +243,24 @@ local caller.
 - Project scripts: `start_project_script` and `restart_project_script` run
   `npm run -- <script>`; this is arbitrary project code by design. One managed
   process per project script is enforced in the backend.
-- Container inspection: `list_containers` runs only `docker ps --last 100
+- Container listing: `list_containers` runs only `docker ps --last 100
   --format <fixed template>`, with no shell and fixed arguments. It is read-only,
-  never runs `docker start`/`stop`/`restart`/`exec`/`logs` or Compose, and keeps
-  results in memory. It contacts whichever daemon/context the installed Docker
-  CLI is configured to use, which may be remote.
+  never modifies containers or runs `exec`/`logs`/Compose, and keeps results in
+  memory. It contacts whichever daemon/context the installed Docker CLI is
+  configured to use, which may be remote.
+- Container lifecycle controls: `control_container` accepts only `start`,
+  `stop`, or `restart` and a validated 12–64-character hex container ID, then
+  runs fixed `docker start <id>`, `docker stop --time 10 <id>`, or `docker
+  restart --time 10 <id>` with no shell, a 20-second timeout, and bounded output.
+  It never reads logs, runs `exec`/`rm`/Compose, or persists results, and
+  contacts the configured Docker daemon/context, which may be remote.
 - Process termination: `stop_project_script`, `restart_project_script`, and
   shutdown terminate the managed process tree on Windows and the process group
   on Unix-like systems. Restart re-validates the declared script before stopping
   the old process.
 
 Relevant code: `apps/desktop/src-tauri/src/lib.rs`,
+`apps/desktop/src-tauri/src/health_probe.rs`,
 `apps/desktop/src-tauri/src/containers.rs`, `crates/developaa-git`,
 `crates/developaa-core`.
 
@@ -295,6 +319,10 @@ Tests: `crates/developaa-storage` migration and preservation tests.
 
 - HTTP inspector: `send_api_request` in the desktop crate (workspace-scoped API
   collections, environments, and keyring secrets).
+- Explicit HTTP health probe: `probe_service_http` in the desktop crate sends
+  one GET to a validated user-entered `http`/`https` URL (no credentials, no
+  redirects, 5-second timeout, 64 KiB discarded body bound) and returns only
+  status and timing metadata.
 - Database inspector: `inspect_database_schema`, `run_database_query`,
   `cancel_database_query`, and `export_database_result` in the desktop crate
   (workspace-scoped PostgreSQL/MySQL profiles with keyring passwords, and local
