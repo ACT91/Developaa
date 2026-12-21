@@ -84,9 +84,10 @@ pub struct ParsedBatch {
 
 /// Prepare one query per distinct registry-identified package version.
 ///
-/// Local, git, and alias entries are skipped because their registry identity is
-/// not confirmed by the lockfile. Duplicate entries are merged and retain the
-/// direct marker and scope of the first confirmed entry.
+/// Local, git, custom-registry, and unconfirmed identity entries are skipped
+/// because their registry identity is not confirmed by the lockfile.
+/// Duplicate entries are merged and retain the direct marker and scope of the
+/// first confirmed entry.
 pub fn prepare_queries(locked: &[LockedDependency]) -> PreparedQueries {
     let mut prepared = PreparedQueries::default();
     let mut targets: BTreeMap<(String, String, String), AdvisoryTarget> = BTreeMap::new();
@@ -394,6 +395,58 @@ mod tests {
         assert_eq!(source_for("custom"), None);
         assert_eq!(source_for("alias"), None);
         assert_eq!(source_for("pnpm-git"), None);
+    }
+
+    #[test]
+    fn prepares_queries_for_pypi_and_packagist_entries() {
+        let poetry = entry("django", "3.2.0", "poetry.lock", false);
+        let mut pipfile = entry("flask", "3.0.2", "Pipfile.lock", false);
+        pipfile.resolved = Some("https://pypi.org/simple".to_string());
+        let mut composer = entry("monolog/monolog", "3.14.0", "composer.lock", false);
+        composer.resolved = Some("https://packagist.org/downloads/".to_string());
+        let mut custom_poetry = entry("custom", "1.0.0", "poetry.lock", false);
+        custom_poetry.resolved = Some("https://internal.example/simple".to_string());
+        let mut private_pipfile = entry("flask", "3.0.2", "Pipfile.lock", false);
+        private_pipfile.resolved = Some("https://internal.example/simple".to_string());
+        let unconfirmed_pipfile = entry("werkzeug", "3.0.0", "Pipfile.lock", false);
+        let mut custom_composer = entry("custom/pkg", "1.0.0", "composer.lock", false);
+        custom_composer.resolved = Some("https://packages.example.com/downloads/".to_string());
+
+        let prepared = prepare_queries(&[
+            poetry,
+            pipfile,
+            composer,
+            custom_poetry,
+            private_pipfile,
+            unconfirmed_pipfile,
+            custom_composer,
+        ]);
+        assert_eq!(prepared.targets.len(), 3);
+        assert_eq!(prepared.skipped, 4);
+        assert!(!prepared.truncated);
+        assert!(prepared.targets.iter().any(|item| item.name == "django"
+            && item.ecosystem == "PyPI"
+            && item.source == "poetry.lock"));
+        assert!(prepared
+            .targets
+            .iter()
+            .any(|item| item.name == "flask" && item.ecosystem == "PyPI"));
+        assert!(prepared
+            .targets
+            .iter()
+            .any(|item| item.name == "monolog/monolog" && item.ecosystem == "Packagist"));
+
+        let request = querybatch_request(&prepared.targets);
+        let queries = request["queries"].as_array().expect("queries");
+        assert!(queries.iter().any(|query| {
+            query["package"]["name"] == "django"
+                && query["package"]["ecosystem"] == "PyPI"
+                && query["version"] == "3.2.0"
+        }));
+        assert!(queries.iter().any(|query| {
+            query["package"]["name"] == "monolog/monolog"
+                && query["package"]["ecosystem"] == "Packagist"
+        }));
     }
 
     #[test]

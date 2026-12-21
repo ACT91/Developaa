@@ -921,7 +921,7 @@ async fn dependencies_command(
     }
     if let Some(installed) = &report.installed {
         println!(
-            "Installed state (local npm metadata only; Cargo installed state and declared-range compatibility are not checked):"
+            "Installed state (local npm metadata only; Cargo, Python, and Composer installed state and declared-range compatibility are not checked):"
         );
         if installed.packages.is_empty() {
             println!("  No direct npm packages were checked.");

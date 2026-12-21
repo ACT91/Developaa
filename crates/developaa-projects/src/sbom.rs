@@ -15,8 +15,8 @@ const MAX_PROJECT_NAME_CHARS: usize = 200;
 
 /// Build a CycloneDX 1.5 JSON document from resolved lockfile entries.
 ///
-/// Local packages (Cargo workspace members and path dependencies) are included
-/// without a package URL because they do not have a registry identity here.
+/// Local packages (workspace members, path dependencies, and other entries
+/// without a confirmed registry identity) are included without a package URL.
 pub fn cyclonedx_sbom(
     project_name: &str,
     locked: &[LockedDependency],
@@ -158,8 +158,27 @@ fn purl(entry: &LockedDependency) -> Option<String> {
             encode(&entry.name),
             encode(&entry.version)
         )),
+        "PyPI" => Some(format!(
+            "pkg:pypi/{}@{}",
+            encode(&entry.name),
+            encode(&entry.version)
+        )),
+        "Packagist" => composer_purl(&entry.name, &entry.version),
         _ => None,
     }
+}
+
+fn composer_purl(name: &str, version: &str) -> Option<String> {
+    let (vendor, package) = name.split_once('/')?;
+    if package.contains('/') {
+        return None;
+    }
+    Some(format!(
+        "pkg:composer/{}/{}@{}",
+        encode(vendor),
+        encode(package),
+        encode(version)
+    ))
 }
 
 fn npm_purl(name: &str, version: &str) -> String {
@@ -328,6 +347,49 @@ mod tests {
     }
 
     #[test]
+    fn emits_pypi_and_packagist_package_urls_only_when_confirmed() {
+        let poetry = locked("typing-extensions", "4.12.2", "poetry.lock", true, false);
+        let mut pipfile = locked("flask", "3.0.2", "Pipfile.lock", true, false);
+        pipfile.resolved = Some("https://pypi.org/simple".to_string());
+        let mut composer = locked("monolog/monolog", "v3.14.0", "composer.lock", true, false);
+        composer.resolved = Some("https://packagist.org/downloads/".to_string());
+        let mut custom = locked("custom/pkg", "1.2.3", "composer.lock", false, false);
+        custom.resolved = Some("https://packages.example.com/downloads/".to_string());
+        let mut local = locked("local/pkg", "dev-main", "composer.lock", false, true);
+        local.resolved = Some("packages/local".to_string());
+        let mut private = locked("private-pkg", "1.0.0", "poetry.lock", true, false);
+        private.resolved = Some("https://internal.example/simple".to_string());
+
+        let sbom = cyclonedx_sbom(
+            "demo",
+            &[poetry, pipfile, composer, custom, local, private],
+            &[],
+        );
+        let components = sbom["components"].as_array().expect("components");
+        let purl = |name: &str| {
+            components
+                .iter()
+                .find(|item| item["name"] == name)
+                .expect("component")
+                .get("purl")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        };
+        assert_eq!(
+            purl("typing-extensions"),
+            Some("pkg:pypi/typing-extensions@4.12.2".to_string())
+        );
+        assert_eq!(purl("flask"), Some("pkg:pypi/flask@3.0.2".to_string()));
+        assert_eq!(
+            purl("monolog/monolog"),
+            Some("pkg:composer/monolog/monolog@v3.14.0".to_string())
+        );
+        assert_eq!(purl("custom/pkg"), None);
+        assert_eq!(purl("local/pkg"), None);
+        assert_eq!(purl("private-pkg"), None);
+    }
+
+    #[test]
     fn omits_npm_package_urls_for_git_resolutions() {
         let mut git = locked("left-pad", "1.3.0", "package-lock.json", true, false);
         git.resolved = Some("git+https://github.com/stevemao/left-pad.git".to_string());
@@ -379,11 +441,13 @@ mod tests {
                 note: None,
             },
             LockfileSummary {
-                path: "poetry.lock".to_string(),
+                path: "go.sum".to_string(),
                 ecosystem: "other".to_string(),
                 packages: 0,
                 truncated: false,
-                note: Some("Poetry lockfiles are not read yet.".to_string()),
+                note: Some(
+                    "go.sum records checksums rather than resolved versions; not read.".to_string(),
+                ),
             },
         ];
 
@@ -407,10 +471,7 @@ mod tests {
             property("developaa:lockfiles")["value"],
             "package-lock.json"
         );
-        assert_eq!(
-            property("developaa:unparsed-lockfiles")["value"],
-            "poetry.lock"
-        );
+        assert_eq!(property("developaa:unparsed-lockfiles")["value"], "go.sum");
         assert_eq!(
             property("developaa:truncated-lockfiles")["value"],
             "package-lock.json"

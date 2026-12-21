@@ -90,8 +90,8 @@ behind the mutation lock. The security scan, dependency inventory, and local npm
 installed-state metadata check read bounded files under a registered root;
 dependency SBOM, API metadata, and database result exports write new local files
 chosen by the developer; the
-npm/crates.io latest-release check sends only direct registry-identified package
-names to fixed registry endpoints after UI confirmation; the OSV.dev advisory
+npm/crates.io/PyPI/Packagist latest-release check sends only direct
+registry-identified package names to fixed registry endpoints after UI confirmation; the OSV.dev advisory
 check sends only registry-identified package names, versions, and ecosystems to
 fixed endpoints after UI confirmation; and project removal stops managed
 processes before unregistering metadata. None of them runs from an IDE event.
@@ -116,7 +116,7 @@ The core is a library, not an HTTP service. It owns:
   installed git executable, including file-level state codes and a bounded
   recent-commit sample, and optionally refreshed by connector publications;
 - direct dependency inventory parsing, local npm installed-state metadata
-  inspection, CycloneDX SBOM generation, npm/crates.io latest-version query
+  inspection, CycloneDX SBOM generation, npm/crates.io/PyPI/Packagist latest-version query
   preparation, and OSV.dev query preparation and response parsing
   (`developaa-projects`; no network access in the core);
 - API collections, environment metadata, redacted request history, template and
@@ -260,10 +260,11 @@ collection:
 - dependency inventory from direct manifest declarations and supported
   root-level lockfiles, an explicit local npm-only installed-state check of
   direct registry-identified entries against `node_modules` metadata,
-  CycloneDX 1.5 SBOM export to a new local file, an explicit npm/crates.io
-  latest-release lookup for direct registry-identified resolved versions, and
-  an explicit OSV.dev advisory lookup of registry-identified resolved versions,
-  the last two after UI confirmation;
+  CycloneDX 1.5 SBOM export to a new local file, an explicit
+  npm/crates.io/PyPI/Packagist latest-release lookup for direct
+  registry-identified resolved versions, and an explicit OSV.dev advisory
+  lookup of registry-identified resolved versions, the last two after UI
+  confirmation;
 - npm script start/restart/stop with bounded per-line stdout/stderr capture,
   session exit status, and process-tree termination;
 - local TCP listener inspection with exact-PID managed-service correlation;
@@ -447,7 +448,7 @@ password. Schema snapshots and query result rows are not persisted.
 | Neovim connector | Current | Metadata only; pure Lua over `vim.uv` pipes; same protocol limits and retry/reconnect behavior; headless conformance checks |
 | Connector conformance | Current | Reusable local kit (`tests/connector-kit.mjs`) and suite (`tests/connector-conformance.mjs`) for wire protocol 1.0, the compiled VS Code client, the headless Neovim connector, and the Java JetBrains core via its probe; guide and checklist in `docs/protocol/connectors.md` |
 | Environment inspector | Current | Base toolchain probes, requirement-driven package-manager probes, declared-version comparison, manifests, and npm scripts per workspace. Read-only: no install or switch |
-| Dependency inventory | Current | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json`, `pnpm-lock.yaml` (`packages` section), `yarn.lock` (Classic and Berry), and `Cargo.lock`. Direct, local, and transitive entries are marked; the resolved snapshot can be exported as CycloneDX 1.5 JSON, direct registry-identified resolved versions can be compared with current npm/crates.io latest releases on explicit action, registry-identified entries can be checked against OSV.dev on explicit action, and direct registry-identified npm entries can be compared with local `node_modules` metadata on explicit local action with no network access. Cargo installed state, pnpm symlink layouts, Yarn Plug'n'Play, declared-range compatibility, and fix data are not checked |
+| Dependency inventory | Current | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json`, `pnpm-lock.yaml` (`packages` section), `yarn.lock` (Classic and Berry), `Cargo.lock`, `poetry.lock`, `Pipfile.lock`, and `composer.lock`. Direct, local, and transitive entries are marked; Python names use PEP 503 normalization, Composer names are lowercase, custom-registry/git/URL/unconfirmed sources are not treated as public registry identities, and `go.sum` is reported without parsing. The resolved snapshot can be exported as CycloneDX 1.5 JSON, direct registry-identified resolved versions can be compared with current npm/crates.io/PyPI/Packagist latest releases on explicit action, registry-identified entries can be checked against OSV.dev on explicit action, and direct registry-identified npm entries can be compared with local `node_modules` metadata on explicit local action with no network access. Cargo, Python, and Composer installed state, pnpm symlink layouts, Yarn Plug'n'Play, declared-range compatibility, and fix data are not checked |
 | Service manager | Current | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr (8 KiB lines with truncation marker), opt-in bounded local persisted logs with retention/clear controls and project-removal cleanup, restart, session exit status, and process-tree stop; explicit HTTP health probes send one bounded GET and report status/timing metadata for the session without changing listener health labels |
 | Local port inspection | Current | TCP listeners with process metadata; exact-PID correlation to managed services |
 | HTTP health probe | Current | Explicit one-shot GET to a validated HTTP/HTTPS URL with no embedded credentials, no redirect following, 5-second total and 3-second connect timeouts, 64 KiB discarded body-read bound, URL-omitting errors, and session-only status/timing output; no response headers/bodies, persistence, or automatic probing |
@@ -463,7 +464,7 @@ password. Schema snapshots and query result rows are not persisted.
 | Plugin host and Rust SDK | Current | Local Wasmtime host and minimal workspace SDK; unsigned packages and public SDK release remain |
 | Extension marketplace | Planned | No registry, publisher verification, reviews, downloads, or update service |
 | Runtime switching and environment installation | Planned | Profiles compare declarations with installed versions; no install or switch workflow |
-| Dependency intelligence | Partial | Explicit OSV.dev advisory lookup, fixed npm/crates.io latest-release comparison for registry-identified resolved versions, and an explicit local npm-only installed-state metadata check; no Cargo installed-state, declared-range compatibility, reachability, or automatic advisory feed |
+| Dependency intelligence | Partial | Explicit OSV.dev advisory lookup, fixed npm/crates.io/PyPI/Packagist latest-release comparison for registry-identified resolved versions, and an explicit local npm-only installed-state metadata check; no Cargo, Python, or Composer installed state, `go.sum` parsing, declared-range compatibility, reachability, or automatic advisory feed |
 | AI development assistant integration | Planned | No AI provider or context assembly |
 | SQLite engine storage | Planned | Engine workspace persistence remains Sled only; opt-in bounded service logs are local JSONL files, and the read-only SQLite driver opens user database files without storing application data |
 | Release automation | Partial | Cross-platform CI and a Windows signed-release workflow are configured; no signed release has been published |
@@ -509,14 +510,14 @@ password. Schema snapshots and query result rows are not persisted.
   with canonicalized root
   containment, symlink/reparse-point rejection, 200-package, 256 KiB-per-file,
   and 4 MiB-total limits, no network access, no writes, and session-only
-  results; Cargo and transitive-package installed state, pnpm symlink layouts,
-  Yarn Plug'n'Play, and declared-range
+  results; Cargo, Python, and Composer installed state, transitive-package
+  installed state, pnpm symlink layouts, Yarn Plug'n'Play, and declared-range
   compatibility are not checked. Registry latest-release and advisory checks are
   separate explicit actions: the desktop confirms first, then the latest-release
-  check sends only direct registry-identified package names to fixed npm/crates.io
-  endpoints, while the advisory check sends registry-identified package names,
-  versions, and ecosystems to fixed OSV.dev endpoints, both with bounded
-  requests, responses, and time.
+  check sends only direct registry-identified package names to fixed
+  npm/crates.io/PyPI/Packagist endpoints, while the advisory check sends
+  registry-identified package names, versions, and ecosystems to fixed OSV.dev
+  endpoints, both with bounded requests, responses, and time.
 - The security scan reads bounded text files only when the developer starts a
   scan, and never returns matched values.
 - Container listing runs only fixed `docker ps` arguments through the installed

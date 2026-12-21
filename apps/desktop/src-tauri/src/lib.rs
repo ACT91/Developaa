@@ -614,7 +614,7 @@ async fn fetch_advisory_detail(client: &reqwest::Client, id: String) -> Option<A
 
 const REGISTRY_TIMEOUT_SECONDS: u64 = 10;
 const REGISTRY_BUDGET_SECONDS: u64 = 30;
-const REGISTRY_MAX_RESPONSE_BYTES: usize = 2 * 1_048_576;
+const REGISTRY_MAX_RESPONSE_BYTES: usize = 4 * 1_048_576;
 const REGISTRY_CONCURRENCY: usize = 4;
 
 #[tauri::command]
@@ -744,7 +744,7 @@ async fn fetch_latest_version(
     let bytes = read_response_body(
         response,
         REGISTRY_MAX_RESPONSE_BYTES,
-        "2 MB registry",
+        "4 MB registry",
     )
     .await
     .map_err(|_| outdated::lookup_failure(&target))?;

@@ -1,4 +1,5 @@
-//! Explicit npm and crates.io latest-version query preparation and parsing.
+//! Explicit npm, crates.io, PyPI, and Packagist latest-version query
+//! preparation and parsing.
 //!
 //! This module performs no network access. The desktop shell sends fixed
 //! registry requests only after the developer confirms the action.
@@ -11,10 +12,15 @@ use serde_json::Value;
 
 use crate::inventory::DependencyKind;
 use crate::lockfile::LockedDependency;
-use crate::registry::{registry_ecosystem, valid_npm_name};
+use crate::registry::{
+    pypi_normalize, registry_ecosystem, valid_composer_name, valid_composer_version,
+    valid_npm_name, valid_pypi_name, valid_python_version,
+};
 
 pub const NPM_REGISTRY_ENDPOINT: &str = "https://registry.npmjs.org/";
 pub const CRATES_IO_ENDPOINT: &str = "https://crates.io/api/v1/crates/";
+pub const PYPI_ENDPOINT: &str = "https://pypi.org/pypi/";
+pub const PACKAGIST_ENDPOINT: &str = "https://repo.packagist.org/p2/";
 
 const MAX_QUERIES: usize = 100;
 const MAX_VERSION_CHARS: usize = 64;
@@ -132,13 +138,15 @@ pub fn prepare_queries(locked: &[LockedDependency]) -> PreparedQueries {
 
 /// Build the fixed registry URL for one prepared target.
 ///
-/// Only npm and crates.io are supported. Package names are validated before
-/// they are placed in the URL path, and scoped npm names encode the separating
-/// slash.
+/// Only npm, crates.io, PyPI, and Packagist are supported. Package names are
+/// validated before they are placed in the URL path, scoped npm names encode
+/// the separating slash, and PyPI names use PEP 503 normalization.
 pub fn latest_url(target: &OutdatedTarget) -> Option<String> {
     match target.ecosystem.as_str() {
         "npm" => npm_latest_url(&target.name),
         "crates.io" => crates_latest_url(&target.name),
+        "PyPI" => pypi_latest_url(&target.name),
+        "Packagist" => packagist_latest_url(&target.name),
         _ => None,
     }
 }
@@ -162,11 +170,28 @@ fn crates_latest_url(name: &str) -> Option<String> {
     Some(format!("{CRATES_IO_ENDPOINT}{name}"))
 }
 
+fn pypi_latest_url(name: &str) -> Option<String> {
+    if !valid_pypi_name(name) {
+        return None;
+    }
+    let normalized = pypi_normalize(name);
+    valid_pypi_name(&normalized).then(|| format!("{PYPI_ENDPOINT}{normalized}/json"))
+}
+
+fn packagist_latest_url(name: &str) -> Option<String> {
+    if !valid_composer_name(name) {
+        return None;
+    }
+    Some(format!("{PACKAGIST_ENDPOINT}{name}.json"))
+}
+
 /// Extract the current latest version from a registry response.
 ///
 /// npm uses the `latest` dist-tag response's `version`. crates.io prefers
 /// `max_stable_version` and falls back to `newest_version` and `max_version`
-/// when no stable release is reported.
+/// when no stable release is reported. PyPI uses `info.version`. Packagist
+/// selects the highest stable version reported in its `packages` map, falling
+/// back to the highest pre-release when no stable version is available.
 pub fn parse_latest(target: &OutdatedTarget, response: &Value) -> Result<String, String> {
     let latest = match target.ecosystem.as_str() {
         "npm" => response
@@ -183,14 +208,65 @@ pub fn parse_latest(target: &OutdatedTarget, response: &Value) -> Result<String,
             })
             .filter(|version| valid_version(version))
             .map(str::to_string),
+        "PyPI" => response
+            .get("info")
+            .and_then(|info| info.get("version"))
+            .and_then(Value::as_str)
+            .filter(|version| version.len() <= MAX_VERSION_CHARS && valid_python_version(version))
+            .map(str::to_string),
+        "Packagist" => parse_packagist_latest(target, response),
         _ => None,
     };
     latest.ok_or_else(|| "The registry returned an unexpected latest-version response.".to_string())
 }
 
+fn parse_packagist_latest(target: &OutdatedTarget, response: &Value) -> Option<String> {
+    let entries = response
+        .get("packages")?
+        .as_object()?
+        .get(&target.name)?
+        .as_array()?;
+    let mut stable: Option<(ComposerVersion, String)> = None;
+    let mut prerelease: Option<(ComposerVersion, String)> = None;
+    for entry in entries {
+        let Some(version) = entry.get("version").and_then(Value::as_str).map(str::trim) else {
+            continue;
+        };
+        if version.len() > MAX_VERSION_CHARS || !valid_composer_version(version) {
+            continue;
+        }
+        let normalized = entry
+            .get("version_normalized")
+            .and_then(Value::as_str)
+            .map(str::trim);
+        let Some(parsed) = normalized
+            .and_then(parse_composer_version)
+            .or_else(|| parse_composer_version(version))
+        else {
+            continue;
+        };
+        let slot = if matches!(
+            parsed.stability,
+            ComposerStability::Stable | ComposerStability::Patch(_)
+        ) {
+            &mut stable
+        } else {
+            &mut prerelease
+        };
+        let replace = match slot {
+            Some((current, _)) => compare_composer_parsed(&parsed, current) == Ordering::Greater,
+            None => true,
+        };
+        if replace {
+            *slot = Some((parsed, version.to_string()));
+        }
+    }
+    stable.or(prerelease).map(|(_, version)| version)
+}
+
 /// Combine a prepared target with a parsed latest version.
 pub fn build_package(target: &OutdatedTarget, latest_version: String) -> OutdatedPackage {
-    let status = version_status(&target.version, &latest_version);
+    let status = version_status_for(&target.ecosystem, &target.version, &latest_version);
     OutdatedPackage {
         name: target.name.clone(),
         version: target.version.clone(),
@@ -273,8 +349,16 @@ fn status_rank(status: VersionStatus) -> u8 {
     }
 }
 
-fn version_status(resolved: &str, latest: &str) -> VersionStatus {
-    match compare_versions(resolved, latest) {
+fn version_status_for(ecosystem: &str, resolved: &str, latest: &str) -> VersionStatus {
+    if resolved == latest {
+        return VersionStatus::Current;
+    }
+    let order = match ecosystem {
+        "PyPI" => compare_python_versions(resolved, latest),
+        "Packagist" => compare_composer_versions(resolved, latest),
+        _ => compare_versions(resolved, latest),
+    };
+    match order {
         Some(Ordering::Equal) => VersionStatus::Current,
         Some(Ordering::Less) => VersionStatus::UpdateAvailable,
         Some(Ordering::Greater) => VersionStatus::AheadOfLatest,
@@ -404,10 +488,173 @@ fn valid_version(value: &str) -> bool {
     parse_version(value).is_some()
 }
 
+/// Compare two PEP 440-style release versions when they contain only an
+/// optional epoch and numeric release segments. Pre-, post-, dev-, and local
+/// versions are reported as incomparable unless the version strings are equal.
+fn compare_python_versions(left: &str, right: &str) -> Option<Ordering> {
+    let left = parse_python_version(left)?;
+    let right = parse_python_version(right)?;
+    let epoch = left.epoch.cmp(&right.epoch);
+    if epoch != Ordering::Equal {
+        return Some(epoch);
+    }
+    let length = left.release.len().max(right.release.len());
+    for index in 0..length {
+        let left_part = left.release.get(index).copied().unwrap_or(0);
+        let right_part = right.release.get(index).copied().unwrap_or(0);
+        let order = left_part.cmp(&right_part);
+        if order != Ordering::Equal {
+            return Some(order);
+        }
+    }
+    Some(Ordering::Equal)
+}
+
+struct PythonVersion {
+    epoch: u64,
+    release: Vec<u64>,
+}
+
+fn parse_python_version(value: &str) -> Option<PythonVersion> {
+    if value.is_empty() || value.len() > MAX_VERSION_CHARS {
+        return None;
+    }
+    let (epoch, release) = match value.split_once('!') {
+        Some((epoch, release)) => {
+            if epoch.is_empty() || !epoch.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            (epoch.parse().ok()?, release)
+        }
+        None => (0, value),
+    };
+    if release.is_empty() {
+        return None;
+    }
+    let mut numbers = Vec::new();
+    for part in release.split('.') {
+        if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) || numbers.len() >= 8
+        {
+            return None;
+        }
+        numbers.push(part.parse().ok()?);
+    }
+    Some(PythonVersion {
+        epoch,
+        release: numbers,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ComposerStability {
+    Dev(u64),
+    Alpha(u64),
+    Beta(u64),
+    Rc(u64),
+    Stable,
+    Patch(u64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ComposerVersion {
+    core: [u64; 4],
+    stability: ComposerStability,
+}
+
+fn compare_composer_versions(left: &str, right: &str) -> Option<Ordering> {
+    let left = parse_composer_version(left)?;
+    let right = parse_composer_version(right)?;
+    Some(compare_composer_parsed(&left, &right))
+}
+
+fn compare_composer_parsed(left: &ComposerVersion, right: &ComposerVersion) -> Ordering {
+    left.core
+        .cmp(&right.core)
+        .then_with(|| left.stability.cmp(&right.stability))
+}
+
+/// Parse a conservative Composer version subset: one to four numeric release
+/// segments with an optional leading `v` and an optional stability suffix.
+/// Branch versions such as `dev-main` and other non-numeric versions return
+/// `None` so they are reported as incomparable.
+fn parse_composer_version(value: &str) -> Option<ComposerVersion> {
+    if value.is_empty() || value.len() > MAX_VERSION_CHARS {
+        return None;
+    }
+    let value = value
+        .strip_prefix('v')
+        .or_else(|| value.strip_prefix('V'))
+        .unwrap_or(value);
+    let without_build = value.split_once('+').map_or(value, |(head, _)| head);
+    let (core, qualifier) = match without_build.split_once('-') {
+        Some((core, qualifier)) => (core, Some(qualifier)),
+        None => (without_build, None),
+    };
+    let parts: Vec<_> = core.split('.').collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return None;
+    }
+    let mut numbers = [0u64; 4];
+    for (index, part) in parts.into_iter().enumerate() {
+        if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        numbers[index] = part.parse().ok()?;
+    }
+    let stability = match qualifier {
+        None => ComposerStability::Stable,
+        Some("") => return None,
+        Some(qualifier) => parse_composer_stability(qualifier)?,
+    };
+    Some(ComposerVersion {
+        core: numbers,
+        stability,
+    })
+}
+
+fn parse_composer_stability(qualifier: &str) -> Option<ComposerStability> {
+    let lower = qualifier.to_ascii_lowercase();
+    let suffixes = [
+        ("dev", 0u8),
+        ("alpha", 1),
+        ("beta", 2),
+        ("rc", 3),
+        ("patch", 5),
+        ("pl", 5),
+        ("p", 5),
+        ("a", 1),
+        ("b", 2),
+    ];
+    for (prefix, kind) in suffixes {
+        let Some(rest) = lower.strip_prefix(prefix) else {
+            continue;
+        };
+        let rest = rest.trim_start_matches(['.', '-', '_']);
+        if !rest.is_empty() && !rest.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let number: u64 = if rest.is_empty() {
+            0
+        } else {
+            rest.parse().ok()?
+        };
+        return Some(match kind {
+            0 => ComposerStability::Dev(number),
+            1 => ComposerStability::Alpha(number),
+            2 => ComposerStability::Beta(number),
+            3 => ComposerStability::Rc(number),
+            _ => ComposerStability::Patch(number),
+        });
+    }
+    None
+}
+
 fn valid_package_name(ecosystem: &str, name: &str) -> bool {
     match ecosystem {
         "npm" => valid_npm_name(name),
         "crates.io" => valid_crate_name(name),
+        "PyPI" => valid_pypi_name(name),
+        "Packagist" => valid_composer_name(name),
         _ => false,
     }
 }
@@ -458,11 +705,14 @@ mod tests {
             name: name.to_string(),
             version: version.to_string(),
             ecosystem: ecosystem.to_string(),
-            source: if ecosystem == "npm" {
-                "package-lock.json".to_string()
-            } else {
-                "Cargo.lock".to_string()
-            },
+            source: match ecosystem {
+                "npm" => "package-lock.json",
+                "crates.io" => "Cargo.lock",
+                "PyPI" => "poetry.lock",
+                "Packagist" => "composer.lock",
+                _ => "unknown",
+            }
+            .to_string(),
             scope: None,
         }
     }
@@ -557,6 +807,14 @@ mod tests {
             latest_url(&target("serde", "1.0.210", "crates.io")).as_deref(),
             Some("https://crates.io/api/v1/crates/serde")
         );
+        assert_eq!(
+            latest_url(&target("Flask-SQLAlchemy", "3.1.1", "PyPI")).as_deref(),
+            Some("https://pypi.org/pypi/flask-sqlalchemy/json")
+        );
+        assert_eq!(
+            latest_url(&target("monolog/monolog", "3.14.0", "Packagist")).as_deref(),
+            Some("https://repo.packagist.org/p2/monolog/monolog.json")
+        );
     }
 
     #[test]
@@ -582,7 +840,26 @@ mod tests {
                 "crate name should be rejected: {name}"
             );
         }
+        for name in ["../escape", "bad/name", "-bad", "", "name?query"] {
+            assert!(
+                latest_url(&target(name, "1.0.0", "PyPI")).is_none(),
+                "PyPI name should be rejected: {name}"
+            );
+        }
+        for name in [
+            "../escape",
+            "Monolog/Monolog",
+            "monolog",
+            "monolog/monolog/extra",
+            "",
+        ] {
+            assert!(
+                latest_url(&target(name, "1.0.0", "Packagist")).is_none(),
+                "Packagist name should be rejected: {name}"
+            );
+        }
         assert!(latest_url(&target("serde", "1.0.0", "pypi")).is_none());
+        assert!(latest_url(&target("serde", "1.0.0", "packagist")).is_none());
     }
 
     #[test]
@@ -624,49 +901,146 @@ mod tests {
     }
 
     #[test]
+    fn parses_pypi_and_packagist_latest_responses() {
+        let pypi = target("requests", "2.31.0", "PyPI");
+        let version =
+            parse_latest(&pypi, &json!({"info": {"version": "2.32.3"}})).expect("pypi latest");
+        assert_eq!(version, "2.32.3");
+        assert!(parse_latest(&pypi, &json!({"info": {}})).is_err());
+        assert!(parse_latest(&pypi, &json!({"info": {"version": "../1.0"}})).is_err());
+
+        let composer = target("monolog/monolog", "3.14.0", "Packagist");
+        let composer_response = json!({"packages": {
+            "monolog/monolog": [
+                {"version": "v3.14.0", "version_normalized": "3.14.0.0"},
+                {"version": "v3.15.0-RC1", "version_normalized": "3.15.0.0-RC1"},
+                {"version": "v3.14.2", "version_normalized": "3.14.2.0"}
+            ]
+        }});
+        let version = parse_latest(&composer, &composer_response).expect("packagist latest");
+        assert_eq!(version, "v3.14.2");
+
+        let prerelease_only = json!({"packages": {
+            "monolog/monolog": [
+                {"version": "v3.15.0-RC1", "version_normalized": "3.15.0.0-RC1"}
+            ]
+        }});
+        assert_eq!(
+            parse_latest(&composer, &prerelease_only).expect("prerelease fallback"),
+            "v3.15.0-RC1"
+        );
+        assert!(parse_latest(&composer, &json!({"packages": {}})).is_err());
+        let wrong_package = json!({"packages": {"other/pkg": [{"version": "1.0.0"}]}});
+        assert!(parse_latest(&composer, &wrong_package).is_err());
+    }
+
+    #[test]
+    fn prepares_pypi_and_packagist_targets() {
+        let mut poetry = entry("requests", "2.31.0", "poetry.lock", false);
+        poetry.direct = true;
+        let mut pipfile = entry("flask", "3.0.2", "Pipfile.lock", false);
+        pipfile.direct = true;
+        pipfile.resolved = Some("https://pypi.org/simple".to_string());
+        let mut custom_poetry = entry("private", "1.0.0", "poetry.lock", false);
+        custom_poetry.direct = true;
+        custom_poetry.resolved = Some("https://internal.example/simple".to_string());
+        let mut composer = entry("monolog/monolog", "3.14.0", "composer.lock", false);
+        composer.direct = true;
+        composer.resolved = Some("https://packagist.org/downloads/".to_string());
+        let mut custom_composer = entry("custom/pkg", "1.0.0", "composer.lock", false);
+        custom_composer.direct = true;
+        custom_composer.resolved = Some("https://packages.example.com/downloads/".to_string());
+
+        let prepared =
+            prepare_queries(&[poetry, pipfile, custom_poetry, composer, custom_composer]);
+        assert_eq!(prepared.targets.len(), 3);
+        assert_eq!(prepared.skipped, 2);
+        assert!(prepared
+            .targets
+            .iter()
+            .any(|item| item.name == "requests" && item.ecosystem == "PyPI"));
+        assert!(prepared
+            .targets
+            .iter()
+            .any(|item| item.name == "flask" && item.ecosystem == "PyPI"));
+        assert!(prepared
+            .targets
+            .iter()
+            .any(|item| item.name == "monolog/monolog" && item.ecosystem == "Packagist"));
+    }
+
+    #[test]
+    fn compares_pypi_and_composer_versions_conservatively() {
+        assert_eq!(
+            version_status_for("PyPI", "2.0", "2.0.0"),
+            VersionStatus::Current
+        );
+        assert_eq!(
+            version_status_for("PyPI", "1.10.0", "1.2.0"),
+            VersionStatus::AheadOfLatest
+        );
+        assert_eq!(
+            version_status_for("PyPI", "1.0", "1.1"),
+            VersionStatus::UpdateAvailable
+        );
+        assert_eq!(
+            version_status_for("PyPI", "1.0rc1", "1.0"),
+            VersionStatus::Incomparable
+        );
+        assert_eq!(
+            version_status_for("PyPI", "1.0rc1", "1.0rc1"),
+            VersionStatus::Current
+        );
+
+        assert_eq!(
+            version_status_for("Packagist", "v3.14.0", "3.14.2"),
+            VersionStatus::UpdateAvailable
+        );
+        assert_eq!(
+            version_status_for("Packagist", "2.0", "2.0.0"),
+            VersionStatus::Current
+        );
+        assert_eq!(
+            version_status_for("Packagist", "1.0.0-beta1", "1.0.0"),
+            VersionStatus::UpdateAvailable
+        );
+        assert_eq!(
+            version_status_for("Packagist", "dev-main", "1.0.0"),
+            VersionStatus::Incomparable
+        );
+    }
+
+    #[test]
     fn compares_semantic_versions_conservatively() {
-        assert_eq!(version_status("18.3.1", "18.3.1"), VersionStatus::Current);
+        let status = |resolved: &str, latest: &str| version_status_for("npm", resolved, latest);
+        assert_eq!(status("18.3.1", "18.3.1"), VersionStatus::Current);
+        assert_eq!(status("18.3.1", "18.3.2"), VersionStatus::UpdateAvailable);
+        assert_eq!(status("1.10.0", "1.2.0"), VersionStatus::AheadOfLatest);
         assert_eq!(
-            version_status("18.3.1", "18.3.2"),
+            status("1.0.0-rc.1", "1.0.0"),
+            VersionStatus::UpdateAvailable
+        );
+        assert_eq!(status("1.0.0", "1.0.0-rc.1"), VersionStatus::AheadOfLatest);
+        assert_eq!(
+            status("1.0.0-alpha.2", "1.0.0-alpha.10"),
             VersionStatus::UpdateAvailable
         );
         assert_eq!(
-            version_status("1.10.0", "1.2.0"),
-            VersionStatus::AheadOfLatest
-        );
-        assert_eq!(
-            version_status("1.0.0-rc.1", "1.0.0"),
+            status("1.0.0-alpha", "1.0.0-alpha.1"),
             VersionStatus::UpdateAvailable
         );
         assert_eq!(
-            version_status("1.0.0", "1.0.0-rc.1"),
-            VersionStatus::AheadOfLatest
-        );
-        assert_eq!(
-            version_status("1.0.0-alpha.2", "1.0.0-alpha.10"),
-            VersionStatus::UpdateAvailable
-        );
-        assert_eq!(
-            version_status("1.0.0-alpha", "1.0.0-alpha.1"),
-            VersionStatus::UpdateAvailable
-        );
-        assert_eq!(
-            version_status("1.0.0+build.1", "1.0.0+build.2"),
+            status("1.0.0+build.1", "1.0.0+build.2"),
             VersionStatus::Current
         );
     }
 
     #[test]
     fn marks_non_semantic_versions_as_incomparable() {
-        assert_eq!(version_status("1.0", "1.0.0"), VersionStatus::Incomparable);
-        assert_eq!(
-            version_status("01.0.0", "1.0.0"),
-            VersionStatus::Incomparable
-        );
-        assert_eq!(
-            version_status("1.0.0", "latest"),
-            VersionStatus::Incomparable
-        );
+        let status = |resolved: &str, latest: &str| version_status_for("npm", resolved, latest);
+        assert_eq!(status("1.0", "1.0.0"), VersionStatus::Incomparable);
+        assert_eq!(status("01.0.0", "1.0.0"), VersionStatus::Incomparable);
+        assert_eq!(status("1.0.0", "latest"), VersionStatus::Incomparable);
     }
 
     #[test]

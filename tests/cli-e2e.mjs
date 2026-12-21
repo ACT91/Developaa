@@ -240,6 +240,69 @@ try {
     path.join(projectDir, "yarn.lock"),
     'yarn-transitive@^2.0.0:\n  version "2.0.1"\n  resolved "https://registry.yarnpkg.com/yarn-transitive/-/yarn-transitive-2.0.1.tgz"\n'
   );
+  await writeFile(
+    path.join(projectDir, "pyproject.toml"),
+    `[project]
+name = "demo-python"
+dependencies = ["Requests>=2.0", "Flask-SQLAlchemy==3.1.1"]
+`
+  );
+  await writeFile(
+    path.join(projectDir, "poetry.lock"),
+    `[[package]]
+name = "requests"
+version = "2.31.0"
+
+[[package]]
+name = "typing_extensions"
+version = "4.12.2"
+
+[[package]]
+name = "flask-sqlalchemy"
+version = "3.1.1"
+`
+  );
+  await writeFile(
+    path.join(projectDir, "Pipfile.lock"),
+    JSON.stringify({
+      _meta: {
+        sources: [{ name: "pypi", url: "https://pypi.org/simple" }],
+      },
+      default: {
+        requests: { version: "==2.31.0" },
+      },
+      develop: {
+        pytest: { version: "==8.3.4" },
+      },
+    })
+  );
+  await writeFile(
+    path.join(projectDir, "composer.json"),
+    JSON.stringify({
+      require: { "monolog/monolog": "^3.0" },
+    })
+  );
+  await writeFile(
+    path.join(projectDir, "composer.lock"),
+    JSON.stringify({
+      packages: [
+        {
+          name: "monolog/monolog",
+          version: "3.14.0",
+          "notification-url": "https://packagist.org/downloads/",
+        },
+        {
+          name: "local/pkg",
+          version: "dev-main",
+          dist: { type: "path", url: "packages/local" },
+        },
+      ],
+    })
+  );
+  await writeFile(
+    path.join(projectDir, "go.sum"),
+    "example.com/mod v1.0.0 h1:abc\n"
+  );
 
   log("Building developaa-daemon and developaa");
   execFileSync("cargo", ["build", "-p", "developaa-daemon", "--locked"], {
@@ -471,6 +534,60 @@ try {
         item.source === "yarn.lock"
     )
   );
+  assert.ok(
+    dependencies.inventory.locked.some(
+      (item) =>
+        item.name === "requests" &&
+        item.version === "2.31.0" &&
+        item.direct === true &&
+        item.source === "poetry.lock"
+    )
+  );
+  assert.ok(
+    dependencies.inventory.locked.some(
+      (item) =>
+        item.name === "typing-extensions" &&
+        item.version === "4.12.2" &&
+        item.direct === false &&
+        item.source === "poetry.lock"
+    )
+  );
+  assert.ok(
+    dependencies.inventory.locked.some(
+      (item) =>
+        item.name === "requests" &&
+        item.version === "2.31.0" &&
+        item.direct === true &&
+        item.source === "Pipfile.lock"
+    )
+  );
+  assert.ok(
+    dependencies.inventory.locked.some(
+      (item) =>
+        item.name === "monolog/monolog" &&
+        item.version === "3.14.0" &&
+        item.direct === true &&
+        item.resolved === "https://packagist.org/downloads/" &&
+        item.source === "composer.lock"
+    )
+  );
+  assert.ok(
+    dependencies.inventory.locked.some(
+      (item) =>
+        item.name === "local/pkg" &&
+        item.local === true &&
+        item.direct === false &&
+        item.source === "composer.lock"
+    )
+  );
+  assert.ok(
+    dependencies.inventory.lockfiles.some(
+      (item) =>
+        item.path === "go.sum" &&
+        item.packages === 0 &&
+        typeof item.note === "string"
+    )
+  );
   assert.equal(dependencies.installed, undefined);
 
   const installed = runJsonCli([
@@ -481,7 +598,7 @@ try {
     runtimeFile,
   ]);
   assert.equal(installed.installed.checkedPackages, 1);
-  assert.equal(installed.installed.skippedPackages, 0);
+  assert.equal(installed.installed.skippedPackages, 4);
   assert.equal(installed.installed.truncated, false);
   assert.equal(installed.installed.packages.length, 1);
   assert.deepEqual(
@@ -508,10 +625,16 @@ try {
   assert.equal(dependenciesText.status, 0, dependenciesText.stderr);
   assert.match(
     dependenciesText.stdout,
-    /Installed state \(local npm metadata only; Cargo installed state and declared-range compatibility are not checked\):/
+    /Installed state \(local npm metadata only; Cargo, Python, and Composer installed state and declared-range compatibility are not checked\):/
   );
+  assert.match(
+    dependenciesText.stdout,
+    /poetry\.lock \(python, 3 packages\)/
+  );
+  assert.match(dependenciesText.stdout, /composer\.lock \(composer, 2 packages\)/);
+  assert.match(dependenciesText.stdout, /go\.sum \(other, 0 packages\) — go\.sum records checksums/);
   assert.match(dependenciesText.stdout, /match\s+react 18\.0\.0 \(installed 18\.0\.0\)/);
-  assert.match(dependenciesText.stdout, /Checked 1 package\(s\), skipped 0 direct entry\/entries/);
+  assert.match(dependenciesText.stdout, /Checked 1 package\(s\), skipped 4 direct entry\/entries/);
 
   log("Checking listening ports");
   const portFixture = net.createServer();

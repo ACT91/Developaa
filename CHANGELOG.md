@@ -22,23 +22,29 @@ stable release exists yet.
   are advisory; no installation, upgrade, or version switching is performed.
 - Dependency inventory links direct declarations with resolved versions from
   root-level package-lock.json, pnpm-lock.yaml (packages section), yarn.lock
-  (Classic and Berry), and Cargo.lock, marking direct, local (Cargo
-  workspace/path, pnpm directory/link, Yarn workspace/portal/link/file), and
-  transitive packages. Other lockfile formats are reported but not parsed.
-  The inventory itself does not read installed packages, and automatic advisory
-  feeds are not read.
+  (Classic and Berry), Cargo.lock, poetry.lock, Pipfile.lock, and composer.lock,
+  marking direct, local (Cargo workspace/path, pnpm directory/link, Yarn
+  workspace/portal/link/file, Poetry directory/file, Pipfile path/file, Composer
+  path), and transitive packages. Python names use PEP 503 normalization and
+  Composer names are lowercase; custom registries, git resolutions, direct
+  URLs, and unconfirmed entries are parsed but not treated as public registry
+  identities. go.sum is reported but not parsed because its checksum entries
+  are not a resolved snapshot. The inventory itself does not read installed
+  packages, and automatic advisory feeds are not read.
 - Export the resolved dependency snapshot as a CycloneDX 1.5 JSON SBOM to a new
   local file chosen by the developer. Package URLs are derived conservatively
-  from lockfile entries, unparsed or truncated lockfiles are marked in the BOM,
+  from lockfile entries (npm, crates.io, PyPI, and Packagist only when registry
+  identity is confirmed), unparsed or truncated lockfiles are marked in the BOM,
   the export contains no license, hash, installed-state, or advisory data, and
   existing files are never overwritten.
-- Compare direct registry-identified resolved versions with current npm and
-  crates.io latest releases only after explicit confirmation. The check sends
-  only package names to fixed endpoints for at most 100 distinct direct package
-  versions with bounded concurrency, timeouts, redirects, and response sizes;
-  local, transitive, unconfirmed, and rejected-name entries are not requested,
-  results stay in the session, and the network check does not verify installed
-  state, declared-range compatibility, advisories, or fixes.
+- Compare direct registry-identified resolved versions with current npm,
+  crates.io, PyPI, and Packagist latest releases only after explicit
+  confirmation. The check sends only package names to fixed endpoints for at
+  most 100 distinct direct package versions with bounded concurrency, timeouts,
+  redirects, and response sizes; local, transitive, unconfirmed, and
+  rejected-name entries are not requested, results stay in the session, and the
+  network check does not verify installed state, declared-range compatibility,
+  advisories, or fixes.
 - Check registry-identified resolved packages against OSV.dev only after
   explicit confirmation. The check sends only package names, versions, and
   ecosystems to fixed endpoints with bounded queries, timeouts, concurrency, and
@@ -52,10 +58,10 @@ stable release exists yet.
   reparse-point paths, keeps metadata under the registered root, caps checked
   packages at 200, each metadata file at 256 KiB, and total reads at 4 MiB,
   reports match, mismatch, missing, and unverified states plus skipped entries
-  and truncation, and keeps results session-only. Cargo installed state, pnpm
-  symlink layouts, Yarn Plug'n'Play, transitive-package installed state,
-  declared-range compatibility, and package.json contents beyond name and
-  version are not checked.
+  and truncation, and keeps results session-only. Cargo, Python, and Composer
+  installed state, pnpm symlink layouts, Yarn Plug'n'Play, transitive-package
+  installed state, declared-range compatibility, and package.json contents
+  beyond name and version are not checked.
 - API inspector collections, folders, saved requests, environments, variable
   placeholders, authentication helpers, and bounded request history. Collection
   and environment metadata plus redacted history are stored by the local engine

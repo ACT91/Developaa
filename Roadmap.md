@@ -87,7 +87,7 @@ offline without an account.
 | Diagnostics | Normalization, deduplication, severity filtering, health score, priority queue |
 | Git | Engine-side status collection with local git; connector publications |
 | Environment | Git, Node.js, npm, Python, Rust, and Docker probes; declared-requirement comparison; manifests; npm scripts |
-| Dependencies | Direct declarations from seven manifest formats; resolved versions from `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, and `Cargo.lock`; explicit local npm-only installed-state check; CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup; explicit npm/crates.io latest-release comparison |
+| Dependencies | Direct declarations from seven manifest formats; resolved versions from `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`, `poetry.lock`, `Pipfile.lock`, and `composer.lock`; explicit local npm-only installed-state check; CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup; explicit npm/crates.io/PyPI/Packagist latest-release comparison |
 | Services | Declared npm scripts, duplicate-start guard, bounded session output, restart, process-tree stop, session exit status, and liveness/exact-PID listener display |
 | Ports | Local TCP listeners with process metadata and exact-PID service correlation |
 | API inspector | HTTP/HTTPS requests, collections, environments, redacted history, keyring secrets, import/export |
@@ -141,20 +141,24 @@ These are not hidden defects; they are the remaining scope.
 - Environment inspection does not install, switch, or pin runtimes.
 - Dependency inventory reads direct declarations and resolved versions from
   root-level `package-lock.json`, `pnpm-lock.yaml` (`packages` section),
-  `yarn.lock` (Classic and Berry), and `Cargo.lock`, can export a CycloneDX 1.5
-  SBOM of that resolved snapshot, can compare direct registry-identified
-  resolved versions with current npm and crates.io latest releases on an
-  explicit, confirmed action, can check registry-identified resolved versions
-  against OSV.dev on a separate explicit, confirmed action, and can compare
-  direct registry-identified npm entries resolved in `package-lock.json`,
+  `yarn.lock` (Classic and Berry), `Cargo.lock`, `poetry.lock`, `Pipfile.lock`,
+  and `composer.lock`, can export a CycloneDX 1.5 SBOM of that resolved
+  snapshot, can compare direct registry-identified resolved versions with
+  current npm, crates.io, PyPI, and Packagist latest releases on an explicit,
+  confirmed action, can check registry-identified resolved versions against
+  OSV.dev on a separate explicit, confirmed action, and can compare direct
+  registry-identified npm entries resolved in `package-lock.json`,
   `pnpm-lock.yaml`, or `yarn.lock` with `node_modules/<package>/package.json`
   metadata on an explicit local action. The local installed-state check reads at
   most 200 packages, 256 KiB per metadata file, and 4 MiB total, rejects
   symlinks and platform reparse points, makes no network request or write, and
   keeps results session-only; pnpm symlink layouts and Yarn Plug'n'Play
-  projects appear unverified or missing. It does not check Cargo installed
-  packages, transitive packages, declared-range compatibility, other lockfile
-  formats (Poetry, Pipfile, Composer, go.sum), or automatic advisory feeds.
+  projects appear unverified or missing. It does not check Cargo, Python, or
+  Composer installed state, transitive packages, declared-range compatibility,
+  `go.sum` (reported but not parsed because its checksum entries are not a
+  resolved snapshot), or automatic advisory feeds. Custom-registry, git,
+  direct-URL, and unconfirmed lockfile entries are parsed but not treated as
+  public registry identities.
 - Git is read-only. Staging, committing, branch switching, and full history
   views are not implemented.
 - Listening-port correlation is exact-PID only. Child processes may listen under
@@ -409,7 +413,8 @@ security mistake.
 ### Milestone 3 — Daily-driver completeness
 
 **Status:** Complete — all eight delivery slices implemented. Explicit
-exclusions: Cargo installed-state and declared-range compatibility checks,
+exclusions: Cargo, Python, and Composer installed-state checks, `go.sum`
+parsing, declared-range compatibility checks,
 container logs, container `exec`/`rm`, and Compose launch are not implemented.
 **Relative size:** XL, split into smaller releases
 **Depends on:** M1 and M2 for safe storage and releases
@@ -427,7 +432,7 @@ surfaces land before credential-backed persistence and new network actions.
 | 1 | First-run onboarding and truthful empty states | 7 | Complete |
 | 2 | Git workspace depth: history, changed-file details, and branch visibility; no staging or committing | 6 | Complete |
 | 3 | Environment profiles: expected runtime compared with what is installed, with actionable guidance and no silent installation | 4 | Complete |
-| 4 | Dependency intelligence: declared, installed, and resolved state; explicit advisory check; SBOM export | 5 | Complete — resolved versions, CycloneDX 1.5 SBOM export, the explicit OSV.dev advisory check, the explicit npm/crates.io latest-release comparison for direct resolved versions, and the explicit local npm-only installed-state check for direct registry-identified entries are complete; Cargo installed state and declared-range compatibility are not checked |
+| 4 | Dependency intelligence: declared, installed, and resolved state; explicit advisory check; SBOM export | 5 | Complete — resolved versions for npm, Cargo, Python, and Composer lockfiles, CycloneDX 1.5 SBOM export, the explicit OSV.dev advisory check, the explicit npm/crates.io/PyPI/Packagist latest-release comparison for direct resolved versions, and the explicit local npm-only installed-state check for direct registry-identified entries are complete; Cargo, Python, and Composer installed state, declared-range compatibility, and `go.sum` parsing are not checked |
 | 5 | API inspector persistence: collections, environments, history, keyring secrets, import/export, and redaction | 1 | Complete |
 | 6 | Database inspector depth: keyring profiles, schema tree, history, cancellation, result export, and additional drivers | 2 | Complete — PostgreSQL, MySQL, and SQLite drivers with keyring profiles, schema tree, bounded history, explicit query cancellation, and CSV/JSON result export |
 | 7 | Services reliability: opt-in persisted logs with retention, restart, health checks, and bounded container integration | 3 | Complete — duplicate-start guard, bounded output lines, restart controls, session exit status, liveness/exact-PID listener display, opt-in persisted logs with bounded retention, explicit HTTP health probes, and Docker inspection plus confirmed start/stop/restart controls are implemented; container logs, `exec`/`rm`, and Compose launch are out of scope |
@@ -486,19 +491,21 @@ surfaces land before credential-backed persistence and new network actions.
 
 5. **Dependency intelligence.**
    Read resolved versions from lockfiles (`package-lock.json`, `pnpm-lock.yaml`
-   packages, `yarn.lock` Classic/Berry, and `Cargo.lock` are implemented),
-   export a CycloneDX 1.5 SBOM of the resolved snapshot (implemented), compare
-   direct resolved versions with current npm and crates.io latest releases on an
-   explicit network action (implemented), check advisories through an explicit,
-   confirmed OSV.dev lookup (implemented), and distinguish declared, resolved,
-   and installed states. An explicit local installed-state action (implemented)
+   packages, `yarn.lock` Classic/Berry, `Cargo.lock`, `poetry.lock`,
+   `Pipfile.lock`, and `composer.lock` are implemented), export a CycloneDX 1.5
+   SBOM of the resolved snapshot (implemented), compare direct resolved versions
+   with current npm, crates.io, PyPI, and Packagist latest releases on an explicit
+   network action (implemented), check advisories through an explicit, confirmed
+   OSV.dev lookup (implemented), and distinguish declared, resolved, and
+   installed states. An explicit local installed-state action (implemented)
    reads `node_modules/<package>/package.json` metadata for direct
    registry-identified npm entries resolved in `package-lock.json`,
    `pnpm-lock.yaml`, or `yarn.lock`, with no network access or writes and
    bounded package, file, and byte limits; pnpm symlink layouts and Yarn
-   Plug'n'Play projects appear unverified or missing. Cargo installed state,
-   transitive-package installed state, Poetry/Pipfile/Composer lockfiles, and
-   declared-range compatibility with the latest release are not checked.
+   Plug'n'Play projects appear unverified or missing. Cargo, Python, and
+   Composer installed state, transitive-package installed state, `go.sum`
+   parsing, and declared-range compatibility with the latest release are not
+   checked.
 
 6. **Git workspace depth.**
    Add commit history, changed-file details, and branch visibility. Decide
