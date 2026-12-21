@@ -87,7 +87,7 @@ offline without an account.
 | Diagnostics | Normalization, deduplication, severity filtering, health score, priority queue |
 | Git | Engine-side status collection with local git; connector publications |
 | Environment | Git, Node.js, npm, Python, Rust, and Docker probes; declared-requirement comparison; manifests; npm scripts |
-| Dependencies | Direct declarations from seven manifest formats; resolved versions from `package-lock.json` and `Cargo.lock`; explicit local npm-only installed-state check; CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup; explicit npm/crates.io latest-release comparison |
+| Dependencies | Direct declarations from seven manifest formats; resolved versions from `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, and `Cargo.lock`; explicit local npm-only installed-state check; CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup; explicit npm/crates.io latest-release comparison |
 | Services | Declared npm scripts, duplicate-start guard, bounded session output, restart, process-tree stop, session exit status, and liveness/exact-PID listener display |
 | Ports | Local TCP listeners with process metadata and exact-PID service correlation |
 | API inspector | HTTP/HTTPS requests, collections, environments, redacted history, keyring secrets, import/export |
@@ -140,18 +140,21 @@ These are not hidden defects; they are the remaining scope.
   without changing listener health.
 - Environment inspection does not install, switch, or pin runtimes.
 - Dependency inventory reads direct declarations and resolved versions from
-  root-level `package-lock.json` and `Cargo.lock`, can export a CycloneDX 1.5
+  root-level `package-lock.json`, `pnpm-lock.yaml` (`packages` section),
+  `yarn.lock` (Classic and Berry), and `Cargo.lock`, can export a CycloneDX 1.5
   SBOM of that resolved snapshot, can compare direct registry-identified
   resolved versions with current npm and crates.io latest releases on an
   explicit, confirmed action, can check registry-identified resolved versions
   against OSV.dev on a separate explicit, confirmed action, and can compare
-  direct registry-identified npm entries resolved in `package-lock.json` with
-  `node_modules/<package>/package.json` metadata on an explicit local action.
-  The local installed-state check reads at most 200 packages, 256 KiB per
-  metadata file, and 4 MiB total, rejects symlinks and platform reparse points,
-  makes no network request or write, and keeps results session-only. It does not
-  check Cargo installed packages, transitive packages, declared-range
-  compatibility, other lockfile formats, or automatic advisory feeds.
+  direct registry-identified npm entries resolved in `package-lock.json`,
+  `pnpm-lock.yaml`, or `yarn.lock` with `node_modules/<package>/package.json`
+  metadata on an explicit local action. The local installed-state check reads at
+  most 200 packages, 256 KiB per metadata file, and 4 MiB total, rejects
+  symlinks and platform reparse points, makes no network request or write, and
+  keeps results session-only; pnpm symlink layouts and Yarn Plug'n'Play
+  projects appear unverified or missing. It does not check Cargo installed
+  packages, transitive packages, declared-range compatibility, other lockfile
+  formats (Poetry, Pipfile, Composer, go.sum), or automatic advisory feeds.
 - Git is read-only. Staging, committing, branch switching, and full history
   views are not implemented.
 - Listening-port correlation is exact-PID only. Child processes may listen under
@@ -482,18 +485,20 @@ surfaces land before credential-backed persistence and new network actions.
    switching must be explicit, reversible, and never silent.
 
 5. **Dependency intelligence.**
-   Read resolved versions from lockfiles (`package-lock.json` and `Cargo.lock`
-   are implemented), export a CycloneDX 1.5 SBOM of the resolved snapshot
-   (implemented), compare direct resolved versions with current npm and
-   crates.io latest releases on an explicit network action (implemented), check
-   advisories through an explicit, confirmed OSV.dev lookup (implemented), and
-   distinguish declared, resolved, and installed states. An explicit local
-   installed-state action (implemented) reads
-   `node_modules/<package>/package.json` metadata for direct registry-identified
-   npm entries resolved in `package-lock.json`, with no network access or writes
-   and bounded package, file, and byte limits. Cargo installed state,
-   transitive-package installed state, and declared-range compatibility with the
-   latest release are not checked.
+   Read resolved versions from lockfiles (`package-lock.json`, `pnpm-lock.yaml`
+   packages, `yarn.lock` Classic/Berry, and `Cargo.lock` are implemented),
+   export a CycloneDX 1.5 SBOM of the resolved snapshot (implemented), compare
+   direct resolved versions with current npm and crates.io latest releases on an
+   explicit network action (implemented), check advisories through an explicit,
+   confirmed OSV.dev lookup (implemented), and distinguish declared, resolved,
+   and installed states. An explicit local installed-state action (implemented)
+   reads `node_modules/<package>/package.json` metadata for direct
+   registry-identified npm entries resolved in `package-lock.json`,
+   `pnpm-lock.yaml`, or `yarn.lock`, with no network access or writes and
+   bounded package, file, and byte limits; pnpm symlink layouts and Yarn
+   Plug'n'Play projects appear unverified or missing. Cargo installed state,
+   transitive-package installed state, Poetry/Pipfile/Composer lockfiles, and
+   declared-range compatibility with the latest release are not checked.
 
 6. **Git workspace depth.**
    Add commit history, changed-file details, and branch visibility. Decide

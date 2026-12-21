@@ -170,19 +170,22 @@ session-scoped and are not persisted.
 The desktop and the local IPC `dependencies/get` method read only the supported
 dependency manifests and recognized lockfiles at the registered project root:
 `package.json`, `Cargo.toml`, `pyproject.toml`, `requirements.txt`, `Pipfile`,
-`go.mod`, `composer.json`, `package-lock.json`, and `Cargo.lock`. They return
-direct declarations with their declared requirement, scope, and source manifest,
-plus resolved versions from the supported lockfiles with a direct, local, or
-transitive marker. Local means a Cargo.lock package without a registry source,
-such as a workspace member or path dependency. Other lockfile formats are
-reported by name without being parsed. The inventory itself does not read
-installed package directories, query a registry, or check advisories. Lockfile
-reads are bounded by file size and entry count. The inventory is computed on
-request and is not persisted.
+`go.mod`, `composer.json`, `package-lock.json`, `Cargo.lock`, `pnpm-lock.yaml`,
+and `yarn.lock`. They return direct declarations with their declared
+requirement, scope, and source manifest, plus resolved versions from the
+supported lockfiles with a direct, local, or transitive marker. Local means a
+Cargo.lock package without a registry source, such as a workspace member or path
+dependency, a pnpm package whose resolution is a directory or link, or a Yarn
+workspace, portal, link, or file resolution. Other lockfile formats are reported
+by name without being parsed. The inventory
+itself does not read installed package directories, query a registry, or check
+advisories. Lockfile reads are bounded by file size and entry count. The
+inventory is computed on request and is not persisted.
 
 A separate explicit local action (desktop command or IPC
 `dependencies/installed`, used by `developaa dependencies --installed`) verifies
-direct registry-identified npm entries resolved in `package-lock.json` against
+direct registry-identified npm entries resolved in `package-lock.json`,
+`pnpm-lock.yaml`, or `yarn.lock` against
 `node_modules/<package>/package.json` metadata. It checks at most 200 distinct
 direct npm package versions; transitive entries are not checked, and direct
 local, git, unconfirmed, Cargo, and rejected-name entries are skipped and
@@ -195,9 +198,10 @@ name, and versions must be short ASCII version tokens. Results report match,
 mismatch, missing, or unverified per package, plus checked and skipped counts
 and whether a safety limit truncated the check. Only the matching package name
 and validated version are returned; the action uses no network, asks for no
-confirmation, writes nothing, and keeps results session-only. It does not check
-Cargo or transitive installed state, declared-range compatibility, or
-advisories.
+confirmation, writes nothing, and keeps results session-only. pnpm symlink
+layouts and Yarn Plug'n'Play projects have no regular `node_modules` metadata
+and appear unverified or missing. It does not check Cargo or transitive
+installed state, declared-range compatibility, or advisories.
 
 On explicit action, the resolved snapshot can be exported as a CycloneDX 1.5
 JSON SBOM. The export re-reads the root manifests and lockfiles, includes the
@@ -378,9 +382,9 @@ remote. Control results are session-only.
 Cross-project search runs in the desktop and reads existing local data on
 request. It assembles an in-memory snapshot from the engine's registered
 project summaries and diagnostics, the bounded dependency inventory (supported
-manifests and root-level `package-lock.json`/`Cargo.lock`) for at most 50
-available projects, and the local TCP listener inspection described above. It
-does not read source files or installed package directories, and it contacts no
+manifests and root-level `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, and
+`Cargo.lock`) for at most 50 available projects, and the local TCP listener
+inspection described above. It does not read source files or installed package directories, and it contacts no
 network service.
 
 The index is bounded to 200 projects, 2,000 diagnostics, 1,500 declared
@@ -716,11 +720,11 @@ The desktop command surface is deliberately bounded:
 - `inspect_dependencies` — direct declarations from supported manifests plus
   resolved versions from root-level lockfiles in a registered workspace;
 - `check_dependency_installed_state` — an explicit local check of direct
-  registry-identified npm entries resolved in `package-lock.json` against
-  `node_modules/<package>/package.json` metadata; bounded to 200 checked
-  packages, 256 KiB per metadata file, and 4 MiB total reads, with canonical
-  root containment and symlink/reparse-point rejection; no network, writes, or
-  persistence, and results are session-only;
+  registry-identified npm entries resolved in `package-lock.json`,
+  `pnpm-lock.yaml`, or `yarn.lock` against `node_modules/<package>/package.json`
+  metadata; bounded to 200 checked packages, 256 KiB per metadata file, and
+  4 MiB total reads, with canonical root containment and symlink/reparse-point
+  rejection; no network, writes, or persistence, and results are session-only;
 - `export_dependency_sbom` — an explicit CycloneDX 1.5 JSON export of the
   resolved dependency snapshot to a new local file outside application data;
 - `check_dependency_updates` — an explicit npm/crates.io latest-release lookup

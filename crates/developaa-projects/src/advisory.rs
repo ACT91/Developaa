@@ -363,6 +363,40 @@ mod tests {
     }
 
     #[test]
+    fn prepares_queries_for_pnpm_and_yarn_entries() {
+        let mut pnpm = entry("react", "18.3.1", "pnpm-lock.yaml", false);
+        pnpm.direct = true;
+        let mut berry = entry("vite", "5.4.0", "yarn.lock", false);
+        berry.resolved = Some("vite@npm:5.4.0".to_string());
+        let mut classic = npm_entry("react-dom", "18.3.1");
+        classic.source = "yarn.lock".to_string();
+        let mut yarn_git = entry("custom", "1.0.0", "yarn.lock", false);
+        yarn_git.resolved = Some("custom@https://github.com/example/custom.git#abc".to_string());
+        let mut berry_alias = entry("alias", "1.0.0", "yarn.lock", false);
+        berry_alias.resolved = Some("alias@npm:real@1.0.0".to_string());
+        let mut pnpm_git = entry("pnpm-git", "1.0.0", "pnpm-lock.yaml", false);
+        pnpm_git.resolved = Some("git+https://github.com/example/pnpm-git.git#abc".to_string());
+
+        let prepared = prepare_queries(&[pnpm, berry, classic, yarn_git, berry_alias, pnpm_git]);
+        assert_eq!(prepared.targets.len(), 3);
+        assert_eq!(prepared.skipped, 3);
+        assert!(!prepared.truncated);
+        let source_for = |name: &str| {
+            prepared
+                .targets
+                .iter()
+                .find(|item| item.name == name)
+                .map(|item| (item.ecosystem.as_str(), item.source.as_str()))
+        };
+        assert_eq!(source_for("react"), Some(("npm", "pnpm-lock.yaml")));
+        assert_eq!(source_for("vite"), Some(("npm", "yarn.lock")));
+        assert_eq!(source_for("react-dom"), Some(("npm", "yarn.lock")));
+        assert_eq!(source_for("custom"), None);
+        assert_eq!(source_for("alias"), None);
+        assert_eq!(source_for("pnpm-git"), None);
+    }
+
+    #[test]
     fn merges_duplicate_packages_and_preserves_direct_state() {
         let mut first = npm_entry("react", "18.3.1");
         first.direct = false;

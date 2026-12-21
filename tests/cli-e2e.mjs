@@ -232,6 +232,14 @@ try {
     path.join(projectDir, "node_modules", "react", "package.json"),
     JSON.stringify({ name: "react", version: "18.0.0" })
   );
+  await writeFile(
+    path.join(projectDir, "pnpm-lock.yaml"),
+    "lockfileVersion: '9.0'\npackages:\n  pnpm-transitive@1.2.3:\n    resolution: {integrity: sha512-abc}\n"
+  );
+  await writeFile(
+    path.join(projectDir, "yarn.lock"),
+    'yarn-transitive@^2.0.0:\n  version "2.0.1"\n  resolved "https://registry.yarnpkg.com/yarn-transitive/-/yarn-transitive-2.0.1.tgz"\n'
+  );
 
   log("Building developaa-daemon and developaa");
   execFileSync("cargo", ["build", "-p", "developaa-daemon", "--locked"], {
@@ -443,6 +451,24 @@ try {
         item.name === "react" &&
         item.version === "18.0.0" &&
         item.direct === true
+    )
+  );
+  assert.ok(
+    dependencies.inventory.locked.some(
+      (item) =>
+        item.name === "pnpm-transitive" &&
+        item.version === "1.2.3" &&
+        item.direct === false &&
+        item.source === "pnpm-lock.yaml"
+    )
+  );
+  assert.ok(
+    dependencies.inventory.locked.some(
+      (item) =>
+        item.name === "yarn-transitive" &&
+        item.version === "2.0.1" &&
+        item.direct === false &&
+        item.source === "yarn.lock"
     )
   );
   assert.equal(dependencies.installed, undefined);

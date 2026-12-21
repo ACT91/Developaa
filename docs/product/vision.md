@@ -112,18 +112,18 @@ The desktop probes installed Git, Node.js, npm, Python, Rust, and Docker version
 for a selected workspace. It lists manifests at the project root and scripts
 declared in `package.json`. A dependency inventory reads direct declarations
 from supported manifests and resolved versions from root-level
-`package-lock.json` and `Cargo.lock`, and shows package, requirement, scope,
-resolved version, and source file.
+`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, and `Cargo.lock`, and shows
+package, requirement, scope, resolved version, and source file.
 
 **Current:** environment profiles compare declared requirements with versions
 on `PATH`, and dependency inventory links direct declarations with resolved
 versions. An explicit local action compares direct registry-identified npm
-entries resolved in `package-lock.json` with
+entries resolved in `package-lock.json`, `pnpm-lock.yaml`, or `yarn.lock` with
 `node_modules/<package>/package.json` metadata (name and version only), subject
 to path-containment, symlink/reparse-point rejection, and size limits; it uses
-no network and writes nothing. Cargo installed-package verification,
-declared-range compatibility, automatic advisory feeds, runtime installation,
-and version switching are not implemented. Direct registry-identified resolved
+no network and writes nothing. Cargo installed-package verification, pnpm
+symlink layouts, Yarn Plug'n'Play, declared-range compatibility, automatic
+advisory feeds, runtime installation, and version switching are not implemented. Direct registry-identified resolved
 versions can be compared with current npm and crates.io latest releases after
 explicit confirmation, and resolved entries with a confirmed registry identity
 can be checked against OSV.dev after separate explicit confirmation.
@@ -196,10 +196,10 @@ value.
 inventory can be exported as a CycloneDX 1.5 SBOM, direct resolved versions can
 be compared with current npm and crates.io latest releases, and registry-identified
 entries can be checked against OSV.dev, each on an explicit, confirmed action.
-Direct registry-identified npm entries resolved in `package-lock.json` can also
-be checked against local `node_modules` metadata on an explicit local action
-with no network access. Package reachability analysis and broader advisory
-intelligence are planned.
+Direct registry-identified npm entries resolved in `package-lock.json`,
+`pnpm-lock.yaml`, or `yarn.lock` can also be checked against local
+`node_modules` metadata on an explicit local action with no network access.
+Package reachability analysis and broader advisory intelligence are planned.
 
 ## 5. Capability areas
 
@@ -207,7 +207,7 @@ intelligence are planned.
 | --- | --- | --- |
 | Project Intelligence | Available | Dashboard, diagnostics, engine-collected git state, activity, health score, project views |
 | Environment Inspector | Available | Toolchain probes with declared-requirement comparison, manifests, npm scripts per workspace; no install or switch |
-| Dependency Inventory | Available | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`; direct, local, and transitive markers; explicit local npm-only installed-state check for direct registry-identified entries (no network or writes); CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup; explicit npm/crates.io latest-release comparison for direct resolved versions; Cargo installed state, declared-range compatibility, and fix data not checked |
+| Dependency Inventory | Available | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json`, `pnpm-lock.yaml` (`packages` section), `yarn.lock` (Classic and Berry), and `Cargo.lock`; direct, local, and transitive markers; explicit local npm-only installed-state check for direct registry-identified entries (no network or writes); CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup; explicit npm/crates.io latest-release comparison for direct resolved versions; Cargo installed state, declared-range compatibility, and fix data not checked |
 | Services & Process Output | Available | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr, opt-in bounded local persisted logs with retention/clear controls, restart, exit status, exact-PID listener health display, explicit HTTP health probes, and Docker container inspection with confirmed start/stop/restart controls and exact Compose working-directory attribution; no container logs, `exec`/`rm`, or Compose launch |
 | Cross-project Search | Available | Bounded local in-memory index over project metadata, diagnostics, declared and resolved dependencies, local TCP listeners, and desktop actions, with truncation/failure reporting and project links; source files are not indexed |
 | Local Ports | Available | TCP listeners with process metadata and exact-PID managed-service correlation |
@@ -243,7 +243,8 @@ should be introduced only with clear versioning and rollback.
 
 The dependency inventory is a declaration and lockfile view, not a package
 manager. It reads direct declarations from supported manifests, labels their
-scope, and links them to resolved versions from `package-lock.json` and
+scope, and links them to resolved versions from `package-lock.json`,
+`pnpm-lock.yaml` (`packages` section), `yarn.lock` (Classic and Berry), and
 `Cargo.lock`. The resolved snapshot can be exported as a CycloneDX 1.5 JSON
 SBOM to a new local file; package URLs are derived from lockfile entries and the
 export carries no license, hash, installed-state, or advisory data. On separate
@@ -252,7 +253,7 @@ registry-identified resolved versions with current npm and crates.io latest
 releases, sending only package names, or checks registry-identified entries
 against OSV.dev, sending only package names, versions, and ecosystems. A
 separate explicit local action checks direct registry-identified npm entries
-resolved in `package-lock.json` against
+resolved in `package-lock.json`, `pnpm-lock.yaml`, or `yarn.lock` against
 `node_modules/<package>/package.json` metadata: it reads only the matching
 package name and validated version, rejects symlinked and platform reparse-point
 paths, keeps metadata under the registered root, caps checked packages at 200,
@@ -262,9 +263,10 @@ uses no network, and writes nothing. The read-only task-oriented CLI exposes the
 dependency inventory, the local npm installed-state check, environment
 inspection, and port listing through the same engine and shared
 `developaa-environment` crate; it does not expose the confirmed network checks
-or any mutation. Cargo and transitive-package installed state, declared-range
-compatibility, other lockfile formats, automated advisory
-feeds, reachability, and fix guidance remain future work.
+or any mutation. Cargo and transitive-package installed state, pnpm symlink
+layouts, Yarn Plug'n'Play, declared-range compatibility, other lockfile
+formats, automated advisory feeds, reachability, and fix guidance remain future
+work.
 
 ### 5.3 Services and logs
 

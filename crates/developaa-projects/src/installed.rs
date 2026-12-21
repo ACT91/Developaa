@@ -412,6 +412,42 @@ mod tests {
     }
 
     #[test]
+    fn prepares_pnpm_and_yarn_registry_targets() {
+        let pnpm = LockedDependency {
+            name: "react".to_string(),
+            version: "18.3.1".to_string(),
+            source: "pnpm-lock.yaml".to_string(),
+            direct: true,
+            local: false,
+            resolved: None,
+            scope: None,
+        };
+        let yarn = LockedDependency {
+            name: "vite".to_string(),
+            version: "5.4.0".to_string(),
+            source: "yarn.lock".to_string(),
+            direct: true,
+            local: false,
+            resolved: Some("vite@npm:5.4.0".to_string()),
+            scope: None,
+        };
+        let mut custom = npm_entry("custom", "1.0.0");
+        custom.source = "yarn.lock".to_string();
+        custom.resolved = Some("custom@https://github.com/example/custom.git#abc".to_string());
+        let prepared = prepare_targets(&[pnpm, yarn, custom]);
+        assert_eq!(prepared.targets.len(), 2);
+        assert_eq!(prepared.skipped, 1);
+        assert!(prepared
+            .targets
+            .iter()
+            .any(|item| item.name == "react" && item.source == "pnpm-lock.yaml"));
+        assert!(prepared
+            .targets
+            .iter()
+            .any(|item| item.name == "vite" && item.source == "yarn.lock"));
+    }
+
+    #[test]
     fn caps_the_number_of_prepared_targets() {
         let entries: Vec<_> = (0..=MAX_INSTALLED_PACKAGES)
             .map(|index| npm_entry(&format!("package{index}"), "1.0.0"))

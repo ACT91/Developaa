@@ -18,8 +18,9 @@ start/stop/restart lifecycle actions on explicit action, compares direct
 registry-identified
 resolved dependency versions with current npm/crates.io latest releases, checks
 resolved versions against OSV.dev on explicit actions, and compares direct
-registry-identified npm entries resolved in `package-lock.json` with local
-`node_modules` metadata on an explicit local action. It scans project text
+registry-identified npm entries resolved in `package-lock.json`,
+`pnpm-lock.yaml`, or `yarn.lock` with local `node_modules` metadata on an
+explicit local action. It scans project text
 for credential patterns, previews source files, and runs local `.dap` plugins.
 
 The review covers the repository at `0.1.0`, including:
@@ -211,9 +212,10 @@ by registered workspace ID.
 
 The local npm installed-state check re-reads the dependency inventory and reads
 only `node_modules/<package>/package.json` metadata for at most 200 distinct
-direct registry-identified npm entries resolved in `package-lock.json`. Direct
-Cargo, local, git, unconfirmed, and rejected-name entries are skipped and
-counted; transitive packages are not checked. The project root is canonicalized;
+direct registry-identified npm entries resolved in `package-lock.json`,
+`pnpm-lock.yaml`, or `yarn.lock`. Direct Cargo, local, git, unconfirmed, and
+rejected-name entries are skipped and counted; transitive packages are not
+checked. The project root is canonicalized;
 `node_modules`, each package/scope directory, and `package.json` are checked with
 symlink metadata so symlinks and platform reparse points are rejected, and the
 canonical metadata path must remain under the root. Only the matching manifest
@@ -478,8 +480,9 @@ unless the reviewer can show a higher-impact consequence:
   results reflect third-party registry state, and neither check establishes
   installed state, reachability, fixes, or declared-range compatibility;
 - the local npm installed-state check covers only direct registry-identified
-  npm entries resolved in `package-lock.json` under the registered root; Cargo
-  and transitive packages, hoisted/pnpm layouts, stale or hand-edited metadata,
+  npm entries resolved in `package-lock.json`, `pnpm-lock.yaml`, or `yarn.lock`
+  under the registered root; Cargo and transitive packages, hoisted workspace or
+  pnpm symlink layouts, Yarn Plug'n'Play, stale or hand-edited metadata,
   declared-range compatibility, advisories, and fixes are not covered, and
   results may be missing or unverified;
 - `style-src 'unsafe-inline'` remains in the CSP;

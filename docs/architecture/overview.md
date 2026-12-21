@@ -447,7 +447,7 @@ password. Schema snapshots and query result rows are not persisted.
 | Neovim connector | Current | Metadata only; pure Lua over `vim.uv` pipes; same protocol limits and retry/reconnect behavior; headless conformance checks |
 | Connector conformance | Current | Reusable local kit (`tests/connector-kit.mjs`) and suite (`tests/connector-conformance.mjs`) for wire protocol 1.0, the compiled VS Code client, the headless Neovim connector, and the Java JetBrains core via its probe; guide and checklist in `docs/protocol/connectors.md` |
 | Environment inspector | Current | Base toolchain probes, requirement-driven package-manager probes, declared-version comparison, manifests, and npm scripts per workspace. Read-only: no install or switch |
-| Dependency inventory | Current | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json` and `Cargo.lock`. Direct, local, and transitive entries are marked; the resolved snapshot can be exported as CycloneDX 1.5 JSON, direct registry-identified resolved versions can be compared with current npm/crates.io latest releases on explicit action, registry-identified entries can be checked against OSV.dev on explicit action, and direct registry-identified npm entries can be compared with local `node_modules` metadata on explicit local action with no network access. Cargo installed state, declared-range compatibility, and fix data are not checked |
+| Dependency inventory | Current | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json`, `pnpm-lock.yaml` (`packages` section), `yarn.lock` (Classic and Berry), and `Cargo.lock`. Direct, local, and transitive entries are marked; the resolved snapshot can be exported as CycloneDX 1.5 JSON, direct registry-identified resolved versions can be compared with current npm/crates.io latest releases on explicit action, registry-identified entries can be checked against OSV.dev on explicit action, and direct registry-identified npm entries can be compared with local `node_modules` metadata on explicit local action with no network access. Cargo installed state, pnpm symlink layouts, Yarn Plug'n'Play, declared-range compatibility, and fix data are not checked |
 | Service manager | Current | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr (8 KiB lines with truncation marker), opt-in bounded local persisted logs with retention/clear controls and project-removal cleanup, restart, session exit status, and process-tree stop; explicit HTTP health probes send one bounded GET and report status/timing metadata for the session without changing listener health labels |
 | Local port inspection | Current | TCP listeners with process metadata; exact-PID correlation to managed services |
 | HTTP health probe | Current | Explicit one-shot GET to a validated HTTP/HTTPS URL with no embedded credentials, no redirect following, 5-second total and 3-second connect timeouts, 64 KiB discarded body-read bound, URL-omitting errors, and session-only status/timing output; no response headers/bodies, persistence, or automatic probing |
@@ -505,10 +505,12 @@ password. Schema snapshots and query result rows are not persisted.
   lockfiles. The inventory itself does not read dependency directories or
   contact registries. A separate explicit local action reads
   `node_modules/<package>/package.json` metadata for direct registry-identified
-  npm entries resolved in `package-lock.json`, with canonicalized root
+  npm entries resolved in `package-lock.json`, `pnpm-lock.yaml`, or `yarn.lock`,
+  with canonicalized root
   containment, symlink/reparse-point rejection, 200-package, 256 KiB-per-file,
   and 4 MiB-total limits, no network access, no writes, and session-only
-  results; Cargo and transitive-package installed state and declared-range
+  results; Cargo and transitive-package installed state, pnpm symlink layouts,
+  Yarn Plug'n'Play, and declared-range
   compatibility are not checked. Registry latest-release and advisory checks are
   separate explicit actions: the desktop confirms first, then the latest-release
   check sends only direct registry-identified package names to fixed npm/crates.io

@@ -385,20 +385,26 @@ function ProjectDependencies({
     );
   }, [installedReport, normalized]);
 
-  const lockSourceFor = (manifest: string) =>
+  const NPM_LOCKFILE_SOURCES = [
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+  ];
+
+  const lockSourcesFor = (manifest: string) =>
     manifest === "package.json"
-      ? "package-lock.json"
+      ? NPM_LOCKFILE_SOURCES
       : manifest === "Cargo.toml"
-        ? "Cargo.lock"
-        : null;
+        ? ["Cargo.lock"]
+        : [];
 
   const resolvedFor = (dependency: Dependency) => {
-    const source = lockSourceFor(dependency.manifest);
-    if (!source) {
+    const sources = lockSourcesFor(dependency.manifest);
+    if (sources.length === 0) {
       return null;
     }
-    const entries = (lockedByName.get(dependency.name) ?? []).filter(
-      (entry) => entry.source === source
+    const entries = (lockedByName.get(dependency.name) ?? []).filter((entry) =>
+      sources.includes(entry.source)
     );
     if (entries.length === 0) {
       return null;
@@ -543,7 +549,7 @@ function ProjectDependencies({
     installedReport?.packages.filter((pkg) => pkg.status !== "match").length ?? 0;
   const hasDirectNpmResolved =
     inventory?.locked.some(
-      (entry) => entry.direct && entry.source === "package-lock.json"
+      (entry) => entry.direct && NPM_LOCKFILE_SOURCES.includes(entry.source)
     ) ?? false;
 
   return (
@@ -891,7 +897,7 @@ function ProjectDependencies({
             <p className="text-[11px] text-muted-foreground">
               {inventory?.locked.length
                 ? "No resolved package matches the current filter."
-                : "No resolved versions were found in package-lock.json or Cargo.lock at the project root."}
+                : "No resolved versions were found in package-lock.json, pnpm-lock.yaml, yarn.lock, or Cargo.lock at the project root."}
             </p>
             <p className="mt-1 text-[10px] text-faint">
               Other lockfile formats are reported above but are not parsed yet.
@@ -1008,9 +1014,9 @@ function ProjectDependencies({
           {installedReport.checkedPackages === 0 ? (
             <p className="px-4 py-6 text-center text-[11px] text-muted-foreground">
               No direct registry-identified npm packages were available to
-              check. Only direct npm entries resolved in package-lock.json are
-              checked; Cargo, transitive, local, git, unconfirmed, and
-              rejected-name entries are skipped.
+              check. Only direct npm entries resolved in package-lock.json,
+              pnpm-lock.yaml, or yarn.lock are checked; Cargo, transitive,
+              local, git, unconfirmed, and rejected-name entries are skipped.
             </p>
           ) : installedRows.length === 0 ? (
             <p className="px-4 py-6 text-center text-[11px] text-muted-foreground">
@@ -1077,13 +1083,13 @@ function ProjectDependencies({
           )}
           <p className="border-t border-line px-3 py-2 text-[10px] text-faint">
             Reads node_modules/&lt;package&gt;/package.json on explicit action for
-            direct registry-identified npm entries in package-lock.json only.
-            Rejects symlinked or reparse-point paths and metadata outside the
-            project root, and caps checked packages at 200, each metadata file
-            at 256 KiB, and total metadata reads at 4 MiB. It does not check
-            Cargo packages, transitive packages, declared-range compatibility,
-            or advisories, and it does not modify project files or use the
-            network.
+            direct registry-identified npm entries in package-lock.json,
+            pnpm-lock.yaml, or yarn.lock only. Rejects symlinked or
+            reparse-point paths and metadata outside the project root, and
+            caps checked packages at 200, each metadata file at 256 KiB, and
+            total metadata reads at 4 MiB. It does not check Cargo packages,
+            transitive packages, declared-range compatibility, or advisories,
+            and it does not modify project files or use the network.
           </p>
         </Panel>
       ) : null}
@@ -1365,21 +1371,21 @@ function ProjectDependencies({
       <Panel title="Inventory boundary" flush>
         <p className="p-3 text-[10.5px] leading-relaxed text-muted-foreground">
           This inventory lists direct declarations from supported manifests and
-          resolved versions from root-level package-lock.json and Cargo.lock.
-          It does not read installed packages or query registries on load.
-          Installed-state checking is a separate local action that reads
-          package.json metadata under node_modules for direct registry-identified
-          npm packages in package-lock.json only; it does not check Cargo or
-          transitive packages, declared-range compatibility, or advisories.
-          Latest-version checks and advisory checks run only after confirmation:
-          latest-version checks send direct registry-identified package names to
-          registry.npmjs.org or crates.io and compare the lockfile-resolved
-          version with the current latest release; advisory checks send package
-          names, versions, and ecosystems to OSV.dev. Neither network check
-          proves installed state or whether declared ranges accept the latest
-          release. Other lockfile formats are not parsed. Cargo.lock packages
-          without a registry source, such as workspace members and path
-          dependencies, are marked local.
+          resolved versions from root-level package-lock.json, pnpm-lock.yaml,
+          yarn.lock, and Cargo.lock. It does not read installed packages or
+          query registries on load. Installed-state checking is a separate local
+          action that reads package.json metadata under node_modules for direct
+          registry-identified npm packages in package-lock.json, pnpm-lock.yaml,
+          or yarn.lock only; it does not check Cargo or transitive packages,
+          declared-range compatibility, or advisories. Latest-version checks and
+          advisory checks run only after confirmation: latest-version checks send
+          direct registry-identified package names to registry.npmjs.org or
+          crates.io and compare the lockfile-resolved version with the current
+          latest release; advisory checks send package names, versions, and
+          ecosystems to OSV.dev. Neither network check proves installed state or
+          whether declared ranges accept the latest release. Other lockfile
+          formats are not parsed. Cargo.lock packages without a registry source,
+          such as workspace members and path dependencies, are marked local.
           {inventory?.truncated
             ? " The inventory reached a safety limit; entries may be incomplete."
             : ""}
