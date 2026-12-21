@@ -18,37 +18,42 @@ projects and does not include sample workspaces or fabricated results.
 - Report a registered folder that was deleted, moved, or disconnected as
   `Path unavailable`. Stored metadata is retained, and the workspace can be
   removed without treating the missing folder as healthy.
-- Collect IDE diagnostics and activity through the authenticated VS Code
-  connector; normalize and deduplicate diagnostics and group them by project,
-  severity, file, and rule.
+- Collect IDE diagnostics and activity through the authenticated VS Code,
+  JetBrains, and Neovim connectors; normalize and deduplicate diagnostics and
+  group them by project, severity, file, and rule.
 - Read local Git branch, upstream, ahead/behind counts, file-level staged and
   worktree states, and a bounded recent-commit sample. Git is read-only:
   staging, committing, checkout, and history changes remain in the IDE or
   terminal.
 - Inspect direct dependencies from `package.json`, `Cargo.toml`, `pyproject.toml`,
   `requirements.txt`, `Pipfile`, `go.mod`, and `composer.json`, and resolved
-  versions from root-level `package-lock.json` and `Cargo.lock`. Resolved
-  entries mark direct, local (Cargo workspace or path), and transitive
-  packages. Other lockfile formats are reported but not parsed. The inventory
-  itself does not read installed packages. On an explicit local action, direct
-  registry-identified npm entries resolved in `package-lock.json` are compared
-  with `node_modules/<package>/package.json` metadata (name and version only):
-  the check rejects symlinked and reparse-point paths, keeps metadata under the
+  versions from root-level `package-lock.json`, `pnpm-lock.yaml` (packages
+  section), `yarn.lock` (Classic and Berry), and `Cargo.lock`. Resolved entries
+  mark direct, local (Cargo workspace or path; pnpm directory or link; Yarn
+  workspace, portal, link, or file), and transitive packages. Other lockfile
+  formats are reported but not parsed. The
+  inventory itself does not read installed packages. On an explicit local action,
+  direct registry-identified npm entries resolved in `package-lock.json`,
+  `pnpm-lock.yaml`, or `yarn.lock` are compared with
+  `node_modules/<package>/package.json` metadata (name and version only): the
+  check rejects symlinked and reparse-point paths, keeps metadata under the
   registered root, caps checked packages at 200, each metadata file at 256 KiB,
   and total reads at 4 MiB, reports match, mismatch, missing, and unverified
   states plus skipped entries and truncation, and performs no network access or
-  writes; results stay in the session. Cargo and transitive-package installed
-  state, declared-range compatibility, automatic advisory feeds, and fixes are
-  not included. The resolved snapshot can be exported as a CycloneDX 1.5 JSON
-  SBOM to a new local file; the export includes no license, hash, or advisory
-  data. Direct registry-identified resolved packages can be compared with
-  current npm and crates.io latest releases after explicit confirmation; only
-  package names are sent, results stay in the session, and the network check
-  does not verify installed state, declared-range compatibility, advisories, or
-  fixes. Registry-identified entries can also be checked against OSV.dev after
-  a separate explicit confirmation; only package names, versions, and
-  ecosystems are sent, results stay in the session, and the advisory check does
-  not prove installed state, reachability, or fixes.
+  writes; results stay in the session. pnpm symlink layouts and Yarn Plug'n'Play
+  projects have no regular `node_modules` metadata and appear unverified or
+  missing. Cargo and transitive-package installed state, declared-range
+  compatibility, automatic advisory feeds, and fixes are not included. The
+  resolved snapshot can be exported as a CycloneDX 1.5 JSON SBOM to a new local
+  file; the export includes no license, hash, or advisory data. Direct
+  registry-identified resolved packages can be compared with current npm and
+  crates.io latest releases after explicit confirmation; only package names are
+  sent, results stay in the session, and the network check does not verify
+  installed state, declared-range compatibility, advisories, or fixes.
+  Registry-identified entries can also be checked against OSV.dev after a
+  separate explicit confirmation; only package names, versions, and ecosystems
+  are sent, results stay in the session, and the advisory check does not prove
+  installed state, reachability, or fixes.
 - Preview one source file on demand inside a registered project root. The
   viewer is read-only and checks path containment, symlinks, sensitive files,
   encoding, binary content, and size.
@@ -61,12 +66,18 @@ projects and does not include sample workspaces or fabricated results.
 
 ## IDE connector protocol
 
-- The VS Code connector and engine negotiate protocol version and capabilities
-  during `initialize`, report incompatible versions with actionable structured
-  errors, check advertised methods before sending, preserve structured JSON-RPC
-  error details, retry `rate_limited` requests within a bounded budget, enforce
-  the 8 MiB frame/outbound-buffer limit, and reconnect and republish metadata
-  after handshake, heartbeat, or socket failures.
+- The VS Code, JetBrains, and Neovim connectors and the engine negotiate
+  protocol version and capabilities during `initialize`, report incompatible
+  versions with actionable structured errors, check advertised methods before
+  sending, preserve structured JSON-RPC error details, retry `rate_limited`
+  requests within a bounded budget, enforce the 8 MiB frame/outbound-buffer
+  limit, and reconnect and republish metadata after handshake, heartbeat, or
+  socket failures. Connectors send metadata only and never source contents,
+  diffs, terminal output, `.env` files, clipboard data, or credentials.
+- Each connector may run only one fixed, read-only
+  `git --no-optional-locks -C <root> status --porcelain=v2 --branch
+  --untracked-files=normal` invocation without a shell for git metadata; no
+  other process execution, shell, or project-file modification is allowed.
 - The engine applies a per-connection token bucket (default burst 80, 40
   requests/s), returns `-32006` with `retryAfterMs` when over budget, closes
   connections after 20 consecutive rate-limited frames, and bounds the outbound
@@ -76,7 +87,8 @@ projects and does not include sample workspaces or fabricated results.
   [`docs/protocol/connectors.md`](docs/protocol/connectors.md), and run the
   reusable local conformance kit (`tests/connector-kit.mjs`) through
   `tests/connector-conformance.mjs`. The suite covers the wire protocol and the
-  compiled VS Code client; JetBrains and Neovim connectors are not implemented.
+  compiled VS Code client, headless Neovim connector, and Java JetBrains core
+  via its conformance probe.
 
 ## Task-oriented CLI
 
@@ -270,9 +282,11 @@ cargo run -p developaa-daemon --bin developaa -- --help
 
 ## Current release gates
 
-Hosted CI runs formatting, Clippy, Rust and desktop tests, the connector build,
-IPC/CLI smoke tests and connector conformance suite, plugin platform tests, and
-the M1 performance gate on Windows, macOS, and Linux. It also builds unsigned MSI/NSIS, DMG, and DEB packages and
+Hosted CI runs formatting, Clippy, Rust and desktop tests, the connector
+builds (VS Code extension and JetBrains core/probe), IPC/CLI smoke tests, the
+connector conformance suite (VS Code, Neovim, and JetBrains core/probe), plugin
+platform tests, and the M1 performance gate on Windows, macOS, and Linux. It
+also builds unsigned MSI/NSIS, DMG, and DEB packages and
 runs clean-install smoke jobs that install, launch, authenticate, register and
 remove a temporary project, then uninstall. The MSI, DMG, and DEB smoke jobs
 pass on all three platforms.

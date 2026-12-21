@@ -1,0 +1,48 @@
+<idea-plugin>
+  <id>dev.developaa.jetbrains</id>
+  <name>Developaa</name>
+  <vendor>Developaa</vendor>
+  <description><![CDATA[
+    Metadata-only connector for the Developaa desktop workspace. Publishes
+    workspace metadata, normalized diagnostics, read-only git status, and the
+    active file path over authenticated local IPC. Source contents, diffs,
+    terminal output, .env files, clipboard data, and credentials are never sent.
+  ]]></description>
+
+  <depends>com.intellij.modules.platform</depends>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <postStartupActivity implementation="dev.developaa.jetbrains.DevelopaaStartupActivity"/>
+    <applicationConfigurable
+        id="dev.developaa.settings"
+        parentId="tools"
+        instance="dev.developaa.jetbrains.DevelopaaConfigurable"
+        displayName="Developaa"/>
+  </extensions>
+
+  <applicationListeners>
+    <listener class="dev.developaa.jetbrains.DevelopaaProjectListener"
+              topic="com.intellij.openapi.project.ProjectManagerListener"/>
+  </applicationListeners>
+
+  <actions>
+    <action id="Developaa.ShowStatus"
+            class="dev.developaa.jetbrains.ShowStatusAction"
+            text="Developaa Status"
+            description="Show Developaa connector status and privacy state">
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
+    <action id="Developaa.ShowLog"
+            class="dev.developaa.jetbrains.ShowLogAction"
+            text="Developaa Log"
+            description="Show recent Developaa connector log lines">
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
+    <action id="Developaa.Reconnect"
+            class="dev.developaa.jetbrains.ReconnectAction"
+            text="Reconnect Developaa"
+            description="Reconnect the Developaa connector to the desktop app">
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
+  </actions>
+</idea-plugin>

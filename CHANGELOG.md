@@ -21,7 +21,9 @@ stable release exists yet.
   Rust, Go, and Docker requirements with locally installed versions. Results
   are advisory; no installation, upgrade, or version switching is performed.
 - Dependency inventory links direct declarations with resolved versions from
-  root-level package-lock.json and Cargo.lock, marking direct, local, and
+  root-level package-lock.json, pnpm-lock.yaml (packages section), yarn.lock
+  (Classic and Berry), and Cargo.lock, marking direct, local (Cargo
+  workspace/path, pnpm directory/link, Yarn workspace/portal/link/file), and
   transitive packages. Other lockfile formats are reported but not parsed.
   The inventory itself does not read installed packages, and automatic advisory
   feeds are not read.
@@ -44,13 +46,14 @@ stable release exists yet.
   when OSV states it, stay in the session, and do not prove installed state,
   reachability, or fixes.
 - Check installed state locally on explicit action for direct registry-identified
-  npm entries resolved in package-lock.json by reading
-  node_modules/<package>/package.json metadata. The check is local-only with no
-  network access, confirmations, or writes; it rejects symlinked and reparse-point
-  paths, keeps metadata under the registered root, caps checked packages at 200,
-  each metadata file at 256 KiB, and total reads at 4 MiB, reports match,
-  mismatch, missing, and unverified states plus skipped entries and truncation,
-  and keeps results session-only. Cargo and transitive-package installed state,
+  npm entries resolved in package-lock.json, pnpm-lock.yaml, or yarn.lock by
+  reading node_modules/<package>/package.json metadata. The check is local-only
+  with no network access, confirmations, or writes; it rejects symlinked and
+  reparse-point paths, keeps metadata under the registered root, caps checked
+  packages at 200, each metadata file at 256 KiB, and total reads at 4 MiB,
+  reports match, mismatch, missing, and unverified states plus skipped entries
+  and truncation, and keeps results session-only. Cargo installed state, pnpm
+  symlink layouts, Yarn Plug'n'Play, transitive-package installed state,
   declared-range compatibility, and package.json contents beyond name and
   version are not checked.
 - API inspector collections, folders, saved requests, environments, variable

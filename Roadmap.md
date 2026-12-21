@@ -4,9 +4,9 @@
 > commitment, or a statement that the described work exists today.
 >
 > **Current baseline:** the local desktop application, embedded Rust engine,
-> read-only task-oriented CLI, VS Code connector, project intelligence,
-> environment and dependency inspection, service management, local port
-> inspection, API and database inspectors, security scan, source viewer, and
+> read-only task-oriented CLI, VS Code, JetBrains, and Neovim connectors, project
+> intelligence, environment and dependency inspection, service management, local
+> port inspection, API and database inspectors, security scan, source viewer, and
 > headless daemon are implemented.
 >
 > **Related documents:**
@@ -87,7 +87,7 @@ offline without an account.
 | Diagnostics | Normalization, deduplication, severity filtering, health score, priority queue |
 | Git | Engine-side status collection with local git; connector publications |
 | Environment | Git, Node.js, npm, Python, Rust, and Docker probes; declared-requirement comparison; manifests; npm scripts |
-| Dependencies | Direct declarations from seven manifest formats; resolved versions from `package-lock.json` and `Cargo.lock`; explicit local npm-only installed-state check; CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup; explicit npm/crates.io latest-release comparison |
+| Dependencies | Direct declarations from seven manifest formats; resolved versions from `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, and `Cargo.lock`; explicit local npm-only installed-state check; CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup; explicit npm/crates.io latest-release comparison |
 | Services | Declared npm scripts, duplicate-start guard, bounded session output, restart, process-tree stop, session exit status, and liveness/exact-PID listener display |
 | Ports | Local TCP listeners with process metadata and exact-PID service correlation |
 | API inspector | HTTP/HTTPS requests, collections, environments, redacted history, keyring secrets, import/export |
@@ -140,18 +140,21 @@ These are not hidden defects; they are the remaining scope.
   without changing listener health.
 - Environment inspection does not install, switch, or pin runtimes.
 - Dependency inventory reads direct declarations and resolved versions from
-  root-level `package-lock.json` and `Cargo.lock`, can export a CycloneDX 1.5
+  root-level `package-lock.json`, `pnpm-lock.yaml` (`packages` section),
+  `yarn.lock` (Classic and Berry), and `Cargo.lock`, can export a CycloneDX 1.5
   SBOM of that resolved snapshot, can compare direct registry-identified
   resolved versions with current npm and crates.io latest releases on an
   explicit, confirmed action, can check registry-identified resolved versions
   against OSV.dev on a separate explicit, confirmed action, and can compare
-  direct registry-identified npm entries resolved in `package-lock.json` with
-  `node_modules/<package>/package.json` metadata on an explicit local action.
-  The local installed-state check reads at most 200 packages, 256 KiB per
-  metadata file, and 4 MiB total, rejects symlinks and platform reparse points,
-  makes no network request or write, and keeps results session-only. It does not
-  check Cargo installed packages, transitive packages, declared-range
-  compatibility, other lockfile formats, or automatic advisory feeds.
+  direct registry-identified npm entries resolved in `package-lock.json`,
+  `pnpm-lock.yaml`, or `yarn.lock` with `node_modules/<package>/package.json`
+  metadata on an explicit local action. The local installed-state check reads at
+  most 200 packages, 256 KiB per metadata file, and 4 MiB total, rejects
+  symlinks and platform reparse points, makes no network request or write, and
+  keeps results session-only; pnpm symlink layouts and Yarn Plug'n'Play
+  projects appear unverified or missing. It does not check Cargo installed
+  packages, transitive packages, declared-range compatibility, other lockfile
+  formats (Poetry, Pipfile, Composer, go.sum), or automatic advisory feeds.
 - Git is read-only. Staging, committing, branch switching, and full history
   views are not implemented.
 - Listening-port correlation is exact-PID only. Child processes may listen under
@@ -170,11 +173,15 @@ These are not hidden defects; they are the remaining scope.
 - Connector protocol negotiation, capability discovery, structured errors,
   per-connection rate limits, bounded outbound queue, and reconnect/backpressure
   behavior are implemented for protocol 1.0, with a reusable local conformance
-  kit (`tests/connector-kit.mjs`), a CI-run conformance suite
+  kit (`tests/connector-kit.mjs`), a conformance suite
   (`tests/connector-conformance.mjs`), and a connector development guide. Those
-  checks currently cover the reference VS Code client and the wire protocol;
-  JetBrains and Neovim connectors are still absent, and the M4 gate for two
-  additional connectors remains open.
+  checks cover the wire protocol, the compiled VS Code client, the headless
+  Neovim connector, and the Java JetBrains core through its conformance probe;
+  the JetBrains plugin UI glue compiles locally against the IntelliJ Platform
+  SDK (hosted CI builds the core/probe only) but is not driven by an IDE UI
+  test. The M4 gate for two additional connectors is met by
+  the JetBrains and Neovim connectors (validated locally and configured in hosted
+  CI); M2 release distribution gates remain open.
 - The WASM plugin host, manifest validator, capability router, Rust SDK crate, plugin CLI, local install flow, local Ed25519 signatures, update/rollback, lifecycle audit log, and two internal plugins exist. In-process adversarial fixtures cover denied host calls, failed handlers, malformed payloads, fuel and memory limits, oversized output, traps, missing or malformed exports, empty filesystem preopens, blocked TCP creation, and the guest wall-clock timeout. Trusted publisher verification, process-level isolation, host-handler deadlines, external security review, and marketplace are not implemented.
 - There is no AI integration.
 - Sled data and persisted service logs are not encrypted at rest.
@@ -189,7 +196,7 @@ These are not hidden defects; they are the remaining scope.
 | Runtime reliability | Cross-platform process-tree verification, performance budgets | M1 |
 | Release engineering | Hosted CI and clean-install smoke confirmed; publish signed packages; updater; independent security review | M2 |
 | Daily workflows | Remaining dependency intelligence; runtime profiles, database drivers/profiles/schema/history/export/cancellation, first-run onboarding, API persistence, service restart/lifecycle/listener reliability, persisted service logs, explicit HTTP health probes, container inspection and confirmed lifecycle controls, and cross-project search are complete | M3 |
-| Reach | Read-only task-oriented CLI, connector protocol hardening, conformance kit, and connector guide implemented; JetBrains and Neovim connectors not started | M4 |
+| Reach | Read-only task-oriented CLI, connector protocol hardening, conformance kit, connector guide, and JetBrains and Neovim connectors implemented; M4 release distribution remains tied to M2 gates | M4 |
 | Plugin contracts | ADRs and v1 manifest/capability schemas exist; external threat-model review remains | M5 |
 | Plugin runtime | WASM host, capability router, package validation, resource limits, guest wall-clock timeout, local lifecycle, permission UI, local signatures, audit log, update/rollback, and in-process adversarial runtime fixtures; trusted publisher keys, process-level isolation, host-handler deadlines, and external review remain | M6 |
 | Internal proof | Two internal plugins run through the host; broaden capability and failure coverage | M7 |
@@ -478,18 +485,20 @@ surfaces land before credential-backed persistence and new network actions.
    switching must be explicit, reversible, and never silent.
 
 5. **Dependency intelligence.**
-   Read resolved versions from lockfiles (`package-lock.json` and `Cargo.lock`
-   are implemented), export a CycloneDX 1.5 SBOM of the resolved snapshot
-   (implemented), compare direct resolved versions with current npm and
-   crates.io latest releases on an explicit network action (implemented), check
-   advisories through an explicit, confirmed OSV.dev lookup (implemented), and
-   distinguish declared, resolved, and installed states. An explicit local
-   installed-state action (implemented) reads
-   `node_modules/<package>/package.json` metadata for direct registry-identified
-   npm entries resolved in `package-lock.json`, with no network access or writes
-   and bounded package, file, and byte limits. Cargo installed state,
-   transitive-package installed state, and declared-range compatibility with the
-   latest release are not checked.
+   Read resolved versions from lockfiles (`package-lock.json`, `pnpm-lock.yaml`
+   packages, `yarn.lock` Classic/Berry, and `Cargo.lock` are implemented),
+   export a CycloneDX 1.5 SBOM of the resolved snapshot (implemented), compare
+   direct resolved versions with current npm and crates.io latest releases on an
+   explicit network action (implemented), check advisories through an explicit,
+   confirmed OSV.dev lookup (implemented), and distinguish declared, resolved,
+   and installed states. An explicit local installed-state action (implemented)
+   reads `node_modules/<package>/package.json` metadata for direct
+   registry-identified npm entries resolved in `package-lock.json`,
+   `pnpm-lock.yaml`, or `yarn.lock`, with no network access or writes and
+   bounded package, file, and byte limits; pnpm symlink layouts and Yarn
+   Plug'n'Play projects appear unverified or missing. Cargo installed state,
+   transitive-package installed state, Poetry/Pipfile/Composer lockfiles, and
+   declared-range compatibility with the latest release are not checked.
 
 6. **Git workspace depth.**
    Add commit history, changed-file details, and branch visibility. Decide
@@ -526,7 +535,7 @@ surfaces land before credential-backed persistence and new network actions.
 
 ### Milestone 4 — Reach: CLI and more editors
 
-**Status:** In progress — read-only task-oriented CLI, connector protocol hardening, conformance kit, and connector guide implemented; the JetBrains and Neovim connectors remain
+**Status:** In progress — read-only task-oriented CLI, connector protocol hardening, conformance kit, connector guide, and the JetBrains and Neovim connectors are implemented; the connector conformance checks pass locally and are configured in hosted CI. Release distribution remains tied to the open M2 gates.
 **Relative size:** L for the CLI and protocol; XL including two connectors
 **Depends on:** M2 for release distribution; M3 is helpful but not required
 **Why it matters:** Developers work in terminals and editors. A workspace tool
@@ -560,19 +569,29 @@ open.
    (`protocolVersion`/`supportedProtocolVersions`), capability discovery
    (`supportedMethods`, `rateLimit`), structured errors with stable
    `kind`/`retryable` data and `-32006` rate limiting, bounded write-queue
-   backpressure, timeouts, and VS Code connector retry/backoff/reconnect
-   behavior. A reusable local conformance kit (`tests/connector-kit.mjs`) and a
-   CI-run suite (`tests/connector-conformance.mjs`) verify the wire protocol and
-   the compiled VS Code client.
+   backpressure, timeouts, and VS Code, Neovim, and JetBrains connector
+   retry/backoff/reconnect behavior. A reusable local conformance kit
+   (`tests/connector-kit.mjs`) and a suite (`tests/connector-conformance.mjs`)
+   verify the wire protocol, the compiled VS Code client, the headless Neovim
+   connector, and the Java JetBrains core through its standalone conformance
+   probe.
 
 3. **Ship the JetBrains connector.**
-   Not implemented. Publish diagnostics, git state, workspace metadata, and
-   active-file identity using the same metadata-only contract. No source
-   contents.
+   Implemented in `extensions/jetbrains`: a dependency-free Java 21 core
+   (`LocalTransport`, client, service, collectors, and metadata models), a
+   standalone conformance probe, and an IntelliJ Platform 2024.3+ plugin
+   (project service, diagnostics/activity providers, settings, actions, startup,
+   and project-close shutdown). It publishes workspace metadata, diagnostics,
+   git state from one fixed read-only `git status`, and active-file identity
+   using the same metadata-only contract; no source contents. See
+   [extensions/jetbrains/README.md](extensions/jetbrains/README.md).
 
 4. **Ship the Neovim connector.**
-   Not implemented. Provide the same metadata surface through a Lua connector,
-   with a minimal configuration and an installation guide.
+   Implemented in `extensions/neovim`: a pure-Lua connector using `vim.uv`
+   pipes, `vim.diagnostic`, a fixed read-only git command, and a pure-Lua SHA-1
+   for workspace identity, with minimal `setup()` configuration, commands, and
+   an installation guide. See
+   [extensions/neovim/README.md](extensions/neovim/README.md).
 
 5. **Document connector development.**
    Implemented: [docs/protocol/connectors.md](docs/protocol/connectors.md)
@@ -586,12 +605,14 @@ open.
 - Connector protocol negotiation, capabilities, structured errors,
   backpressure, rate limits, reconnect behavior, the conformance kit, and the
   connector guide with checklist are implemented for protocol 1.0; the
-  wire-protocol and VS Code client checks pass in CI.
-- At least two IDE connectors beyond VS Code pass the same contract tests. Not
-  met: JetBrains and Neovim connectors do not exist yet.
+  wire-protocol and VS Code, Neovim, and JetBrains checks pass locally and are
+  wired into hosted CI.
+- At least two IDE connectors beyond VS Code pass the same contract tests. Met
+  locally by the JetBrains and Neovim connectors; hosted CI is configured to run
+  the same suite on Linux, Windows, and macOS.
 - Connector version mismatches fail with an actionable message. Implemented in
-  the engine `-32002` structured error and the VS Code client status/log
-  message.
+  the engine `-32002` structured error and the VS Code, Neovim, and JetBrains
+  client status/log messages.
 
 ---
 

@@ -263,9 +263,10 @@ treated as new findings unless the reviewer can show a boundary crossing:
   ecosystems only;
 - local npm installed-state results can be stale, missing, or unverified because
   the check covers only direct registry-identified npm entries resolved in
-  `package-lock.json` under `node_modules` within the registered root; Cargo and
-  transitive installed state, hoisted/pnpm layouts, declared-range compatibility,
-  advisories, and fixes are not checked;
+  `package-lock.json`, `pnpm-lock.yaml`, or `yarn.lock` under `node_modules`
+  within the registered root; Cargo and transitive installed state, hoisted
+  workspace or pnpm symlink layouts, Yarn Plug'n'Play, declared-range
+  compatibility, advisories, and fixes are not checked;
 - project scripts run with the developer's privileges and are not sandboxed;
 - container inspection and confirmed lifecycle controls contact the Docker
   daemon/context configured in the developer's Docker CLI (which may be remote)

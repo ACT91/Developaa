@@ -19,6 +19,8 @@ import {
   runVscodeConnectorChecks,
   startHeadlessEngine,
 } from "./connector-kit.mjs";
+import { runNeovimConnectorChecks } from "./neovim-conformance.mjs";
+import { runJetbrainsConnectorChecks } from "./jetbrains-conformance.mjs";
 
 const repoRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -31,6 +33,8 @@ try {
   assert.ok(engine.runtime.token.length >= 32);
   await runConnectorProtocolChecks(engine);
   await runVscodeConnectorChecks(engine);
+  await runNeovimConnectorChecks(engine);
+  await runJetbrainsConnectorChecks(engine);
   console.log("\n\u2713 Connector conformance suite passed");
 } finally {
   await engine.stop();

@@ -2,6 +2,14 @@
 /target/
 **/target/
 
+# JetBrains Gradle and IDE build output
+extensions/jetbrains/.gradle/
+extensions/jetbrains/.intellijPlatform/
+extensions/jetbrains/**/build/
+extensions/jetbrains/**/bin/
+extensions/jetbrains/**/out/
+*.class
+
 # Node
 node_modules/
 apps/desktop/dist/

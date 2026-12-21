@@ -504,6 +504,35 @@ mod tests {
     }
 
     #[test]
+    fn prepares_pnpm_and_yarn_registry_targets() {
+        let pnpm = entry("react", "18.3.1", "pnpm-lock.yaml", false);
+        let mut berry = entry("vite", "5.4.0", "yarn.lock", false);
+        berry.resolved = Some("vite@npm:5.4.0".to_string());
+        let mut classic = entry("react-dom", "18.3.1", "yarn.lock", false);
+        classic.resolved =
+            Some("https://registry.yarnpkg.com/react-dom/-/react-dom-18.3.1.tgz#abc".to_string());
+        let mut yarn_git = entry("custom", "1.0.0", "yarn.lock", false);
+        yarn_git.resolved = Some("custom@https://github.com/example/custom.git#abc".to_string());
+        let mut patched = entry("left-pad", "1.3.0", "yarn.lock", false);
+        patched.resolved = Some("left-pad@patch:left-pad@npm%3A1.3.0#optional".to_string());
+
+        let prepared = prepare_queries(&[pnpm, berry, classic, yarn_git, patched]);
+        assert_eq!(prepared.targets.len(), 3);
+        assert_eq!(prepared.skipped, 2);
+        assert!(prepared.targets.iter().any(|item| item.name == "react"
+            && item.ecosystem == "npm"
+            && item.source == "pnpm-lock.yaml"));
+        assert!(prepared
+            .targets
+            .iter()
+            .any(|item| item.name == "vite" && item.source == "yarn.lock"));
+        assert!(prepared
+            .targets
+            .iter()
+            .any(|item| item.name == "react-dom" && item.source == "yarn.lock"));
+    }
+
+    #[test]
     fn caps_the_number_of_prepared_queries() {
         let entries: Vec<_> = (0..=MAX_QUERIES)
             .map(|index| cargo_entry(&format!("package{index}"), "1.0.0"))

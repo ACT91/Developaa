@@ -1,7 +1,7 @@
 # Getting started
 
 This guide gets all three moving parts running on one machine: the desktop app,
-the embedded Rust core, and the VS Code connector.
+the embedded Rust core, and the IDE connectors.
 
 ## Prerequisites
 
@@ -11,6 +11,8 @@ the embedded Rust core, and the VS Code connector.
 | Node.js | 20 | 26.14.0 |
 | npm | 10 | 11.21.3 |
 | VS Code | 1.85 | 1.96.x |
+| JDK (JetBrains build) | 21 | 21.0.13.1 |
+| Neovim | 0.10 | 0.13.0 |
 | git | any recent | 2.x |
 
 Platform notes:
@@ -56,18 +58,23 @@ To verify the full local stack without opening the desktop, run the smoke tests.
 performs the token handshake, registers a temporary workspace, publishes
 diagnostics/git/activity, and checks the dashboard. `tests/cli-e2e.mjs` also
 exercises the read-only `developaa` CLI commands, JSON output, and stable exit
-codes against a headless engine. Compile the VS Code extension first, then
-`tests/connector-conformance.mjs` runs the reusable protocol conformance kit and
-the compiled connector client against a temporary headless engine (version
-negotiation, capabilities, structured errors, rate limits, frame limits, and
-reconnect scenarios):
+codes against a headless engine. Compile the VS Code extension, build the JetBrains conformance probe (JDK 21+),
+and have Neovim 0.10+ available, then `tests/connector-conformance.mjs` runs the
+reusable protocol conformance kit and the compiled VS Code client, headless
+Neovim connector, and Java JetBrains core against a temporary headless engine
+(version negotiation, capabilities, structured errors, rate limits, frame
+limits, and reconnect scenarios):
 
 ```bash
 node tests/ipc-smoke.mjs
 node tests/cli-e2e.mjs
 (cd extensions/vscode && npm run compile)
+(cd extensions/jetbrains && ./gradlew :probe:installDist)
 node tests/connector-conformance.mjs
 ```
+
+On Windows invoke `gradlew.bat`; put Neovim on `PATH` or set `DEVELOPAA_NVIM`
+to the `nvim` executable, and set `JAVA_HOME` or `DEVELOPAA_JAVA` for Java.
 
 ## 2. Run the desktop app
 
@@ -203,6 +210,22 @@ The desktop title bar switches to **Local Engine** and the project appears withi
 a second or two. The extension sends metadata only; it does not read or transmit
 source contents. The desktop's source viewer is a separate local path and does
 not give the extension source access.
+
+### JetBrains and Neovim connectors
+
+- **JetBrains:** with JDK 21, run `./gradlew :plugin:buildPlugin` in
+  `extensions/jetbrains` (`gradlew.bat` on Windows), install the ZIP from
+  **Settings → Plugins → ⚙ → Install Plugin from Disk…**, then open a project.
+  Check **Tools → Developaa Status**. The plugin targets IntelliJ Platform
+  2024.3+ (build `243`). See
+  [`extensions/jetbrains/README.md`](../../extensions/jetbrains/README.md).
+- **Neovim:** add `extensions/neovim` to Neovim's `runtimepath` and call
+  `require("developaa").setup()`. Run `:DevelopaaStatus` to check the
+  connection. See
+  [`extensions/neovim/README.md`](../../extensions/neovim/README.md).
+
+Both connectors use the same metadata-only protocol, fixed read-only git
+command, and local transport as the VS Code extension.
 
 ## 4. Headless mode
 

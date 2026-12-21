@@ -336,6 +336,37 @@ mod tests {
     }
 
     #[test]
+    fn emits_npm_package_urls_for_pnpm_and_yarn_registry_entries() {
+        let pnpm = locked("react", "18.3.1", "pnpm-lock.yaml", true, false);
+        let mut berry = locked("vite", "5.4.0", "yarn.lock", true, false);
+        berry.resolved = Some("vite@npm:5.4.0".to_string());
+        let mut classic = locked("react-dom", "18.3.1", "yarn.lock", false, false);
+        classic.resolved =
+            Some("https://registry.yarnpkg.com/react-dom/-/react-dom-18.3.1.tgz#abc".to_string());
+        let mut patched = locked("left-pad", "1.3.0", "yarn.lock", true, false);
+        patched.resolved = Some("left-pad@patch:left-pad@npm%3A1.3.0#optional".to_string());
+
+        let sbom = cyclonedx_sbom("demo", &[pnpm, berry, classic, patched], &[]);
+        let components = sbom["components"].as_array().expect("components");
+        let purl = |name: &str| {
+            components
+                .iter()
+                .find(|item| item["name"] == name)
+                .expect("component")
+                .get("purl")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        };
+        assert_eq!(purl("react"), Some("pkg:npm/react@18.3.1".to_string()));
+        assert_eq!(purl("vite"), Some("pkg:npm/vite@5.4.0".to_string()));
+        assert_eq!(
+            purl("react-dom"),
+            Some("pkg:npm/react-dom@18.3.1".to_string())
+        );
+        assert_eq!(purl("left-pad"), None);
+    }
+
+    #[test]
     fn records_scope_and_parsed_lockfiles_only() {
         let mut development = locked("vitest", "2.0.0", "package-lock.json", true, false);
         development.scope = Some(DependencyKind::Development);
@@ -348,11 +379,11 @@ mod tests {
                 note: None,
             },
             LockfileSummary {
-                path: "yarn.lock".to_string(),
+                path: "poetry.lock".to_string(),
                 ecosystem: "other".to_string(),
                 packages: 0,
                 truncated: false,
-                note: Some("Yarn lockfiles are not read yet.".to_string()),
+                note: Some("Poetry lockfiles are not read yet.".to_string()),
             },
         ];
 
@@ -378,7 +409,7 @@ mod tests {
         );
         assert_eq!(
             property("developaa:unparsed-lockfiles")["value"],
-            "yarn.lock"
+            "poetry.lock"
         );
         assert_eq!(
             property("developaa:truncated-lockfiles")["value"],

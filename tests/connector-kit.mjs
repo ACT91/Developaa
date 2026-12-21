@@ -703,13 +703,13 @@ export async function runConnectorProtocolChecks(
   }
 }
 
-function sendJson(socket, value) {
+export function sendJson(socket, value) {
   if (!socket.destroyed) {
     socket.write(`${JSON.stringify(value)}\n`);
   }
 }
 
-async function startFakeEngine(handler) {
+export async function startFakeEngine(handler) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "developaa-fake-"));
   const runtimeFile = path.join(tempDir, "runtime.json");
   const endpoint =
@@ -730,6 +730,7 @@ async function startFakeEngine(handler) {
 
   let connections = 0;
   const sockets = new Set();
+  const handlerMessages = [];
   const server = net.createServer((socket) => {
     connections += 1;
     const connection = connections;
@@ -740,6 +741,10 @@ async function startFakeEngine(handler) {
     socket.setEncoding("utf8");
     socket.on("data", (chunk) => {
       buffer += chunk;
+      if (buffer.length > MAX_FRAME_BYTES * 2) {
+        // Do not buffer unbounded client output in fault servers.
+        buffer = "";
+      }
       let newline;
       while ((newline = buffer.indexOf("\n")) !== -1) {
         const line = buffer.slice(0, newline).trim();
@@ -753,6 +758,7 @@ async function startFakeEngine(handler) {
         } catch {
           continue;
         }
+        handlerMessages.push({ connection, message });
         handler({ socket, message, connection });
       }
     });
@@ -766,6 +772,8 @@ async function startFakeEngine(handler) {
     runtime,
     runtimeFile,
     endpoint,
+    tempDir,
+    received: handlerMessages,
     get connections() {
       return connections;
     },
@@ -779,7 +787,7 @@ async function startFakeEngine(handler) {
   };
 }
 
-async function waitFor(predicate, timeoutMs, label) {
+export async function waitFor(predicate, timeoutMs, label) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const value = predicate();

@@ -53,6 +53,22 @@ jobs:
           cache-dependency-path: |
             apps/desktop/package-lock.json
             extensions/vscode/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: stable
+      - name: Build JetBrains connector probe
+        if: runner.os != 'Windows'
+        run: ./gradlew --no-daemon :probe:installDist
+        working-directory: extensions/jetbrains
+      - name: Build JetBrains connector probe
+        if: runner.os == 'Windows'
+        run: .\gradlew.bat --no-daemon :probe:installDist
+        working-directory: extensions/jetbrains
       - run: node scripts/verify-release-version.mjs
       - name: Install Linux desktop dependencies
         if: runner.os == 'Linux'

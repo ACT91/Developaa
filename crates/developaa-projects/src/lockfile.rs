@@ -3,6 +3,9 @@
 //! Lockfiles are read as metadata only. Developaa does not read dependency
 //! directories, contact registries, verify checksums, or claim that a locked
 //! package is installed on disk.
+//!
+//! Supported formats are `package-lock.json` (v1 and v2/v3), `pnpm-lock.yaml`
+//! (packages section), `yarn.lock` (Classic and Berry), and `Cargo.lock`.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -12,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::inventory::DependencyKind;
+use crate::registry::valid_npm_name;
 
 const MAX_LOCKFILE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_LOCKED_DEPENDENCIES: usize = 10_000;
@@ -72,10 +76,18 @@ pub fn scan(
         scan.locked.extend(entries);
         scan.lockfiles.push(summary);
     }
+    if root.join("pnpm-lock.yaml").is_file() {
+        let (entries, summary) = parse_pnpm_lock(root, npm_direct);
+        scan.locked.extend(entries);
+        scan.lockfiles.push(summary);
+    }
+    if root.join("yarn.lock").is_file() {
+        let (entries, summary) = parse_yarn_lock(root, npm_direct);
+        scan.locked.extend(entries);
+        scan.lockfiles.push(summary);
+    }
 
     for (path, note) in [
-        ("pnpm-lock.yaml", "pnpm lockfiles are not read yet."),
-        ("yarn.lock", "Yarn lockfiles are not read yet."),
         ("poetry.lock", "Poetry lockfiles are not read yet."),
         ("Pipfile.lock", "Pipfile.lock is not read yet."),
         ("composer.lock", "Composer lockfiles are not read yet."),
@@ -320,6 +332,464 @@ fn parse_cargo_lock(
     (entries, summary(path, "cargo", count, truncated, None))
 }
 
+fn parse_pnpm_lock(
+    root: &Path,
+    direct: &BTreeSet<String>,
+) -> (Vec<LockedDependency>, LockfileSummary) {
+    let path = "pnpm-lock.yaml";
+    let text = match read_bounded(&root.join(path)) {
+        Ok(text) => text,
+        Err(note) => return (Vec::new(), summary(path, "npm", 0, false, Some(note))),
+    };
+    let mut entries: Vec<LockedDependency> = Vec::new();
+    let mut truncated = false;
+    let mut in_packages = false;
+    let mut packages_indent: Option<usize> = None;
+    let mut current: Option<usize> = None;
+    let mut entry_field_indent: Option<usize> = None;
+    let mut in_resolution = false;
+
+    for line in text.lines() {
+        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+            continue;
+        }
+        let indent = line.bytes().take_while(|byte| *byte == b' ').count();
+        let content = line[indent..].trim_end();
+        if content.is_empty() || content.starts_with('\t') {
+            continue;
+        }
+        if indent == 0 {
+            current = None;
+            entry_field_indent = None;
+            in_resolution = false;
+            in_packages = yaml_map_key(content).as_deref() == Some("packages");
+            packages_indent = None;
+            continue;
+        }
+        if !in_packages {
+            continue;
+        }
+        let entry_indent = *packages_indent.get_or_insert(indent);
+        if indent < entry_indent {
+            in_packages = false;
+            continue;
+        }
+        if indent == entry_indent {
+            current = None;
+            entry_field_indent = None;
+            in_resolution = false;
+            let Some(key) = yaml_map_key(content) else {
+                continue;
+            };
+            let Some((name, version)) = parse_pnpm_package_key(&key) else {
+                continue;
+            };
+            if entries.len() >= MAX_LOCKED_DEPENDENCIES {
+                truncated = true;
+                continue;
+            }
+            entries.push(LockedDependency {
+                name: clip(&name, MAX_NAME_CHARS),
+                version: clip(&version, MAX_VERSION_CHARS),
+                source: path.to_string(),
+                direct: direct.contains(&name),
+                local: false,
+                resolved: None,
+                scope: None,
+            });
+            current = Some(entries.len() - 1);
+        } else if let Some(index) = current {
+            let field_indent = *entry_field_indent.get_or_insert(indent);
+            let resolution_line = if indent == field_indent {
+                in_resolution = content == "resolution:" || content == "resolution";
+                content.starts_with("resolution:")
+            } else {
+                in_resolution && indent > field_indent
+            };
+            if resolution_line {
+                if content.contains("directory:")
+                    || content.contains("link:")
+                    || content.contains("file:")
+                    || content.contains("type: directory")
+                    || content.contains("type: link")
+                    || content.contains("type: file")
+                {
+                    entries[index].local = true;
+                }
+                if entries[index].resolved.is_none() {
+                    if let Some(tarball) = pnpm_tarball(content) {
+                        entries[index].resolved = Some(clip(&tarball, MAX_SOURCE_CHARS));
+                    } else if let Some(source) = pnpm_git_source(content) {
+                        entries[index].resolved = Some(clip(&source, MAX_SOURCE_CHARS));
+                    }
+                }
+            }
+        }
+    }
+
+    let count = entries.len();
+    let note = if count == 0 {
+        Some("no packages entries".to_string())
+    } else {
+        None
+    };
+    (entries, summary(path, "npm", count, truncated, note))
+}
+
+fn parse_pnpm_package_key(raw: &str) -> Option<(String, String)> {
+    let key = raw.trim().trim_start_matches('/');
+    if key.is_empty() || key.contains("://") {
+        return None;
+    }
+    let key = key.split('(').next()?.trim();
+    let (name, version) = if let Some(rest) = key.strip_prefix('@') {
+        let slash = rest.find('/')?;
+        let (scope, tail) = (&rest[..slash], &rest[slash + 1..]);
+        let (leaf, version) = match (tail.find('@'), tail.find('/')) {
+            (Some(at), Some(slash)) if slash < at => tail.split_once('/')?,
+            (Some(_), _) => tail.split_once('@')?,
+            (None, Some(_)) => tail.split_once('/')?,
+            (None, None) => return None,
+        };
+        (format!("@{scope}/{leaf}"), version)
+    } else {
+        let (name, version) = match (key.find('@'), key.find('/')) {
+            (Some(at), Some(slash)) if slash < at => key.split_once('/')?,
+            (Some(_), _) => key.split_once('@')?,
+            (None, Some(_)) => key.split_once('/')?,
+            (None, None) => return None,
+        };
+        (name.to_string(), version)
+    };
+    let version = version.split('_').next()?;
+    if !valid_npm_name(&name) || !valid_lock_version(version) {
+        return None;
+    }
+    Some((name.to_string(), version.to_string()))
+}
+
+fn pnpm_git_source(content: &str) -> Option<String> {
+    if !content.contains("type: git") && !content.contains("commit:") {
+        return None;
+    }
+    let repo = pnpm_inline_value(content, "repo:");
+    let commit = pnpm_inline_value(content, "commit:");
+    match (repo, commit) {
+        (Some(repo), Some(commit)) => Some(format!("git+{repo}#{commit}")),
+        _ => Some("git".to_string()),
+    }
+}
+
+fn pnpm_inline_value(content: &str, marker: &str) -> Option<String> {
+    let index = content.find(marker)?;
+    let value = yaml_scalar_prefix(&content[index + marker.len()..])?;
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+fn pnpm_tarball(content: &str) -> Option<String> {
+    let marker = "tarball:";
+    let index = content.find(marker)?;
+    let value = yaml_scalar_prefix(&content[index + marker.len()..])?;
+    if value.starts_with("http://") || value.starts_with("https://") {
+        Some(value)
+    } else {
+        None
+    }
+}
+
+fn yaml_scalar_prefix(raw: &str) -> Option<String> {
+    let raw = raw.trim_start();
+    if let Some(rest) = raw.strip_prefix('\'') {
+        let end = rest.find('\'')?;
+        return Some(rest[..end].replace("''", "'"));
+    }
+    if let Some(rest) = raw.strip_prefix('"') {
+        let end = rest.find('"')?;
+        return Some(rest[..end].to_string());
+    }
+    let token = raw
+        .split(|ch: char| ch.is_whitespace() || ch == ',' || ch == '}')
+        .next()?;
+    if token.is_empty() {
+        None
+    } else {
+        Some(token.to_string())
+    }
+}
+
+fn yaml_map_key(content: &str) -> Option<String> {
+    let content = content.trim_end();
+    if let Some(rest) = content.strip_prefix('\'') {
+        let mut key = String::new();
+        let mut chars = rest.chars();
+        let mut closed = false;
+        while let Some(ch) = chars.next() {
+            if ch == '\'' {
+                if chars.clone().next() == Some('\'') {
+                    chars.next();
+                    key.push('\'');
+                } else {
+                    closed = true;
+                    break;
+                }
+            } else {
+                key.push(ch);
+            }
+        }
+        if closed && chars.as_str().trim_start().starts_with(':') {
+            Some(key)
+        } else {
+            None
+        }
+    } else if let Some(rest) = content.strip_prefix('"') {
+        let mut key = String::new();
+        let mut chars = rest.chars();
+        let mut closed = false;
+        while let Some(ch) = chars.next() {
+            match ch {
+                '\\' => {
+                    if let Some(escaped) = chars.next() {
+                        key.push(escaped);
+                    }
+                }
+                '"' => {
+                    closed = true;
+                    break;
+                }
+                other => key.push(other),
+            }
+        }
+        if closed && chars.as_str().trim_start().starts_with(':') {
+            Some(key)
+        } else {
+            None
+        }
+    } else {
+        let colon = content.find(':')?;
+        let key = content[..colon].trim();
+        if key.is_empty() || key.chars().any(char::is_whitespace) {
+            None
+        } else {
+            Some(key.to_string())
+        }
+    }
+}
+
+struct PendingYarn {
+    name: Option<String>,
+    version: Option<String>,
+    resolved: Option<String>,
+}
+
+fn parse_yarn_lock(
+    root: &Path,
+    direct: &BTreeSet<String>,
+) -> (Vec<LockedDependency>, LockfileSummary) {
+    let path = "yarn.lock";
+    let text = match read_bounded(&root.join(path)) {
+        Ok(text) => text,
+        Err(note) => return (Vec::new(), summary(path, "npm", 0, false, Some(note))),
+    };
+    let mut entries = Vec::new();
+    let mut truncated = false;
+    let mut pending: Option<PendingYarn> = None;
+    let mut field_indent: Option<usize> = None;
+
+    for line in text.lines() {
+        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+            continue;
+        }
+        let indent = line.bytes().take_while(|byte| *byte == b' ').count();
+        let content = line[indent..].trim_end();
+        if content.is_empty() || content.starts_with('\t') {
+            continue;
+        }
+        if indent == 0 {
+            flush_yarn_entry(pending.take(), direct, &mut entries, &mut truncated);
+            field_indent = None;
+            if let Some(header) = content.strip_suffix(':') {
+                let name = yarn_header_name(header);
+                if name.is_some() {
+                    pending = Some(PendingYarn {
+                        name,
+                        version: None,
+                        resolved: None,
+                    });
+                }
+            }
+            continue;
+        }
+        let Some(entry) = pending.as_mut() else {
+            continue;
+        };
+        let expected = *field_indent.get_or_insert(indent);
+        if indent != expected {
+            continue;
+        }
+        let Some((field, value)) = yarn_field(content) else {
+            continue;
+        };
+        match field {
+            "version" => {
+                let value = trim_yarn_quotes(value);
+                if !value.is_empty() {
+                    entry.version = Some(clip(value, MAX_VERSION_CHARS));
+                }
+            }
+            "resolved" => {
+                let value = trim_yarn_quotes(value);
+                if !value.is_empty() {
+                    entry.resolved = Some(clip(value, MAX_SOURCE_CHARS));
+                }
+            }
+            "resolution" if entry.resolved.is_none() => {
+                let value = trim_yarn_quotes(value);
+                if !value.is_empty() {
+                    entry.resolved = Some(clip(value, MAX_SOURCE_CHARS));
+                }
+            }
+            _ => {}
+        }
+    }
+    flush_yarn_entry(pending, direct, &mut entries, &mut truncated);
+
+    let count = entries.len();
+    let note = if count == 0 {
+        Some("no package entries".to_string())
+    } else {
+        None
+    };
+    (entries, summary(path, "npm", count, truncated, note))
+}
+
+fn flush_yarn_entry(
+    pending: Option<PendingYarn>,
+    direct: &BTreeSet<String>,
+    entries: &mut Vec<LockedDependency>,
+    truncated: &mut bool,
+) {
+    let Some(entry) = pending else {
+        return;
+    };
+    let (Some(name), Some(version)) = (entry.name, entry.version) else {
+        return;
+    };
+    if !valid_npm_name(&name) || !valid_lock_version(&version) {
+        return;
+    }
+    if entries.len() >= MAX_LOCKED_DEPENDENCIES {
+        *truncated = true;
+        return;
+    }
+    let local = yarn_local_resolution(&name, entry.resolved.as_deref());
+    entries.push(LockedDependency {
+        name: clip(&name, MAX_NAME_CHARS),
+        version: clip(&version, MAX_VERSION_CHARS),
+        source: "yarn.lock".to_string(),
+        direct: direct.contains(&name),
+        local,
+        resolved: entry.resolved,
+        scope: None,
+    });
+}
+
+fn yarn_local_resolution(name: &str, resolved: Option<&str>) -> bool {
+    let Some(resolved) = resolved else {
+        return false;
+    };
+    if ["file:", "portal:", "link:"]
+        .iter()
+        .any(|prefix| resolved.starts_with(prefix))
+    {
+        return true;
+    }
+    resolved
+        .strip_prefix(name)
+        .and_then(|rest| rest.strip_prefix('@'))
+        .is_some_and(|rest| {
+            ["workspace:", "portal:", "link:", "file:"]
+                .iter()
+                .any(|protocol| rest.starts_with(protocol))
+        })
+}
+
+fn yarn_header_name(header: &str) -> Option<String> {
+    let first = yarn_first_pattern(header)?;
+    npm_name_from_spec(&first)
+}
+
+fn yarn_first_pattern(header: &str) -> Option<String> {
+    let header = header.trim();
+    if let Some(rest) = header.strip_prefix('"') {
+        let end = rest.find('"')?;
+        return Some(rest[..end].to_string());
+    }
+    if let Some(rest) = header.strip_prefix('\'') {
+        let end = rest.find('\'')?;
+        return Some(rest[..end].to_string());
+    }
+    header
+        .split(',')
+        .next()
+        .map(|part| part.trim().to_string())
+        .filter(|part| !part.is_empty())
+}
+
+fn npm_name_from_spec(spec: &str) -> Option<String> {
+    let spec = spec.trim();
+    let name = if spec.starts_with('@') {
+        let slash = spec.find('/')?;
+        let at = spec[slash + 1..].find('@')? + slash + 1;
+        &spec[..at]
+    } else {
+        let at = spec.find('@')?;
+        &spec[..at]
+    };
+    valid_npm_name(name).then(|| name.to_string())
+}
+
+fn yarn_field(content: &str) -> Option<(&str, &str)> {
+    if let Some((key, value)) = content.split_once(':') {
+        let key = key.trim_end();
+        if matches!(key, "version" | "resolved" | "resolution") {
+            return Some((key, value.trim()));
+        }
+        if !key.contains(' ') && !key.contains('"') && !key.contains('\'') {
+            return None;
+        }
+    }
+    let (key, value) = content.split_once(' ')?;
+    let key = key.trim();
+    if matches!(key, "version" | "resolved" | "resolution") {
+        Some((key, value.trim()))
+    } else {
+        None
+    }
+}
+
+fn trim_yarn_quotes(value: &str) -> &str {
+    let value = value.trim();
+    if value.len() >= 2
+        && ((value.starts_with('"') && value.ends_with('"'))
+            || (value.starts_with('\'') && value.ends_with('\'')))
+    {
+        &value[1..value.len() - 1]
+    } else {
+        value
+    }
+}
+
+pub(crate) fn valid_lock_version(version: &str) -> bool {
+    let mut chars = version.chars();
+    matches!(chars.next(), Some(first) if first.is_ascii_digit())
+        && version.len() <= MAX_VERSION_CHARS
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '+'))
+}
+
 fn read_bounded(path: &Path) -> Result<String, String> {
     let metadata = fs::metadata(path).map_err(|error| format!("could not be read: {error}"))?;
     if metadata.len() > MAX_LOCKFILE_BYTES {
@@ -514,22 +984,334 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
     }
 
     #[test]
+    fn parses_pnpm_lock_v9_packages_with_scopes_and_peers() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            directory.path().join("pnpm-lock.yaml"),
+            r#"lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    dependencies:
+      react:
+        specifier: ^18.3.1
+        version: 18.3.1
+
+packages:
+
+  react@18.3.1:
+    resolution: {integrity: sha512-abc}
+
+  react-dom@18.3.1:
+    resolution: {integrity: sha512-def, tarball: https://registry.npmjs.org/react-dom/-/react-dom-18.3.1.tgz}
+    peerDependencies:
+      react: ^18.3.1
+      directory: ^1.0.0
+
+  '@types/node@20.11.30':
+    resolution: {integrity: sha512-ghi}
+
+  local-pkg@1.0.0:
+    resolution: {directory: ../local-pkg, type: directory}
+
+  file:../local:
+    resolution: {directory: ../local}
+
+  git-pkg@1.0.0:
+    resolution: {commit: abc123, repo: https://github.com/example/git-pkg.git, type: git}
+
+snapshots:
+
+  react-dom@18.3.1(react@18.3.1):
+    dependencies:
+      react: 18.3.1
+"#,
+        )
+        .expect("pnpm lock");
+
+        let scan = scan(
+            directory.path(),
+            &direct(&["react", "@types/node"]),
+            &BTreeSet::new(),
+        );
+        assert_eq!(scan.lockfiles.len(), 1);
+        assert_eq!(scan.lockfiles[0].path, "pnpm-lock.yaml");
+        assert_eq!(scan.lockfiles[0].packages, 5);
+        assert!(scan.lockfiles[0].note.is_none());
+
+        let react = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "react")
+            .expect("react");
+        assert_eq!(react.version, "18.3.1");
+        assert!(react.direct);
+        assert_eq!(react.source, "pnpm-lock.yaml");
+
+        let react_dom = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "react-dom")
+            .expect("react-dom");
+        assert_eq!(react_dom.version, "18.3.1");
+        assert!(!react_dom.direct);
+        assert!(!react_dom.local);
+        assert_eq!(
+            react_dom.resolved.as_deref(),
+            Some("https://registry.npmjs.org/react-dom/-/react-dom-18.3.1.tgz")
+        );
+
+        let types = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "@types/node")
+            .expect("@types/node");
+        assert_eq!(types.version, "20.11.30");
+        assert!(types.direct);
+
+        let local = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "local-pkg")
+            .expect("local-pkg");
+        assert!(local.local);
+        assert!(!local.direct);
+
+        let git = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "git-pkg")
+            .expect("git-pkg");
+        assert!(!git.local);
+        assert_eq!(
+            git.resolved.as_deref(),
+            Some("git+https://github.com/example/git-pkg.git#abc123")
+        );
+
+        assert!(!scan.locked.iter().any(|item| item.name == "file:../local"));
+    }
+
+    #[test]
+    fn parses_pnpm_lock_v5_slash_keys_and_peer_suffixes() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            directory.path().join("pnpm-lock.yaml"),
+            r#"lockfileVersion: 5.4
+
+packages:
+
+  /react/18.2.0:
+    resolution: {integrity: sha512-abc}
+
+  /react-dom/18.2.0_react@18.2.0:
+    resolution: {integrity: sha512-def}
+
+  /@scope/pkg/1.2.3_beta@1.0.0:
+    resolution: {integrity: sha512-ghi}
+"#,
+        )
+        .expect("pnpm lock");
+
+        let scan = scan(
+            directory.path(),
+            &direct(&["react", "@scope/pkg"]),
+            &BTreeSet::new(),
+        );
+        let react = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "react")
+            .expect("react");
+        assert_eq!(react.version, "18.2.0");
+        assert!(react.direct);
+
+        let react_dom = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "react-dom")
+            .expect("react-dom");
+        assert_eq!(react_dom.version, "18.2.0");
+        assert!(!react_dom.direct);
+
+        let scoped = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "@scope/pkg")
+            .expect("@scope/pkg");
+        assert_eq!(scoped.version, "1.2.3");
+        assert!(scoped.direct);
+        assert_eq!(scan.lockfiles[0].packages, 3);
+    }
+
+    #[test]
+    fn parses_yarn_classic_lock_entries() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            directory.path().join("yarn.lock"),
+            r#"# THIS IS AN AUTOGENERATED FILE. DO NOT EDIT THIS FILE DIRECTLY.
+# yarn lockfile v1
+
+
+"@types/node@^20.0.0":
+  version "20.11.30"
+  resolved "https://registry.yarnpkg.com/@types/node/-/node-20.11.30.tgz#abc"
+  integrity sha512-abc
+
+"react@^18.2.0":
+  version "18.3.1"
+  resolved "https://registry.yarnpkg.com/react/-/react-18.3.1.tgz#def"
+  integrity sha512-def
+
+"react-dom@^18.2.0":
+  version "18.3.1"
+  resolved "https://registry.yarnpkg.com/react-dom/-/react-dom-18.3.1.tgz#ghi"
+  dependencies:
+    loose-envify "^1.1.0"
+    react "^18.3.1"
+
+"loose-envify@^1.1.0":
+  version "1.4.0"
+  resolved "https://registry.yarnpkg.com/loose-envify/-/loose-envify-1.4.0.tgz#jkl"
+"#,
+        )
+        .expect("yarn.lock");
+
+        let scan = scan(
+            directory.path(),
+            &direct(&["react", "@types/node"]),
+            &BTreeSet::new(),
+        );
+        assert_eq!(scan.lockfiles.len(), 1);
+        assert_eq!(scan.lockfiles[0].path, "yarn.lock");
+        assert_eq!(scan.lockfiles[0].packages, 4);
+        assert!(scan.lockfiles[0].note.is_none());
+
+        let react = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "react")
+            .expect("react");
+        assert_eq!(react.version, "18.3.1");
+        assert!(react.direct);
+        assert_eq!(
+            react.resolved.as_deref(),
+            Some("https://registry.yarnpkg.com/react/-/react-18.3.1.tgz#def")
+        );
+
+        let types = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "@types/node")
+            .expect("@types/node");
+        assert_eq!(types.version, "20.11.30");
+        assert!(types.direct);
+
+        let loose = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "loose-envify")
+            .expect("loose-envify");
+        assert_eq!(loose.version, "1.4.0");
+        assert!(!loose.direct);
+    }
+
+    #[test]
+    fn parses_yarn_berry_lock_entries() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            directory.path().join("yarn.lock"),
+            r#"# This file is generated by running "yarn install" inside your project.
+
+__metadata:
+  version: 8
+  cacheKey: 10c0
+
+"react@npm:^18.2.0":
+  version: 18.3.1
+  resolution: "react@npm:18.3.1"
+  checksum: 10c0/abc
+  languageName: node
+  linkType: hard
+
+"my-app@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "my-app@workspace:."
+  languageName: unknown
+  linkType: soft
+
+"left-pad@patch:left-pad@npm%3A1.3.0#optional!builtin<compat/left-pad>":
+  version: 1.3.0
+  resolution: "left-pad@patch:left-pad@npm%3A1.3.0#optional!builtin<compat/left-pad>"
+  languageName: node
+  linkType: hard
+"#,
+        )
+        .expect("yarn.lock");
+
+        let scan = scan(directory.path(), &direct(&["react"]), &BTreeSet::new());
+        assert_eq!(scan.lockfiles.len(), 1);
+        assert_eq!(scan.lockfiles[0].packages, 3);
+
+        let react = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "react")
+            .expect("react");
+        assert_eq!(react.version, "18.3.1");
+        assert!(react.direct);
+        assert_eq!(react.resolved.as_deref(), Some("react@npm:18.3.1"));
+
+        let workspace = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "my-app")
+            .expect("workspace");
+        assert!(!workspace.direct);
+        assert!(workspace.local);
+        assert_eq!(workspace.resolved.as_deref(), Some("my-app@workspace:."));
+
+        let patched = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "left-pad")
+            .expect("patched");
+        assert_eq!(patched.version, "1.3.0");
+        assert!(!patched.local);
+    }
+
+    #[test]
     fn reports_unsupported_lockfiles_without_reading_them() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            directory.path().join("poetry.lock"),
+            "[[package]]\nname = \"requests\"\nversion = \"2.0.0\"\n",
+        )
+        .expect("poetry lock");
+        let scan = scan(directory.path(), &BTreeSet::new(), &BTreeSet::new());
+        assert!(scan.locked.is_empty());
+        assert_eq!(scan.lockfiles.len(), 1);
+        assert_eq!(scan.lockfiles[0].path, "poetry.lock");
+        assert!(scan.lockfiles[0]
+            .note
+            .as_deref()
+            .unwrap_or("")
+            .contains("not read"));
+    }
+
+    #[test]
+    fn reports_empty_supported_lockfiles_with_notes() {
         let directory = tempfile::tempdir().expect("temp dir");
         std::fs::write(
             directory.path().join("pnpm-lock.yaml"),
             "lockfileVersion: 9\n",
         )
         .expect("pnpm lock");
+        std::fs::write(directory.path().join("yarn.lock"), "").expect("yarn lock");
         let scan = scan(directory.path(), &BTreeSet::new(), &BTreeSet::new());
         assert!(scan.locked.is_empty());
-        assert_eq!(scan.lockfiles.len(), 1);
-        assert_eq!(scan.lockfiles[0].path, "pnpm-lock.yaml");
-        assert!(scan.lockfiles[0]
-            .note
-            .as_deref()
-            .unwrap_or("")
-            .contains("not read"));
+        assert_eq!(scan.lockfiles.len(), 2);
+        assert!(scan.lockfiles.iter().all(|item| item.note.is_some()));
     }
 
     #[test]

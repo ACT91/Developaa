@@ -838,6 +838,7 @@ mkdocs = "^1.6"
             .iter()
             .find(|entry| entry.path == "yarn.lock")
             .expect("yarn reported");
-        assert!(yarn.note.as_deref().unwrap_or("").contains("not read"));
+        assert_eq!(yarn.packages, 0);
+        assert_eq!(yarn.note.as_deref(), Some("no package entries"));
     }
 }

@@ -271,7 +271,8 @@ impl Core {
     }
 
     /// Read local `node_modules` package metadata for direct
-    /// registry-identified npm entries resolved by `package-lock.json`.
+    /// registry-identified npm entries resolved by `package-lock.json`,
+    /// `pnpm-lock.yaml`, or `yarn.lock`.
     ///
     /// This explicit action performs no network access and writes nothing.
     pub async fn installed_dependencies(
