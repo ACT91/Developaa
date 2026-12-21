@@ -28,10 +28,15 @@ projects and does not include sample workspaces or fabricated results.
 - Inspect direct dependencies from `package.json`, `Cargo.toml`, `pyproject.toml`,
   `requirements.txt`, `Pipfile`, `go.mod`, and `composer.json`, and resolved
   versions from root-level `package-lock.json`, `pnpm-lock.yaml` (packages
-  section), `yarn.lock` (Classic and Berry), and `Cargo.lock`. Resolved entries
-  mark direct, local (Cargo workspace or path; pnpm directory or link; Yarn
-  workspace, portal, link, or file), and transitive packages. Other lockfile
-  formats are reported but not parsed. The
+  section), `yarn.lock` (Classic and Berry), `Cargo.lock`, `poetry.lock`,
+  `Pipfile.lock`, and `composer.lock`. Resolved entries mark direct, local
+  (Cargo workspace or path; pnpm directory or link; Yarn workspace, portal,
+  link, or file; Poetry directory or file; Pipfile path or file; Composer
+  path), and transitive packages. Python package names use PEP 503
+  normalization and Composer names are lowercase. Custom registries, git
+  resolutions, direct URLs, and unconfirmed entries are parsed but not treated
+  as public registry identities. `go.sum` is reported without parsing because
+  its checksum entries are not a resolved dependency snapshot. The
   inventory itself does not read installed packages. On an explicit local action,
   direct registry-identified npm entries resolved in `package-lock.json`,
   `pnpm-lock.yaml`, or `yarn.lock` are compared with
@@ -42,18 +47,20 @@ projects and does not include sample workspaces or fabricated results.
   states plus skipped entries and truncation, and performs no network access or
   writes; results stay in the session. pnpm symlink layouts and Yarn Plug'n'Play
   projects have no regular `node_modules` metadata and appear unverified or
-  missing. Cargo and transitive-package installed state, declared-range
-  compatibility, automatic advisory feeds, and fixes are not included. The
-  resolved snapshot can be exported as a CycloneDX 1.5 JSON SBOM to a new local
-  file; the export includes no license, hash, or advisory data. Direct
-  registry-identified resolved packages can be compared with current npm and
-  crates.io latest releases after explicit confirmation; only package names are
-  sent, results stay in the session, and the network check does not verify
-  installed state, declared-range compatibility, advisories, or fixes.
-  Registry-identified entries can also be checked against OSV.dev after a
-  separate explicit confirmation; only package names, versions, and ecosystems
-  are sent, results stay in the session, and the advisory check does not prove
-  installed state, reachability, or fixes.
+  missing. Cargo, Python, and Composer installed state, transitive-package
+  installed state, declared-range compatibility, automatic advisory feeds, and
+  fixes are not included. The resolved snapshot can be exported as a CycloneDX
+  1.5 JSON SBOM to a new local file; package URLs are emitted only for confirmed
+  npm, crates.io, PyPI, and Packagist entries, and the export includes no
+  license, hash, or advisory data. Direct registry-identified resolved packages
+  can be compared with current npm, crates.io, PyPI, and Packagist latest
+  releases after explicit confirmation; only package names are sent, results
+  stay in the session, and the network check does not verify installed state,
+  declared-range compatibility, advisories, or fixes. Registry-identified
+  entries can also be checked against OSV.dev after a separate explicit
+  confirmation; only package names, versions, and ecosystems are sent, results
+  stay in the session, and the advisory check does not prove installed state,
+  reachability, or fixes.
 - Preview one source file on demand inside a registered project root. The
   viewer is read-only and checks path containment, symlinks, sensitive files,
   encoding, binary content, and size.

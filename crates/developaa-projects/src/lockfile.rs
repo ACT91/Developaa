@@ -5,7 +5,8 @@
 //! package is installed on disk.
 //!
 //! Supported formats are `package-lock.json` (v1 and v2/v3), `pnpm-lock.yaml`
-//! (packages section), `yarn.lock` (Classic and Berry), and `Cargo.lock`.
+//! (packages section), `yarn.lock` (Classic and Berry), `Cargo.lock`,
+//! `poetry.lock`, `Pipfile.lock`, and `composer.lock`.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -15,7 +16,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::inventory::DependencyKind;
-use crate::registry::valid_npm_name;
+use crate::registry::{
+    pypi_normalize, valid_composer_name, valid_npm_name, valid_pypi_name, valid_python_version,
+};
 
 const MAX_LOCKFILE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_LOCKED_DEPENDENCIES: usize = 10_000;
@@ -23,6 +26,18 @@ const MAX_NESTING: usize = 8;
 const MAX_NAME_CHARS: usize = 200;
 const MAX_VERSION_CHARS: usize = 100;
 const MAX_SOURCE_CHARS: usize = 500;
+
+/// Direct dependency names declared by supported manifests, keyed by
+/// ecosystem, used to mark matching lockfile entries as direct.
+#[derive(Debug, Default, Clone)]
+pub struct DirectDependencies {
+    pub npm: BTreeSet<String>,
+    pub cargo: BTreeSet<String>,
+    /// PEP 503-normalized Python project names.
+    pub python: BTreeSet<String>,
+    /// Lowercase Composer `vendor/package` names.
+    pub composer: BTreeSet<String>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -59,52 +74,55 @@ pub struct LockfileScan {
     pub lockfiles: Vec<LockfileSummary>,
 }
 
-pub fn scan(
-    root: &Path,
-    npm_direct: &BTreeSet<String>,
-    cargo_direct: &BTreeSet<String>,
-) -> LockfileScan {
+pub fn scan(root: &Path, direct: &DirectDependencies) -> LockfileScan {
     let mut scan = LockfileScan::default();
 
     if root.join("package-lock.json").is_file() {
-        let (entries, summary) = parse_package_lock(root, npm_direct);
+        let (entries, summary) = parse_package_lock(root, &direct.npm);
         scan.locked.extend(entries);
         scan.lockfiles.push(summary);
     }
     if root.join("Cargo.lock").is_file() {
-        let (entries, summary) = parse_cargo_lock(root, cargo_direct);
+        let (entries, summary) = parse_cargo_lock(root, &direct.cargo);
         scan.locked.extend(entries);
         scan.lockfiles.push(summary);
     }
     if root.join("pnpm-lock.yaml").is_file() {
-        let (entries, summary) = parse_pnpm_lock(root, npm_direct);
+        let (entries, summary) = parse_pnpm_lock(root, &direct.npm);
         scan.locked.extend(entries);
         scan.lockfiles.push(summary);
     }
     if root.join("yarn.lock").is_file() {
-        let (entries, summary) = parse_yarn_lock(root, npm_direct);
+        let (entries, summary) = parse_yarn_lock(root, &direct.npm);
+        scan.locked.extend(entries);
+        scan.lockfiles.push(summary);
+    }
+    if root.join("poetry.lock").is_file() {
+        let (entries, summary) = parse_poetry_lock(root, &direct.python);
+        scan.locked.extend(entries);
+        scan.lockfiles.push(summary);
+    }
+    if root.join("Pipfile.lock").is_file() {
+        let (entries, summary) = parse_pipfile_lock(root, &direct.python);
+        scan.locked.extend(entries);
+        scan.lockfiles.push(summary);
+    }
+    if root.join("composer.lock").is_file() {
+        let (entries, summary) = parse_composer_lock(root, &direct.composer);
         scan.locked.extend(entries);
         scan.lockfiles.push(summary);
     }
 
-    for (path, note) in [
-        ("poetry.lock", "Poetry lockfiles are not read yet."),
-        ("Pipfile.lock", "Pipfile.lock is not read yet."),
-        ("composer.lock", "Composer lockfiles are not read yet."),
-        (
-            "go.sum",
-            "go.sum records checksums rather than resolved versions; not read.",
-        ),
-    ] {
-        if root.join(path).is_file() {
-            scan.lockfiles.push(LockfileSummary {
-                path: path.to_string(),
-                ecosystem: "other".to_string(),
-                packages: 0,
-                truncated: false,
-                note: Some(note.to_string()),
-            });
-        }
+    if root.join("go.sum").is_file() {
+        scan.lockfiles.push(LockfileSummary {
+            path: "go.sum".to_string(),
+            ecosystem: "other".to_string(),
+            packages: 0,
+            truncated: false,
+            note: Some(
+                "go.sum records checksums rather than resolved versions; not read.".to_string(),
+            ),
+        });
     }
 
     scan.locked.sort_by(|left, right| {
@@ -330,6 +348,451 @@ fn parse_cargo_lock(
 
     let count = entries.len();
     (entries, summary(path, "cargo", count, truncated, None))
+}
+
+fn parse_poetry_lock(
+    root: &Path,
+    direct: &BTreeSet<String>,
+) -> (Vec<LockedDependency>, LockfileSummary) {
+    let path = "poetry.lock";
+    let text = match read_bounded(&root.join(path)) {
+        Ok(text) => text,
+        Err(note) => return (Vec::new(), summary(path, "python", 0, false, Some(note))),
+    };
+    let value: toml::Value = match text.parse() {
+        Ok(value) => value,
+        Err(error) => {
+            return (
+                Vec::new(),
+                summary(
+                    path,
+                    "python",
+                    0,
+                    false,
+                    Some(format!("could not be parsed: {error}")),
+                ),
+            )
+        }
+    };
+    let Some(packages) = value.get("package").and_then(toml::Value::as_array) else {
+        return (
+            Vec::new(),
+            summary(
+                path,
+                "python",
+                0,
+                false,
+                Some("no [[package]] entries".to_string()),
+            ),
+        );
+    };
+
+    let mut entries = Vec::new();
+    let mut truncated = false;
+    for package in packages {
+        if entries.len() >= MAX_LOCKED_DEPENDENCIES {
+            truncated = true;
+            break;
+        }
+        let Some(name) = package.get("name").and_then(toml::Value::as_str) else {
+            continue;
+        };
+        if !valid_pypi_name(name) {
+            continue;
+        }
+        let Some(version) = package.get("version").and_then(toml::Value::as_str) else {
+            continue;
+        };
+        if !valid_python_version(version) {
+            continue;
+        }
+        let name = pypi_normalize(name);
+        let (local, resolved) = poetry_source(package);
+        entries.push(LockedDependency {
+            name: clip(&name, MAX_NAME_CHARS),
+            version: clip(version, MAX_VERSION_CHARS),
+            source: path.to_string(),
+            direct: direct.contains(&name),
+            local,
+            resolved: resolved.map(|value| clip(&value, MAX_SOURCE_CHARS)),
+            scope: poetry_scope(package),
+        });
+    }
+
+    let count = entries.len();
+    let note = if count == 0 {
+        Some("no package entries".to_string())
+    } else {
+        None
+    };
+    (entries, summary(path, "python", count, truncated, note))
+}
+
+fn poetry_source(package: &toml::Value) -> (bool, Option<String>) {
+    let Some(source) = package.get("source").and_then(toml::Value::as_table) else {
+        // Poetry omits `[package.source]` for packages resolved from the
+        // default PyPI index.
+        return (false, None);
+    };
+    let kind = source
+        .get("type")
+        .and_then(toml::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let url = source
+        .get("url")
+        .and_then(toml::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let reference = source
+        .get("reference")
+        .and_then(toml::Value::as_str)
+        .or_else(|| {
+            source
+                .get("resolved_reference")
+                .and_then(toml::Value::as_str)
+        })
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    match kind {
+        Some("legacy") => (false, Some(url.unwrap_or("legacy").to_string())),
+        Some("git") => {
+            let resolved = match (url, reference) {
+                (Some(url), Some(reference)) => format!("git+{url}#{reference}"),
+                (Some(url), None) => format!("git+{url}"),
+                _ => "git".to_string(),
+            };
+            (false, Some(resolved))
+        }
+        Some("directory") | Some("file") => (
+            true,
+            Some(url.unwrap_or(kind.unwrap_or("path")).to_string()),
+        ),
+        Some("url") => (false, Some(url.unwrap_or("url").to_string())),
+        Some(kind) => (false, Some(format!("source:{kind}"))),
+        None => (false, Some("source".to_string())),
+    }
+}
+
+fn poetry_scope(package: &toml::Value) -> Option<DependencyKind> {
+    if let Some(groups) = package.get("groups").and_then(toml::Value::as_array) {
+        let groups: Vec<&str> = groups.iter().filter_map(toml::Value::as_str).collect();
+        if groups.contains(&"main") {
+            return None;
+        }
+        if groups
+            .iter()
+            .any(|group| python_group_is_development(group))
+        {
+            return Some(DependencyKind::Development);
+        }
+        if !groups.is_empty() {
+            return Some(DependencyKind::Optional);
+        }
+    }
+    if let Some(category) = package.get("category").and_then(toml::Value::as_str) {
+        if category == "dev" {
+            return Some(DependencyKind::Development);
+        }
+    }
+    None
+}
+
+fn python_group_is_development(group: &str) -> bool {
+    let name = group.to_ascii_lowercase();
+    name.contains("dev") || name.contains("test") || name.contains("lint")
+}
+
+fn parse_pipfile_lock(
+    root: &Path,
+    direct: &BTreeSet<String>,
+) -> (Vec<LockedDependency>, LockfileSummary) {
+    let path = "Pipfile.lock";
+    let text = match read_bounded(&root.join(path)) {
+        Ok(text) => text,
+        Err(note) => return (Vec::new(), summary(path, "python", 0, false, Some(note))),
+    };
+    let value: Value = match serde_json::from_str(&text) {
+        Ok(value) => value,
+        Err(error) => {
+            return (
+                Vec::new(),
+                summary(
+                    path,
+                    "python",
+                    0,
+                    false,
+                    Some(format!("could not be parsed: {error}")),
+                ),
+            )
+        }
+    };
+    let sources = pipfile_sources(&value);
+    let mut entries = Vec::new();
+    let mut truncated = false;
+
+    for (field, scope) in [
+        ("default", None),
+        ("develop", Some(DependencyKind::Development)),
+    ] {
+        let Some(packages) = value.get(field).and_then(Value::as_object) else {
+            continue;
+        };
+        for (raw_name, package) in packages {
+            if entries.len() >= MAX_LOCKED_DEPENDENCIES {
+                truncated = true;
+                break;
+            }
+            let Some(package) = package.as_object() else {
+                continue;
+            };
+            if !valid_pypi_name(raw_name) {
+                continue;
+            }
+            let Some(version) = package
+                .get("version")
+                .and_then(Value::as_str)
+                .and_then(|version| version.strip_prefix("=="))
+            else {
+                continue;
+            };
+            if !valid_python_version(version) {
+                continue;
+            }
+            let name = pypi_normalize(raw_name);
+            let (local, resolved) = pipfile_source(package, &sources);
+            entries.push(LockedDependency {
+                name: clip(&name, MAX_NAME_CHARS),
+                version: clip(version, MAX_VERSION_CHARS),
+                source: path.to_string(),
+                direct: direct.contains(&name),
+                local,
+                resolved: resolved.map(|value| clip(&value, MAX_SOURCE_CHARS)),
+                scope,
+            });
+        }
+        if truncated {
+            break;
+        }
+    }
+
+    let count = entries.len();
+    let note = if count == 0 {
+        Some("no package entries".to_string())
+    } else {
+        None
+    };
+    (entries, summary(path, "python", count, truncated, note))
+}
+
+fn pipfile_sources(value: &Value) -> Vec<(String, String)> {
+    let Some(sources) = value
+        .get("_meta")
+        .and_then(|meta| meta.get("sources"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    sources
+        .iter()
+        .filter_map(|source| {
+            let name = source.get("name").and_then(Value::as_str)?.trim();
+            let url = source.get("url").and_then(Value::as_str)?.trim();
+            if name.is_empty() || url.is_empty() {
+                return None;
+            }
+            Some((name.to_string(), url.to_string()))
+        })
+        .collect()
+}
+
+fn pipfile_selected_source<'a>(
+    package: &serde_json::Map<String, Value>,
+    sources: &'a [(String, String)],
+) -> Option<&'a str> {
+    match package.get("index").and_then(Value::as_str) {
+        Some(index) => sources
+            .iter()
+            .find(|(name, _)| name == index)
+            .map(|(_, url)| url.as_str()),
+        // Pipenv omits `index` when the package came from the default source,
+        // which is the first source listed in `_meta.sources`.
+        None => sources.first().map(|(_, url)| url.as_str()),
+    }
+}
+
+fn pipfile_source(
+    package: &serde_json::Map<String, Value>,
+    sources: &[(String, String)],
+) -> (bool, Option<String>) {
+    if let Some(git) = package
+        .get("git")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let resolved = match package
+            .get("ref")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            Some(reference) => format!("git+{git}#{reference}"),
+            None => format!("git+{git}"),
+        };
+        return (false, Some(resolved));
+    }
+    if let Some(path) = package
+        .get("path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return (true, Some(path.to_string()));
+    }
+    if let Some(file) = package
+        .get("file")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return (true, Some(file.to_string()));
+    }
+    if let Some(url) = package
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return (false, Some(url.to_string()));
+    }
+    let resolved = pipfile_selected_source(package, sources).map(str::to_string);
+    (false, resolved)
+}
+
+fn parse_composer_lock(
+    root: &Path,
+    direct: &BTreeSet<String>,
+) -> (Vec<LockedDependency>, LockfileSummary) {
+    let path = "composer.lock";
+    let text = match read_bounded(&root.join(path)) {
+        Ok(text) => text,
+        Err(note) => return (Vec::new(), summary(path, "composer", 0, false, Some(note))),
+    };
+    let value: Value = match serde_json::from_str(&text) {
+        Ok(value) => value,
+        Err(error) => {
+            return (
+                Vec::new(),
+                summary(
+                    path,
+                    "composer",
+                    0,
+                    false,
+                    Some(format!("could not be parsed: {error}")),
+                ),
+            )
+        }
+    };
+    let mut entries = Vec::new();
+    let mut truncated = false;
+    let mut found_section = false;
+
+    for (field, scope) in [
+        ("packages", None),
+        ("packages-dev", Some(DependencyKind::Development)),
+    ] {
+        let Some(packages) = value.get(field).and_then(Value::as_array) else {
+            continue;
+        };
+        found_section = true;
+        for package in packages {
+            if entries.len() >= MAX_LOCKED_DEPENDENCIES {
+                truncated = true;
+                break;
+            }
+            let Some(name) = package.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            let name = name.trim().to_ascii_lowercase();
+            if !valid_composer_name(&name) {
+                continue;
+            }
+            let Some(version) = package.get("version").and_then(Value::as_str) else {
+                continue;
+            };
+            let version = version.trim();
+            if !valid_composer_lock_version(version) {
+                continue;
+            }
+            let (local, resolved) = composer_source(package);
+            entries.push(LockedDependency {
+                name: clip(&name, MAX_NAME_CHARS),
+                version: clip(version, MAX_VERSION_CHARS),
+                source: path.to_string(),
+                direct: direct.contains(&name),
+                local,
+                resolved: resolved.map(|value| clip(&value, MAX_SOURCE_CHARS)),
+                scope,
+            });
+        }
+        if truncated {
+            break;
+        }
+    }
+
+    let count = entries.len();
+    let note = if !found_section {
+        Some("no packages entries".to_string())
+    } else if count == 0 {
+        Some("no package entries".to_string())
+    } else {
+        None
+    };
+    (entries, summary(path, "composer", count, truncated, note))
+}
+
+fn valid_composer_lock_version(version: &str) -> bool {
+    let mut chars = version.chars();
+    matches!(chars.next(), Some(first) if first.is_ascii_alphanumeric())
+        && version.len() <= MAX_VERSION_CHARS
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '+' | '_'))
+}
+
+fn composer_source(package: &Value) -> (bool, Option<String>) {
+    let notification = package
+        .get("notification-url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let source = package.get("source");
+    let dist = package.get("dist");
+    let source_type = source
+        .and_then(|source| source.get("type"))
+        .and_then(Value::as_str);
+    let dist_type = dist
+        .and_then(|dist| dist.get("type"))
+        .and_then(Value::as_str);
+    let source_url = source
+        .and_then(|source| source.get("url"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let dist_url = dist
+        .and_then(|dist| dist.get("url"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let local = source_type == Some("path")
+        || dist_type == Some("path")
+        || source_url.is_some_and(|url| url.starts_with("file:"))
+        || dist_url.is_some_and(|url| url.starts_with("file:"));
+    let resolved = notification
+        .map(str::to_string)
+        .or_else(|| source_url.map(str::to_string))
+        .or_else(|| dist_url.map(str::to_string))
+        .or_else(|| source_type.or(dist_type).map(|kind| format!("type:{kind}")));
+    (local, resolved)
 }
 
 fn parse_pnpm_lock(
@@ -857,8 +1320,10 @@ mod tests {
 
         let scan = scan(
             directory.path(),
-            &direct(&["react", "@types/node"]),
-            &BTreeSet::new(),
+            &DirectDependencies {
+                npm: direct(&["react", "@types/node"]),
+                ..DirectDependencies::default()
+            },
         );
         assert_eq!(scan.locked.len(), 3);
         assert_eq!(scan.lockfiles.len(), 1);
@@ -915,8 +1380,10 @@ mod tests {
 
         let scan = scan(
             directory.path(),
-            &direct(&["express", "cookie"]),
-            &BTreeSet::new(),
+            &DirectDependencies {
+                npm: direct(&["express", "cookie"]),
+                ..DirectDependencies::default()
+            },
         );
         let express = scan
             .locked
@@ -956,7 +1423,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         )
         .expect("Cargo.lock");
 
-        let scan = scan(directory.path(), &BTreeSet::new(), &direct(&["serde"]));
+        let scan = scan(
+            directory.path(),
+            &DirectDependencies {
+                cargo: direct(&["serde"]),
+                ..DirectDependencies::default()
+            },
+        );
         let serde: Vec<_> = scan
             .locked
             .iter()
@@ -1032,8 +1505,10 @@ snapshots:
 
         let scan = scan(
             directory.path(),
-            &direct(&["react", "@types/node"]),
-            &BTreeSet::new(),
+            &DirectDependencies {
+                npm: direct(&["react", "@types/node"]),
+                ..DirectDependencies::default()
+            },
         );
         assert_eq!(scan.lockfiles.len(), 1);
         assert_eq!(scan.lockfiles[0].path, "pnpm-lock.yaml");
@@ -1115,8 +1590,10 @@ packages:
 
         let scan = scan(
             directory.path(),
-            &direct(&["react", "@scope/pkg"]),
-            &BTreeSet::new(),
+            &DirectDependencies {
+                npm: direct(&["react", "@scope/pkg"]),
+                ..DirectDependencies::default()
+            },
         );
         let react = scan
             .locked
@@ -1179,8 +1656,10 @@ packages:
 
         let scan = scan(
             directory.path(),
-            &direct(&["react", "@types/node"]),
-            &BTreeSet::new(),
+            &DirectDependencies {
+                npm: direct(&["react", "@types/node"]),
+                ..DirectDependencies::default()
+            },
         );
         assert_eq!(scan.lockfiles.len(), 1);
         assert_eq!(scan.lockfiles[0].path, "yarn.lock");
@@ -1249,7 +1728,13 @@ __metadata:
         )
         .expect("yarn.lock");
 
-        let scan = scan(directory.path(), &direct(&["react"]), &BTreeSet::new());
+        let scan = scan(
+            directory.path(),
+            &DirectDependencies {
+                npm: direct(&["react"]),
+                ..DirectDependencies::default()
+            },
+        );
         assert_eq!(scan.lockfiles.len(), 1);
         assert_eq!(scan.lockfiles[0].packages, 3);
 
@@ -1281,17 +1766,351 @@ __metadata:
     }
 
     #[test]
-    fn reports_unsupported_lockfiles_without_reading_them() {
+    fn parses_poetry_lock_with_sources_and_scopes() {
         let directory = tempfile::tempdir().expect("temp dir");
         std::fs::write(
             directory.path().join("poetry.lock"),
-            "[[package]]\nname = \"requests\"\nversion = \"2.0.0\"\n",
+            r#"
+[[package]]
+name = "Requests"
+version = "2.31.0"
+groups = ["main"]
+
+[[package]]
+name = "typing_extensions"
+version = "4.12.2"
+groups = ["main", "dev"]
+
+[[package]]
+name = "pytest"
+version = "8.3.4"
+groups = ["dev"]
+
+[[package]]
+name = "private-pkg"
+version = "1.0.0"
+groups = ["main"]
+
+[package.source]
+type = "legacy"
+url = "https://internal.example/simple"
+reference = "internal"
+
+[[package]]
+name = "local-pkg"
+version = "0.1.0"
+groups = ["main"]
+
+[package.source]
+type = "directory"
+url = "../local-pkg"
+
+[[package]]
+name = "git-pkg"
+version = "1.0.0"
+groups = ["main"]
+
+[package.source]
+type = "git"
+url = "https://github.com/example/git-pkg.git"
+reference = "abc123"
+"#,
         )
-        .expect("poetry lock");
-        let scan = scan(directory.path(), &BTreeSet::new(), &BTreeSet::new());
-        assert!(scan.locked.is_empty());
+        .expect("poetry.lock");
+
+        let scan = scan(
+            directory.path(),
+            &DirectDependencies {
+                python: direct(&["requests", "typing-extensions", "private-pkg"]),
+                ..DirectDependencies::default()
+            },
+        );
         assert_eq!(scan.lockfiles.len(), 1);
         assert_eq!(scan.lockfiles[0].path, "poetry.lock");
+        assert_eq!(scan.lockfiles[0].ecosystem, "python");
+        assert_eq!(scan.lockfiles[0].packages, 6);
+
+        let requests = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "requests")
+            .expect("requests");
+        assert_eq!(requests.version, "2.31.0");
+        assert!(requests.direct);
+        assert!(!requests.local);
+        assert!(requests.resolved.is_none());
+        assert!(requests.scope.is_none());
+
+        let typing = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "typing-extensions")
+            .expect("typing-extensions");
+        assert!(typing.direct);
+        assert!(typing.scope.is_none());
+
+        let pytest = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "pytest")
+            .expect("pytest");
+        assert_eq!(pytest.scope, Some(DependencyKind::Development));
+
+        let private = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "private-pkg")
+            .expect("private-pkg");
+        assert_eq!(
+            private.resolved.as_deref(),
+            Some("https://internal.example/simple")
+        );
+        assert!(!private.local);
+
+        let local = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "local-pkg")
+            .expect("local-pkg");
+        assert!(local.local);
+        assert_eq!(local.resolved.as_deref(), Some("../local-pkg"));
+
+        let git = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "git-pkg")
+            .expect("git-pkg");
+        assert!(!git.local);
+        assert_eq!(
+            git.resolved.as_deref(),
+            Some("git+https://github.com/example/git-pkg.git#abc123")
+        );
+    }
+
+    #[test]
+    fn parses_pipfile_lock_with_indexes_and_non_registry_sources() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            directory.path().join("Pipfile.lock"),
+            r#"{
+                "_meta": {
+                    "sources": [
+                        {"name": "pypi", "url": "https://pypi.org/simple"},
+                        {"name": "private", "url": "https://internal.example/simple"}
+                    ]
+                },
+                "default": {
+                    "Requests": {"version": "==2.31.0"},
+                    "Flask": {"version": "==3.0.2", "index": "pypi"},
+                    "private-pkg": {"version": "==1.2.3", "index": "private"},
+                    "unknown-index": {"version": "==4.0.0", "index": "missing"},
+                    "local-pkg": {"path": "./local", "version": "==0.1.0"},
+                    "git-pkg": {
+                        "git": "https://github.com/example/git-pkg.git",
+                        "ref": "abc123",
+                        "version": "==1.0.0"
+                    },
+                    "no-version-git": {"git": "https://github.com/example/other.git"}
+                },
+                "develop": {
+                    "pytest": {"version": "==8.3.4"}
+                }
+            }"#,
+        )
+        .expect("Pipfile.lock");
+
+        let scan = scan(
+            directory.path(),
+            &DirectDependencies {
+                python: direct(&["requests", "flask", "pytest"]),
+                ..DirectDependencies::default()
+            },
+        );
+        assert_eq!(scan.lockfiles.len(), 1);
+        assert_eq!(scan.lockfiles[0].path, "Pipfile.lock");
+        assert_eq!(scan.lockfiles[0].ecosystem, "python");
+        assert_eq!(scan.lockfiles[0].packages, 7);
+        assert!(!scan.locked.iter().any(|item| item.name == "no-version-git"));
+
+        let requests = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "requests")
+            .expect("requests");
+        assert_eq!(requests.version, "2.31.0");
+        assert!(requests.direct);
+        assert_eq!(
+            requests.resolved.as_deref(),
+            Some("https://pypi.org/simple")
+        );
+
+        let flask = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "flask")
+            .expect("flask");
+        assert!(flask.direct);
+        assert_eq!(flask.resolved.as_deref(), Some("https://pypi.org/simple"));
+
+        let pytest = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "pytest")
+            .expect("pytest");
+        assert_eq!(pytest.scope, Some(DependencyKind::Development));
+        assert!(pytest.direct);
+
+        let private = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "private-pkg")
+            .expect("private-pkg");
+        assert_eq!(
+            private.resolved.as_deref(),
+            Some("https://internal.example/simple")
+        );
+        assert!(!private.local);
+
+        let unknown = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "unknown-index")
+            .expect("unknown-index");
+        assert!(unknown.resolved.is_none());
+
+        let local = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "local-pkg")
+            .expect("local-pkg");
+        assert!(local.local);
+        assert_eq!(local.resolved.as_deref(), Some("./local"));
+
+        let git = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "git-pkg")
+            .expect("git-pkg");
+        assert!(!git.local);
+        assert_eq!(
+            git.resolved.as_deref(),
+            Some("git+https://github.com/example/git-pkg.git#abc123")
+        );
+    }
+
+    #[test]
+    fn parses_composer_lock_with_packagist_and_local_entries() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            directory.path().join("composer.lock"),
+            r#"{
+                "packages": [
+                    {
+                        "name": "Monolog/Monolog",
+                        "version": "v3.14.0",
+                        "source": {
+                            "type": "git",
+                            "url": "https://github.com/Seldaek/monolog.git"
+                        },
+                        "dist": {
+                            "type": "zip",
+                            "url": "https://api.github.com/repos/Seldaek/monolog/zipball/abc"
+                        },
+                        "notification-url": "https://packagist.org/downloads/"
+                    },
+                    {
+                        "name": "local/pkg",
+                        "version": "dev-main",
+                        "dist": {"type": "path", "url": "packages/local"}
+                    },
+                    {
+                        "name": "custom/pkg",
+                        "version": "1.2.3",
+                        "source": {
+                            "type": "git",
+                            "url": "https://example.com/custom.git"
+                        },
+                        "notification-url": "https://packages.example.com/downloads/"
+                    }
+                ],
+                "packages-dev": [
+                    {
+                        "name": "phpunit/phpunit",
+                        "version": "11.5.0",
+                        "notification-url": "https://packagist.org/downloads/"
+                    }
+                ]
+            }"#,
+        )
+        .expect("composer.lock");
+
+        let scan = scan(
+            directory.path(),
+            &DirectDependencies {
+                composer: direct(&["monolog/monolog", "phpunit/phpunit"]),
+                ..DirectDependencies::default()
+            },
+        );
+        assert_eq!(scan.lockfiles.len(), 1);
+        assert_eq!(scan.lockfiles[0].path, "composer.lock");
+        assert_eq!(scan.lockfiles[0].ecosystem, "composer");
+        assert_eq!(scan.lockfiles[0].packages, 4);
+
+        let monolog = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "monolog/monolog")
+            .expect("monolog");
+        assert_eq!(monolog.version, "v3.14.0");
+        assert!(monolog.direct);
+        assert!(!monolog.local);
+        assert_eq!(
+            monolog.resolved.as_deref(),
+            Some("https://packagist.org/downloads/")
+        );
+        assert!(monolog.scope.is_none());
+
+        let local = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "local/pkg")
+            .expect("local/pkg");
+        assert!(local.local);
+        assert_eq!(local.version, "dev-main");
+        assert!(!local.direct);
+
+        let custom = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "custom/pkg")
+            .expect("custom/pkg");
+        assert!(!custom.local);
+        assert_eq!(
+            custom.resolved.as_deref(),
+            Some("https://packages.example.com/downloads/")
+        );
+
+        let phpunit = scan
+            .locked
+            .iter()
+            .find(|item| item.name == "phpunit/phpunit")
+            .expect("phpunit");
+        assert!(phpunit.direct);
+        assert_eq!(phpunit.scope, Some(DependencyKind::Development));
+    }
+
+    #[test]
+    fn reports_unsupported_lockfiles_without_reading_them() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            directory.path().join("go.sum"),
+            "example.com/mod v1.0.0 h1:abc\n",
+        )
+        .expect("go.sum");
+        let scan = scan(directory.path(), &DirectDependencies::default());
+        assert!(scan.locked.is_empty());
+        assert_eq!(scan.lockfiles.len(), 1);
+        assert_eq!(scan.lockfiles[0].path, "go.sum");
         assert!(scan.lockfiles[0]
             .note
             .as_deref()
@@ -1308,7 +2127,7 @@ __metadata:
         )
         .expect("pnpm lock");
         std::fs::write(directory.path().join("yarn.lock"), "").expect("yarn lock");
-        let scan = scan(directory.path(), &BTreeSet::new(), &BTreeSet::new());
+        let scan = scan(directory.path(), &DirectDependencies::default());
         assert!(scan.locked.is_empty());
         assert_eq!(scan.lockfiles.len(), 2);
         assert!(scan.lockfiles.iter().all(|item| item.note.is_some()));
@@ -1320,7 +2139,7 @@ __metadata:
         let path = directory.path().join("package-lock.json");
         let file = std::fs::File::create(&path).expect("lockfile");
         file.set_len(MAX_LOCKFILE_BYTES + 1).expect("size");
-        let scan = scan(directory.path(), &BTreeSet::new(), &BTreeSet::new());
+        let scan = scan(directory.path(), &DirectDependencies::default());
         assert!(scan.locked.is_empty());
         assert_eq!(scan.lockfiles.len(), 1);
         assert!(scan.lockfiles[0]

@@ -16,8 +16,8 @@ queries saved PostgreSQL and MySQL profiles in read-only transactions or local
 SQLite files read-only, lists Docker containers and performs confirmed
 start/stop/restart lifecycle actions on explicit action, compares direct
 registry-identified
-resolved dependency versions with current npm/crates.io latest releases, checks
-resolved versions against OSV.dev on explicit actions, and compares direct
+resolved dependency versions with current npm/crates.io/PyPI/Packagist latest
+releases, checks resolved versions against OSV.dev on explicit actions, and compares direct
 registry-identified npm entries resolved in `package-lock.json`,
 `pnpm-lock.yaml`, or `yarn.lock` with local `node_modules` metadata on an
 explicit local action. It scans project text
@@ -213,8 +213,8 @@ by registered workspace ID.
 The local npm installed-state check re-reads the dependency inventory and reads
 only `node_modules/<package>/package.json` metadata for at most 200 distinct
 direct registry-identified npm entries resolved in `package-lock.json`,
-`pnpm-lock.yaml`, or `yarn.lock`. Direct Cargo, local, git, unconfirmed, and
-rejected-name entries are skipped and counted; transitive packages are not
+`pnpm-lock.yaml`, or `yarn.lock`. Direct Cargo, Python, Composer, local, git,
+unconfirmed, and rejected-name entries are skipped and counted; transitive packages are not
 checked. The project root is canonicalized;
 `node_modules`, each package/scope directory, and `package.json` are checked with
 symlink metadata so symlinks and platform reparse points are rejected, and the
@@ -223,8 +223,9 @@ name and a short ASCII version token are returned. Each metadata file is capped
 at 256 KiB and total metadata reads at 4 MiB; invalid, oversized, missing, or
 unreadable metadata is reported as unverified or missing, and budget exhaustion
 marks truncation. The action uses no network, asks for no confirmation, writes
-nothing, and keeps results session-only; it does not verify Cargo or transitive
-installed state, declared-range compatibility, advisories, or fixes.
+nothing, and keeps results session-only; it does not verify Cargo, Python,
+Composer, or transitive installed state, declared-range compatibility,
+advisories, or fixes.
 
 ### Plugin content
 
@@ -303,15 +304,18 @@ migrations remain unimplemented.
 
 The registry latest-release check compares direct registry-identified resolved
 versions with current latest releases only after a confirmation step in the
-desktop UI. It validates package names, builds fixed `registry.npmjs.org` and
-`crates.io` URLs, sends only package names for at most 100 distinct direct
-package versions, disables redirects, and bounds concurrency, time, timeouts,
-and response size. Transitive entries are not requested, and local, git,
-unconfirmed, and rejected-name direct entries are skipped. Results are
-session-only and reflect third-party registry state; they do not establish
-installed state, declared-range compatibility, advisories, or fixes. The Rust
-command accepts no URL, but a compromised webview could invoke it without the
-UI confirmation step.
+desktop UI. It validates package names, builds fixed `registry.npmjs.org`,
+`crates.io`, `pypi.org`, and `repo.packagist.org` URLs, sends only package names
+for at most 100 distinct direct package versions, disables redirects, and bounds
+concurrency, time, timeouts, and response size. Transitive entries are not
+requested, and local, git, custom-registry, direct-URL, unconfirmed, and
+rejected-name direct entries are skipped. Results are session-only and reflect
+third-party registry state; they do not establish installed state,
+declared-range compatibility, advisories, or fixes. Python and Packagist version
+comparisons are conservative numeric release comparisons and mark
+pre-release, post-release, dev, local, or branch forms as cannot compare unless
+strings are exactly equal. The Rust command accepts no URL, but a compromised
+webview could invoke it without the UI confirmation step.
 
 The OSV.dev advisory check sends a fixed-schema query to `api.osv.dev` only
 after a confirmation step in the desktop UI. It sends the names, versions, and
@@ -336,7 +340,7 @@ commit SHA, which is a supply-chain hardening opportunity.
 | A2 | Malicious plugin | Controls a `.dap` package the developer installs | host escape, capability bypass, resource exhaustion, audit tampering |
 | A3 | Compromised webview | Runs script in the webview through a dependency or content bug | invoking commands with arbitrary paths, URLs, queries, or export destinations |
 | A4 | Same-user process | Runs as the developer on the same machine | reading the IPC token, database, logs, and project files; calling IPC methods |
-| A5 | Malicious network peer | Controls an HTTP, PostgreSQL, or MySQL endpoint, a Docker daemon/context target, an npm/crates.io registry response, or an OSV.dev response the developer contacts | response parsing, resource exhaustion, error leakage, query side effects, untrusted registry, advisory, or container text |
+| A5 | Malicious network peer | Controls an HTTP, PostgreSQL, or MySQL endpoint, a Docker daemon/context target, an npm/crates.io/PyPI/Packagist registry response, or an OSV.dev response the developer contacts | response parsing, resource exhaustion, error leakage, query side effects, untrusted registry, advisory, or container text |
 | A6 | Compromised dependency or build | Controls a crate, npm package, action, or build step | code execution in the app or release artifact |
 | A7 | Release attacker | Can alter artifacts, tags, or release metadata | unsigned or substituted installers, checksum mismatch, provenance mismatch |
 
@@ -396,17 +400,17 @@ commit SHA, which is a supply-chain hardening opportunity.
     dependency files, and local TCP listeners, stays bounded, reports partial
     results and failures, never indexes source contents, never persists its
     index, and contacts no network service.
-14. Registry latest-release checks use fixed npm/crates.io endpoints, validate
-    package names, send only direct registry-identified package names, disable
-    redirects, stay bounded, report attempted, skipped, truncated, and
-    per-package failure state honestly, keep results session-only, and never
-    claim to verify installed state or declared-range compatibility.
+14. Registry latest-release checks use fixed npm/crates.io/PyPI/Packagist
+    endpoints, validate package names, send only direct registry-identified
+    package names, disable redirects, stay bounded, report attempted, skipped,
+    truncated, and per-package failure state honestly, keep results session-only,
+    and never claim to verify installed state or declared-range compatibility.
 15. Local npm installed-state checks read only bounded `node_modules` metadata
     under the canonical registered root, reject symlinks and platform reparse
     points, report match, mismatch, missing, or unverified plus skipped and
     truncation honestly, make no network request or write, keep results
-    session-only, and never claim Cargo, transitive, or declared-range
-    verification.
+    session-only, and never claim Cargo, Python, Composer, transitive, or
+    declared-range verification.
 16. The task-oriented CLI connects only to the authenticated local IPC endpoint,
     calls only documented read-only methods, bounds handshake and request waits,
     never prints the runtime token, makes no network request, and does not write
@@ -474,14 +478,15 @@ unless the reviewer can show a higher-impact consequence:
   compromised webview can invoke `control_container` directly without UI
   confirmation, but only for a validated hex ID and fixed start/stop/restart
   arguments, and Docker's own authorization is the real boundary;
-- a compromised webview can invoke the fixed npm/crates.io latest-release check
-  or OSV.dev advisory lookup without UI confirmation; the latest-release check
-  sends only direct registry-identified package names within documented bounds,
-  results reflect third-party registry state, and neither check establishes
-  installed state, reachability, fixes, or declared-range compatibility;
+- a compromised webview can invoke the fixed npm/crates.io/PyPI/Packagist
+  latest-release check or OSV.dev advisory lookup without UI confirmation; the
+  latest-release check sends only direct registry-identified package names
+  within documented bounds, results reflect third-party registry state, and
+  neither check establishes installed state, reachability, fixes, or
+  declared-range compatibility;
 - the local npm installed-state check covers only direct registry-identified
   npm entries resolved in `package-lock.json`, `pnpm-lock.yaml`, or `yarn.lock`
-  under the registered root; Cargo and transitive packages, hoisted workspace or
+  under the registered root; Cargo, Python, Composer, and transitive packages, hoisted workspace or
   pnpm symlink layouts, Yarn Plug'n'Play, stale or hand-edited metadata,
   declared-range compatibility, advisories, and fixes are not covered, and
   results may be missing or unverified;
@@ -542,8 +547,8 @@ unless the reviewer can show a higher-impact consequence:
 14. Can the local npm installed-state check escape the registered root through
     symlinks, platform reparse points, or path handling, exceed its package,
     file, or byte limits, return unvalidated metadata, perform writes or network
-    access, or present its results as Cargo, transitive, or declared-range
-    verification?
+    access, or present its results as Cargo, Python, Composer, transitive, or
+    declared-range verification?
 15. Can an explicit HTTP health probe be made to use a non-HTTP scheme, follow a
     redirect, send embedded credentials, exceed its URL, time, or body-read
     bounds, return or persist response headers or bodies, echo the URL in

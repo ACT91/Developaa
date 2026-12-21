@@ -35,9 +35,10 @@ no background upload of workspace data. Its implemented data paths are:
    and clearable.
 5. **Explicit registry latest-release check.** After a confirmation step in the
    desktop, package names of direct registry-identified lockfile entries are
-   requested from fixed `registry.npmjs.org` and `crates.io` endpoints described
-   below. Versions, project names, paths, file contents, and the SBOM are not
-   sent, and results are session-scoped.
+   requested from fixed `registry.npmjs.org`, `crates.io`, `pypi.org`, and
+   `repo.packagist.org` endpoints described below. Versions, project names,
+   paths, file contents, and the SBOM are not sent, and results are
+   session-scoped.
 6. **Explicit OSV.dev advisory check.** After a confirmation step in the
    desktop, package names, versions, and ecosystems of registry-identified
    lockfile entries are sent to the fixed `api.osv.dev` endpoint described
@@ -171,16 +172,21 @@ The desktop and the local IPC `dependencies/get` method read only the supported
 dependency manifests and recognized lockfiles at the registered project root:
 `package.json`, `Cargo.toml`, `pyproject.toml`, `requirements.txt`, `Pipfile`,
 `go.mod`, `composer.json`, `package-lock.json`, `Cargo.lock`, `pnpm-lock.yaml`,
-and `yarn.lock`. They return direct declarations with their declared
-requirement, scope, and source manifest, plus resolved versions from the
-supported lockfiles with a direct, local, or transitive marker. Local means a
-Cargo.lock package without a registry source, such as a workspace member or path
-dependency, a pnpm package whose resolution is a directory or link, or a Yarn
-workspace, portal, link, or file resolution. Other lockfile formats are reported
-by name without being parsed. The inventory
-itself does not read installed package directories, query a registry, or check
-advisories. Lockfile reads are bounded by file size and entry count. The
-inventory is computed on request and is not persisted.
+`yarn.lock`, `poetry.lock`, `Pipfile.lock`, and `composer.lock`. They return
+direct declarations with their declared requirement, scope, and source manifest,
+plus resolved versions from the supported lockfiles with a direct, local, or
+transitive marker. Local means a Cargo.lock package without a registry source
+(such as a workspace member or path dependency), a pnpm package whose
+resolution is a directory or link, a Yarn workspace, portal, link, or file
+resolution, a Poetry directory or file source, a Pipfile path or file entry, or
+a Composer path package. Python project names use PEP 503 normalization and
+Composer names are lowercase. Custom-registry, git, direct-URL, and unconfirmed
+entries are parsed but not treated as public registry identities. `go.sum` is
+reported by name without being parsed because its checksum entries are not a
+resolved dependency snapshot. The inventory itself does not read installed
+package directories, query a registry, or check advisories. Lockfile reads are
+bounded by file size and entry count. The inventory is computed on request and
+is not persisted.
 
 A separate explicit local action (desktop command or IPC
 `dependencies/installed`, used by `developaa dependencies --installed`) verifies
@@ -188,64 +194,76 @@ direct registry-identified npm entries resolved in `package-lock.json`,
 `pnpm-lock.yaml`, or `yarn.lock` against
 `node_modules/<package>/package.json` metadata. It checks at most 200 distinct
 direct npm package versions; transitive entries are not checked, and direct
-local, git, unconfirmed, Cargo, and rejected-name entries are skipped and
-counted. The project root is canonicalized, and `node_modules`, each package
-path segment, and `package.json` are inspected without following symlinks or
-platform reparse points; the metadata file must canonically resolve under the
-project root. Each metadata file is capped at 256 KiB and total metadata reads
-at 4 MiB; package names must pass npm name validation, must match the manifest
-name, and versions must be short ASCII version tokens. Results report match,
-mismatch, missing, or unverified per package, plus checked and skipped counts
-and whether a safety limit truncated the check. Only the matching package name
-and validated version are returned; the action uses no network, asks for no
-confirmation, writes nothing, and keeps results session-only. pnpm symlink
-layouts and Yarn Plug'n'Play projects have no regular `node_modules` metadata
-and appear unverified or missing. It does not check Cargo or transitive
-installed state, declared-range compatibility, or advisories.
+local, git, unconfirmed, Cargo, Python, Composer, and rejected-name entries are
+skipped and counted. The project root is canonicalized, and `node_modules`, each
+package path segment, and `package.json` are inspected without following
+symlinks or platform reparse points; the metadata file must canonically resolve
+under the project root. Each metadata file is capped at 256 KiB and total
+metadata reads at 4 MiB; package names must pass npm name validation, must match
+the manifest name, and versions must be short ASCII version tokens. Results
+report match, mismatch, missing, or unverified per package, plus checked and
+skipped counts and whether a safety limit truncated the check. Only the matching
+package name and validated version are returned; the action uses no network,
+asks for no confirmation, writes nothing, and keeps results session-only. pnpm
+symlink layouts and Yarn Plug'n'Play projects have no regular `node_modules`
+metadata and appear unverified or missing. It does not check Cargo, Python, or
+Composer installed state, transitive installed state, declared-range
+compatibility, or advisories.
 
 On explicit action, the resolved snapshot can be exported as a CycloneDX 1.5
 JSON SBOM. The export re-reads the root manifests and lockfiles, includes the
 project and package names and versions, and writes only to a new path chosen by
 the developer. It refuses destinations inside the application data directory,
 never overwrites, syncs the file before reporting success, and removes partial
-output on failure. Package URLs are derived from lockfile entries rather than
-registry metadata, and unparsed or truncated lockfiles are marked in the BOM.
-The export contains no license, hash, signature, installed-state, or advisory
-data and uploads nothing. The resulting file is outside Developaa's control once
-saved.
+output on failure. Package URLs are derived conservatively from lockfile entries
+rather than registry metadata and are emitted only for confirmed npm, crates.io,
+PyPI, and Packagist identities; unparsed or truncated lockfiles are marked in
+the BOM. The export contains no license, hash, signature, installed-state, or
+advisory data and uploads nothing. The resulting file is outside Developaa's
+control once saved.
 
 A separate explicit action compares direct registry-identified resolved
-versions with current npm and crates.io latest releases. The desktop asks for
-confirmation before sending anything, and the confirmation names the endpoints.
-Only the package name of direct entries with a confirmed npm or crates.io
-registry identity is sent, at most 100 distinct direct package versions per
-check; transitive entries are not requested, and direct local, git, and
-unconfirmed entries are skipped and counted in the report, as are entries whose
-package names fail validation. Requests go to the
-fixed `https://registry.npmjs.org/{name}/latest` (with scoped npm names encoding
-the slash) and `https://crates.io/api/v1/crates/{name}` endpoints after package
+versions with current npm, crates.io, PyPI, and Packagist latest releases. The
+desktop asks for confirmation before sending anything, and the confirmation
+names the endpoints. Only the normalized package name of direct entries with a
+confirmed npm, crates.io, PyPI, or Packagist registry identity is sent, at most
+100 distinct direct package versions per check; transitive entries are not
+requested, and direct local, git, custom-registry, direct-URL, and unconfirmed
+entries are skipped and counted in the report, as are entries whose package
+names fail validation. Requests go to the fixed
+`https://registry.npmjs.org/{name}/latest` (with scoped npm names encoding the
+slash), `https://crates.io/api/v1/crates/{name}`,
+`https://pypi.org/pypi/{name}/json` (with PEP 503-normalized names), and
+`https://repo.packagist.org/p2/{vendor}/{package}.json` endpoints after package
 name validation. Package versions, the project name, project path, file
 contents, lockfile contents, and the SBOM are not sent. Each request times out
 after 10 seconds, at most 4 requests are in flight, the batch has a 30 second
-budget, each response is capped at 2 MB, and redirects are disabled. The
-desktop sends a `Developaa` user agent with the maintainer contact address
+budget, each response is capped at 4 MB, and redirects are disabled. The desktop
+sends a `Developaa` user agent with the maintainer contact address
 `mwactac@gmail.com`. Results show the lockfile-resolved version, current latest
 registry release, and a comparison status (current, update available, ahead of
-latest, or cannot compare) based on strict semantic versions, plus attempted
-and skipped counts, truncation, and per-package failure identities (lookup
-failed or not attempted within the time budget); they stay in the desktop
-session and are not persisted. npm's `latest` distribution tag and crates.io's
-highest reported stable version (falling back to newest or max version when no
-stable release is reported) are third-party registry state at lookup time. The
-check does not verify installed state or whether the declared requirement
-accepts the latest release, and it does not check advisories or fixes.
+latest, or cannot compare) based on strict semantic versions for npm and
+crates.io, conservative numeric release versions for PyPI, and a conservative
+numeric stability subset for Packagist; pre-release, post-release, dev, local,
+or branch versions that cannot be compared conservatively are reported as cannot
+compare. Results also show attempted and skipped counts, truncation, and
+per-package failure identities (lookup failed or not attempted within the time
+budget); they stay in the desktop session and are not persisted. npm's `latest`
+distribution tag, crates.io's highest reported stable version (falling back to
+newest or max version when no stable release is reported), PyPI's reported
+`info.version`, and Packagist's highest stable version in its package metadata
+(falling back to the highest pre-release) are third-party registry state at
+lookup time. The check does not verify installed state or whether the declared
+requirement accepts the latest release, and it does not check advisories or
+fixes.
 
 A separate explicit action checks resolved versions against OSV.dev. The
 desktop asks for confirmation before sending anything, and the confirmation
 names the endpoint. Only the package name, version, and ecosystem of entries
-with a confirmed npm or crates.io registry identity are sent, at most 500
-distinct package versions per check; local, git, and unconfirmed entries are
-skipped and counted in the report. The request goes to the fixed
+with a confirmed npm, crates.io, PyPI, or Packagist registry identity are sent,
+at most 500 distinct package versions per check; local, git, custom-registry,
+and unconfirmed entries are skipped and counted in the report. The request goes
+to the fixed
 `https://api.osv.dev/v1/querybatch` endpoint, which returns advisory IDs, and
 detail requests for at most 40 unique IDs go to
 `https://api.osv.dev/v1/vulns/{id}`. The project name, project path, file
@@ -382,8 +400,9 @@ remote. Control results are session-only.
 Cross-project search runs in the desktop and reads existing local data on
 request. It assembles an in-memory snapshot from the engine's registered
 project summaries and diagnostics, the bounded dependency inventory (supported
-manifests and root-level `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, and
-`Cargo.lock`) for at most 50 available projects, and the local TCP listener
+manifests and root-level `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`,
+`Cargo.lock`, `poetry.lock`, `Pipfile.lock`, and `composer.lock`) for at most 50
+available projects, and the local TCP listener
 inspection described above. It does not read source files or installed package directories, and it contacts no
 network service.
 
@@ -727,11 +746,11 @@ The desktop command surface is deliberately bounded:
   rejection; no network, writes, or persistence, and results are session-only;
 - `export_dependency_sbom` — an explicit CycloneDX 1.5 JSON export of the
   resolved dependency snapshot to a new local file outside application data;
-- `check_dependency_updates` — an explicit npm/crates.io latest-release lookup
-  for direct registry-identified resolved package names; the UI asks for
-  confirmation first, endpoints are fixed, package names are validated, redirects
-  are disabled, requests and responses are bounded, no versions, paths, or
-  contents are sent, and results are session-only;
+- `check_dependency_updates` — an explicit npm/crates.io/PyPI/Packagist
+  latest-release lookup for direct registry-identified resolved package names;
+  the UI asks for confirmation first, endpoints are fixed, package names are
+  validated, redirects are disabled, requests and responses are bounded, no
+  versions, paths, or contents are sent, and results are session-only;
 - `check_dependency_advisories` — an explicit OSV.dev lookup of
   registry-identified resolved package names, versions, and ecosystems; the UI
   asks for confirmation first, endpoints are fixed, requests and responses are

@@ -42,9 +42,9 @@ In scope:
   bounded buffering, and reconnect behavior, plus the local connector
   conformance kit;
 - the source viewer, security scanner, dependency inventory, explicit local npm
-  installed-state metadata check, environment probes, explicit npm/crates.io
-  latest-release and OSV.dev dependency lookups, port
-  inspection, HTTP inspector, API collections/environments/history and API
+  installed-state metadata check, environment probes, explicit
+  npm/crates.io/PyPI/Packagist latest-release and OSV.dev dependency lookups,
+  port inspection, HTTP inspector, API collections/environments/history and API
   and database OS credential-store secret handling, the read-only PostgreSQL,
   MySQL, and SQLite database inspector, and import/export boundaries;
 - managed project-script launch and process-tree termination;
@@ -203,10 +203,11 @@ Ranked by expected risk:
    bound, generic errors that omit the URL and query, and that response headers
    and bodies are not returned, persisted, or logged; probes can reach
    localhost, private networks, and remote hosts, and no separate confirmation
-   is enforced in Rust. For the npm/crates.io latest-release check, check the fixed
-   endpoints, package-name validation and encoding, redirect policy, direct-only
-   selection, query and response caps, time budget, and that only package names
-   leave the machine; the UI confirmation is not enforced in Rust. For the
+   is enforced in Rust. For the npm/crates.io/PyPI/Packagist latest-release
+   check, check the fixed endpoints, package-name validation and encoding,
+   redirect policy, direct-only selection, query and response caps, time budget,
+   and that only package names leave the machine; the UI confirmation is not
+   enforced in Rust. For the
    OSV.dev advisory check, check the fixed endpoints, query and detail caps, and
    that no paths or file contents leave the machine; the UI confirmation is not
    enforced in Rust.
@@ -254,18 +255,19 @@ treated as new findings unless the reviewer can show a boundary crossing:
   private networks, and remote hosts; a probe is one GET that may cause side
   effects on a non-idempotent endpoint and can be invoked by a compromised
   webview without UI confirmation;
-- a compromised webview can invoke the fixed npm/crates.io latest-release check
-  without the UI confirmation step, sending only direct registry-identified
-  package names within the documented bounds, and the results are third-party
-  registry state rather than installed-state or declared-range verification;
+- a compromised webview can invoke the fixed npm/crates.io/PyPI/Packagist
+  latest-release check without the UI confirmation step, sending only direct
+  registry-identified package names within the documented bounds, and the
+  results are third-party registry state rather than installed-state or
+  declared-range verification;
 - a compromised webview can invoke the fixed OSV.dev advisory lookup without the
   UI confirmation step, sending registry package names, versions, and
   ecosystems only;
 - local npm installed-state results can be stale, missing, or unverified because
   the check covers only direct registry-identified npm entries resolved in
   `package-lock.json`, `pnpm-lock.yaml`, or `yarn.lock` under `node_modules`
-  within the registered root; Cargo and transitive installed state, hoisted
-  workspace or pnpm symlink layouts, Yarn Plug'n'Play, declared-range
+  within the registered root; Cargo, Python, and Composer installed state,
+  hoisted workspace or pnpm symlink layouts, Yarn Plug'n'Play, declared-range
   compatibility, advisories, and fixes are not checked;
 - project scripts run with the developer's privileges and are not sandboxed;
 - container inspection and confirmed lifecycle controls contact the Docker

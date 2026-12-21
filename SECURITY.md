@@ -50,8 +50,8 @@ In scope:
 - source-viewer path containment and sensitive-file handling;
 - HTTP inspector and read-only PostgreSQL, MySQL, and SQLite database
   inspectors;
-- the OSV.dev advisory lookup, the npm/crates.io latest-release lookup, and
-  their package-identity data boundaries;
+- the OSV.dev advisory lookup, the npm/crates.io/PyPI/Packagist latest-release
+  lookup, and their package-identity data boundaries;
 - the explicit local npm installed-state metadata check, including its
   path-containment and size limits;
 - project-script launch and managed-service lifecycle;

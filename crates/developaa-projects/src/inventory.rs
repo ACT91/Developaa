@@ -5,7 +5,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::lockfile::{self, LockedDependency, LockfileSummary};
+use crate::lockfile::{self, DirectDependencies, LockedDependency, LockfileSummary};
+use crate::registry::{pypi_normalize, valid_pypi_name};
 
 const MAX_MANIFEST_BYTES: u64 = 512 * 1024;
 const MAX_DEPENDENCIES: usize = 5_000;
@@ -131,7 +132,30 @@ pub fn dependency_inventory(root: &Path) -> DependencyInventory {
         .filter(|dependency| dependency.manifest == "Cargo.toml")
         .map(|dependency| dependency.name.clone())
         .collect();
-    let scan = lockfile::scan(root, &npm_direct, &cargo_direct);
+    let python_direct: BTreeSet<String> = builder
+        .dependencies
+        .iter()
+        .filter(|dependency| {
+            matches!(
+                dependency.manifest.as_str(),
+                "pyproject.toml" | "requirements.txt" | "Pipfile"
+            ) && valid_pypi_name(&dependency.name)
+        })
+        .map(|dependency| pypi_normalize(&dependency.name))
+        .collect();
+    let composer_direct: BTreeSet<String> = builder
+        .dependencies
+        .iter()
+        .filter(|dependency| dependency.manifest == "composer.json")
+        .map(|dependency| dependency.name.trim().to_ascii_lowercase())
+        .collect();
+    let direct = DirectDependencies {
+        npm: npm_direct,
+        cargo: cargo_direct,
+        python: python_direct,
+        composer: composer_direct,
+    };
+    let scan = lockfile::scan(root, &direct);
     let truncated = builder.truncated || scan.lockfiles.iter().any(|item| item.truncated);
 
     DependencyInventory {
@@ -840,5 +864,84 @@ mkdocs = "^1.6"
             .expect("yarn reported");
         assert_eq!(yarn.packages, 0);
         assert_eq!(yarn.note.as_deref(), Some("no package entries"));
+    }
+
+    #[test]
+    fn links_python_and_composer_lockfile_versions_to_direct_declarations() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            directory.path().join("pyproject.toml"),
+            r#"
+[project]
+name = "demo"
+dependencies = ["Requests>=2.0", "typing_extensions==4.12.2"]
+
+[tool.poetry.dependencies]
+python = "^3.12"
+Flask-SQLAlchemy = "^3.1"
+"#,
+        )
+        .expect("pyproject.toml");
+        std::fs::write(
+            directory.path().join("poetry.lock"),
+            r#"
+[[package]]
+name = "requests"
+version = "2.31.0"
+
+[[package]]
+name = "typing-extensions"
+version = "4.12.2"
+
+[[package]]
+name = "flask-sqlalchemy"
+version = "3.1.1"
+"#,
+        )
+        .expect("poetry.lock");
+        std::fs::write(
+            directory.path().join("composer.json"),
+            r#"{"require":{"monolog/monolog":"^3.0"}}"#,
+        )
+        .expect("composer.json");
+        std::fs::write(
+            directory.path().join("composer.lock"),
+            r#"{
+                "packages": [
+                    {
+                        "name": "monolog/monolog",
+                        "version": "3.14.0",
+                        "notification-url": "https://packagist.org/downloads/"
+                    }
+                ]
+            }"#,
+        )
+        .expect("composer.lock");
+
+        let inventory = dependency_inventory(directory.path());
+        let locked = |name: &str| {
+            inventory
+                .locked
+                .iter()
+                .find(|entry| entry.name == name)
+                .expect("resolved entry")
+        };
+        assert!(locked("requests").direct);
+        assert_eq!(locked("requests").version, "2.31.0");
+        assert!(locked("typing-extensions").direct);
+        assert!(locked("flask-sqlalchemy").direct);
+        assert!(locked("monolog/monolog").direct);
+        assert_eq!(
+            locked("monolog/monolog").resolved.as_deref(),
+            Some("https://packagist.org/downloads/")
+        );
+        assert!(inventory
+            .lockfiles
+            .iter()
+            .any(|entry| entry.path == "poetry.lock" && entry.packages == 3));
+        assert!(inventory
+            .lockfiles
+            .iter()
+            .any(|entry| entry.path == "composer.lock" && entry.packages == 1));
     }
 }

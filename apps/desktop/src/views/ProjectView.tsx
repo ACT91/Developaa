@@ -218,6 +218,45 @@ const OUTDATED_FAILURE_LABEL: Record<OutdatedFailureKind, string> = {
   budgetExceeded: "not attempted within the time budget",
 };
 
+const NPM_LOCKFILE_SOURCES = [
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+];
+
+const PYTHON_LOCKFILE_SOURCES = ["poetry.lock", "Pipfile.lock"];
+const PYTHON_MANIFESTS = ["pyproject.toml", "requirements.txt", "Pipfile"];
+
+function normalizePypiName(name: string) {
+  return name.toLowerCase().replace(/[-_.]+/g, "-");
+}
+
+function lockSourcesFor(manifest: string) {
+  if (manifest === "package.json") {
+    return NPM_LOCKFILE_SOURCES;
+  }
+  if (manifest === "Cargo.toml") {
+    return ["Cargo.lock"];
+  }
+  if (PYTHON_MANIFESTS.includes(manifest)) {
+    return PYTHON_LOCKFILE_SOURCES;
+  }
+  if (manifest === "composer.json") {
+    return ["composer.lock"];
+  }
+  return [];
+}
+
+function lockLookupKey(dependency: Dependency) {
+  if (PYTHON_MANIFESTS.includes(dependency.manifest)) {
+    return `python:${normalizePypiName(dependency.name)}`;
+  }
+  if (dependency.manifest === "composer.json") {
+    return `composer:${dependency.name.trim().toLowerCase()}`;
+  }
+  return dependency.name;
+}
+
 const INSTALLED_STATUS_LABEL: Record<InstalledStatus, string> = {
   match: "Matches lockfile",
   mismatch: "Version differs",
@@ -318,10 +357,19 @@ function ProjectDependencies({
 
   const lockedByName = useMemo(() => {
     const map = new Map<string, LockedDependency[]>();
-    for (const item of inventory?.locked ?? []) {
-      const list = map.get(item.name) ?? [];
+    const add = (key: string, item: LockedDependency) => {
+      const list = map.get(key) ?? [];
       list.push(item);
-      map.set(item.name, list);
+      map.set(key, list);
+    };
+    for (const item of inventory?.locked ?? []) {
+      add(item.name, item);
+      if (PYTHON_LOCKFILE_SOURCES.includes(item.source)) {
+        add(`python:${normalizePypiName(item.name)}`, item);
+      }
+      if (item.source === "composer.lock") {
+        add(`composer:${item.name.trim().toLowerCase()}`, item);
+      }
     }
     return map;
   }, [inventory]);
@@ -385,26 +433,13 @@ function ProjectDependencies({
     );
   }, [installedReport, normalized]);
 
-  const NPM_LOCKFILE_SOURCES = [
-    "package-lock.json",
-    "pnpm-lock.yaml",
-    "yarn.lock",
-  ];
-
-  const lockSourcesFor = (manifest: string) =>
-    manifest === "package.json"
-      ? NPM_LOCKFILE_SOURCES
-      : manifest === "Cargo.toml"
-        ? ["Cargo.lock"]
-        : [];
-
   const resolvedFor = (dependency: Dependency) => {
     const sources = lockSourcesFor(dependency.manifest);
     if (sources.length === 0) {
       return null;
     }
-    const entries = (lockedByName.get(dependency.name) ?? []).filter((entry) =>
-      sources.includes(entry.source)
+    const entries = (lockedByName.get(lockLookupKey(dependency)) ?? []).filter(
+      (entry) => sources.includes(entry.source)
     );
     if (entries.length === 0) {
       return null;
@@ -790,10 +825,13 @@ function ProjectDependencies({
             <p className="text-[10.5px] leading-relaxed text-muted-foreground">
               Send the names of up to 100 direct registry-identified packages
               to{" "}
-              <code className="font-mono text-foreground">registry.npmjs.org</code>{" "}
-              and{" "}
-              <code className="font-mono text-foreground">crates.io</code> to
-              compare resolved versions with current latest releases? Entries
+              <code className="font-mono text-foreground">registry.npmjs.org</code>,{" "}
+              <code className="font-mono text-foreground">crates.io</code>,{" "}
+              <code className="font-mono text-foreground">pypi.org</code>, and{" "}
+              <code className="font-mono text-foreground">
+                repo.packagist.org
+              </code>{" "}
+              to compare resolved versions with current latest releases? Entries
               that are local, transitive, unconfirmed, or have a rejected
               package name are skipped. Package versions, project name, path,
               lockfile contents, and SBOM are not sent, and results stay in this
@@ -874,7 +912,7 @@ function ProjectDependencies({
                   className="inline-flex items-center gap-1.5 rounded-[3px] border border-line bg-surface px-1.5 py-0.5 text-[9.5px] text-faint"
                 >
                   <code className="font-mono">{lockfile.path}</code>
-                  not parsed
+                  see note
                 </span>
               ))}
           </div>
@@ -897,10 +935,12 @@ function ProjectDependencies({
             <p className="text-[11px] text-muted-foreground">
               {inventory?.locked.length
                 ? "No resolved package matches the current filter."
-                : "No resolved versions were found in package-lock.json, pnpm-lock.yaml, yarn.lock, or Cargo.lock at the project root."}
+                : "No resolved versions were found in package-lock.json, pnpm-lock.yaml, yarn.lock, Cargo.lock, poetry.lock, Pipfile.lock, or composer.lock at the project root."}
             </p>
             <p className="mt-1 text-[10px] text-faint">
-              Other lockfile formats are reported above but are not parsed yet.
+              Files with a note above were empty, could not be parsed, or are
+              not supported (go.sum records checksums rather than a resolved
+              snapshot).
             </p>
           </div>
         ) : (
@@ -972,7 +1012,7 @@ function ProjectDependencies({
           The export re-reads the root lockfiles, marks unparsed or truncated
           lockfiles, and includes no license, hash, or advisory data.
           Installed-state checking is a separate local action that reads
-          node_modules metadata for direct npm packages. Latest-release and
+          node_modules metadata for direct npm packages only. Latest-release and
           advisory checks are separate, confirmed network actions.
         </p>
       </Panel>
@@ -1015,8 +1055,9 @@ function ProjectDependencies({
             <p className="px-4 py-6 text-center text-[11px] text-muted-foreground">
               No direct registry-identified npm packages were available to
               check. Only direct npm entries resolved in package-lock.json,
-              pnpm-lock.yaml, or yarn.lock are checked; Cargo, transitive,
-              local, git, unconfirmed, and rejected-name entries are skipped.
+              pnpm-lock.yaml, or yarn.lock are checked; Cargo, Python, Composer,
+              transitive, local, git, unconfirmed, and rejected-name entries are
+              skipped.
             </p>
           ) : installedRows.length === 0 ? (
             <p className="px-4 py-6 text-center text-[11px] text-muted-foreground">
@@ -1087,9 +1128,10 @@ function ProjectDependencies({
             pnpm-lock.yaml, or yarn.lock only. Rejects symlinked or
             reparse-point paths and metadata outside the project root, and
             caps checked packages at 200, each metadata file at 256 KiB, and
-            total metadata reads at 4 MiB. It does not check Cargo packages,
-            transitive packages, declared-range compatibility, or advisories,
-            and it does not modify project files or use the network.
+            total metadata reads at 4 MiB. It does not check Cargo, Python, or
+            Composer packages, transitive packages, declared-range
+            compatibility, or advisories, and it does not modify project files
+            or use the network.
           </p>
         </Panel>
       ) : null}
@@ -1361,9 +1403,11 @@ function ProjectDependencies({
             Compares lockfile-resolved direct versions with the current registry
             latest release (npm <code className="font-mono">latest</code> tag;
             crates.io highest stable version when reported, otherwise newest
-            version). This check does not check whether the declared requirement
-            accepts that release, installed packages, or advisories, and it does
-            not change project files.
+            version; PyPI <code className="font-mono">info.version</code>;
+            Packagist highest stable version, falling back to the highest
+            pre-release). This check does not check whether the declared
+            requirement accepts that release, installed packages, or advisories,
+            and it does not change project files.
           </p>
         </Panel>
       ) : null}
@@ -1372,20 +1416,26 @@ function ProjectDependencies({
         <p className="p-3 text-[10.5px] leading-relaxed text-muted-foreground">
           This inventory lists direct declarations from supported manifests and
           resolved versions from root-level package-lock.json, pnpm-lock.yaml,
-          yarn.lock, and Cargo.lock. It does not read installed packages or
-          query registries on load. Installed-state checking is a separate local
-          action that reads package.json metadata under node_modules for direct
-          registry-identified npm packages in package-lock.json, pnpm-lock.yaml,
-          or yarn.lock only; it does not check Cargo or transitive packages,
-          declared-range compatibility, or advisories. Latest-version checks and
-          advisory checks run only after confirmation: latest-version checks send
-          direct registry-identified package names to registry.npmjs.org or
-          crates.io and compare the lockfile-resolved version with the current
-          latest release; advisory checks send package names, versions, and
-          ecosystems to OSV.dev. Neither network check proves installed state or
-          whether declared ranges accept the latest release. Other lockfile
-          formats are not parsed. Cargo.lock packages without a registry source,
-          such as workspace members and path dependencies, are marked local.
+          yarn.lock, Cargo.lock, poetry.lock, Pipfile.lock, and composer.lock.
+          It does not read installed packages or query registries on load.
+          Installed-state checking is a separate local action that reads
+          package.json metadata under node_modules for direct registry-identified
+          npm packages in package-lock.json, pnpm-lock.yaml, or yarn.lock only;
+          it does not check Cargo, Python, or Composer packages, transitive
+          packages, declared-range compatibility, or advisories. Latest-version
+          checks and advisory checks run only after confirmation: latest-version
+          checks send direct registry-identified package names to
+          registry.npmjs.org, crates.io, pypi.org, or repo.packagist.org and
+          compare the lockfile-resolved version with the current latest release;
+          advisory checks send package names, versions, and ecosystems to
+          OSV.dev. Neither network check proves installed state or whether
+          declared ranges accept the latest release. Local packages (Cargo
+          workspace or path, pnpm directory or link, Yarn workspace, portal,
+          link, or file, Poetry directory or file, Pipfile path or file, and
+          Composer path) are marked local; custom-registry, git, direct-URL, and
+          unconfirmed entries are not treated as public registry identities.
+          go.sum is reported without parsing because its checksum entries are
+          not a resolved dependency snapshot.
           {inventory?.truncated
             ? " The inventory reached a safety limit; entries may be incomplete."
             : ""}

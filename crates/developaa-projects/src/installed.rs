@@ -1,10 +1,11 @@
 //! Explicit local npm installed-state verification.
 //!
 //! Only direct registry-identified npm entries resolved by
-//! `package-lock.json` are checked. The check reads
-//! `node_modules/<package>/package.json` metadata on explicit action, performs
-//! no network access, writes nothing, and rejects symlinks and platform
-//! reparse points while locating package metadata.
+//! `package-lock.json`, `pnpm-lock.yaml`, or `yarn.lock` are checked. The check
+//! reads `node_modules/<package>/package.json` metadata on explicit action,
+//! performs no network access, writes nothing, and rejects symlinks and
+//! platform reparse points while locating package metadata. Direct Cargo,
+//! Python (PyPI), and Composer (Packagist) entries are skipped.
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -73,8 +74,8 @@ pub struct PreparedTargets {
 /// Select direct registry-identified npm entries for an installed-state
 /// check.
 ///
-/// Transitive entries, Cargo packages, local/git/unconfirmed entries, and
-/// entries whose package names fail validation are skipped and counted.
+/// Transitive entries, Cargo, Python, Composer, local/git/unconfirmed entries,
+/// and entries whose package names fail validation are skipped and counted.
 /// Duplicate direct entries of the same package version are merged.
 pub fn prepare_targets(locked: &[LockedDependency]) -> PreparedTargets {
     let mut prepared = PreparedTargets::default();
@@ -386,12 +387,32 @@ mod tests {
         unresolved.resolved = None;
         let mut unsafe_name = npm_entry("safe", "1.0.0");
         unsafe_name.name = "../escape".to_string();
+        let pypi_entry = LockedDependency {
+            name: "requests".to_string(),
+            version: "2.31.0".to_string(),
+            source: "poetry.lock".to_string(),
+            direct: true,
+            local: false,
+            resolved: None,
+            scope: None,
+        };
+        let composer_entry = LockedDependency {
+            name: "monolog/monolog".to_string(),
+            version: "3.14.0".to_string(),
+            source: "composer.lock".to_string(),
+            direct: true,
+            local: false,
+            resolved: Some("https://packagist.org/downloads/".to_string()),
+            scope: None,
+        };
 
         let prepared = prepare_targets(&[
             npm_entry("react", "18.3.1"),
             npm_entry("react", "18.3.1"),
             npm_entry("@types/node", "20.11.30"),
             cargo_entry("serde", "1.0.210"),
+            pypi_entry,
+            composer_entry,
             transitive,
             local,
             unresolved,
@@ -399,7 +420,7 @@ mod tests {
         ]);
 
         assert_eq!(prepared.targets.len(), 2);
-        assert_eq!(prepared.skipped, 4);
+        assert_eq!(prepared.skipped, 6);
         assert!(!prepared.truncated);
         assert!(prepared
             .targets
