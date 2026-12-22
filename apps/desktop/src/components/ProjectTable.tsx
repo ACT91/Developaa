@@ -1,6 +1,8 @@
 import { healthTone, relativeTime, shortPath } from "../lib/format";
 import type { ProjectSummary } from "../lib/types";
 import { cn } from "../lib/utils";
+import { Badge } from "./ui/badge";
+import { Progress } from "./ui/progress";
 import {
   Table,
   TableBody,
@@ -20,6 +22,12 @@ const TONE: Record<string, string> = {
   good: "text-success",
   fair: "text-warning",
   poor: "text-destructive",
+};
+
+const TONE_BAR: Record<string, string> = {
+  good: "bg-success",
+  fair: "bg-warning",
+  poor: "bg-destructive",
 };
 
 export function ProjectTable({
@@ -92,7 +100,7 @@ export function ProjectTable({
             return (
               <TableRow
                 key={project.id}
-                className="row-clickable cursor-pointer focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ring"
+                className="row-clickable cursor-pointer focus-visible:outline-1 focus-visible:outline-solid focus-visible:-outline-offset-1 focus-visible:outline-ring"
                 tabIndex={0}
                 onClick={() => onOpen(project.id)}
                 onKeyDown={(event) => {
@@ -106,9 +114,12 @@ export function ProjectTable({
                   <div className="project-name flex flex-wrap items-center gap-1.5 text-[11.5px] font-medium text-foreground">
                     {project.name}
                     {!project.available ? (
-                      <span className="rounded-[3px] border border-warning/40 bg-warning/10 px-1 py-px text-[9px] font-normal text-warning">
+                      <Badge
+                        variant="outline"
+                        className="h-auto rounded-[3px] border-warning/40 bg-warning/10 px-1 py-px text-[9px] font-normal text-warning"
+                      >
                         Path unavailable
-                      </span>
+                      </Badge>
                     ) : null}
                   </div>
                   <div
@@ -119,9 +130,12 @@ export function ProjectTable({
                   </div>
                 </TableCell>
                 <TableCell className="max-[900px]:hidden">
-                  <span className="language-cell inline-flex items-center rounded-[3px] border border-line bg-raised px-1.5 py-px text-[10px] text-muted-foreground">
+                  <Badge
+                    variant="outline"
+                    className="language-cell h-auto items-center rounded-[3px] border-line bg-raised px-1.5 py-px text-[10px] font-normal text-muted-foreground"
+                  >
                     {project.framework ?? project.language}
-                  </span>
+                  </Badge>
                 </TableCell>
                 <TableCell className="num text-right">
                   {project.available ? (
@@ -134,17 +148,11 @@ export function ProjectTable({
                       <span className="health-number w-6 text-right text-[11px] font-medium tabular-nums">
                         {analysis.healthScore}
                       </span>
-                      <span className="health-bar inline-block h-[3px] w-10 overflow-hidden rounded-full bg-line-strong/60">
-                        <span
-                          className="block h-full rounded-full bg-current"
-                          style={{
-                            width: `${Math.max(
-                              0,
-                              Math.min(100, analysis.healthScore)
-                            )}%`,
-                          }}
-                        />
-                      </span>
+                      <Progress
+                        value={Math.max(0, Math.min(100, analysis.healthScore))}
+                        className="health-bar h-[3px] w-10 rounded-full bg-line-strong/60"
+                        indicatorClassName={TONE_BAR[tone]}
+                      />
                     </span>
                   ) : (
                     <span className="text-faint">—</span>

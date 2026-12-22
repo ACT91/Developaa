@@ -9,9 +9,20 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { useConfirmDialog } from "../components/ConfirmDialogProvider";
+import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
 import { Panel } from "../components/Panel";
 import { StatStrip } from "../components/StatStrip";
+import { Alert, AlertDescription } from "../components/ui/alert";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import { Spinner } from "../components/ui/spinner";
+import { Checkbox } from "../components/ui/checkbox";
+import { Input } from "../components/ui/input";
+import { Label } from "../components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
+import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import { relativeTime } from "../lib/format";
 import type {
   ContainerAction,
@@ -37,6 +48,7 @@ export function ServicesView({
   onOpenProject,
 }: ServicesViewProps) {
   const { dashboard, api } = useDevelopaa();
+  const { confirm } = useConfirmDialog();
   const {
     environments,
     loadEnvironment,
@@ -199,9 +211,12 @@ export function ServicesView({
       ? (projectNames.get(workspaceId) ?? workspaceId)
       : "all workspaces";
     if (
-      !window.confirm(
-        `Delete persisted service logs for ${scope}? This cannot be undone and does not affect the live session output.`
-      )
+      !(await confirm({
+        title: "Delete persisted service logs?",
+        description: `Delete persisted service logs for ${scope}? This cannot be undone and does not affect the live session output.`,
+        confirmLabel: "Delete logs",
+        destructive: true,
+      }))
     ) {
       return;
     }
@@ -273,7 +288,19 @@ export function ServicesView({
         : action === "restart"
           ? `Restart container ${container.name} (${container.id})? Docker will stop it with a 10-second timeout and start it again. This contacts the configured Docker daemon/context, which may be remote, and changes runtime state.`
           : `Start container ${container.name} (${container.id})? This contacts the configured Docker daemon/context, which may be remote, and changes runtime state.`;
-    if (!window.confirm(confirmation)) {
+    if (
+      !(await confirm({
+        title: `${action === "stop" ? "Stop" : action === "restart" ? "Restart" : "Start"} container?`,
+        description: confirmation,
+        confirmLabel:
+          action === "stop"
+            ? "Stop container"
+            : action === "restart"
+              ? "Restart container"
+              : "Start container",
+        destructive: action === "stop",
+      }))
+    ) {
       return;
     }
     const key = `${action}:${container.id}`;
@@ -430,9 +457,12 @@ export function ServicesView({
 
   const dismissOrphan = async (pid: number) => {
     if (
-      !window.confirm(
-        `Dismiss tracking for PID ${pid}? This will not terminate any process. Continue only after verifying that no related process is still running.`
-      )
+      !(await confirm({
+        title: "Dismiss orphaned service?",
+        description: `Dismiss tracking for PID ${pid}? This will not terminate any process. Continue only after verifying that no related process is still running.`,
+        confirmLabel: "Dismiss tracking",
+        destructive: true,
+      }))
     ) {
       return;
     }
@@ -470,28 +500,26 @@ export function ServicesView({
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className="inline-flex h-7 items-center gap-1.5 rounded-[4px] border border-line bg-surface px-2 text-[10.5px] text-muted-foreground hover:bg-raised hover:text-foreground disabled:opacity-50"
+          <Button
+            variant="outline"
+            size="sm"
             disabled={servicesLoading || !api?.live}
-            onClick={() => {
-              void refreshServices();
-              void refreshPorts();
-            }}
+            onClick={() => { void refreshServices(); void refreshPorts(); }}
           >
-            <RefreshCw
-              size={12}
-              className={servicesLoading ? "animate-spin" : undefined}
-            />
+            {servicesLoading ? (
+              <Spinner className="size-3" />
+            ) : (
+              <RefreshCw size={12} />
+            )}
             Sync processes
-          </button>
-          <button
-            type="button"
-            className="inline-flex h-7 items-center gap-1.5 rounded-[4px] border border-line bg-surface px-2 text-[10.5px] text-muted-foreground hover:bg-raised hover:text-foreground"
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => onNavigate({ name: "environment" })}
           >
             Reference environment
-          </button>
+          </Button>
         </div>
       </header>
 
@@ -526,34 +554,23 @@ export function ServicesView({
       />
 
       {servicesError || portsError || error ? (
-        <div
-          role="alert"
-          className="rounded border border-destructive/30 bg-destructive/5 p-3 text-[11px] text-destructive"
-        >
-          {error ?? servicesError ?? portsError}
-        </div>
+        <Alert variant="destructive">
+          <AlertDescription>{error ?? servicesError ?? portsError}</AlertDescription>
+        </Alert>
       ) : null}
 
-      <div className="grid grid-cols-[minmax(320px,0.85fr)_minmax(0,1.4fr)] gap-3 max-[1040px]:grid-cols-1">
+      <div className="grid grid-cols-[minmax(320px,0.85fr)_minmax(0,1.4fr)] gap-3 max-[1180px]:grid-cols-1">
         <Panel
           title="Managed processes"
           meta={`${runningCount} running${orphanedCount ? ` · ${orphanedCount} orphaned` : ""}`}
           flush
         >
           {processes.length === 0 ? (
-            <div className="px-4 py-8 text-center">
-              <Activity
-                size={20}
-                strokeWidth={1.5}
-                className="mx-auto text-faint"
-              />
-              <p className="mt-2 text-[11px] text-muted-foreground">
-                No managed process is running for the current filter.
-              </p>
-              <p className="mt-1 text-[10px] text-faint">
-                Start a script from the catalog to create one.
-              </p>
-            </div>
+            <EmptyState
+              icon={Activity}
+              title="No managed process is running for the current filter."
+              description="Start a script from the catalog to create one."
+            />
           ) : (
             <ul className="divide-y divide-line">
               {processes.map((service) => {
@@ -605,8 +622,8 @@ export function ServicesView({
                       )}
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span className="truncate text-[11px] font-medium">
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="max-w-full truncate text-[11px] font-medium">
                           {service.script}
                         </span>
                         <span className="shrink-0 rounded-[3px] border border-line bg-raised px-1.5 py-px font-mono text-[9px] text-muted-foreground">
@@ -628,14 +645,14 @@ export function ServicesView({
                         </span>
                       </div>
                       <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] text-faint">
-                        <button
-                          type="button"
-                          className="min-w-0 truncate hover:text-info hover:underline"
+                        <Button
+                          variant="link"
+                          size="sm"
+                          className="h-auto p-0 text-[10px] min-w-0 truncate text-faint"
                           onClick={() => onOpenProject(service.workspaceId)}
                         >
-                          {projectNames.get(service.workspaceId) ??
-                            service.workspaceId}
-                        </button>
+                          {projectNames.get(service.workspaceId) ?? service.workspaceId}
+                        </Button>
                         <span>·</span>
                         <span>started {relativeTime(service.startedAt)}</span>
                         <span>·</span>
@@ -650,37 +667,38 @@ export function ServicesView({
                     </div>
                     <div className="flex shrink-0 flex-col gap-1">
                       {!orphaned ? (
-                        <button
-                          type="button"
-                          className="inline-flex h-6 items-center justify-center gap-1 rounded-[4px] border border-line px-2 text-[10px] text-muted-foreground hover:bg-raised hover:text-foreground disabled:opacity-50"
-                          disabled={
-                            busy === `pid:${service.pid}` || !api?.live
-                          }
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-6"
+                          disabled={busy === `pid:${service.pid}` || !api?.live}
                           onClick={() => void restart(service.pid)}
                           title="Stop this process tree and launch the same declared script again."
                         >
                           <RotateCcw size={11} />
                           Restart
-                        </button>
+                        </Button>
                       ) : null}
-                      <button
-                        type="button"
-                        className="inline-flex h-6 items-center justify-center gap-1 rounded-[4px] border border-line px-2 text-[10px] text-muted-foreground hover:border-destructive/40 hover:text-destructive disabled:opacity-50"
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-6 hover:border-destructive/40 hover:text-destructive"
                         disabled={busy === `pid:${service.pid}`}
                         onClick={() => void stop(service.pid)}
                       >
                         <CircleStop size={11} />
                         {orphaned ? "Retry stop" : "Stop"}
-                      </button>
+                      </Button>
                       {orphaned ? (
-                        <button
-                          type="button"
-                          className="h-6 rounded-[4px] border border-warning/30 px-2 text-[10px] text-warning hover:bg-warning/10 disabled:opacity-50"
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-6 border-warning/30 text-warning hover:bg-warning/10"
                           disabled={busy === `pid:${service.pid}`}
                           onClick={() => void dismissOrphan(service.pid)}
                         >
                           Dismiss tracking
-                        </button>
+                        </Button>
                       ) : null}
                     </div>
                   </li>
@@ -745,39 +763,24 @@ export function ServicesView({
           flush
         >
           {scripts.length === 0 ? (
-            <div className="px-4 py-8 text-center">
-              <Terminal
-                size={20}
-                strokeWidth={1.5}
-                className="mx-auto text-faint"
-              />
-              <p className="mt-2 text-[11px] text-muted-foreground">
-                No package scripts match this view.
-              </p>
-              <p className="mt-1 text-[10px] text-faint">
-                Service launch currently supports npm scripts declared in
-                package.json.
-              </p>
-            </div>
+            <EmptyState
+              icon={Terminal}
+              title="No package scripts match this view."
+              description="Service launch currently supports npm scripts declared in package.json."
+            />
           ) : (
             <div className="divide-y divide-line">
               {scripts.map(({ project, entry, scripts: projectScripts, total }) => (
                 <section key={project.id}>
-                  <button
-                    type="button"
-                    className="flex w-full items-center gap-2 bg-raised/40 px-3 py-1.5 text-left hover:bg-raised"
+                  <Button
+                    variant="ghost"
+                    className="flex w-full h-auto items-center gap-2 bg-raised/40 px-3 py-1.5 justify-start text-left"
                     onClick={() => onOpenProject(project.id)}
                   >
-                    <span className="min-w-0 truncate text-[10.5px] font-medium">
-                      {project.name}
-                    </span>
-                    <span className="shrink-0 text-[9.5px] text-faint">
-                      {project.framework ?? project.language}
-                    </span>
-                    <span className="ml-auto shrink-0 text-[9.5px] text-faint">
-                      {total} {total === 1 ? "script" : "scripts"}
-                    </span>
-                  </button>
+                    <span className="min-w-0 truncate text-[10.5px] font-medium">{project.name}</span>
+                    <span className="shrink-0 text-[9.5px] text-faint">{project.framework ?? project.language}</span>
+                    <span className="ml-auto shrink-0 text-[9.5px] text-faint">{total} {total === 1 ? "script" : "scripts"}</span>
+                  </Button>
                   {entry?.loading && projectScripts.length === 0 ? (
                     <p className="px-3 py-2 text-[10.5px] text-muted-foreground">
                       Reading package scripts…
@@ -809,35 +812,20 @@ export function ServicesView({
                             >
                               {script.command}
                             </code>
-                            <button
-                              type="button"
-                              className={cn(
-                                "inline-flex h-6 shrink-0 items-center gap-1 rounded-[4px] px-2 text-[10px] font-medium",
-                                running
-                                  ? "border border-success/30 bg-success/10 text-success"
-                                  : "bg-primary text-primary-foreground hover:opacity-90",
-                                busy === key && "opacity-50"
-                              )}
+                            <Button
+                              size="sm"
+                              variant={running ? "outline" : "default"}
+                              className={cn("h-6 shrink-0", running && "border-success/30 bg-success/10 text-success hover:bg-success/20")}
                               disabled={running || busy === key || !api?.live}
                               onClick={() => void start(project.id, script.name)}
-                              title={
-                                running
-                                  ? "This script already has a managed process."
-                                  : `Start ${script.name}`
-                              }
+                              title={running ? "This script already has a managed process." : `Start ${script.name}`}
                             >
                               {running ? (
-                                <>
-                                  <span className="size-1 rounded-full bg-success" />
-                                  Running
-                                </>
+                                <><span className="size-1 rounded-full bg-success" />Running</>
                               ) : (
-                                <>
-                                  <Play size={10} />
-                                  Start
-                                </>
+                                <><Play size={10} />Start</>
                               )}
-                            </button>
+                            </Button>
                           </li>
                         );
                       })}
@@ -853,23 +841,17 @@ export function ServicesView({
       <section className="rounded-lg border border-line bg-surface px-3 py-2.5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-start gap-2">
-            <input
+            <Checkbox
               id="persist-service-logs"
-              type="checkbox"
-              className="mt-0.5 size-3.5 shrink-0 accent-[var(--primary)]"
+              className="mt-0.5 shrink-0"
               checked={logSettings?.enabled ?? false}
               disabled={!api?.live || persistedBusy || logSettings === null}
-              onChange={(event) =>
-                void togglePersistence(event.target.checked)
-              }
+              onCheckedChange={(checked) => void togglePersistence(!!checked)}
             />
             <div className="min-w-0">
-              <label
-                htmlFor="persist-service-logs"
-                className="text-[11px] font-medium"
-              >
+              <Label htmlFor="persist-service-logs" className="text-[11px] font-medium">
                 Persist managed service output locally
-              </label>
+              </Label>
               <p className="mt-0.5 max-w-[900px] text-[10px] leading-relaxed text-muted-foreground">
                 Off by default. Keeps up to{" "}
                 {logSettings?.maxLinesPerWorkspace ?? 500} lines and{" "}
@@ -886,31 +868,30 @@ export function ServicesView({
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              className="inline-flex h-6 items-center rounded-[4px] border border-line bg-raised px-2 text-[10px] text-muted-foreground hover:bg-overlay hover:text-foreground disabled:opacity-50"
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-6"
               disabled={!api?.live}
-              onClick={() => {
-                setLogSource("persisted");
-                void loadPersistedLogs();
-              }}
+              onClick={() => { setLogSource("persisted"); void loadPersistedLogs(); }}
             >
               View persisted
-            </button>
-            <button
-              type="button"
-              className="inline-flex h-6 items-center rounded-[4px] border border-line px-2 text-[10px] text-muted-foreground hover:border-destructive/40 hover:text-destructive disabled:opacity-50"
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-6 hover:border-destructive/40 hover:text-destructive"
               disabled={!api?.live || persistedBusy || persistedLogs.length === 0}
               onClick={() => void clearPersistedLogs()}
             >
               Clear all persisted logs
-            </button>
+            </Button>
           </div>
         </div>
         {persistedError ? (
-          <p role="alert" className="mt-2 text-[10px] text-destructive">
-            {persistedError}
-          </p>
+          <Alert variant="destructive" className="mt-2">
+            <AlertDescription>{persistedError}</AlertDescription>
+          </Alert>
         ) : null}
       </section>
 
@@ -923,99 +904,63 @@ export function ServicesView({
         }
         action={
           <div className="flex items-center gap-2">
-            <div className="flex rounded-[4px] border border-line bg-surface p-0.5">
-              <button
-                type="button"
-                className={cn(
-                  "h-5 rounded-[3px] px-2 text-[10px]",
-                  logSource === "session"
-                    ? "bg-raised text-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-                onClick={() => setLogSource("session")}
-              >
+            <ToggleGroup
+              type="single"
+              value={logSource}
+              onValueChange={(v) => {
+                if (!v) return;
+                setLogSource(v as "session" | "persisted");
+                if (v === "persisted") void loadPersistedLogs();
+              }}
+              className="rounded-[4px] border border-line bg-surface p-0.5 gap-0"
+            >
+              <ToggleGroupItem value="session" className="h-6 rounded-[3px] px-2 text-[10px] data-[state=on]:bg-raised">
                 Session
-              </button>
-              <button
-                type="button"
-                className={cn(
-                  "h-5 rounded-[3px] px-2 text-[10px]",
-                  logSource === "persisted"
-                    ? "bg-raised text-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-                onClick={() => {
-                  setLogSource("persisted");
-                  void loadPersistedLogs();
-                }}
-              >
+              </ToggleGroupItem>
+              <ToggleGroupItem value="persisted" className="h-6 rounded-[3px] px-2 text-[10px] data-[state=on]:bg-raised">
                 Persisted{logSettings?.enabled ? "" : " (off)"}
-              </button>
-            </div>
+              </ToggleGroupItem>
+            </ToggleGroup>
             {logSource === "session" ? (
               <>
-                <select
-                  aria-label="Filter process output"
-                  className="h-6 rounded-[4px] border border-line bg-surface px-1.5 text-[10px] text-foreground outline-none"
+                <Select
                   value={String(logPid)}
-                  onChange={(event) =>
-                    setLogPid(
-                      event.target.value === "all"
-                        ? "all"
-                        : Number(event.target.value)
-                    )
-                  }
+                  onValueChange={(v) => setLogPid(v === "all" ? "all" : Number(v))}
                 >
-                  <option value="all">All processes</option>
-                  {logProcessOptions.map(({ pid, script }) => (
-                    <option key={pid} value={pid}>
-                      {script} · PID {pid}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
-                  disabled={logs.length === 0}
-                  onClick={clearLogs}
-                >
+                  <SelectTrigger className="h-6 w-[180px] text-[10px]" aria-label="Filter process output">
+                    <SelectValue placeholder="All processes" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All processes</SelectItem>
+                    {logProcessOptions.map(({ pid, script }) => (
+                      <SelectItem key={pid} value={String(pid)}>{script} · PID {pid}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button variant="ghost" size="sm" className="h-6" disabled={logs.length === 0} onClick={clearLogs}>
                   Clear
-                </button>
+                </Button>
               </>
             ) : (
               <>
-                <select
-                  aria-label="Filter persisted output by workspace"
-                  className="h-6 rounded-[4px] border border-line bg-surface px-1.5 text-[10px] text-foreground outline-none"
-                  value={persistedWorkspace}
-                  onChange={(event) =>
-                    setPersistedWorkspace(event.target.value)
-                  }
-                >
-                  <option value="all">All workspaces</option>
-                  {projects.map((project) => (
-                    <option key={project.id} value={project.id}>
-                      {project.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
-                  disabled={persistedBusy || !api?.live}
-                  onClick={() => void loadPersistedLogs()}
-                >
+                <Select value={persistedWorkspace} onValueChange={setPersistedWorkspace}>
+                  <SelectTrigger className="h-6 w-[180px] text-[10px]" aria-label="Filter persisted output by workspace">
+                    <SelectValue placeholder="All workspaces" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All workspaces</SelectItem>
+                    {projects.map((project) => (
+                      <SelectItem key={project.id} value={project.id}>{project.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button variant="ghost" size="sm" className="h-6" disabled={persistedBusy || !api?.live} onClick={() => void loadPersistedLogs()}>
                   {persistedBusy ? "Refreshing…" : "Refresh"}
-                </button>
+                </Button>
                 {persistedWorkspace !== "all" ? (
-                  <button
-                    type="button"
-                    className="text-[10px] text-muted-foreground hover:text-destructive disabled:opacity-50"
-                    disabled={persistedBusy || visiblePersistedLogs.length === 0}
-                    onClick={() => void clearPersistedLogs(persistedWorkspace)}
-                  >
+                  <Button variant="ghost" size="sm" className="h-6 hover:text-destructive" disabled={persistedBusy || visiblePersistedLogs.length === 0} onClick={() => void clearPersistedLogs(persistedWorkspace)}>
                     Clear workspace
-                  </button>
+                  </Button>
                 ) : null}
               </>
             )}
@@ -1118,47 +1063,50 @@ export function ServicesView({
           logged, or probed automatically. The URL must not contain credentials.
         </div>
         <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
-          <input
+          <Input
             type="url"
             aria-label="HTTP health URL"
-            className="h-7 min-w-[260px] flex-1 rounded-[4px] border border-line bg-surface px-2 font-mono text-[10.5px] text-foreground outline-none placeholder:text-faint focus:border-info/60"
+            className="h-7 min-w-[260px] flex-1 font-mono text-[10.5px]"
             placeholder="http://127.0.0.1:3000/health"
             value={probeUrl}
             disabled={probeBusy || !api?.live}
             onChange={(event) => setProbeUrl(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                void probeHealth();
-              }
+              if (event.key === "Enter") { event.preventDefault(); void probeHealth(); }
             }}
           />
-          <button
-            type="button"
-            className="inline-flex h-7 items-center gap-1.5 rounded-[4px] border border-line bg-surface px-2.5 text-[10.5px] text-muted-foreground hover:bg-raised hover:text-foreground disabled:opacity-50"
+          <Button
+            variant="outline"
+            size="sm"
             disabled={probeBusy || !api?.live}
             onClick={() => void probeHealth()}
           >
-            <Activity
-              size={11}
-              className={probeBusy ? "animate-pulse" : undefined}
-            />
+            <Activity size={11} className={probeBusy ? "animate-pulse" : undefined} />
             {probeBusy ? "Probing…" : "Send GET probe"}
-          </button>
+          </Button>
         </div>
         {probeError ? (
-          <p role="alert" className="px-3 pb-2 text-[10.5px] text-destructive">
-            {probeError}
-          </p>
+          <Alert variant="destructive" className="mx-3 mb-2 py-2 text-[10.5px]">
+            <AlertDescription className="text-[10.5px]">
+              {probeError}
+            </AlertDescription>
+          </Alert>
         ) : null}
         {probeResult ? (
-          <div
-            role="status"
-            className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2 text-[10.5px]"
+          <Alert
+            variant={
+              probeResult.healthy
+                ? "success"
+                : probeResult.status >= 300 && probeResult.status < 400
+                  ? "warning"
+                  : "destructive"
+            }
+            className="flex flex-wrap items-center gap-2 rounded-none border-x-0 border-b-0 border-t px-3 py-2 text-[10.5px]"
           >
-            <span
+            <Badge
+              variant="outline"
               className={cn(
-                "rounded-[3px] border px-1.5 py-px font-mono text-[9px]",
+                "h-auto rounded-[3px] border px-1.5 py-px font-mono text-[9px] font-medium",
                 probeResult.healthy
                   ? "border-success/30 bg-success/10 text-success"
                   : probeResult.status >= 300 && probeResult.status < 400
@@ -1171,7 +1119,7 @@ export function ServicesView({
                 : probeResult.status >= 300 && probeResult.status < 400
                   ? "REDIRECT NOT FOLLOWED"
                   : "UNHEALTHY"}
-            </span>
+            </Badge>
             <span className="font-mono text-foreground">
               HTTP {probeResult.status}
               {probeResult.statusText ? ` ${probeResult.statusText}` : ""}
@@ -1182,7 +1130,7 @@ export function ServicesView({
             <span className="text-faint">
               checked {relativeTime(probeResult.checkedAt)}
             </span>
-          </div>
+          </Alert>
         ) : null}
       </Panel>
 
@@ -1194,18 +1142,20 @@ export function ServicesView({
             : `${visibleContainers.length} shown · session snapshot`
         }
         action={
-          <button
-            type="button"
-            className="inline-flex h-6 items-center gap-1.5 rounded-[4px] border border-line bg-surface px-2 text-[10px] text-muted-foreground hover:bg-raised hover:text-foreground disabled:opacity-50"
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-6"
             disabled={containersBusy || !api?.live}
             onClick={() => void loadContainers()}
           >
-            <RefreshCw
-              size={11}
-              className={containersBusy ? "animate-spin" : undefined}
-            />
+            {containersBusy ? (
+              <Spinner className="size-[11px]" />
+            ) : (
+              <RefreshCw size={11} />
+            )}
             {containers === null ? "Inspect containers" : "Refresh containers"}
-          </button>
+          </Button>
         }
         flush
       >
@@ -1221,39 +1171,33 @@ export function ServicesView({
           remote daemon, these actions contact it.
         </div>
         {containersError ? (
-          <p role="alert" className="px-3 py-2 text-[10.5px] text-destructive">
-            {containersError}
-          </p>
+          <Alert variant="destructive" className="m-3">
+            <AlertDescription>{containersError}</AlertDescription>
+          </Alert>
         ) : null}
         {containerNotice ? (
-          <p
-            role="status"
-            className="border-t border-line px-3 py-2 text-[10.5px] text-muted-foreground"
-          >
-            {containerNotice}
-          </p>
+          <Alert className="rounded-none border-x-0 border-b-0 border-t border-line bg-transparent px-3 py-2 text-[10.5px]">
+            <AlertDescription className="text-[10.5px] text-muted-foreground">
+              {containerNotice}
+            </AlertDescription>
+          </Alert>
         ) : null}
         {containers === null && !containersError ? (
-          <div className="px-4 py-7 text-center">
-            <Box
-              size={20}
-              strokeWidth={1.5}
-              className="mx-auto text-faint"
-            />
-            <p className="mt-2 text-[11px] text-muted-foreground">
-              Containers are not inspected automatically.
-            </p>
-            <p className="mt-1 text-[10px] text-faint">
-              Run the explicit check to list Docker containers and match
-              Compose working directories to registered projects.
-            </p>
-          </div>
+          <EmptyState
+            icon={Box}
+            title="Containers are not inspected automatically."
+            description="Run the explicit check to list Docker containers and match Compose working directories to registered projects."
+          />
         ) : containers !== null && visibleContainers.length === 0 ? (
-          <p className="px-3 py-4 text-[10.5px] text-muted-foreground">
-            {containers.length === 0
-              ? "Docker reported no containers for the configured daemon."
-              : "No containers match the current filter."}
-          </p>
+          <EmptyState
+            icon={Box}
+            title={containers.length === 0 ? "No containers reported." : "No containers match the current filter."}
+            description={
+              containers.length === 0
+                ? "Docker reported no containers for the configured daemon."
+                : "Adjust the filter to inspect other containers."
+            }
+          />
         ) : containers !== null ? (
           <ul className="divide-y divide-line">
             {visibleContainers.map((container) => {
@@ -1322,13 +1266,14 @@ export function ServicesView({
                     ) : null}
                     <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-faint">
                       {workspaceId && projectName ? (
-                        <button
-                          type="button"
-                          className="truncate hover:text-info hover:underline"
+                        <Button
+                          variant="link"
+                          size="sm"
+                          className="h-auto p-0 text-[10px] truncate text-faint"
                           onClick={() => onOpenProject(workspaceId)}
                         >
                           {projectName}
-                        </button>
+                        </Button>
                       ) : (
                         <span>Unassigned to a registered project</span>
                       )}
@@ -1348,52 +1293,44 @@ export function ServicesView({
                   {canStart || canStop || canRestart ? (
                     <div className="flex shrink-0 flex-col gap-1">
                       {canStart ? (
-                        <button
-                          type="button"
-                          className="inline-flex h-6 items-center justify-center gap-1 rounded-[4px] border border-line px-2 text-[10px] text-muted-foreground hover:border-success/40 hover:text-success disabled:opacity-50"
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-6 hover:border-success/40 hover:text-success"
                           disabled={actionsDisabled}
                           title="Confirm before starting this container with the Docker CLI."
-                          onClick={() =>
-                            void runContainerAction(container, "start")
-                          }
+                          onClick={() => void runContainerAction(container, "start")}
                         >
                           <Play size={10} />
-                          {containerActionBusy === `start:${container.id}`
-                            ? "Starting…"
-                            : "Start"}
-                        </button>
+                          {containerActionBusy === `start:${container.id}` ? "Starting…" : "Start"}
+                        </Button>
                       ) : null}
                       {canRestart ? (
-                        <button
-                          type="button"
-                          className="inline-flex h-6 items-center justify-center gap-1 rounded-[4px] border border-line px-2 text-[10px] text-muted-foreground hover:bg-raised hover:text-foreground disabled:opacity-50"
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-6"
                           disabled={actionsDisabled}
                           title="Confirm before restarting this container with the Docker CLI."
-                          onClick={() =>
-                            void runContainerAction(container, "restart")
-                          }
+                          onClick={() => void runContainerAction(container, "restart")}
                         >
                           <RotateCcw size={10} />
-                          {containerActionBusy === `restart:${container.id}`
-                            ? "Restarting…"
-                            : "Restart"}
-                        </button>
+                          {containerActionBusy === `restart:${container.id}` ? "Restarting…" : "Restart"}
+                        </Button>
                       ) : null}
                       {canStop ? (
-                        <button
-                          type="button"
-                          className="inline-flex h-6 items-center justify-center gap-1 rounded-[4px] border border-line px-2 text-[10px] text-muted-foreground hover:border-destructive/40 hover:text-destructive disabled:opacity-50"
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-6 hover:border-destructive/40 hover:text-destructive"
                           disabled={actionsDisabled}
                           title="Confirm before stopping this container with the Docker CLI."
-                          onClick={() =>
-                            void runContainerAction(container, "stop")
+                          onClick={() => void runContainerAction(container, "stop")
                           }
                         >
                           <CircleStop size={10} />
-                          {containerActionBusy === `stop:${container.id}`
-                            ? "Stopping…"
-                            : "Stop"}
-                        </button>
+                          {containerActionBusy === `stop:${container.id}` ? "Stopping…" : "Stop"}
+                        </Button>
                       ) : null}
                     </div>
                   ) : null}

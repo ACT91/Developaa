@@ -6,9 +6,15 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
 import { Panel } from "../components/Panel";
 import { StatStrip } from "../components/StatStrip";
+import { Alert, AlertDescription } from "../components/ui/alert";
+import { Button } from "../components/ui/button";
+import { Spinner } from "../components/ui/spinner";
+import { Label } from "../components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import {
   Table,
   TableBody,
@@ -26,9 +32,6 @@ import { useWorkspaceTools } from "../state/WorkspaceToolsProvider";
 interface EnvironmentViewProps {
   onNavigate: (view: View) => void;
 }
-
-const selectClass =
-  "h-7 max-w-[320px] min-w-0 rounded-[4px] border border-line bg-surface px-2 text-[11px] text-foreground outline-none focus:border-line-strong";
 
 export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
   const { dashboard, api } = useDevelopaa();
@@ -68,19 +71,12 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
   if (projects.length === 0) {
     return (
       <div className="page mx-auto w-full max-w-[1400px] p-3">
-        <div className="rounded-lg border border-line bg-surface px-4 py-10 text-center">
-          <FolderTree
-            size={22}
-            strokeWidth={1.5}
-            className="mx-auto text-faint"
-          />
-          <h2 className="mt-2 text-[13px] font-medium">No workspaces registered</h2>
-          <p className="mx-auto mt-1 max-w-[440px] text-[11px] leading-relaxed text-muted-foreground">
-            Open a project with a Developaa IDE connector. Environment
-            inspection reads manifests and probes local toolchains for each
-            registered workspace.
-          </p>
-        </div>
+        <EmptyState
+          variant="page"
+          icon={FolderTree}
+          title="No workspaces registered"
+          description="Open a project with a Developaa IDE connector. Environment inspection reads manifests and probes local toolchains for each registered workspace."
+        />
       </div>
     );
   }
@@ -110,41 +106,37 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <label
-            className="text-[10px] text-muted-foreground"
-            htmlFor="environment-project"
-          >
+          <Label htmlFor="environment-project" className="text-[10px] text-muted-foreground">
             Workspace
-          </label>
-          <select
-            id="environment-project"
-            className={selectClass}
-            value={selected?.id ?? ""}
-            onChange={(event) => setSelectedId(event.target.value)}
-          >
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="inline-flex h-7 items-center gap-1.5 rounded-[4px] border border-line bg-surface px-2 text-[10.5px] text-muted-foreground hover:bg-raised hover:text-foreground disabled:opacity-50"
+          </Label>
+          <Select value={selected?.id ?? ""} onValueChange={setSelectedId}>
+            <SelectTrigger id="environment-project" className="h-7 w-[220px] text-[11px]">
+              <SelectValue placeholder="Select workspace" />
+            </SelectTrigger>
+            <SelectContent>
+              {projects.map((project) => (
+                <SelectItem key={project.id} value={project.id}>
+                  {project.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button
+            variant="outline"
+            size="sm"
             disabled={!selected || entry?.loading}
             onClick={() => {
-              if (selected) {
-                void loadEnvironment(selected.id, true);
-              }
+              if (selected) void loadEnvironment(selected.id, true);
               void refreshPorts();
             }}
           >
-            <RefreshCw
-              size={12}
-              className={entry?.loading ? "animate-spin" : undefined}
-            />
+            {entry?.loading ? (
+              <Spinner className="size-3" />
+            ) : (
+              <RefreshCw size={12} />
+            )}
             Re-probe
-          </button>
+          </Button>
         </div>
       </header>
 
@@ -182,12 +174,9 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
       />
 
       {entry?.error ? (
-        <div
-          role="alert"
-          className="rounded border border-destructive/30 bg-destructive/5 p-3 text-[11px] text-destructive"
-        >
-          {entry.error}
-        </div>
+        <Alert variant="destructive">
+          <AlertDescription>{entry.error}</AlertDescription>
+        </Alert>
       ) : null}
 
       <div className="grid grid-cols-[minmax(0,1.55fr)_minmax(280px,0.8fr)] gap-3 max-[1000px]:grid-cols-1">
@@ -252,13 +241,9 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
             title="Package scripts"
             meta={`${scripts.length} declared`}
             action={
-              <button
-                type="button"
-                className="text-[10px] text-info hover:underline"
-                onClick={() => onNavigate({ name: "services" })}
-              >
+              <Button variant="link" size="sm" className="p-0 h-auto text-[10px] text-info" onClick={() => onNavigate({ name: "services" })}>
                 Open service manager
-              </button>
+              </Button>
             }
             flush
           >
@@ -362,18 +347,19 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
             : "Local machine"
         }
         action={
-          <button
-            type="button"
-            className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
+          <Button
+            variant="ghost"
+            size="sm"
             disabled={portsLoading || !api?.live}
             onClick={() => void refreshPorts()}
           >
-            <RefreshCw
-              size={11}
-              className={portsLoading ? "animate-spin" : undefined}
-            />
+            {portsLoading ? (
+              <Spinner className="size-[11px]" />
+            ) : (
+              <RefreshCw size={11} />
+            )}
             Re-scan
-          </button>
+          </Button>
         }
         flush
       >
@@ -382,9 +368,9 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
             Listening-port inspection requires the desktop runtime.
           </p>
         ) : portsError ? (
-          <p role="alert" className="p-4 text-[11px] text-destructive">
-            {portsError}
-          </p>
+          <Alert variant="destructive" className="m-3">
+            <AlertDescription>{portsError}</AlertDescription>
+          </Alert>
         ) : portsLoading && ports.length === 0 ? (
           <div className="p-4">
             <LoadingState label="Reading local TCP listeners…" />
@@ -424,31 +410,22 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
                     </TableCell>
                     <TableCell>
                       {port.workspaceId ? (
-                        <button
-                          type="button"
-                          className="inline-flex min-w-0 items-center gap-1.5 text-[10.5px] text-info hover:underline"
-                          onClick={() =>
-                            onNavigate({
-                              name: "project",
-                              id: port.workspaceId!,
-                            })
-                          }
+                        <Button
+                          variant="link"
+                          size="sm"
+                          className="h-auto min-w-0 p-0 text-[10.5px] text-info"
+                          onClick={() => onNavigate({ name: "project", id: port.workspaceId! })}
                           title={port.script ?? undefined}
                         >
                           <span className="min-w-0 truncate">
-                            {projectNames.get(port.workspaceId) ??
-                              port.workspaceId}
+                            {projectNames.get(port.workspaceId) ?? port.workspaceId}
                           </span>
                           {port.script ? (
-                            <span className="shrink-0 font-mono text-[9px] text-faint">
-                              {port.script}
-                            </span>
+                            <span className="shrink-0 font-mono text-[9px] text-faint">{port.script}</span>
                           ) : null}
-                        </button>
+                        </Button>
                       ) : (
-                        <span className="text-[10px] text-faint">
-                          Not from a managed process
-                        </span>
+                        <span className="text-[10px] text-faint">Not from a managed process</span>
                       )}
                     </TableCell>
                   </TableRow>

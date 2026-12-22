@@ -14,10 +14,37 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { useConfirmDialog } from "../components/ConfirmDialogProvider";
+import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
 import { Panel } from "../components/Panel";
+import { Alert, AlertDescription } from "../components/ui/alert";
 import { Badge } from "../components/ui/badge";
+import { Spinner } from "../components/ui/spinner";
 import { Button } from "../components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "../components/ui/collapsible";
+import { Input } from "../components/ui/input";
+import { Label } from "../components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../components/ui/table";
+import { Textarea } from "../components/ui/textarea";
 import { relativeTime } from "../lib/format";
 import type {
   DatabaseConnectionProfile,
@@ -34,7 +61,7 @@ import { useDevelopaa } from "../state/DevelopaaProvider";
 const field =
   "min-w-0 h-7 rounded border border-line bg-raised px-2 text-[11px] text-foreground outline-none focus:border-primary disabled:opacity-50";
 const iconButton =
-  "grid size-5 shrink-0 place-items-center rounded text-muted-foreground hover:bg-overlay hover:text-foreground disabled:pointer-events-none disabled:opacity-40";
+  "grid size-6 shrink-0 place-items-center rounded text-muted-foreground hover:bg-overlay hover:text-foreground disabled:pointer-events-none disabled:opacity-40";
 
 const DRIVER_ORDER: DatabaseDriver[] = ["postgresql", "mysql", "sqlite"];
 
@@ -117,6 +144,7 @@ function tableCount(snapshot: DatabaseSchemaSnapshot | null): number {
 
 export function DatabaseView() {
   const { dashboard, api } = useDevelopaa();
+  const { confirm } = useConfirmDialog();
   const projects = dashboard?.projects ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [profiles, setProfiles] = useState<DatabaseConnectionProfile[]>([]);
@@ -251,13 +279,18 @@ export function DatabaseView() {
     []
   );
 
-  const changeWorkspace = (next: string) => {
+  const changeWorkspace = async (next: string) => {
     if (next === selectedWorkspaceId) {
       return;
     }
     if (
       dirty &&
-      !window.confirm("Discard unsaved database connection changes?")
+      !(await confirm({
+        title: "Discard unsaved changes?",
+        description: "Discard unsaved database connection changes?",
+        confirmLabel: "Discard changes",
+        destructive: true,
+      }))
     ) {
       return;
     }
@@ -542,7 +575,14 @@ export function DatabaseView() {
     if (!api || !selected) {
       return;
     }
-    if (!window.confirm("Clear the saved query history for this workspace?")) {
+    if (
+      !(await confirm({
+        title: "Clear query history?",
+        description: "Clear the saved query history for this workspace?",
+        confirmLabel: "Clear history",
+        destructive: true,
+      }))
+    ) {
       return;
     }
     setBusy("history");
@@ -601,21 +641,12 @@ export function DatabaseView() {
   if (projects.length === 0) {
     return (
       <div className="page mx-auto w-full max-w-[1400px] p-3">
-        <div className="rounded-lg border border-line bg-surface px-4 py-10 text-center">
-          <FolderTree
-            size={22}
-            strokeWidth={1.5}
-            className="mx-auto text-faint"
-          />
-          <h2 className="mt-2 text-[13px] font-medium">
-            No workspaces registered
-          </h2>
-          <p className="mx-auto mt-1 max-w-[440px] text-[11px] leading-relaxed text-muted-foreground">
-            Database connection profiles, schema snapshots, and query history
-            are scoped to a registered workspace. Add a project to start
-            inspecting a database.
-          </p>
-        </div>
+        <EmptyState
+          variant="page"
+          icon={FolderTree}
+          title="No workspaces registered"
+          description="Database connection profiles, schema snapshots, and query history are scoped to a registered workspace. Add a project to start inspecting a database."
+        />
       </div>
     );
   }
@@ -646,25 +677,35 @@ export function DatabaseView() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {dirty ? <Badge variant="warning">Unsaved changes</Badge> : null}
-          <label
-            className="text-[10px] text-muted-foreground"
+          <Label
+            className="text-[10px] font-normal text-muted-foreground"
             htmlFor="database-workspace"
           >
             Workspace
-          </label>
-          <select
-            id="database-workspace"
-            className="h-7 max-w-[260px] min-w-0 rounded-[4px] border border-line bg-surface px-2 text-[11px] text-foreground outline-none focus:border-line-strong disabled:opacity-50"
-            value={selectedWorkspaceId ?? ""}
-            onChange={(event) => changeWorkspace(event.target.value)}
+          </Label>
+          <Select
+            value={selectedWorkspaceId ?? undefined}
+            onValueChange={changeWorkspace}
             disabled={controlsDisabled}
           >
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              id="database-workspace"
+              className="h-7 max-w-[260px] min-w-0 rounded-[4px] border-line bg-surface px-2 text-[11px] text-foreground"
+            >
+              <SelectValue placeholder="Select workspace" />
+            </SelectTrigger>
+            <SelectContent>
+              {projects.map((project) => (
+                <SelectItem
+                  key={project.id}
+                  value={project.id}
+                  className="text-[11px]"
+                >
+                  {project.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <Button
             type="button"
             variant="secondary"
@@ -684,28 +725,21 @@ export function DatabaseView() {
       </header>
 
       {!api?.live ? (
-        <div
-          role="alert"
-          className="rounded border border-warning/30 bg-warning/5 p-3 text-[11px] text-warning"
-        >
-          Database Inspector requires the desktop application.
-        </div>
+        <Alert variant="warning">
+          <AlertDescription className="text-[11px]">
+            Database Inspector requires the desktop application.
+          </AlertDescription>
+        </Alert>
       ) : null}
       {error ? (
-        <div
-          role="alert"
-          className="rounded border border-destructive/30 bg-destructive/5 p-3 text-[11px] text-destructive"
-        >
-          {error}
-        </div>
+        <Alert variant="destructive">
+          <AlertDescription className="text-[11px]">{error}</AlertDescription>
+        </Alert>
       ) : null}
       {notice ? (
-        <div
-          role="status"
-          className="rounded border border-success/30 bg-success/5 p-3 text-[11px] text-success"
-        >
-          {notice}
-        </div>
+        <Alert variant="success">
+          <AlertDescription className="text-[11px]">{notice}</AlertDescription>
+        </Alert>
       ) : null}
 
       {!api?.live ? (
@@ -743,8 +777,10 @@ export function DatabaseView() {
               title="Connections"
               meta={`${profiles.length}`}
               action={
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon-xs"
                   className={iconButton}
                   onClick={addProfile}
                   disabled={controlsDisabled}
@@ -752,30 +788,26 @@ export function DatabaseView() {
                   title="Add connection profile"
                 >
                   <Plus size={12} />
-                </button>
+                </Button>
               }
             >
               {profiles.length === 0 ? (
-                <div className="rounded border border-dashed border-line px-3 py-6 text-center">
-                  <Database
-                    size={18}
-                    strokeWidth={1.5}
-                    className="mx-auto text-faint"
-                  />
-                  <p className="mt-2 text-[11px] text-muted-foreground">
-                    No saved connections.
-                  </p>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    className="mt-2"
-                    onClick={addProfile}
-                    disabled={controlsDisabled}
-                  >
-                    <Plus size={11} /> New connection
-                  </Button>
-                </div>
+                <EmptyState
+                  icon={Database}
+                  title="No saved connections."
+                  description="Add a connection profile to inspect a local or reachable database."
+                  action={
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={addProfile}
+                      disabled={controlsDisabled}
+                    >
+                      <Plus size={11} /> New connection
+                    </Button>
+                  }
+                />
               ) : (
                 <div className="flex flex-col gap-1">
                   {profiles.map((profile) => {
@@ -793,16 +825,20 @@ export function DatabaseView() {
                             : "border-transparent hover:bg-raised"
                         )}
                       >
-                        <button
+                        <Button
                           type="button"
-                          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                          variant="ghost"
+                          size="sm"
+                          className="flex h-auto min-w-0 flex-1 items-center justify-start gap-1.5 rounded-none p-0 text-left text-[10.5px] font-normal whitespace-normal hover:bg-transparent"
                           onClick={() => selectProfile(profile.id)}
                           title={`Use ${profile.name || "untitled connection"}`}
                         >
-                          <Database
-                            size={11}
-                            className="shrink-0 text-muted-foreground"
-                          />
+                          <span className="contents">
+                            <Database
+                              size={11}
+                              className="shrink-0 text-muted-foreground"
+                            />
+                          </span>
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-[10.5px] text-foreground">
                               {profile.name || "Untitled connection"}
@@ -816,9 +852,11 @@ export function DatabaseView() {
                               ) : null}
                             </span>
                           </span>
-                        </button>
-                        <button
+                        </Button>
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="icon-xs"
                           className={iconButton}
                           onClick={() => removeProfile(profile.id)}
                           disabled={controlsDisabled}
@@ -826,7 +864,7 @@ export function DatabaseView() {
                           title="Remove connection profile"
                         >
                           <Trash2 size={11} />
-                        </button>
+                        </Button>
                       </div>
                     );
                   })}
@@ -844,9 +882,15 @@ export function DatabaseView() {
                 meta={driverLabel(activeProfile.driver)}
               >
                 <div className="flex flex-col gap-2">
-                  <label className="flex flex-col gap-1 text-[10px] text-muted-foreground">
-                    Name
-                    <input
+                  <div className="flex flex-col gap-1 text-[10px] text-muted-foreground">
+                    <Label
+                      htmlFor="database-profile-name"
+                      className="text-[10px] font-normal"
+                    >
+                      Name
+                    </Label>
+                    <Input
+                      id="database-profile-name"
                       className={field}
                       value={activeProfile.name}
                       onChange={(event) =>
@@ -857,31 +901,53 @@ export function DatabaseView() {
                       disabled={controlsDisabled}
                       aria-label="Connection profile name"
                     />
-                  </label>
-                  <label className="flex flex-col gap-1 text-[10px] text-muted-foreground">
-                    Driver
-                    <select
-                      className={field}
+                  </div>
+                  <div className="flex flex-col gap-1 text-[10px] text-muted-foreground">
+                    <Label
+                      htmlFor="database-profile-driver"
+                      className="text-[10px] font-normal"
+                    >
+                      Driver
+                    </Label>
+                    <Select
                       value={activeProfile.driver}
-                      onChange={(event) =>
+                      onValueChange={(value) =>
                         changeDriver(
                           activeProfile.id,
-                          event.target.value as DatabaseDriver
+                          value as DatabaseDriver
                         )
                       }
                       disabled={controlsDisabled}
-                      aria-label="Database driver"
                     >
-                      {DRIVER_ORDER.map((driver) => (
-                        <option key={driver} value={driver}>
-                          {driverLabel(driver)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="flex flex-col gap-1 text-[10px] text-muted-foreground">
-                    Connection URL
-                    <input
+                      <SelectTrigger
+                        id="database-profile-driver"
+                        aria-label="Database driver"
+                        className={`${field} w-full justify-between`}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {DRIVER_ORDER.map((driver) => (
+                          <SelectItem
+                            key={driver}
+                            value={driver}
+                            className="text-[11px]"
+                          >
+                            {driverLabel(driver)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="flex flex-col gap-1 text-[10px] text-muted-foreground">
+                    <Label
+                      htmlFor="database-profile-url"
+                      className="text-[10px] font-normal"
+                    >
+                      Connection URL
+                    </Label>
+                    <Input
+                      id="database-profile-url"
                       className={`${field} font-mono`}
                       value={activeProfile.url}
                       spellCheck={false}
@@ -898,7 +964,7 @@ export function DatabaseView() {
                         activeProfile.driver
                       )} connection URL`}
                     />
-                  </label>
+                  </div>
                   <p className="text-[9.5px] leading-relaxed text-muted-foreground">
                     {activeProfile.driver === "sqlite"
                       ? "Enter an absolute local file path. The file is opened read-only. SQLite profiles cannot include credentials or use a stored password. Supported options: mode=ro, immutable, and cache."
@@ -918,7 +984,7 @@ export function DatabaseView() {
                           {activeSecretStored ? "Stored" : "Not stored"}
                         </Badge>
                       </div>
-                      <input
+                      <Input
                         type="password"
                         className={field}
                         value={secretInput}
@@ -982,19 +1048,22 @@ export function DatabaseView() {
                   : "Not loaded"
               }
               action={
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon-xs"
                   className={iconButton}
                   onClick={() => void loadSchema()}
                   disabled={queryDisabled || busy === "schema"}
                   aria-label="Load database schema"
                   title="Load database schema"
                 >
-                  <RefreshCw
-                    size={12}
-                    className={busy === "schema" ? "animate-spin" : undefined}
-                  />
-                </button>
+                  {busy === "schema" ? (
+                    <Spinner className="size-3" />
+                  ) : (
+                    <RefreshCw size={12} />
+                  )}
+                </Button>
               }
             >
               {!activeProfile ? (
@@ -1002,30 +1071,28 @@ export function DatabaseView() {
                   Select a connection to inspect its schema.
                 </p>
               ) : !schema ? (
-                <div className="rounded border border-dashed border-line px-3 py-5 text-center">
-                  <ListTree
-                    size={18}
-                    strokeWidth={1.5}
-                    className="mx-auto text-faint"
-                  />
-                  <p className="mt-2 text-[10.5px] text-muted-foreground">
-                    Schema inspection is an explicit connection.
-                  </p>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    className="mt-2"
-                    onClick={() => void loadSchema()}
-                    disabled={queryDisabled}
-                  >
-                    {busy === "schema" ? "Loading…" : "Load schema"}
-                  </Button>
-                </div>
+                <EmptyState
+                  icon={ListTree}
+                  title="Schema inspection is an explicit connection."
+                  description="Load the schema to inspect namespaces, tables, and columns for the active connection."
+                  action={
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void loadSchema()}
+                      disabled={queryDisabled}
+                    >
+                      {busy === "schema" ? "Loading…" : "Load schema"}
+                    </Button>
+                  }
+                />
               ) : schema.namespaces.length === 0 ? (
-                <p className="text-[10.5px] text-muted-foreground">
-                  No user tables or views were returned.
-                </p>
+                <EmptyState
+                  icon={ListTree}
+                  title="No user tables or views were returned."
+                  description="The active schema contains no inspectable tables or views."
+                />
               ) : (
                 <div className="max-h-[42vh] overflow-auto pr-1">
                   {schema.namespaces.map((namespace) => (
@@ -1039,22 +1106,32 @@ export function DatabaseView() {
                       </div>
                       <div className="flex flex-col gap-0.5">
                         {namespace.tables.map((table) => (
-                          <details
+                          <Collapsible
                             key={`${namespace.name}.${table.name}`}
                             className="rounded border border-line/70 bg-raised/40"
                           >
-                            <summary className="flex cursor-pointer list-none items-center gap-1 px-1.5 py-1 text-[10px]">
-                              <span className="min-w-0 flex-1 truncate">
-                                {table.name}
-                              </span>
-                              <span className="text-[8.5px] uppercase tracking-wide text-muted-foreground">
-                                {table.kind}
-                              </span>
-                            </summary>
-                            <div className="border-t border-line/70 px-1.5 py-1">
-                              <button
+                            <CollapsibleTrigger asChild>
+                              <Button
                                 type="button"
-                                className="mb-1 text-[9.5px] text-info hover:underline"
+                                variant="ghost"
+                                size="sm"
+                                className="flex h-auto w-full items-center justify-start gap-1 rounded-none px-1.5 py-1 text-[10px] font-normal hover:bg-raised/60"
+                              >
+                                <span className="min-w-0 flex-1 truncate text-left">
+                                  {table.name}
+                                </span>
+                                <span className="text-[8.5px] uppercase tracking-wide text-muted-foreground">
+                                  {table.kind}
+                                </span>
+                              </Button>
+                            </CollapsibleTrigger>
+                            <CollapsibleContent>
+                            <div className="border-t border-line/70 px-1.5 py-1">
+                              <Button
+                                type="button"
+                                variant="link"
+                                size="xs"
+                                className="mb-1 h-auto justify-start p-0 text-[9.5px] text-info hover:underline"
                                 onClick={() => {
                                   setQuery(
                                     tableQuery(
@@ -1069,7 +1146,7 @@ export function DatabaseView() {
                                 }}
                               >
                                 Insert SELECT for this table
-                              </button>
+                              </Button>
                               <div className="flex flex-col gap-0.5 border-l border-line pl-1.5">
                                 {table.columns.map((column) => (
                                   <div
@@ -1089,7 +1166,8 @@ export function DatabaseView() {
                                 ))}
                               </div>
                             </div>
-                          </details>
+                            </CollapsibleContent>
+                          </Collapsible>
                         ))}
                       </div>
                     </div>
@@ -1136,8 +1214,8 @@ export function DatabaseView() {
               }
               flush
             >
-              <textarea
-                className="min-h-40 w-full resize-y bg-transparent px-3 py-2 font-mono text-[11px] text-foreground outline-none placeholder:text-faint"
+              <Textarea
+                className="min-h-40 resize-y rounded-none border-0 bg-transparent px-3 py-2 font-mono text-[11px] text-foreground shadow-none placeholder:text-faint focus-visible:border-0 focus-visible:ring-0"
                 spellCheck={false}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
@@ -1203,38 +1281,38 @@ export function DatabaseView() {
                       The query returned no rows.
                     </p>
                   ) : (
-                    <table className="w-full border-collapse text-left text-[10px]">
-                      <thead className="sticky top-0 bg-raised">
-                        <tr>
+                    <Table className="border-collapse text-left text-[10px]">
+                      <TableHeader className="sticky top-0 bg-raised">
+                        <TableRow className="hover:bg-transparent">
                           {result.columns.map((column, index) => (
-                            <th
+                            <TableHead
                               key={`${column}-${index}`}
-                              className="border-b border-line px-2.5 py-2 font-semibold"
+                              className="h-auto border-b border-line px-2.5 py-2 text-[10px] font-semibold"
                             >
                               {column}
-                            </th>
+                            </TableHead>
                           ))}
-                        </tr>
-                      </thead>
-                      <tbody>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
                         {result.rows.map((row, rowIndex) => (
-                          <tr
+                          <TableRow
                             key={rowIndex}
-                            className="border-b border-line/70"
+                            className="border-b border-line/70 hover:bg-transparent"
                           >
                             {row.map((cell, index) => (
-                              <td
+                              <TableCell
                                 key={index}
-                                className="max-w-72 truncate px-2.5 py-1.5 font-mono"
+                                className="max-w-72 truncate px-2.5 py-1.5 font-mono text-[10px]"
                                 title={cell}
                               >
                                 {cell}
-                              </td>
+                              </TableCell>
                             ))}
-                          </tr>
+                          </TableRow>
                         ))}
-                      </tbody>
-                    </table>
+                      </TableBody>
+                    </Table>
                   )}
                   {result.truncated ? (
                     <p className="border-t border-line px-2.5 py-2 text-[9.5px] text-warning">
@@ -1244,16 +1322,11 @@ export function DatabaseView() {
                   ) : null}
                 </div>
               ) : (
-                <div className="px-4 py-10 text-center">
-                  <Database
-                    size={20}
-                    strokeWidth={1.5}
-                    className="mx-auto text-faint"
-                  />
-                  <p className="mt-2 text-[11px] text-muted-foreground">
-                    Run an explicit read-only query to see results here.
-                  </p>
-                </div>
+                <EmptyState
+                  icon={Database}
+                  title="Run an explicit read-only query to see results here."
+                  description="Query results remain in this session and are never stored or uploaded."
+                />
               )}
             </Panel>
           </div>
@@ -1262,8 +1335,10 @@ export function DatabaseView() {
             title="History"
             meta={`${history.length}`}
             action={
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-xs"
                 className={iconButton}
                 onClick={() => void clearHistory()}
                 disabled={
@@ -1273,27 +1348,24 @@ export function DatabaseView() {
                 title="Clear query history"
               >
                 <Trash2 size={12} />
-              </button>
+              </Button>
             }
           >
             {history.length === 0 ? (
-              <div className="rounded border border-dashed border-line px-3 py-6 text-center">
-                <Clock3
-                  size={18}
-                  strokeWidth={1.5}
-                  className="mx-auto text-faint"
-                />
-                <p className="mt-2 text-[10.5px] text-muted-foreground">
-                  No queries recorded for this workspace.
-                </p>
-              </div>
+              <EmptyState
+                icon={Clock3}
+                title="No queries recorded for this workspace."
+                description="Run a read-only query to build the query history."
+              />
             ) : (
               <div className="flex max-h-[62vh] flex-col gap-1 overflow-auto pr-1">
                 {history.map((entry) => (
-                  <button
+                  <Button
                     key={entry.id}
                     type="button"
-                    className="min-w-0 rounded border border-line/70 bg-raised/40 px-2 py-1.5 text-left hover:bg-overlay"
+                    variant="ghost"
+                    size="sm"
+                    className="h-auto min-w-0 w-full flex-col items-stretch justify-start gap-0 overflow-hidden rounded border border-line/70 bg-raised/40 px-2 py-1.5 text-left text-[10px] font-normal whitespace-normal hover:bg-overlay"
                     onClick={() => {
                       setQuery(entry.query);
                       setResult(null);
@@ -1347,7 +1419,7 @@ export function DatabaseView() {
                         </span>
                       )}
                     </span>
-                  </button>
+                  </Button>
                 ))}
               </div>
             )}

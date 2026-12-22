@@ -162,7 +162,7 @@ export function GitView({ query, onOpenProject }: GitViewProps) {
                   return (
                     <TableRow
                       key={project.id}
-                      className="row-clickable cursor-pointer focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ring"
+                      className="row-clickable cursor-pointer focus-visible:outline-1 focus-visible:outline-solid focus-visible:-outline-offset-1 focus-visible:outline-ring"
                       tabIndex={0}
                       onClick={() => onOpenProject(project.id)}
                       onKeyDown={(event) => {

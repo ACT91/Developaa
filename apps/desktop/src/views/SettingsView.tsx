@@ -1,11 +1,25 @@
-import { Check, Copy, Download, LockKeyhole, Moon, Sun, X } from "lucide-react";
+import { Check, Copy, Download, LockKeyhole, X } from "lucide-react";
 import { useState } from "react";
 
 import type { LogExportPreview } from "../lib/api";
 import { relativeTime } from "../lib/format";
-import type { Theme } from "../lib/theme";
+import { THEMES, type Theme } from "../lib/theme";
 import { cn } from "../lib/utils";
 import { useDevelopaa } from "../state/DevelopaaProvider";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import { Alert, AlertDescription } from "../components/ui/alert";
+import { Separator } from "../components/ui/separator";
+import { ScrollArea } from "../components/ui/scroll-area";
+import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../components/ui/dialog";
 
 interface SettingsViewProps {
   theme: Theme;
@@ -15,7 +29,7 @@ interface SettingsViewProps {
 const section =
   "settings-section overflow-hidden rounded-lg border border-line bg-surface";
 const sectionHead =
-  "settings-head flex min-h-8 items-center justify-between gap-3 border-b border-line bg-raised/60 px-3";
+  "settings-head flex min-h-8 items-center justify-between gap-3 px-3";
 const sectionTitle =
   "text-[10px] font-semibold tracking-[0.06em] text-muted-foreground uppercase";
 
@@ -51,7 +65,11 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
     if (!api || !logPreview) return;
     try {
       const { save } = await import("@tauri-apps/plugin-dialog");
-      const path = await save({ title: "Save reviewed Developaa log", defaultPath: "developaa-diagnostics.log", filters: [{ name: "Log file", extensions: ["log", "txt"] }] });
+      const path = await save({
+        title: "Save reviewed Developaa log",
+        defaultPath: "developaa-diagnostics.log",
+        filters: [{ name: "Log file", extensions: ["log", "txt"] }],
+      });
       if (!path) return;
       await api.exportLogs(path.toString(), logPreview.snapshotId);
       setLogPreview(null);
@@ -73,73 +91,119 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
 
   return (
     <div className="page settings-page mx-auto flex w-full max-w-[1180px] flex-col gap-3 px-[18px] pt-[14px] pb-[22px]">
+      {/* Appearance */}
       <section className={section}>
         <header className={sectionHead}>
           <h2 className={sectionTitle}>Appearance</h2>
         </header>
-        <div className="settings-rows flex flex-col">
-          <div className="theme-setting-row flex min-h-[52px] items-center gap-4 px-3 py-2">
-            <div className="theme-setting-copy min-w-0 flex-1">
-              <span className="theme-setting-label text-[11px] text-foreground">
-                Color theme
-              </span>
+        <Separator />
+        <div className="theme-setting-block px-3 py-3">
+          <div className="mb-2 flex items-start justify-between gap-3">
+            <div className="theme-setting-copy min-w-0">
+              <span className="theme-setting-label text-[11px] text-foreground">Color theme</span>
               <span className="mt-0.5 block text-[10px] text-faint">
                 Stored on this machine and applied before the first paint.
               </span>
             </div>
-            <div
-              className="theme-options inline-flex items-center gap-1 rounded-md border border-line bg-raised p-0.5"
-              role="group"
-              aria-label="Color theme"
+            <Badge
+              variant="secondary"
+              className="theme-count h-4 shrink-0 rounded-[3px] px-1.5 text-[9px] font-normal text-muted-foreground"
             >
-              <button
-                type="button"
-                className={cn(
-                  "theme-option inline-flex h-6 items-center gap-1.5 rounded-[4px] px-2.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground",
-                  theme === "dark" && "active bg-surface text-foreground shadow-sm"
-                )}
-                onClick={() => onThemeChange("dark")}
-                aria-pressed={theme === "dark"}
-              >
-                <Moon size={13} />
-                Dark
-              </button>
-              <button
-                type="button"
-                className={cn(
-                  "theme-option inline-flex h-6 items-center gap-1.5 rounded-[4px] px-2.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground",
-                  theme === "light" && "active bg-surface text-foreground shadow-sm"
-                )}
-                onClick={() => onThemeChange("light")}
-                aria-pressed={theme === "light"}
-              >
-                <Sun size={13} />
-                Light
-              </button>
-            </div>
+              {THEMES.length} themes
+            </Badge>
           </div>
+          <RadioGroup
+            value={theme}
+            onValueChange={(value) => onThemeChange(value as Theme)}
+            className="theme-options grid grid-cols-2 gap-2 max-[900px]:grid-cols-1"
+            aria-label="Color theme"
+          >
+            {THEMES.map((option) => (
+              <div key={option.id} className="theme-option relative min-w-0">
+                <RadioGroupItem
+                  id={`theme-${option.id}`}
+                  value={option.id}
+                  aria-label={`${option.label} (${option.scheme})`}
+                  className="peer sr-only"
+                />
+                <label
+                  htmlFor={`theme-${option.id}`}
+                  onClick={() => onThemeChange(option.id)}
+                  className={cn(
+                    "flex min-w-0 cursor-pointer items-center gap-2.5 rounded-md border border-line bg-surface p-2 text-left transition-colors",
+                    "hover:border-line-strong hover:bg-raised/60",
+                    "peer-data-[state=checked]:border-foreground/30 peer-data-[state=checked]:bg-raised",
+                    "peer-focus-visible:outline-1 peer-focus-visible:outline-solid peer-focus-visible:-outline-offset-1 peer-focus-visible:outline-ring"
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="theme-swatch flex size-7 shrink-0 items-center justify-center rounded-[4px] border border-line"
+                    style={{ background: option.preview.background }}
+                  >
+                    <span
+                      className="flex size-4 items-center justify-center rounded-[3px] border border-black/10"
+                      style={{ background: option.preview.surface }}
+                    >
+                      <span
+                        className="size-1.5 rounded-full"
+                        style={{ background: option.preview.primary }}
+                      />
+                    </span>
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate text-[11px] font-medium text-foreground">
+                        {option.label}
+                      </span>
+                      <span className="shrink-0 rounded-[3px] border border-line px-1 py-px text-[8px] font-normal tracking-wide text-faint uppercase">
+                        {option.scheme}
+                      </span>
+                    </span>
+                    <span className="mt-0.5 block truncate text-[10px] text-muted-foreground">
+                      {option.description}
+                    </span>
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "flex size-3.5 shrink-0 items-center justify-center rounded-full border",
+                      theme === option.id
+                        ? "border-foreground/40 bg-foreground text-background"
+                        : "border-input bg-transparent"
+                    )}
+                  >
+                    {theme === option.id ? <Check size={9} strokeWidth={3} /> : null}
+                  </span>
+                </label>
+              </div>
+            ))}
+          </RadioGroup>
         </div>
       </section>
 
       <div className="settings-columns grid grid-cols-2 gap-3 max-[900px]:grid-cols-1">
+        {/* Local core */}
         <section className={section}>
           <header className={sectionHead}>
             <h2 className={sectionTitle}>Local core</h2>
-            <span
+            <Badge
+              variant="outline"
               className={cn(
-                "connection inline-flex items-center gap-1.5 text-[10px]",
-                api?.live ? "live text-success" : "text-warning"
+                "connection h-4 gap-1.5 rounded-[3px] border-0 bg-transparent px-0 text-[10px] font-normal",
+                api?.live ? "text-success" : "text-warning"
               )}
             >
               <span
                 className={cn(
                   "status-dot size-1.5 rounded-full",
-                  api?.live ? "live bg-success" : "bg-warning"
+                  api?.live ? "bg-success" : "bg-warning"
                 )}
               />
               {api?.live ? "Connected" : "Desktop runtime required"}
-            </span>
+            </Badge>
           </header>
+          <Separator />
           <div className="settings-rows flex flex-col">
             <InfoRow
               label="IPC endpoint"
@@ -167,11 +231,7 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
               label="IDE connectors"
               value={
                 runtime
-                  ? `${runtime.activeConnections ?? 0} active ${
-                      runtime.activeConnections === 1
-                        ? "connection"
-                        : "connections"
-                    }`
+                  ? `${runtime.activeConnections ?? 0} active ${runtime.activeConnections === 1 ? "connection" : "connections"}`
                   : "None"
               }
             />
@@ -182,95 +242,118 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
           </div>
         </section>
 
+        {/* About */}
         <section className={section}>
           <header className={sectionHead}>
             <h2 className={sectionTitle}>About</h2>
           </header>
+          <Separator />
           <div className="settings-rows flex flex-col">
             <SettingRow label="Version" value="0.1.0" />
-            <SettingRow
-              label="Projects tracked"
-              value={dashboard?.totalProjects ?? 0}
-            />
-            <SettingRow
-              label="Stack"
-              value="React 19 · Tailwind 4 · Tauri 2 · Rust"
-              mono
-            />
+            <SettingRow label="Projects tracked" value={dashboard?.totalProjects ?? 0} />
+            <SettingRow label="Stack" value="React 19 · Tailwind 4 · Tauri 2 · Rust" mono />
             <SettingRow label="Transport" value="JSON-RPC 2.0" mono />
             <SettingRow label="Storage" value="Sled · local only" mono />
-            <SettingRow
-              label="Source preview"
-              value="Monaco · read-only · on demand"
-              mono
-            />
+            <SettingRow label="Source preview" value="Monaco · read-only · on demand" mono />
           </div>
         </section>
       </div>
 
+      {/* Diagnostics support */}
       <section className={section}>
-        <header className={sectionHead}><h2 className={sectionTitle}>Diagnostics support</h2></header>
+        <header className={sectionHead}>
+          <h2 className={sectionTitle}>Diagnostics support</h2>
+        </header>
+        <Separator />
         <div className="flex min-h-14 items-center gap-3 px-3 py-2">
-          <p className="min-w-0 flex-1 text-[10.5px] text-muted-foreground">Review a sanitized preview of the latest application log before saving it. Nothing is uploaded.</p>
-          <button type="button" className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded border border-line bg-raised px-2.5 text-[10.5px] hover:bg-overlay disabled:opacity-50" onClick={() => void previewLogs()} disabled={!api?.live || logPreviewBusy}><Download size={13}/> {logPreviewBusy ? "Preparing…" : "Review logs"}</button>
+          <p className="min-w-0 flex-1 text-[10.5px] text-muted-foreground">
+            Review a sanitized preview of the latest application log before saving it. Nothing is uploaded.
+          </p>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void previewLogs()}
+            disabled={!api?.live || logPreviewBusy}
+          >
+            <Download size={13} />
+            {logPreviewBusy ? "Preparing…" : "Review logs"}
+          </Button>
         </div>
-        {logMessage ? <p className="border-t border-line px-3 py-2 text-[10px] text-muted-foreground" role="status">{logMessage}</p> : null}
+        {logMessage ? (
+          <Alert
+            className="rounded-none border-x-0 border-b-0 border-t border-line bg-transparent px-3 py-2 text-[10px]"
+          >
+            <AlertDescription className="text-[10px] text-muted-foreground">
+              {logMessage}
+            </AlertDescription>
+          </Alert>
+        ) : null}
       </section>
 
-      {logPreview ? (
-        <div
-          className="log-preview-overlay fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) void discardLogPreview();
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") void discardLogPreview();
-          }}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="log-preview-title"
-            className="log-preview flex max-h-[min(760px,90vh)] w-full max-w-[860px] flex-col overflow-hidden rounded-lg border border-line-strong bg-surface shadow-2xl"
-            onMouseDown={(event) => event.stopPropagation()}
-          >
-            <header className="flex items-center gap-3 border-b border-line px-4 py-3">
-              <div className="min-w-0 flex-1">
-                <h2 id="log-preview-title" className="text-[12px] font-semibold text-foreground">Review log export</h2>
-                <p className="mt-1 truncate font-mono text-[10px] text-muted-foreground">{logPreview.fileName}</p>
+      {/* Log preview dialog */}
+      <Dialog open={!!logPreview} onOpenChange={(open) => { if (!open) void discardLogPreview(); }}>
+        <DialogContent className="max-h-[min(760px,90vh)] max-w-[860px] flex flex-col overflow-hidden p-0">
+          <DialogHeader className="px-4 pt-4 pb-3">
+            <DialogTitle>Review log export</DialogTitle>
+            {logPreview ? (
+              <DialogDescription className="truncate font-mono text-[10px]">
+                {logPreview.fileName}
+              </DialogDescription>
+            ) : null}
+          </DialogHeader>
+          {logPreview ? (
+            <>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 border-y border-line bg-raised/40 px-4 py-2 text-[10px] text-muted-foreground">
+                <span>Source {(logPreview.sourceSizeBytes / 1024).toFixed(1)} KB</span>
+                <span>Export {(logPreview.includedSizeBytes / 1024).toFixed(1)} KB</span>
+                <span>{logPreview.includedLines} lines included</span>
+                {logPreview.omittedLines > 0 ? <span>{logPreview.omittedLines} lines omitted</span> : null}
+                <span>Modified {new Date(logPreview.modifiedAtUnixSeconds * 1000).toLocaleString()}</span>
               </div>
-              <button type="button" className="rounded p-1 text-muted-foreground hover:bg-overlay hover:text-foreground" aria-label="Close log preview" onClick={() => void discardLogPreview()} autoFocus><X size={14}/></button>
-            </header>
-            <div className="flex flex-wrap gap-x-4 gap-y-1 border-b border-line bg-raised/40 px-4 py-2 text-[10px] text-muted-foreground">
-              <span>Source {(logPreview.sourceSizeBytes / 1024).toFixed(1)} KB</span>
-              <span>Export {(logPreview.includedSizeBytes / 1024).toFixed(1)} KB</span>
-              <span>{logPreview.includedLines} lines included</span>
-              {logPreview.omittedLines > 0 ? <span>{logPreview.omittedLines} lines omitted</span> : null}
-              <span>Modified {new Date(logPreview.modifiedAtUnixSeconds * 1000).toLocaleString()}</span>
-            </div>
-            <div className="min-h-0 flex-1 overflow-auto px-4 py-3">
-              <pre className="log-preview-content whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-muted-foreground">{logPreview.content || "The latest log has no exportable lines."}</pre>
-            </div>
-            <div className="border-t border-line bg-raised/30 px-4 py-3">
-              <p className="text-[10px] leading-relaxed text-muted-foreground">
-                This exact preview is the file that will be saved. Credential-like values are redacted ({logPreview.redactedValues} value(s)). Only recent application log lines are included; source files, API bodies, database results, and uploads are excluded.
-              </p>
-              {logMessage ? <p className="mt-2 text-[10px] text-destructive" role="status">{logMessage}</p> : null}
-              <div className="mt-3 flex justify-end gap-2">
-                <button type="button" className="log-preview-cancel h-7 rounded border border-line px-3 text-[10px] text-muted-foreground hover:bg-overlay" onClick={() => void discardLogPreview()}>Cancel</button>
-                <button type="button" className="log-preview-save inline-flex h-7 items-center gap-1.5 rounded bg-primary px-3 text-[10px] font-medium text-primary-foreground hover:opacity-90" onClick={() => void exportLogs()}><Download size={12}/> Save this preview</button>
+              <ScrollArea className="flex-1 px-4 py-3">
+                <pre className="log-preview-content whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-muted-foreground">
+                  {logPreview.content || "The latest log has no exportable lines."}
+                </pre>
+              </ScrollArea>
+              <div className="border-t border-line bg-raised/30 px-4 py-3">
+                <p className="text-[10px] leading-relaxed text-muted-foreground">
+                  This exact preview is the file that will be saved. Credential-like values are
+                  redacted ({logPreview.redactedValues} value(s)). Only recent application log lines
+                  are included; source files, API bodies, database results, and uploads are excluded.
+                </p>
+                {logMessage ? (
+                  <Alert
+                    variant="destructive"
+                    className="mt-2 border-0 bg-transparent p-0 text-[10px]"
+                  >
+                    <AlertDescription className="text-[10px] text-destructive">
+                      {logMessage}
+                    </AlertDescription>
+                  </Alert>
+                ) : null}
               </div>
-            </div>
-          </section>
-        </div>
-      ) : null}
+            </>
+          ) : null}
+          <DialogFooter>
+            <Button variant="secondary" size="sm" onClick={() => void discardLogPreview()}>
+              Cancel
+            </Button>
+            <Button size="sm" onClick={() => void exportLogs()}>
+              <Download size={12} />
+              Save this preview
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
+      {/* Privacy boundary */}
       <section className={section}>
         <header className={sectionHead}>
           <h2 className={sectionTitle}>Privacy boundary</h2>
         </header>
+        <Separator />
         <div className="privacy-columns grid grid-cols-2 gap-px bg-line max-[800px]:grid-cols-1">
-          <div className="privacy-col allowed bg-surface p-3">
+          <div className="privacy-col bg-surface p-3">
             <h3 className="mb-2 flex items-center gap-1.5 text-[10px] font-semibold tracking-wide text-success uppercase">
               <Check size={12} />
               Used locally
@@ -280,13 +363,10 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
               <li>Git branch, upstream, and change counts</li>
               <li>Changed file paths and project metadata</li>
               <li>Active file path and language identifier</li>
-              <li>
-                Source files you explicitly preview, read on demand and never
-                stored
-              </li>
+              <li>Source files you explicitly preview, read on demand and never stored</li>
             </ul>
           </div>
-          <div className="privacy-col blocked bg-surface p-3">
+          <div className="privacy-col bg-surface p-3">
             <h3 className="mb-2 flex items-center gap-1.5 text-[10px] font-semibold tracking-wide text-destructive uppercase">
               <X size={12} />
               Never leaves this machine
@@ -303,12 +383,10 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
         <div className="settings-note-box flex items-start gap-2 border-t border-line bg-raised/40 px-3 py-2.5 text-[10px] leading-relaxed text-faint">
           <LockKeyhole size={14} className="mt-px shrink-0 text-success" />
           <p>
-            The connector sends metadata to the local Rust core over an
-            authenticated named pipe or Unix domain socket. Source previews are
-            read directly from a registered project root, only for the file you
-            select, and are refused for sensitive paths, dependency/build
-            directories, symlinks outside the project, binaries, and files over
-            1 MB. Nothing is uploaded or persisted.
+            The connector sends metadata to the local Rust core over an authenticated named pipe or
+            Unix domain socket. Source previews are read directly from a registered project root, only
+            for the file you select, and are refused for sensitive paths, dependency/build directories,
+            symlinks outside the project, binaries, and files over 1 MB. Nothing is uploaded or persisted.
           </p>
         </div>
       </section>
@@ -331,9 +409,7 @@ function InfoRow({
 }) {
   return (
     <div className="info-row flex min-h-8 items-center gap-3 border-b border-line/70 px-3 py-1.5 last:border-b-0">
-      <span className="info-label w-[104px] shrink-0 text-[10px] text-faint">
-        {label}
-      </span>
+      <span className="info-label w-[104px] shrink-0 text-[10px] text-faint">{label}</span>
       <code
         className="info-value min-w-0 flex-1 truncate font-mono text-[10.5px] text-foreground"
         title={value}
@@ -341,15 +417,16 @@ function InfoRow({
         {value}
       </code>
       {copyLabel && onCopy ? (
-        <button
-          type="button"
-          className="copy-button grid size-5 shrink-0 place-items-center rounded-[3px] text-faint hover:bg-raised hover:text-foreground"
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="copy-button text-faint"
           onClick={() => void onCopy(copyLabel, value)}
           aria-label={`Copy ${label}`}
           title={`Copy ${label}`}
         >
           {copied === copyLabel ? <Check size={12} /> : <Copy size={12} />}
-        </button>
+        </Button>
       ) : null}
     </div>
   );
@@ -366,13 +443,11 @@ function SettingRow({
 }) {
   return (
     <div className="info-row flex min-h-8 items-center gap-3 border-b border-line/70 px-3 py-1.5 last:border-b-0">
-      <span className="info-label w-[104px] shrink-0 text-[10px] text-faint">
-        {label}
-      </span>
+      <span className="info-label w-[104px] shrink-0 text-[10px] text-faint">{label}</span>
       <span
         className={cn(
           "info-value min-w-0 flex-1 truncate text-[10.5px]",
-          mono ? "mono font-mono" : "plain"
+          mono ? "font-mono" : ""
         )}
       >
         {value}

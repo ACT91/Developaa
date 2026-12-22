@@ -1,13 +1,16 @@
-import { ListChecks, SlidersHorizontal } from "lucide-react";
+import { ListChecks } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { EmptyState } from "../components/EmptyState";
 import { IssuesTable } from "../components/IssuesTable";
 import { LoadingState } from "../components/LoadingState";
 import { Panel } from "../components/Panel";
+import { Alert, AlertDescription } from "../components/ui/alert";
+import { Label } from "../components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
+import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import type { DiagnosticsFilter } from "../lib/filters";
 import type { PriorityIssue, ProjectSnapshot, Severity } from "../lib/types";
-import { cn } from "../lib/utils";
 import { useDevelopaa } from "../state/DevelopaaProvider";
 
 interface DiagnosticsViewProps {
@@ -130,51 +133,45 @@ export function DiagnosticsView({
   return (
     <div className="page page-fill mx-auto flex min-h-full w-full max-w-[1800px] flex-col px-[18px] pt-[14px] pb-[22px]">
       <div className="toolbar mb-3 flex min-h-[26px] flex-wrap items-center gap-2">
-        <div
-          className="filter-tabs inline-flex items-center gap-px rounded-[4px] border border-line bg-raised p-px"
-          role="group"
+        <ToggleGroup
+          type="single"
+          value={severity}
+          onValueChange={(v) => v && setSeverity(v as SeverityFilter)}
           aria-label="Filter by severity"
+          className="gap-px rounded-[4px] border border-line bg-raised p-px"
         >
           {SEVERITIES.map((item) => (
-            <button
+            <ToggleGroupItem
               key={item.value}
-              type="button"
-              className={cn(
-                "filter-tab inline-flex h-[23px] items-center gap-1.5 rounded-[2px] px-2.5 text-[11px] whitespace-nowrap text-muted-foreground transition-colors hover:bg-overlay hover:text-foreground",
-                severity === item.value &&
-                  "active bg-primary text-primary-foreground"
-              )}
-              onClick={() => setSeverity(item.value)}
+              value={item.value}
+              className="h-6 gap-1.5 rounded-[2px] px-2.5 text-[11px] data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
             >
               {item.label}
-              <span
-                className={cn(
-                  "text-[10px] tabular-nums text-faint",
-                  severity === item.value && "text-primary-foreground/80"
-                )}
-              >
+              <span className="text-[10px] tabular-nums opacity-70">
                 {item.value === "all" ? counts.total : counts[item.value]}
               </span>
-            </button>
+            </ToggleGroupItem>
           ))}
-        </div>
+        </ToggleGroup>
 
-        <label className="select-field inline-flex h-[26px] items-center gap-1.5 rounded-[4px] border border-line bg-surface px-2 text-muted-foreground">
-          <SlidersHorizontal size={12} />
-          <select
-            value={projectFilter}
-            onChange={(event) => setProjectFilter(event.target.value)}
-            aria-label="Filter by project"
-            className="max-w-[180px] cursor-pointer border-0 bg-transparent text-[11px] text-foreground outline-none"
-          >
-            <option value="all">All projects</option>
-            {dashboard?.projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="flex items-center gap-1.5">
+          <Label htmlFor="project-filter" className="text-[10px] text-muted-foreground">
+            Project
+          </Label>
+          <Select value={projectFilter} onValueChange={setProjectFilter}>
+            <SelectTrigger id="project-filter" className="h-[26px] w-[180px] text-[11px]">
+              <SelectValue placeholder="All projects" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All projects</SelectItem>
+              {dashboard?.projects.map((project) => (
+                <SelectItem key={project.id} value={project.id}>
+                  {project.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
 
         <span className="toolbar-meta ml-auto text-[11px] whitespace-nowrap text-faint">
           {issues.length} shown
@@ -182,9 +179,9 @@ export function DiagnosticsView({
       </div>
 
       {error ? (
-        <p className="inline-note mb-2 rounded-[4px] border border-warning/25 bg-warning/5 px-2.5 py-1.5 text-[10.5px] text-warning">
-          {error}
-        </p>
+        <Alert variant="warning" className="mb-2">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
       ) : null}
 
       {loading ? (

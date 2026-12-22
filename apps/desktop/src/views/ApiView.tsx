@@ -12,10 +12,29 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { useConfirmDialog } from "../components/ConfirmDialogProvider";
+import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
 import { Panel } from "../components/Panel";
+import { Alert, AlertDescription } from "../components/ui/alert";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { Checkbox } from "../components/ui/checkbox";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "../components/ui/collapsible";
+import { Input } from "../components/ui/input";
+import { Label } from "../components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
+import { Textarea } from "../components/ui/textarea";
 import { relativeTime } from "../lib/format";
 import type {
   ApiAuth,
@@ -40,7 +59,7 @@ const field =
 const area =
   "min-w-0 rounded border border-line bg-raised px-2 py-2 text-[11px] text-foreground outline-none focus:border-primary disabled:opacity-50";
 const iconButton =
-  "grid size-5 shrink-0 place-items-center rounded text-muted-foreground hover:bg-overlay hover:text-foreground disabled:pointer-events-none disabled:opacity-40";
+  "grid size-6 shrink-0 place-items-center rounded text-muted-foreground hover:bg-overlay hover:text-foreground disabled:pointer-events-none disabled:opacity-40";
 
 type AuthType = "none" | "bearer" | "basic" | "apiKey";
 
@@ -190,6 +209,7 @@ function formatBody(body: string): string {
 
 export function ApiView() {
   const { dashboard, api } = useDevelopaa();
+  const { confirm } = useConfirmDialog();
   const projects = dashboard?.projects ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [collections, setCollections] = useState<ApiCollection[]>([]);
@@ -324,13 +344,18 @@ export function ApiView() {
     setSecretStatuses(await api.getApiSecretStatus(selected.id));
   }, [api, selected]);
 
-  const changeWorkspace = (next: string) => {
+  const changeWorkspace = async (next: string) => {
     if (next === selectedWorkspaceId) {
       return;
     }
     if (
       dirty &&
-      !window.confirm("Discard unsaved API collection and environment changes?")
+      !(await confirm({
+        title: "Discard unsaved changes?",
+        description: "Discard unsaved API collection and environment changes?",
+        confirmLabel: "Discard changes",
+        destructive: true,
+      }))
     ) {
       return;
     }
@@ -1001,20 +1026,12 @@ export function ApiView() {
   if (projects.length === 0) {
     return (
       <div className="page mx-auto w-full max-w-[1400px] p-3">
-        <div className="rounded-lg border border-line bg-surface px-4 py-10 text-center">
-          <FolderTree
-            size={22}
-            strokeWidth={1.5}
-            className="mx-auto text-faint"
-          />
-          <h2 className="mt-2 text-[13px] font-medium">
-            No workspaces registered
-          </h2>
-          <p className="mx-auto mt-1 max-w-[440px] text-[11px] leading-relaxed text-muted-foreground">
-            API collections, environments, and history are scoped to a
-            registered workspace. Add a project to start saving requests.
-          </p>
-        </div>
+        <EmptyState
+          variant="page"
+          icon={FolderTree}
+          title="No workspaces registered"
+          description="API collections, environments, and history are scoped to a registered workspace. Add a project to start saving requests."
+        />
       </div>
     );
   }
@@ -1037,25 +1054,35 @@ export function ApiView() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {dirty ? <Badge variant="warning">Unsaved changes</Badge> : null}
-          <label
-            className="text-[10px] text-muted-foreground"
+          <Label
+            className="text-[10px] font-normal text-muted-foreground"
             htmlFor="api-workspace"
           >
             Workspace
-          </label>
-          <select
-            id="api-workspace"
-            className="h-7 max-w-[260px] min-w-0 rounded-[4px] border border-line bg-surface px-2 text-[11px] text-foreground outline-none focus:border-line-strong disabled:opacity-50"
-            value={selectedWorkspaceId ?? ""}
-            onChange={(event) => changeWorkspace(event.target.value)}
+          </Label>
+          <Select
+            value={selectedWorkspaceId ?? undefined}
+            onValueChange={changeWorkspace}
             disabled={!api?.live || busy !== null}
           >
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              id="api-workspace"
+              className="h-7 max-w-[260px] min-w-0 rounded-[4px] border-line bg-surface px-2 text-[11px] text-foreground"
+            >
+              <SelectValue placeholder="Select workspace" />
+            </SelectTrigger>
+            <SelectContent>
+              {projects.map((project) => (
+                <SelectItem
+                  key={project.id}
+                  value={project.id}
+                  className="text-[11px]"
+                >
+                  {project.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <Button
             type="button"
             variant="secondary"
@@ -1101,28 +1128,21 @@ export function ApiView() {
       </header>
 
       {!api?.live ? (
-        <div
-          role="alert"
-          className="rounded border border-warning/30 bg-warning/5 p-3 text-[11px] text-warning"
-        >
-          API Inspector requires the desktop application.
-        </div>
+        <Alert variant="warning">
+          <AlertDescription className="text-[11px]">
+            API Inspector requires the desktop application.
+          </AlertDescription>
+        </Alert>
       ) : null}
       {error ? (
-        <div
-          role="alert"
-          className="rounded border border-destructive/30 bg-destructive/5 p-3 text-[11px] text-destructive"
-        >
-          {error}
-        </div>
+        <Alert variant="destructive">
+          <AlertDescription className="text-[11px]">{error}</AlertDescription>
+        </Alert>
       ) : null}
       {notice ? (
-        <div
-          role="status"
-          className="rounded border border-success/30 bg-success/5 p-3 text-[11px] text-success"
-        >
-          {notice}
-        </div>
+        <Alert variant="success">
+          <AlertDescription className="text-[11px]">{notice}</AlertDescription>
+        </Alert>
       ) : null}
 
       {!api?.live ? (
@@ -1154,7 +1174,7 @@ export function ApiView() {
           </div>
         </Panel>
       ) : (
-        <div className="grid grid-cols-[300px_minmax(0,1fr)_310px] gap-3 max-[1250px]:grid-cols-1">
+        <div className="grid grid-cols-[300px_minmax(0,1fr)_310px] gap-3 max-[1350px]:grid-cols-1">
           <div className="flex min-w-0 flex-col gap-3">
             <Panel
               title="Collections"
@@ -1193,22 +1213,28 @@ export function ApiView() {
                           focusedCollectionId === collection.id && "bg-raised"
                         )}
                       >
-                        <button
+                        <Button
                           type="button"
-                          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[11px] text-foreground"
+                          variant="ghost"
+                          size="sm"
+                          className="flex h-auto min-w-0 flex-1 self-stretch items-center justify-start gap-1.5 rounded-none p-0 text-left text-[11px] font-normal whitespace-normal hover:bg-transparent"
                           onClick={() => selectCollection(collection.id)}
                           title="Select collection"
                         >
-                          <FolderTree
-                            size={12}
-                            className="shrink-0 text-muted-foreground"
-                          />
+                          <span className="contents">
+                            <FolderTree
+                              size={12}
+                              className="shrink-0 text-muted-foreground"
+                            />
+                          </span>
                           <span className="truncate font-medium">
                             {collection.name || "Untitled collection"}
                           </span>
-                        </button>
-                        <button
+                        </Button>
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="icon-xs"
                           className={iconButton}
                           onClick={() => addFolder(collection.id)}
                           aria-label={`Add folder to ${
@@ -1217,9 +1243,11 @@ export function ApiView() {
                           title="Add folder"
                         >
                           <Plus size={11} />
-                        </button>
-                        <button
+                        </Button>
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="icon-xs"
                           className={iconButton}
                           onClick={() => deleteCollection(collection.id)}
                           aria-label={`Delete collection ${
@@ -1228,11 +1256,11 @@ export function ApiView() {
                           title="Delete collection"
                         >
                           <Trash2 size={11} />
-                        </button>
+                        </Button>
                       </div>
                       {focusedCollectionId === collection.id ? (
                         <div className="border-t border-line/50 px-1.5 py-1">
-                          <input
+                          <Input
                             aria-label="Collection name"
                             className={`${field} w-full`}
                             value={collection.name}
@@ -1257,24 +1285,30 @@ export function ApiView() {
                                 focusedFolderId === folder.id && "bg-raised"
                               )}
                             >
-                              <button
+                              <Button
                                 type="button"
-                                className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[10.5px] text-foreground"
+                                variant="ghost"
+                                size="sm"
+                                className="flex h-auto min-w-0 flex-1 self-stretch items-center justify-start gap-1.5 rounded-none p-0 text-left text-[10.5px] font-normal whitespace-normal hover:bg-transparent"
                                 onClick={() =>
                                   selectFolder(collection.id, folder.id)
                                 }
                                 title="Select folder"
                               >
-                                <Folder
-                                  size={11}
-                                  className="shrink-0 text-muted-foreground"
-                                />
+                                <span className="contents">
+                                  <Folder
+                                    size={11}
+                                    className="shrink-0 text-muted-foreground"
+                                  />
+                                </span>
                                 <span className="truncate">
                                   {folder.name || "Untitled folder"}
                                 </span>
-                              </button>
-                              <button
+                              </Button>
+                              <Button
                                 type="button"
+                                variant="ghost"
+                                size="icon-xs"
                                 className={iconButton}
                                 onClick={() =>
                                   addRequestToFolder(collection.id, folder.id)
@@ -1285,9 +1319,11 @@ export function ApiView() {
                                 title="Add request"
                               >
                                 <Plus size={11} />
-                              </button>
-                              <button
+                              </Button>
+                              <Button
                                 type="button"
+                                variant="ghost"
+                                size="icon-xs"
                                 className={iconButton}
                                 onClick={() =>
                                   deleteFolder(collection.id, folder.id)
@@ -1296,12 +1332,12 @@ export function ApiView() {
                                 title="Delete folder"
                               >
                                 <Trash2 size={11} />
-                              </button>
+                              </Button>
                             </div>
                             {focusedCollectionId === collection.id &&
                             focusedFolderId === folder.id ? (
                               <div className="px-3.5 py-1">
-                                <input
+                                <Input
                                   aria-label="Folder name"
                                   className={`${field} w-full`}
                                   value={folder.name}
@@ -1329,9 +1365,11 @@ export function ApiView() {
                                     isActive && "bg-primary/10"
                                   )}
                                 >
-                                  <button
+                                  <Button
                                     type="button"
-                                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                                    variant="ghost"
+                                    size="sm"
+                                    className="flex h-auto min-w-0 flex-1 self-stretch items-center justify-start gap-1.5 rounded-none p-0 text-left text-[10.5px] font-normal whitespace-normal hover:bg-transparent"
                                     onClick={() =>
                                       openRequest(collection.id, folder.id, saved)
                                     }
@@ -1343,9 +1381,11 @@ export function ApiView() {
                                     <span className="truncate text-[10.5px] text-foreground">
                                       {saved.name || "Untitled request"}
                                     </span>
-                                  </button>
-                                  <button
+                                  </Button>
+                                  <Button
                                     type="button"
+                                    variant="ghost"
+                                    size="icon-xs"
                                     className={iconButton}
                                     onClick={() =>
                                       deleteRequest(
@@ -1360,7 +1400,7 @@ export function ApiView() {
                                     title="Delete request"
                                   >
                                     <Trash2 size={11} />
-                                  </button>
+                                  </Button>
                                 </div>
                               );
                             })}
@@ -1392,24 +1432,42 @@ export function ApiView() {
               flush
             >
               <div className="flex flex-col gap-2 p-2">
-                <label className="grid gap-1 text-[10px] text-muted-foreground">
-                  Active environment
-                  <select
-                    className={field}
-                    value={activeEnvironment?.id ?? ""}
-                    onChange={(event) =>
-                      setActiveEnvironmentId(event.target.value || null)
+                <div className="grid gap-1 text-[10px] text-muted-foreground">
+                  <Label
+                    htmlFor="api-active-environment"
+                    className="text-[10px] font-normal"
+                  >
+                    Active environment
+                  </Label>
+                  <Select
+                    value={activeEnvironment?.id ?? "__none__"}
+                    onValueChange={(value) =>
+                      setActiveEnvironmentId(value === "__none__" ? null : value)
                     }
                     disabled={controlsDisabled}
                   >
-                    <option value="">No environment</option>
-                    {environments.map((environment) => (
-                      <option key={environment.id} value={environment.id}>
-                        {environment.name || "Untitled environment"}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    <SelectTrigger
+                      id="api-active-environment"
+                      className={`${field} w-full justify-between`}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none__" className="text-[11px]">
+                        No environment
+                      </SelectItem>
+                      {environments.map((environment) => (
+                        <SelectItem
+                          key={environment.id}
+                          value={environment.id}
+                          className="text-[11px]"
+                        >
+                          {environment.name || "Untitled environment"}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
                 {!activeEnvironment ? (
                   <p className="text-[10px] leading-relaxed text-faint">
                     Add an environment to define variables for{" "}
@@ -1421,9 +1479,15 @@ export function ApiView() {
                 ) : (
                   <>
                     <div className="flex items-end gap-1">
-                      <label className="grid min-w-0 flex-1 gap-1 text-[10px] text-muted-foreground">
-                        Environment name
-                        <input
+                      <div className="grid min-w-0 flex-1 gap-1 text-[10px] text-muted-foreground">
+                        <Label
+                          htmlFor="api-environment-name"
+                          className="text-[10px] font-normal"
+                        >
+                          Environment name
+                        </Label>
+                        <Input
+                          id="api-environment-name"
                           className={field}
                           value={activeEnvironment.name}
                           onChange={(event) =>
@@ -1434,16 +1498,18 @@ export function ApiView() {
                           }
                           placeholder="Environment name"
                         />
-                      </label>
-                      <button
+                      </div>
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="icon-xs"
                         className={`${iconButton} mb-1`}
                         onClick={() => deleteEnvironment(activeEnvironment.id)}
                         aria-label="Delete environment"
                         title="Delete environment"
                       >
                         <Trash2 size={12} />
-                      </button>
+                      </Button>
                     </div>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[10px] font-medium text-muted-foreground">
@@ -1484,7 +1550,7 @@ export function ApiView() {
                             className="flex flex-col gap-1.5 rounded border border-line/60 bg-raised/30 p-1.5"
                           >
                             <div className="flex items-center gap-1">
-                              <input
+                              <Input
                                 aria-label={`Variable ${index + 1} name`}
                                 className={field}
                                 value={variable.name}
@@ -1497,8 +1563,10 @@ export function ApiView() {
                                 }
                                 placeholder="NAME"
                               />
-                              <button
+                              <Button
                                 type="button"
+                                variant="ghost"
+                                size="icon-xs"
                                 className={iconButton}
                                 onClick={() =>
                                   removeVariable(activeEnvironment.id, index)
@@ -1509,26 +1577,31 @@ export function ApiView() {
                                 title="Remove variable"
                               >
                                 <Trash2 size={11} />
-                              </button>
+                              </Button>
                             </div>
-                            <label className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-                              <input
-                                type="checkbox"
+                            <div className="flex items-center gap-1.5">
+                              <Checkbox
+                                id={`api-variable-secret-${activeEnvironment.id}-${index}`}
                                 checked={variable.secret}
-                                onChange={(event) =>
+                                onCheckedChange={(checked) =>
                                   toggleVariableSecret(
                                     activeEnvironment.id,
                                     index,
-                                    event.target.checked
+                                    checked === true
                                   )
                                 }
                               />
-                              Secret stored in OS credential store
-                            </label>
+                              <Label
+                                htmlFor={`api-variable-secret-${activeEnvironment.id}-${index}`}
+                                className="text-[10px] font-normal text-muted-foreground"
+                              >
+                                Secret stored in OS credential store
+                              </Label>
+                            </div>
                             {variable.secret ? (
                               <>
                                 <div className="flex items-center gap-1">
-                                  <input
+                                  <Input
                                     type="password"
                                     autoComplete="off"
                                     aria-label={`Secret value for ${variable.name}`}
@@ -1592,7 +1665,7 @@ export function ApiView() {
                                 </span>
                               </>
                             ) : (
-                              <input
+                              <Input
                                 aria-label={`Value for ${variable.name}`}
                                 className={field}
                                 value={variable.value ?? ""}
@@ -1645,24 +1718,34 @@ export function ApiView() {
             >
               <div className="flex flex-col gap-3">
                 <div className="grid grid-cols-[104px_minmax(0,1fr)_auto] gap-2">
-                  <select
-                    aria-label="HTTP method"
-                    className={field}
+                  <Select
                     value={draft.method}
-                    onChange={(event) =>
+                    onValueChange={(value) =>
                       setDraft((current) => ({
                         ...current,
-                        method: event.target.value,
+                        method: value,
                       }))
                     }
                   >
-                    {METHODS.map((method) => (
-                      <option key={method} value={method}>
-                        {method}
-                      </option>
-                    ))}
-                  </select>
-                  <input
+                    <SelectTrigger
+                      aria-label="HTTP method"
+                      className={`${field} w-full justify-between`}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {METHODS.map((method) => (
+                        <SelectItem
+                          key={method}
+                          value={method}
+                          className="text-[11px]"
+                        >
+                          {method}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Input
                     aria-label="Request URL"
                     className={`${field} font-mono`}
                     value={draft.url}
@@ -1690,9 +1773,15 @@ export function ApiView() {
                   </Button>
                 </div>
                 <div className="grid gap-2 md:grid-cols-2">
-                  <label className="grid gap-1 text-[10px] text-muted-foreground">
-                    Request name
-                    <input
+                  <div className="grid gap-1 text-[10px] text-muted-foreground">
+                    <Label
+                      htmlFor="api-request-name"
+                      className="text-[10px] font-normal"
+                    >
+                      Request name
+                    </Label>
+                    <Input
+                      id="api-request-name"
                       className={field}
                       value={draft.name}
                       onChange={(event) =>
@@ -1703,38 +1792,58 @@ export function ApiView() {
                       }
                       placeholder="Used when saving and in history"
                     />
-                  </label>
-                  <label className="grid gap-1 text-[10px] text-muted-foreground">
-                    Authentication helper
-                    <select
-                      className={field}
+                  </div>
+                  <div className="grid gap-1 text-[10px] text-muted-foreground">
+                    <Label
+                      htmlFor="api-auth-helper"
+                      className="text-[10px] font-normal"
+                    >
+                      Authentication helper
+                    </Label>
+                    <Select
                       value={draft.authType}
-                      onChange={(event) =>
+                      onValueChange={(value) =>
                         setDraft((current) => ({
                           ...current,
-                          authType: event.target.value as AuthType,
+                          authType: value as AuthType,
                         }))
                       }
                     >
-                      <option value="none">None</option>
-                      <option value="bearer">
-                        Bearer token from environment variable
-                      </option>
-                      <option value="basic">
-                        Basic auth (password from environment variable)
-                      </option>
-                      <option value="apiKey">
-                        API key header from environment variable
-                      </option>
-                    </select>
-                  </label>
+                      <SelectTrigger
+                        id="api-auth-helper"
+                        className={`${field} w-full justify-between`}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent className="min-w-[280px]">
+                        <SelectItem value="none" className="text-[11px]">
+                          None
+                        </SelectItem>
+                        <SelectItem value="bearer" className="text-[11px]">
+                          Bearer token from environment variable
+                        </SelectItem>
+                        <SelectItem value="basic" className="text-[11px]">
+                          Basic auth (password from environment variable)
+                        </SelectItem>
+                        <SelectItem value="apiKey" className="text-[11px]">
+                          API key header from environment variable
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
                 {draft.authType !== "none" ? (
                   <div className="grid gap-2 rounded border border-line/60 bg-raised/30 p-2 md:grid-cols-2">
                     {draft.authType === "basic" ? (
-                      <label className="grid gap-1 text-[10px] text-muted-foreground">
-                        Username
-                        <input
+                      <div className="grid gap-1 text-[10px] text-muted-foreground">
+                        <Label
+                          htmlFor="api-basic-username"
+                          className="text-[10px] font-normal"
+                        >
+                          Username
+                        </Label>
+                        <Input
+                          id="api-basic-username"
                           className={field}
                           value={draft.basicUsername}
                           onChange={(event) =>
@@ -1746,12 +1855,18 @@ export function ApiView() {
                           placeholder="developer"
                           spellCheck={false}
                         />
-                      </label>
+                      </div>
                     ) : null}
                     {draft.authType === "apiKey" ? (
-                      <label className="grid gap-1 text-[10px] text-muted-foreground">
-                        Header name
-                        <input
+                      <div className="grid gap-1 text-[10px] text-muted-foreground">
+                        <Label
+                          htmlFor="api-api-key-header"
+                          className="text-[10px] font-normal"
+                        >
+                          Header name
+                        </Label>
+                        <Input
+                          id="api-api-key-header"
                           className={`${field} font-mono`}
                           value={draft.apiKeyHeader}
                           onChange={(event) =>
@@ -1763,14 +1878,20 @@ export function ApiView() {
                           placeholder="X-API-Key"
                           spellCheck={false}
                         />
-                      </label>
+                      </div>
                     ) : null}
                     {draft.authType !== "basic" ? (
-                      <label className="grid gap-1 text-[10px] text-muted-foreground">
-                        {draft.authType === "bearer"
-                          ? "Token variable"
-                          : "API key variable"}
-                        <input
+                      <div className="grid gap-1 text-[10px] text-muted-foreground">
+                        <Label
+                          htmlFor="api-auth-variable"
+                          className="text-[10px] font-normal"
+                        >
+                          {draft.authType === "bearer"
+                            ? "Token variable"
+                            : "API key variable"}
+                        </Label>
+                        <Input
+                          id="api-auth-variable"
                           className={`${field} font-mono`}
                           value={draft.authVariable}
                           onChange={(event) =>
@@ -1782,11 +1903,17 @@ export function ApiView() {
                           placeholder="TOKEN"
                           spellCheck={false}
                         />
-                      </label>
+                      </div>
                     ) : (
-                      <label className="grid gap-1 text-[10px] text-muted-foreground">
-                        Password variable
-                        <input
+                      <div className="grid gap-1 text-[10px] text-muted-foreground">
+                        <Label
+                          htmlFor="api-password-variable"
+                          className="text-[10px] font-normal"
+                        >
+                          Password variable
+                        </Label>
+                        <Input
+                          id="api-password-variable"
                           className={`${field} font-mono`}
                           value={draft.passwordVariable}
                           onChange={(event) =>
@@ -1798,7 +1925,7 @@ export function ApiView() {
                           placeholder="PASSWORD"
                           spellCheck={false}
                         />
-                      </label>
+                      </div>
                     )}
                     <p className="text-[10px] leading-relaxed text-faint md:col-span-2">
                       Enter the environment variable name, not the secret value.
@@ -1842,7 +1969,7 @@ export function ApiView() {
                           key={index}
                           className="grid grid-cols-[minmax(88px,0.8fr)_minmax(0,1.2fr)_auto] gap-1"
                         >
-                          <input
+                          <Input
                             aria-label={`Header ${index + 1} name`}
                             className={field}
                             value={header.name}
@@ -1859,7 +1986,7 @@ export function ApiView() {
                             placeholder="Header name"
                             spellCheck={false}
                           />
-                          <input
+                          <Input
                             aria-label={`Header ${index + 1} value`}
                             className={field}
                             value={header.value}
@@ -1876,8 +2003,10 @@ export function ApiView() {
                             placeholder="value or {{VARIABLE}}"
                             spellCheck={false}
                           />
-                          <button
+                          <Button
                             type="button"
+                            variant="ghost"
+                            size="icon-xs"
                             className={iconButton}
                             onClick={() =>
                               setDraft((current) => ({
@@ -1891,14 +2020,20 @@ export function ApiView() {
                             title="Remove header"
                           >
                             <Trash2 size={11} />
-                          </button>
+                          </Button>
                         </div>
                       ))
                     )}
                   </div>
-                  <label className="flex min-w-0 flex-col gap-1 text-[10px] text-muted-foreground">
-                    Request body
-                    <textarea
+                  <div className="flex min-w-0 flex-col gap-1 text-[10px] text-muted-foreground">
+                    <Label
+                      htmlFor="api-request-body"
+                      className="text-[10px] font-normal"
+                    >
+                      Request body
+                    </Label>
+                    <Textarea
+                      id="api-request-body"
                       className={`${area} min-h-24 resize-y font-mono`}
                       value={draft.body}
                       onChange={(event) =>
@@ -1910,7 +2045,7 @@ export function ApiView() {
                       placeholder="JSON or plain text. Reference variables with {{NAME}}."
                       spellCheck={false}
                     />
-                  </label>
+                  </div>
                 </div>
                 <p className="text-[10px] leading-relaxed text-faint">
                   Every request is an explicit action. Sending uses the selected
@@ -1923,12 +2058,11 @@ export function ApiView() {
             </Panel>
 
             {sendError ? (
-              <div
-                role="alert"
-                className="rounded border border-destructive/30 bg-destructive/5 p-3 text-[11px] text-destructive"
-              >
-                {sendError}
-              </div>
+              <Alert variant="destructive">
+                <AlertDescription className="text-[11px]">
+                  {sendError}
+                </AlertDescription>
+              </Alert>
             ) : null}
             {response ? (
               <Panel
@@ -1936,16 +2070,25 @@ export function ApiView() {
                 meta={`${response.status} ${response.statusText} · ${response.durationMs} ms`}
                 flush
               >
-                <details className="border-b border-line px-3 py-2 text-[10px]">
-                  <summary className="cursor-pointer text-muted-foreground">
-                    {response.headers.length} response headers
-                  </summary>
-                  <pre className="mt-2 overflow-auto whitespace-pre-wrap font-mono">
-                    {response.headers
-                      .map(([name, value]) => `${name}: ${value}`)
-                      .join("\n")}
-                  </pre>
-                </details>
+                <Collapsible className="border-b border-line px-3 py-2 text-[10px]">
+                  <CollapsibleTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      className="h-auto justify-start p-0 font-normal text-muted-foreground hover:bg-transparent"
+                    >
+                      {response.headers.length} response headers
+                    </Button>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <pre className="mt-2 overflow-auto whitespace-pre-wrap font-mono">
+                      {response.headers
+                        .map(([name, value]) => `${name}: ${value}`)
+                        .join("\n")}
+                    </pre>
+                  </CollapsibleContent>
+                </Collapsible>
                 <pre className="max-h-[50vh] overflow-auto p-3 font-mono text-[11px] leading-relaxed">
                   {formatBody(response.body)}
                 </pre>

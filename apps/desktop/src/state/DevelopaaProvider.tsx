@@ -4,10 +4,11 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
+
+import { toast } from "sonner";
 
 import { createApi, type ApiClient } from "../lib/api";
 import type {
@@ -25,8 +26,6 @@ interface DevelopaaContextValue {
   error: string | null;
   revision: number;
   lastUpdated: string | null;
-  notice: string | null;
-  dismissNotice: () => void;
   refresh: () => void;
   addProject: () => Promise<boolean>;
   removeProject: (id: string) => Promise<void>;
@@ -43,8 +42,6 @@ export function DevelopaaProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const noticeTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     let cancelled = false;
@@ -65,14 +62,7 @@ export function DevelopaaProvider({ children }: { children: ReactNode }) {
   }, [api]);
 
   const announce = useCallback((message: string) => {
-    setNotice(message);
-    if (noticeTimer.current !== undefined) {
-      window.clearTimeout(noticeTimer.current);
-    }
-    noticeTimer.current = window.setTimeout(() => {
-      setNotice(null);
-      noticeTimer.current = undefined;
-    }, 4_500);
+    toast.success(message);
   }, []);
 
   const load = useCallback(
@@ -131,14 +121,6 @@ export function DevelopaaProvider({ children }: { children: ReactNode }) {
     });
   }, [api, load, announce]);
 
-  useEffect(() => {
-    return () => {
-      if (noticeTimer.current !== undefined) {
-        window.clearTimeout(noticeTimer.current);
-      }
-    };
-  }, []);
-
   const refresh = useCallback(() => {
     void load(true);
   }, [load]);
@@ -166,14 +148,6 @@ export function DevelopaaProvider({ children }: { children: ReactNode }) {
     [api, announce, load]
   );
 
-  const dismissNotice = useCallback(() => {
-    setNotice(null);
-    if (noticeTimer.current !== undefined) {
-      window.clearTimeout(noticeTimer.current);
-      noticeTimer.current = undefined;
-    }
-  }, []);
-
   const value = useMemo<DevelopaaContextValue>(
     () => ({
       api,
@@ -184,8 +158,6 @@ export function DevelopaaProvider({ children }: { children: ReactNode }) {
       error,
       revision,
       lastUpdated,
-      notice,
-      dismissNotice,
       refresh,
       addProject,
       removeProject,
@@ -199,8 +171,6 @@ export function DevelopaaProvider({ children }: { children: ReactNode }) {
       error,
       revision,
       lastUpdated,
-      notice,
-      dismissNotice,
       refresh,
       addProject,
       removeProject,

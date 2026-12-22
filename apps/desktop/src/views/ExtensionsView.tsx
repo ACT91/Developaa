@@ -18,8 +18,13 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { useConfirmDialog } from "../components/ConfirmDialogProvider";
 import { Panel } from "../components/Panel";
 import { StatStrip } from "../components/StatStrip";
+import { Alert, AlertDescription } from "../components/ui/alert";
+import { Button } from "../components/ui/button";
+import { Checkbox } from "../components/ui/checkbox";
+import { Label } from "../components/ui/label";
 import { relativeTime } from "../lib/format";
 import type { View } from "../lib/types";
 import type {
@@ -180,6 +185,7 @@ export function ExtensionsView({
   onOpenProject,
 }: ExtensionsViewProps) {
   const { api, dashboard, runtime } = useDevelopaa();
+  const { confirm, alert } = useConfirmDialog();
   const [installedPlugins, setInstalledPlugins] = useState<InstalledPlugin[]>([]);
   const [preview, setPreview] = useState<{ path: string; package: PluginPackagePreview } | null>(null);
   const [grants, setGrants] = useState<Set<string>>(new Set());
@@ -277,7 +283,16 @@ export function ExtensionsView({
   const removeInstalledPlugin = async (plugin: InstalledPlugin) => {
     if (!api) return;
     const { id, version } = plugin.manifest;
-    if (!window.confirm(`Remove ${id} ${version} and its saved permission grants?`)) return;
+    if (
+      !(await confirm({
+        title: "Remove installed plugin?",
+        description: `Remove ${id} ${version} and its saved permission grants?`,
+        confirmLabel: "Remove plugin",
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     setPluginBusy(true);
     setPluginError(null);
     try {
@@ -340,7 +355,10 @@ export function ExtensionsView({
       if (!path) return;
       const count = await api.exportPluginAudit(path.toString());
       setPluginError(null);
-      window.alert(`Exported ${count} plugin audit events.`);
+      await alert({
+        title: "Plugin audit exported",
+        description: `Exported ${count} plugin audit events.`,
+      });
     } catch (error) {
       setPluginError(error instanceof Error ? error.message : String(error));
     }
@@ -535,13 +553,14 @@ export function ExtensionsView({
                     <p className="mt-0.5 text-[10px] leading-relaxed text-muted-foreground">
                       {capability.summary}
                     </p>
-                    <button
-                      type="button"
-                      className="mt-1.5 text-[10px] text-info hover:underline"
+                    <Button
+                      variant="link"
+                      size="sm"
+                      className="mt-1.5 h-auto p-0 text-[10px] text-info"
                       onClick={() => onNavigate(capability.action)}
                     >
                       {capability.actionLabel} →
-                    </button>
+                    </Button>
                   </div>
                 </div>
               );
@@ -554,14 +573,14 @@ export function ExtensionsView({
         title="Local WASM plugins"
         meta={`${installedPlugins.length} installed`}
         action={
-          <button
-            type="button"
-            className="rounded border border-line bg-raised px-2 py-1 text-[10px] hover:bg-surface"
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => void selectPluginPackage()}
             disabled={!api || pluginBusy}
           >
             Install .dap package
-          </button>
+          </Button>
         }
         flush
       >
@@ -569,7 +588,14 @@ export function ExtensionsView({
           Plugins run as WASM components with fuel and memory limits. Signed local packages are verified before install; the first version of a plugin may be side-loaded unsigned. Installing another version requires a signature and makes it active, keeping older versions for rollback. Neither signature proves publisher identity, so review the source and approve only capabilities you understand.
         </div>
         {pluginError ? (
-          <p role="alert" className="border-b border-line px-3 py-2 text-[10px] text-danger">{pluginError}</p>
+          <Alert
+            variant="destructive"
+            className="rounded-none border-x-0 border-t-0 border-b border-line px-3 py-2 text-[10px]"
+          >
+            <AlertDescription className="text-[10px]">
+              {pluginError}
+            </AlertDescription>
+          </Alert>
         ) : null}
         {preview ? (
           <div className="border-b border-line bg-raised/50 px-3 py-3">
@@ -595,8 +621,8 @@ export function ExtensionsView({
                 ) : null}
               </div>
               <div className="flex gap-1.5">
-                <button type="button" className="rounded border border-line px-2 py-1 text-[10px]" onClick={() => setPreview(null)}>Cancel</button>
-                <button type="button" className="rounded border border-info/40 bg-info/10 px-2 py-1 text-[10px] text-info disabled:opacity-50" onClick={() => void installSelectedPlugin()} disabled={pluginBusy}>Install and activate</button>
+                <Button variant="outline" size="sm" onClick={() => setPreview(null)}>Cancel</Button>
+                <Button variant="outline" size="sm" className="border-info/40 bg-info/10 text-info" onClick={() => void installSelectedPlugin()} disabled={pluginBusy}>Install and activate</Button>
               </div>
             </div>
             <div className="mt-2 text-[9px] font-medium uppercase tracking-wide text-muted-foreground">Requested permissions</div>
@@ -609,18 +635,21 @@ export function ExtensionsView({
             {preview.package.manifest.capabilities.length === 0 ? <p className="mt-1 text-[10px] text-muted-foreground">This plugin requests no host capabilities.</p> : null}
             <div className="mt-1 grid gap-1 sm:grid-cols-2">
               {preview.package.manifest.capabilities.map((capability) => (
-                <label key={capability.id} className="flex items-start gap-2 rounded border border-line bg-surface p-2 text-[10px]">
-                  <input
-                    type="checkbox"
+                <div key={capability.id} className="flex items-start gap-2 rounded border border-line bg-surface p-2 text-[10px]">
+                  <Checkbox
+                    id={`cap-${capability.id}`}
                     checked={grants.has(capability.id)}
-                    onChange={(event) => setGrants((current) => {
+                    onCheckedChange={(checked) => setGrants((current) => {
                       const next = new Set(current);
-                      if (event.target.checked) next.add(capability.id); else next.delete(capability.id);
+                      if (checked) next.add(capability.id); else next.delete(capability.id);
                       return next;
                     })}
                   />
-                  <span><span className="font-mono">{capability.id}</span><br /><span className="text-muted-foreground">{capability.reason || "No reason supplied by publisher."}</span></span>
-                </label>
+                  <Label htmlFor={`cap-${capability.id}`} className="text-[10px]">
+                    <span className="font-mono">{capability.id}</span><br />
+                    <span className="text-muted-foreground">{capability.reason || "No reason supplied by publisher."}</span>
+                  </Label>
+                </div>
               ))}
             </div>
           </div>
@@ -645,11 +674,11 @@ export function ExtensionsView({
                       </div>
                     </div>
                     {uiCommands.length ? uiCommands.map((command) => (
-                      <button key={command.id} type="button" className="rounded border border-info/30 bg-info/5 px-2 py-1 text-[9.5px] text-info hover:bg-info/10 disabled:opacity-50" onClick={() => void runInstalledPlugin(plugin)} disabled={pluginBusy || !plugin.enabled || !plugin.active}>{command.title}</button>
-                    )) : <button type="button" className="rounded border border-line px-2 py-1 text-[9.5px] hover:bg-raised disabled:opacity-50" onClick={() => void runInstalledPlugin(plugin)} disabled={pluginBusy || !plugin.enabled || !plugin.active}>Run</button>}
-                    {!plugin.active ? <button type="button" className="rounded border border-line px-2 py-1 text-[9.5px] hover:bg-raised disabled:opacity-50" onClick={() => void rollbackPlugin(plugin)} disabled={pluginBusy}>Make active</button> : null}
-                    <button type="button" className="rounded border border-line px-2 py-1 text-[9.5px] hover:bg-raised disabled:opacity-50" onClick={() => void togglePlugin(plugin)} disabled={pluginBusy}>{plugin.enabled ? "Disable" : "Enable"}</button>
-                    <button type="button" className="rounded border border-line px-2 py-1 text-[9.5px] text-danger hover:bg-raised disabled:opacity-50" onClick={() => void removeInstalledPlugin(plugin)} disabled={pluginBusy}>Remove</button>
+                      <Button key={command.id} variant="outline" size="sm" className="border-info/30 bg-info/5 text-info hover:bg-info/10" onClick={() => void runInstalledPlugin(plugin)} disabled={pluginBusy || !plugin.enabled || !plugin.active}>{command.title}</Button>
+                    )) : <Button variant="outline" size="sm" onClick={() => void runInstalledPlugin(plugin)} disabled={pluginBusy || !plugin.enabled || !plugin.active}>Run</Button>}
+                    {!plugin.active ? <Button variant="outline" size="sm" onClick={() => void rollbackPlugin(plugin)} disabled={pluginBusy}>Make active</Button> : null}
+                    <Button variant="outline" size="sm" onClick={() => void togglePlugin(plugin)} disabled={pluginBusy}>{plugin.enabled ? "Disable" : "Enable"}</Button>
+                    <Button variant="outline" size="sm" className="text-destructive hover:border-destructive/40" onClick={() => void removeInstalledPlugin(plugin)} disabled={pluginBusy}>Remove</Button>
                   </div>
                   {uiPanels.map((panel) => (
                     <div key={panel.id} className="mt-2 rounded border border-line bg-raised/50 p-2">
@@ -669,14 +698,14 @@ export function ExtensionsView({
         title="Plugin audit log"
         meta={`${auditEvents.length} recent event${auditEvents.length === 1 ? "" : "s"}`}
         action={
-          <button
-            type="button"
-            className="rounded border border-line bg-raised px-2 py-1 text-[10px] hover:bg-surface disabled:opacity-50"
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => void exportAudit()}
-            disabled={!api || auditEvents.length === 0}
+            disabled={!api || pluginBusy}
           >
             Export JSONL
-          </button>
+          </Button>
         }
         flush
       >
@@ -813,9 +842,9 @@ export function ExtensionsView({
               <ul className="divide-y divide-line">
                 {projects.slice(0, 6).map((project) => (
                   <li key={project.id}>
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-raised/70"
+                    <Button
+                      variant="ghost"
+                      className="flex w-full h-auto items-center gap-2 px-3 py-2 justify-start text-left"
                       onClick={() => onOpenProject(project.id)}
                     >
                       <FolderTree size={12} className="shrink-0 text-faint" />
@@ -832,7 +861,7 @@ export function ExtensionsView({
                       >
                         {isRecentlyActive(project) ? "live" : "idle"}
                       </span>
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ul>

@@ -18,6 +18,9 @@ import {
 import { cn } from "../lib/utils";
 import { activityForView } from "../lib/views";
 import type { View } from "../lib/types";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 export type ActivityTarget =
   | "dashboard"
@@ -57,9 +60,7 @@ const ITEMS: { target: ActivityTarget; label: string; icon: LucideIcon }[] = [
 ];
 
 function badgeCount(value: number): string | null {
-  if (value <= 0) {
-    return null;
-  }
+  if (value <= 0) return null;
   return value > 99 ? "99+" : String(value);
 }
 
@@ -91,61 +92,76 @@ export function ActivityBar({
                 ? changes
                 : null;
           return (
-            <button
-              key={item.target}
-              type="button"
-              className={cn(
-                "activity-item relative grid h-11 w-full place-items-center text-muted-foreground transition-colors hover:bg-raised/70 hover:text-foreground",
-                selected &&
-                  "active text-foreground before:absolute before:inset-y-2.5 before:left-0 before:w-[2px] before:rounded-r-sm before:bg-primary"
-              )}
-              aria-label={item.label}
-              aria-current={selected ? "page" : undefined}
-              title={item.label}
-              onClick={() => onSelect(item.target)}
-            >
-              <Icon size={20} strokeWidth={1.55} />
-              {badge ? (
-                <span className="activity-badge absolute top-1.5 right-1.5 min-w-[15px] rounded-full bg-primary px-1 text-center text-[8.5px] leading-[15px] font-semibold text-primary-foreground tabular-nums">
-                  {badge}
-                </span>
-              ) : null}
-            </button>
+            <Tooltip key={item.target}>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className={cn(
+                    "activity-item relative h-11 w-full rounded-none text-muted-foreground hover:bg-raised/70 hover:text-foreground",
+                    selected &&
+                      "active text-foreground before:absolute before:inset-y-2.5 before:left-0 before:w-[2px] before:rounded-r-sm before:bg-primary"
+                  )}
+                  aria-label={item.label}
+                  aria-current={selected ? "page" : undefined}
+                  onClick={() => onSelect(item.target)}
+                >
+                  <Icon size={20} strokeWidth={1.55} />
+                  {badge ? (
+                    <Badge className="activity-badge absolute top-1.5 right-1.5 h-[15px] min-w-[15px] justify-center rounded-full border-0 bg-primary px-1 py-0 text-[8.5px] leading-[15px] font-semibold text-primary-foreground tabular-nums">
+                      {badge}
+                    </Badge>
+                  ) : null}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="right">{item.label}</TooltipContent>
+            </Tooltip>
           );
         })}
       </div>
 
       <div className="activity-group mt-auto flex w-full flex-col items-center">
-        <button
-          type="button"
-          className={cn(
-            "activity-item privacy grid h-11 w-full place-items-center text-muted-foreground transition-colors hover:bg-raised/70 hover:text-foreground",
-            live ? "live text-success hover:text-success" : "text-warning"
-          )}
-          aria-label="Local privacy settings"
-          title={
-            live
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cn(
+                "activity-item h-11 w-full rounded-none text-muted-foreground hover:bg-raised/70",
+                live ? "text-success hover:text-success" : "text-warning"
+              )}
+              aria-label="Local privacy settings"
+              onClick={() => onSelect("settings")}
+            >
+              <LockKeyhole size={19} strokeWidth={1.55} />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="right">
+            {live
               ? "Local-first · source files open locally, never uploaded"
-              : "Desktop runtime required · start the local engine"
-          }
-          onClick={() => onSelect("settings")}
-        >
-          <LockKeyhole size={19} strokeWidth={1.55} />
-        </button>
-        <button
-          type="button"
-          className={cn(
-            "activity-item relative grid h-11 w-full place-items-center text-muted-foreground transition-colors hover:bg-raised/70 hover:text-foreground",
-            active === "settings" &&
-              "active text-foreground before:absolute before:inset-y-2 before:left-0 before:w-[2px] before:rounded-r-sm before:bg-primary"
-          )}
-          aria-label="Settings"
-          aria-current={active === "settings" ? "page" : undefined}
-          title="Settings"
-          onClick={() => onSelect("settings")}
-        >
-          <Settings size={20} strokeWidth={1.55} />
-        </button>
+              : "Desktop runtime required · start the local engine"}
+          </TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              className={cn(
+                "activity-item relative h-11 w-full rounded-none text-muted-foreground hover:bg-raised/70 hover:text-foreground",
+                active === "settings" &&
+                  "active text-foreground before:absolute before:inset-y-2 before:left-0 before:w-[2px] before:rounded-r-sm before:bg-primary"
+              )}
+              aria-label="Settings"
+              aria-current={active === "settings" ? "page" : undefined}
+              onClick={() => onSelect("settings")}
+            >
+              <Settings size={20} strokeWidth={1.55} />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="right">Settings</TooltipContent>
+        </Tooltip>
       </div>
     </nav>
   );

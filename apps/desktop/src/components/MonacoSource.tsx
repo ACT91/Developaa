@@ -5,7 +5,7 @@ import "../lib/monaco";
 import { monacoLanguage } from "../lib/source";
 
 function currentTheme(): "vs" | "vs-dark" {
-  return document.documentElement.dataset.theme === "light" ? "vs" : "vs-dark";
+  return document.documentElement.dataset.scheme === "dark" ? "vs-dark" : "vs";
 }
 
 export function MonacoSource({
@@ -21,7 +21,7 @@ export function MonacoSource({
     const observer = new MutationObserver(() => setTheme(currentTheme()));
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme"],
+      attributeFilter: ["data-scheme"],
     });
     return () => observer.disconnect();
   }, []);
