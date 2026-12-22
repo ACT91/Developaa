@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { cn } from "../lib/utils";
+import { Progress } from "./ui/progress";
 
 type StatTone = "default" | "error" | "warning" | "success" | "accent";
 
@@ -77,17 +78,11 @@ export function StatStrip({
               ) : null}
             </span>
             {item.meter !== undefined ? (
-              <span className="mt-1.5 block h-[3px] overflow-hidden rounded-full bg-line-strong/60">
-                <span
-                  className={cn(
-                    "block h-full rounded-full",
-                    TONE_METER[tone]
-                  )}
-                  style={{
-                    width: `${Math.max(0, Math.min(100, item.meter))}%`,
-                  }}
-                />
-              </span>
+              <Progress
+                value={Math.max(0, Math.min(100, item.meter))}
+                className="mt-1.5 h-[3px] rounded-full bg-line-strong/60"
+                indicatorClassName={TONE_METER[tone]}
+              />
             ) : null}
           </div>
         );

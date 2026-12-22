@@ -1,28 +1,30 @@
 import {
   AlertTriangle,
-  ArrowUpCircle,
   Check,
   Clock3,
   Copy,
-  Download,
   Eye,
   FileCode2,
   GitBranch,
-  HardDrive,
-  Layers3,
   RefreshCw,
-  ShieldAlert,
   Trash2,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 
+import { useConfirmDialog } from "../components/ConfirmDialogProvider";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
 import { IssuesTable } from "../components/IssuesTable";
 import { LoadingState } from "../components/LoadingState";
 import { Panel } from "../components/Panel";
 import { StatStrip } from "../components/StatStrip";
+import { Alert, AlertDescription } from "../components/ui/alert";
+import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { Progress } from "../components/ui/progress";
+import { Spinner } from "../components/ui/spinner";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
+import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import {
   Table,
   TableBody,
@@ -32,7 +34,6 @@ import {
   TableRow,
 } from "../components/ui/table";
 import {
-  formatTime,
   healthTone,
   languageColor,
   relativeTime,
@@ -48,25 +49,15 @@ import {
   changedFileTitle,
 } from "../lib/git";
 import type {
-  AdvisoryDetail,
-  AdvisoryPackage,
-  AdvisoryReport,
-  Dependency,
-  DependencyInventory,
-  DependencyKind,
-  InstalledReport,
-  InstalledStatus,
-  LockedDependency,
-  OutdatedFailureKind,
-  OutdatedReport,
-  OutdatedStatus,
   PriorityIssue,
   ProjectSnapshot,
   Severity,
 } from "../lib/types";
 import { cn } from "../lib/utils";
 import { useDevelopaa } from "../state/DevelopaaProvider";
-
+import { ProjectDependenciesTab } from "./project/ProjectDependenciesTab";
+import { ProjectSecurityTab } from "./project/ProjectSecurityTab";
+import { ProjectServicesTab } from "./project/ProjectServicesTab";
 interface ProjectViewProps {
   projectId: string;
   query: string;
@@ -93,1360 +84,12 @@ const SourcePreview = lazy(() =>
   }))
 );
 
-function ProjectServices({ projectId, scripts }: { projectId: string; scripts: { name: string; command: string }[] }) {
-  const { api } = useDevelopaa();
-  const [running, setRunning] = useState<{ pid: number; script: string }[]>([]);
-  const [output, setOutput] = useState<string[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    if (!api) return;
-    let cancelled = false;
-    const sync = async () => {
-      try {
-        const active = await api.listManagedServices();
-        if (!cancelled) {
-          setRunning(
-            active
-              .filter((service) => service.workspaceId === projectId)
-              .map((service) => ({ pid: service.pid, script: service.script }))
-          );
-        }
-      } catch { }
-    };
-    void sync();
-    const timer = window.setInterval(() => void sync(), 2_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
-  }, [api, projectId]);
-  useEffect(() => {
-    if (!("__TAURI_INTERNALS__" in window)) return;
-    let unlisten: (() => void) | undefined;
-    void import("@tauri-apps/api/event").then(({ listen }) => listen<{ type: string; pid: number; workspaceId?: string; script?: string; stream?: string; line?: string }>("developaa://service", ({ payload }) => {
-      if (payload.type === "started" && payload.workspaceId === projectId) setRunning((items) => items.some((item) => item.pid === payload.pid) ? items : [...items, { pid: payload.pid, script: payload.script ?? "script" }]);
-      if (payload.type === "exited") setRunning((items) => items.filter((item) => item.pid !== payload.pid));
-      if (payload.type === "output") setOutput((items) => [...items.slice(-499), `[${payload.pid} ${payload.stream}] ${payload.line ?? ""}`]);
-    }).then((stop) => { unlisten = stop; }));
-    return () => unlisten?.();
-  }, [projectId]);
-  const start = async (script: string) => {
-    try { setError(null); await api?.startScript(projectId, script); }
-    catch (caught) { setError(caught instanceof Error ? caught.message : String(caught)); }
-  };
-  const stop = async (pid: number) => {
-    try { await api?.stopScript(pid); setRunning((items) => items.filter((item) => item.pid !== pid)); }
-    catch (caught) { setError(caught instanceof Error ? caught.message : String(caught)); }
-  };
-  const restart = async (pid: number) => {
-    try {
-      setError(null);
-      const newPid = await api?.restartScript(pid);
-      if (newPid === undefined) return;
-      setRunning((items) => {
-        const previous = items.find((item) => item.pid === pid);
-        const rest = items.filter((item) => item.pid !== pid && item.pid !== newPid);
-        return previous ? [...rest, { ...previous, pid: newPid }] : rest;
-      });
-    } catch (caught) { setError(caught instanceof Error ? caught.message : String(caught)); }
-  };
-  return <div className="flex flex-col gap-3">
-    <Panel title="Project scripts" meta="Starts selected package.json scripts" flush>
-      {scripts.length ? <div className="divide-y divide-line">{scripts.map((script) => <div key={script.name} className="flex items-center gap-3 px-3 py-2"><span className="min-w-20 text-[11px] font-medium">{script.name}</span><code className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground">{script.command}</code><button className="rounded bg-primary px-2.5 py-1 text-[10px] text-primary-foreground" onClick={() => void start(script.name)}>Start</button></div>)}</div> : <p className="p-4 text-[11px] text-muted-foreground">No npm scripts found. Service launch currently uses scripts defined in package.json.</p>}
-    </Panel>
-    {error ? <div role="alert" className="text-[11px] text-destructive">{error}</div> : null}
-    <Panel title="Managed processes" meta={`${running.length} running`} flush>
-      {running.length ? running.map(({ pid, script }) => <div key={pid} className="flex items-center gap-3 border-b border-line px-3 py-2 text-[11px]"><span className="text-success">●</span><span>{script}</span><code className="text-muted-foreground">PID {pid}</code><button className="ml-auto rounded border border-line px-2 py-1 text-[10px]" onClick={() => void restart(pid)}>Restart</button><button className="rounded border border-line px-2 py-1 text-[10px]" onClick={() => void stop(pid)}>Stop</button></div>) : <p className="p-4 text-[11px] text-muted-foreground">No processes started from this project.</p>}
-    </Panel>
-    <Panel title="Process output" meta={`${output.length} lines`} flush><pre className="max-h-72 overflow-auto p-3 font-mono text-[10px] leading-relaxed text-muted-foreground">{output.join("\n") || "Process output appears here when a script starts."}</pre></Panel>
-  </div>;
-}
-
-function ProjectSecurity({ projectId }: { projectId: string }) {
-  const { api } = useDevelopaa();
-  const [findings, setFindings] = useState<import("../lib/types").SecurityFinding[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const scan = async () => {
-    try { setError(null); setFindings(await api!.scanProjectSecurity(projectId)); }
-    catch (caught) { setError(caught instanceof Error ? caught.message : String(caught)); }
-  };
-  return <Panel title="Local security scan" meta={findings ? `${findings.length} findings` : "Manual scan"} flush>
-    <div className="flex items-center justify-between gap-4 border-b border-line px-3 py-2"><p className="text-[10px] text-muted-foreground">Checks bounded local text files for likely hard-coded credentials and weak TLS settings. Secret values are never shown.</p><button className="shrink-0 rounded bg-primary px-2.5 py-1.5 text-[10px] text-primary-foreground" onClick={() => void scan()}>Scan project</button></div>
-    {error ? <p role="alert" className="p-3 text-[11px] text-destructive">{error}</p> : null}
-    {findings?.length ? <div className="divide-y divide-line">{findings.map((finding, index) => <div key={`${finding.file}:${finding.line}:${index}`} className="flex flex-wrap items-center gap-2 px-3 py-2 text-[10px]"><span className="rounded bg-destructive/10 px-1.5 py-0.5 text-destructive uppercase">{finding.severity}</span><span>{finding.message}</span><code className="ml-auto max-w-[45%] truncate text-muted-foreground">{finding.file}:{finding.line}</code></div>)}</div> : findings ? <p className="p-4 text-[11px] text-success">No matching patterns found in the scanned files.</p> : <p className="p-4 text-[11px] text-muted-foreground">Run a scan to check local project files.</p>}
-  </Panel>;
-}
-
-const DEPENDENCY_KIND_LABEL: Record<DependencyKind, string> = {
-  runtime: "Runtime",
-  development: "Development",
-  build: "Build",
-  peer: "Peer",
-  optional: "Optional",
-};
-
-const DEPENDENCY_KIND_CLASS: Record<DependencyKind, string> = {
-  runtime: "border-info/30 bg-info/10 text-info",
-  development: "border-warning/30 bg-warning/10 text-warning",
-  build: "border-line-strong bg-raised text-muted-foreground",
-  peer: "border-success/30 bg-success/10 text-success",
-  optional: "border-line bg-surface text-faint",
-};
-
-const ADVISORY_SEVERITY_CLASS: Record<string, string> = {
-  critical: "border-destructive/40 bg-destructive/10 text-destructive",
-  high: "border-destructive/30 bg-destructive/10 text-destructive",
-  moderate: "border-warning/30 bg-warning/10 text-warning",
-  medium: "border-warning/30 bg-warning/10 text-warning",
-  low: "border-info/30 bg-info/10 text-info",
-  info: "border-line bg-raised text-muted-foreground",
-};
-
-const OUTDATED_STATUS_LABEL: Record<OutdatedStatus, string> = {
-  current: "Current",
-  updateAvailable: "Update available",
-  aheadOfLatest: "Ahead of latest",
-  incomparable: "Cannot compare",
-};
-
-const OUTDATED_STATUS_CLASS: Record<OutdatedStatus, string> = {
-  current: "border-success/30 bg-success/10 text-success",
-  updateAvailable: "border-warning/30 bg-warning/10 text-warning",
-  aheadOfLatest: "border-info/30 bg-info/10 text-info",
-  incomparable: "border-line bg-raised text-muted-foreground",
-};
-
-const OUTDATED_FAILURE_LABEL: Record<OutdatedFailureKind, string> = {
-  lookupFailed: "lookup failed",
-  budgetExceeded: "not attempted within the time budget",
-};
-
-const NPM_LOCKFILE_SOURCES = [
-  "package-lock.json",
-  "pnpm-lock.yaml",
-  "yarn.lock",
-];
-
-const PYTHON_LOCKFILE_SOURCES = ["poetry.lock", "Pipfile.lock"];
-const PYTHON_MANIFESTS = ["pyproject.toml", "requirements.txt", "Pipfile"];
-
-function normalizePypiName(name: string) {
-  return name.toLowerCase().replace(/[-_.]+/g, "-");
-}
-
-function lockSourcesFor(manifest: string) {
-  if (manifest === "package.json") {
-    return NPM_LOCKFILE_SOURCES;
-  }
-  if (manifest === "Cargo.toml") {
-    return ["Cargo.lock"];
-  }
-  if (PYTHON_MANIFESTS.includes(manifest)) {
-    return PYTHON_LOCKFILE_SOURCES;
-  }
-  if (manifest === "composer.json") {
-    return ["composer.lock"];
-  }
-  return [];
-}
-
-function lockLookupKey(dependency: Dependency) {
-  if (PYTHON_MANIFESTS.includes(dependency.manifest)) {
-    return `python:${normalizePypiName(dependency.name)}`;
-  }
-  if (dependency.manifest === "composer.json") {
-    return `composer:${dependency.name.trim().toLowerCase()}`;
-  }
-  return dependency.name;
-}
-
-const INSTALLED_STATUS_LABEL: Record<InstalledStatus, string> = {
-  match: "Matches lockfile",
-  mismatch: "Version differs",
-  missing: "Not found",
-  unverified: "Could not verify",
-};
-
-const INSTALLED_STATUS_CLASS: Record<InstalledStatus, string> = {
-  match: "border-success/30 bg-success/10 text-success",
-  mismatch: "border-warning/30 bg-warning/10 text-warning",
-  missing: "border-line-strong bg-raised text-muted-foreground",
-  unverified: "border-destructive/30 bg-destructive/10 text-destructive",
-};
-
-function ProjectDependencies({
-  projectId,
-  query,
-}: {
-  projectId: string;
-  query: string;
-}) {
-  const { api, revision } = useDevelopaa();
-  const [inventory, setInventory] = useState<DependencyInventory | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [exportError, setExportError] = useState<string | null>(null);
-  const [exporting, setExporting] = useState(false);
-  const [advisoryReport, setAdvisoryReport] = useState<AdvisoryReport | null>(null);
-  const [advisoryError, setAdvisoryError] = useState<string | null>(null);
-  const [checkingAdvisories, setCheckingAdvisories] = useState(false);
-  const [advisoryConsent, setAdvisoryConsent] = useState(false);
-  const [outdatedReport, setOutdatedReport] = useState<OutdatedReport | null>(
-    null
-  );
-  const [outdatedError, setOutdatedError] = useState<string | null>(null);
-  const [checkingOutdated, setCheckingOutdated] = useState(false);
-  const [outdatedConsent, setOutdatedConsent] = useState(false);
-  const [installedReport, setInstalledReport] = useState<InstalledReport | null>(
-    null
-  );
-  const [installedError, setInstalledError] = useState<string | null>(null);
-  const [checkingInstalled, setCheckingInstalled] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    if (!api) {
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    void api
-      .inspectDependencies(projectId)
-      .then((value) => {
-        if (!cancelled) {
-          setInventory(value);
-          setError(null);
-        }
-      })
-      .catch((caught) => {
-        if (!cancelled) {
-          setError(caught instanceof Error ? caught.message : String(caught));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [api, projectId, revision, attempt]);
-
-  useEffect(() => {
-    setAdvisoryReport(null);
-    setAdvisoryError(null);
-    setAdvisoryConsent(false);
-    setOutdatedReport(null);
-    setOutdatedError(null);
-    setOutdatedConsent(false);
-    setInstalledReport(null);
-    setInstalledError(null);
-  }, [attempt, projectId]);
-
-  const normalized = query.trim().toLowerCase();
-  const dependencies = useMemo(() => {
-    const items = inventory?.dependencies ?? [];
-    if (!normalized) {
-      return items;
-    }
-    return items.filter((dependency) =>
-      [dependency.name, dependency.requirement, dependency.manifest]
-        .join(" ")
-        .toLowerCase()
-        .includes(normalized)
-    );
-  }, [inventory, normalized]);
-
-  const lockedByName = useMemo(() => {
-    const map = new Map<string, LockedDependency[]>();
-    const add = (key: string, item: LockedDependency) => {
-      const list = map.get(key) ?? [];
-      list.push(item);
-      map.set(key, list);
-    };
-    for (const item of inventory?.locked ?? []) {
-      add(item.name, item);
-      if (PYTHON_LOCKFILE_SOURCES.includes(item.source)) {
-        add(`python:${normalizePypiName(item.name)}`, item);
-      }
-      if (item.source === "composer.lock") {
-        add(`composer:${item.name.trim().toLowerCase()}`, item);
-      }
-    }
-    return map;
-  }, [inventory]);
-
-  const resolved = useMemo(() => {
-    const items = inventory?.locked ?? [];
-    if (!normalized) {
-      return items;
-    }
-    return items.filter((dependency) =>
-      [dependency.name, dependency.version, dependency.source]
-        .join(" ")
-        .toLowerCase()
-        .includes(normalized)
-    );
-  }, [inventory, normalized]);
-
-  const advisoryRows = useMemo(() => {
-    const details = new Map(
-      (advisoryReport?.details ?? []).map((detail) => [detail.id, detail])
-    );
-    const rows: { pkg: AdvisoryPackage; id: string; detail?: AdvisoryDetail }[] =
-      [];
-    for (const pkg of advisoryReport?.packages ?? []) {
-      for (const id of pkg.ids) {
-        rows.push({ pkg, id, detail: details.get(id) });
-      }
-    }
-    return rows;
-  }, [advisoryReport]);
-
-  const outdatedRows = useMemo(() => {
-    const items = outdatedReport?.packages ?? [];
-    if (!normalized) {
-      return items;
-    }
-    return items.filter((pkg) =>
-      [pkg.name, pkg.version, pkg.latestVersion, pkg.ecosystem, pkg.source]
-        .join(" ")
-        .toLowerCase()
-        .includes(normalized)
-    );
-  }, [outdatedReport, normalized]);
-
-  const installedRows = useMemo(() => {
-    const items = installedReport?.packages ?? [];
-    if (!normalized) {
-      return items;
-    }
-    return items.filter((pkg) =>
-      [
-        pkg.name,
-        pkg.resolvedVersion,
-        pkg.installedVersion ?? "",
-        pkg.status,
-        pkg.source,
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(normalized)
-    );
-  }, [installedReport, normalized]);
-
-  const resolvedFor = (dependency: Dependency) => {
-    const sources = lockSourcesFor(dependency.manifest);
-    if (sources.length === 0) {
-      return null;
-    }
-    const entries = (lockedByName.get(lockLookupKey(dependency)) ?? []).filter(
-      (entry) => sources.includes(entry.source)
-    );
-    if (entries.length === 0) {
-      return null;
-    }
-    return Array.from(new Set(entries.map((entry) => entry.version)));
-  };
-
-  const resolvedLabel = (dependency: Dependency) => {
-    const versions = resolvedFor(dependency);
-    if (!versions) {
-      return null;
-    }
-    const head = versions.slice(0, 2).join(" · ");
-    return versions.length > 2 ? `${head} +${versions.length - 2}` : head;
-  };
-
-  const exportSbom = async () => {
-    if (!api || !inventory?.locked.length) {
-      return;
-    }
-    setExporting(true);
-    setExportError(null);
-    try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const path = await save({
-        title: "Export CycloneDX SBOM",
-        defaultPath: "developaa-sbom.cdx.json",
-        filters: [{ name: "CycloneDX JSON", extensions: ["json"] }],
-      });
-      if (!path) {
-        return;
-      }
-      const count = await api.exportDependencySbom(projectId, path.toString());
-      window.alert(
-        `Exported ${count} resolved ${
-          count === 1 ? "component" : "components"
-        } to a CycloneDX 1.5 SBOM.`
-      );
-    } catch (caught) {
-      setExportError(caught instanceof Error ? caught.message : String(caught));
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  const checkUpdates = async () => {
-    if (!api) {
-      return;
-    }
-    setOutdatedConsent(false);
-    setCheckingOutdated(true);
-    setOutdatedError(null);
-    try {
-      const report = await api.checkDependencyUpdates(projectId);
-      setOutdatedReport(report);
-    } catch (caught) {
-      setOutdatedReport(null);
-      setOutdatedError(
-        caught instanceof Error ? caught.message : String(caught)
-      );
-    } finally {
-      setCheckingOutdated(false);
-    }
-  };
-
-  const checkAdvisories = async () => {
-    if (!api) {
-      return;
-    }
-    setAdvisoryConsent(false);
-    setCheckingAdvisories(true);
-    setAdvisoryError(null);
-    try {
-      const report = await api.checkDependencyAdvisories(projectId);
-      setAdvisoryReport(report);
-    } catch (caught) {
-      setAdvisoryReport(null);
-      setAdvisoryError(caught instanceof Error ? caught.message : String(caught));
-    } finally {
-      setCheckingAdvisories(false);
-    }
-  };
-
-  const checkInstalled = async () => {
-    if (!api) {
-      return;
-    }
-    setCheckingInstalled(true);
-    setInstalledError(null);
-    try {
-      const report = await api.checkDependencyInstalledState(projectId);
-      setInstalledReport(report);
-    } catch (caught) {
-      setInstalledReport(null);
-      setInstalledError(
-        caught instanceof Error ? caught.message : String(caught)
-      );
-    } finally {
-      setCheckingInstalled(false);
-    }
-  };
-
-  if (loading && !inventory) {
-    return (
-      <Panel>
-        <LoadingState label="Reading declared dependencies…" />
-      </Panel>
-    );
-  }
-
-  if (error && !inventory) {
-    return (
-      <Panel title="Declared dependencies">
-        <div className="flex flex-wrap items-center gap-3 p-4 text-[11px]">
-          <span className="text-destructive" role="alert">
-            {error}
-          </span>
-          <button
-            type="button"
-            className="rounded border border-line bg-raised px-2 py-1 text-[10px] text-muted-foreground hover:text-foreground"
-            onClick={() => setAttempt((value) => value + 1)}
-          >
-            Retry
-          </button>
-        </div>
-      </Panel>
-    );
-  }
-
-  const all = inventory?.dependencies ?? [];
-  const counts = all.reduce<Record<DependencyKind, number>>(
-    (result, dependency) => {
-      result[dependency.kind] += 1;
-      return result;
-    },
-    { runtime: 0, development: 0, build: 0, peer: 0, optional: 0 }
-  );
-  const outdatedUpdates =
-    outdatedReport?.packages.filter((pkg) => pkg.status === "updateAvailable")
-      .length ?? 0;
-  const installedIssues =
-    installedReport?.packages.filter((pkg) => pkg.status !== "match").length ?? 0;
-  const hasDirectNpmResolved =
-    inventory?.locked.some(
-      (entry) => entry.direct && NPM_LOCKFILE_SOURCES.includes(entry.source)
-    ) ?? false;
-
-  return (
-    <div className="tab-body flex flex-col gap-3">
-      <Panel
-        title="Declared dependencies"
-        meta={`${all.length} direct`}
-        action={
-          <button
-            type="button"
-            className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
-            disabled={loading}
-            onClick={() => setAttempt((value) => value + 1)}
-          >
-            <RefreshCw size={11} className={loading ? "animate-spin" : undefined} />
-            Re-read manifests
-          </button>
-        }
-        flush
-      >
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
-          {(["runtime", "development", "build", "peer", "optional"] as const).map(
-            (kind) => (
-              <span
-                key={kind}
-                className="inline-flex items-center gap-1.5 rounded-[3px] border border-line bg-surface px-1.5 py-0.5 text-[9.5px] text-muted-foreground"
-              >
-                {DEPENDENCY_KIND_LABEL[kind]}
-                <strong className="text-foreground tabular-nums">
-                  {counts[kind]}
-                </strong>
-              </span>
-            )
-          )}
-          <span className="ml-auto text-[9.5px] text-faint">
-            {inventory?.manifests.length
-              ? inventory.manifests.join(" · ")
-              : "No supported manifest with dependencies"}
-          </span>
-        </div>
-
-        {dependencies.length === 0 ? (
-          <div className="px-4 py-8 text-center">
-            <Layers3
-              size={20}
-              strokeWidth={1.5}
-              className="mx-auto text-faint"
-            />
-            <p className="mt-2 text-[11px] text-muted-foreground">
-              {all.length === 0
-                ? "No direct dependencies were declared in a supported manifest at the project root."
-                : "No dependency matches the current filter."}
-            </p>
-            <p className="mt-1 text-[10px] text-faint">
-              Supported manifests: package.json, Cargo.toml, pyproject.toml,
-              requirements.txt, Pipfile, go.mod, and composer.json.
-            </p>
-          </div>
-        ) : (
-          <div className="table-wrap w-full overflow-x-auto">
-            <Table className="data-table text-[11.5px]">
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead scope="col">Package</TableHead>
-                  <TableHead scope="col">Declared requirement</TableHead>
-                  <TableHead scope="col" className="w-[130px]">
-                    Resolved
-                  </TableHead>
-                  <TableHead scope="col" className="w-[112px]">
-                    Scope
-                  </TableHead>
-                  <TableHead scope="col" className="w-[150px]">
-                    Manifest
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {dependencies.map((dependency) => (
-                  <TableRow
-                    key={`${dependency.manifest}:${dependency.kind}:${dependency.name}:${dependency.requirement}`}
-                  >
-                    <TableCell className="font-mono text-[10.5px] font-medium">
-                      {dependency.name}
-                    </TableCell>
-                    <TableCell className="max-w-[380px] truncate font-mono text-[10px] text-muted-foreground">
-                      {dependency.requirement}
-                    </TableCell>
-                    <TableCell
-                      className="max-w-[130px] truncate font-mono text-[10px] text-muted-foreground"
-                      title={resolvedFor(dependency)?.join(", ")}
-                    >
-                      {resolvedLabel(dependency) ?? (
-                        <span
-                          className="text-faint"
-                          title="No resolved version from a supported root-level lockfile"
-                        >
-                          —
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <span
-                        className={cn(
-                          "inline-flex rounded-[3px] border px-1.5 py-px text-[9px] font-medium",
-                          DEPENDENCY_KIND_CLASS[dependency.kind]
-                        )}
-                      >
-                        {DEPENDENCY_KIND_LABEL[dependency.kind]}
-                      </span>
-                    </TableCell>
-                    <TableCell className="font-mono text-[10px] text-faint">
-                      {dependency.manifest}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        )}
-      </Panel>
-
-      <Panel
-        title="Resolved versions"
-        meta={`${inventory?.locked.length ?? 0} locked`}
-        action={
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
-              disabled={
-                checkingInstalled ||
-                checkingOutdated ||
-                checkingAdvisories ||
-                exporting ||
-                !api?.live ||
-                !hasDirectNpmResolved
-              }
-              onClick={() => void checkInstalled()}
-              title="Read package.json metadata under node_modules for direct npm packages (local-only, no network)"
-            >
-              <HardDrive size={11} />
-              {checkingInstalled ? "Checking installed…" : "Check installed"}
-            </button>
-            <button
-              type="button"
-              className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
-              disabled={
-                checkingInstalled ||
-                checkingOutdated ||
-                checkingAdvisories ||
-                exporting ||
-                !api?.live ||
-                !inventory?.locked.some((entry) => entry.direct)
-              }
-              onClick={() => {
-                setOutdatedError(null);
-                setOutdatedConsent(true);
-              }}
-              title="Compare direct resolved versions with registry latest releases after confirmation"
-            >
-              <ArrowUpCircle size={11} />
-              {checkingOutdated ? "Checking latest…" : "Check latest"}
-            </button>
-            <button
-              type="button"
-              className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
-              disabled={
-                checkingInstalled ||
-                checkingOutdated ||
-                checkingAdvisories ||
-                exporting ||
-                !api?.live ||
-                !inventory?.locked.length
-              }
-              onClick={() => {
-                setAdvisoryError(null);
-                setAdvisoryConsent(true);
-              }}
-              title="Send registry-identified package names and versions to OSV.dev after confirmation"
-            >
-              <ShieldAlert size={11} />
-              {checkingAdvisories ? "Checking…" : "Check advisories"}
-            </button>
-            <button
-              type="button"
-              className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-50"
-              disabled={
-                checkingInstalled || exporting || !api?.live || !inventory?.locked.length
-              }
-              onClick={() => void exportSbom()}
-              title="Export resolved packages as a CycloneDX 1.5 JSON file"
-            >
-              <Download size={11} />
-              {exporting ? "Exporting…" : "Export SBOM"}
-            </button>
-          </div>
-        }
-        flush
-      >
-        {exportError ? (
-          <p
-            role="alert"
-            className="border-b border-line px-3 py-1.5 text-[10px] text-destructive"
-          >
-            {exportError}
-          </p>
-        ) : null}
-        {installedError ? (
-          <p
-            role="alert"
-            className="border-b border-line px-3 py-1.5 text-[10px] text-destructive"
-          >
-            {installedError}
-          </p>
-        ) : null}
-        {outdatedError ? (
-          <p
-            role="alert"
-            className="border-b border-line px-3 py-1.5 text-[10px] text-destructive"
-          >
-            {outdatedError}
-          </p>
-        ) : null}
-        {advisoryError ? (
-          <p
-            role="alert"
-            className="border-b border-line px-3 py-1.5 text-[10px] text-destructive"
-          >
-            {advisoryError}
-          </p>
-        ) : null}
-        {outdatedConsent ? (
-          <div
-            role="region"
-            aria-label="Latest-version check confirmation"
-            className="border-b border-line bg-raised/40 px-3 py-2.5"
-          >
-            <p className="text-[10.5px] leading-relaxed text-muted-foreground">
-              Send the names of up to 100 direct registry-identified packages
-              to{" "}
-              <code className="font-mono text-foreground">registry.npmjs.org</code>,{" "}
-              <code className="font-mono text-foreground">crates.io</code>,{" "}
-              <code className="font-mono text-foreground">pypi.org</code>, and{" "}
-              <code className="font-mono text-foreground">
-                repo.packagist.org
-              </code>{" "}
-              to compare resolved versions with current latest releases? Entries
-              that are local, transitive, unconfirmed, or have a rejected
-              package name are skipped. Package versions, project name, path,
-              lockfile contents, and SBOM are not sent, and results stay in this
-              session.
-            </p>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                className="rounded border border-line-strong bg-raised px-2 py-1 text-[10px] font-medium text-foreground hover:bg-surface"
-                onClick={() => void checkUpdates()}
-              >
-                Check registries
-              </button>
-              <button
-                type="button"
-                className="rounded px-2 py-1 text-[10px] text-muted-foreground hover:text-foreground"
-                onClick={() => setOutdatedConsent(false)}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        ) : null}
-        {advisoryConsent ? (
-          <div
-            role="region"
-            aria-label="Advisory check confirmation"
-            className="border-b border-line bg-raised/40 px-3 py-2.5"
-          >
-            <p className="text-[10.5px] leading-relaxed text-muted-foreground">
-              Send the names, versions, and ecosystems of registry-identified
-              packages to{" "}
-              <code className="font-mono text-foreground">api.osv.dev</code> for
-              an advisory lookup? No project name, path, lockfile contents, or
-              SBOM is sent, and results stay in this session.
-            </p>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                className="rounded border border-line-strong bg-raised px-2 py-1 text-[10px] font-medium text-foreground hover:bg-surface"
-                onClick={() => void checkAdvisories()}
-              >
-                Send to OSV.dev
-              </button>
-              <button
-                type="button"
-                className="rounded px-2 py-1 text-[10px] text-muted-foreground hover:text-foreground"
-                onClick={() => setAdvisoryConsent(false)}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        ) : null}
-        {inventory?.lockfiles.length ? (
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-3 py-2">
-            {inventory.lockfiles
-              .filter((lockfile) => !lockfile.note)
-              .map((lockfile) => (
-                <span
-                  key={lockfile.path}
-                  className="inline-flex items-center gap-1.5 rounded-[3px] border border-line bg-surface px-1.5 py-0.5 text-[9.5px] text-muted-foreground"
-                >
-                  <code className="font-mono text-foreground">
-                    {lockfile.path}
-                  </code>
-                  <strong className="tabular-nums">{lockfile.packages}</strong>
-                  {lockfile.truncated ? (
-                    <span className="text-warning">truncated</span>
-                  ) : null}
-                </span>
-              ))}
-            {inventory.lockfiles
-              .filter((lockfile) => lockfile.note)
-              .map((lockfile) => (
-                <span
-                  key={lockfile.path}
-                  className="inline-flex items-center gap-1.5 rounded-[3px] border border-line bg-surface px-1.5 py-0.5 text-[9.5px] text-faint"
-                >
-                  <code className="font-mono">{lockfile.path}</code>
-                  see note
-                </span>
-              ))}
-          </div>
-        ) : null}
-
-        {inventory?.lockfiles
-          .filter((lockfile) => lockfile.note)
-          .map((lockfile) => (
-            <p
-              key={lockfile.path}
-              className="border-b border-line px-3 py-1.5 text-[10px] text-faint"
-            >
-              <code className="font-mono">{lockfile.path}</code>:{" "}
-              {lockfile.note}
-            </p>
-          ))}
-
-        {resolved.length === 0 ? (
-          <div className="px-4 py-6 text-center">
-            <p className="text-[11px] text-muted-foreground">
-              {inventory?.locked.length
-                ? "No resolved package matches the current filter."
-                : "No resolved versions were found in package-lock.json, pnpm-lock.yaml, yarn.lock, Cargo.lock, poetry.lock, Pipfile.lock, or composer.lock at the project root."}
-            </p>
-            <p className="mt-1 text-[10px] text-faint">
-              Files with a note above were empty, could not be parsed, or are
-              not supported (go.sum records checksums rather than a resolved
-              snapshot).
-            </p>
-          </div>
-        ) : (
-          <>
-            <div className="table-wrap w-full overflow-x-auto">
-              <Table className="data-table text-[11.5px]">
-                <TableHeader>
-                  <TableRow className="hover:bg-transparent">
-                    <TableHead scope="col">Package</TableHead>
-                    <TableHead scope="col" className="w-[110px]">
-                      Version
-                    </TableHead>
-                    <TableHead scope="col" className="w-[110px]">
-                      Relationship
-                    </TableHead>
-                    <TableHead scope="col" className="w-[150px]">
-                      Lockfile
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {resolved.slice(0, 200).map((entry, index) => (
-                    <TableRow
-                      key={`${entry.source}:${entry.name}:${entry.version}:${index}`}
-                      title={entry.resolved}
-                    >
-                      <TableCell className="font-mono text-[10.5px] font-medium">
-                        {entry.name}
-                      </TableCell>
-                      <TableCell className="font-mono text-[10px] text-muted-foreground">
-                        {entry.version}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap items-center gap-1">
-                          {entry.direct ? (
-                            <span className="inline-flex rounded-[3px] border border-success/30 bg-success/10 px-1.5 py-px text-[9px] font-medium text-success">
-                              direct
-                            </span>
-                          ) : null}
-                          {entry.local ? (
-                            <span className="inline-flex rounded-[3px] border border-line bg-raised px-1.5 py-px text-[9px] font-medium text-muted-foreground">
-                              local
-                            </span>
-                          ) : null}
-                          {!entry.direct && !entry.local ? (
-                            <span className="inline-flex rounded-[3px] border border-line bg-raised px-1.5 py-px text-[9px] font-medium text-muted-foreground">
-                              transitive
-                            </span>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                      <TableCell className="font-mono text-[10px] text-faint">
-                        {entry.source}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-            {resolved.length > 200 ? (
-              <p className="border-t border-line px-3 py-2 text-[10px] text-faint">
-                Showing the first 200 of {resolved.length} resolved entries.
-              </p>
-            ) : null}
-          </>
-        )}
-        <p className="border-t border-line px-3 py-2 text-[10px] text-faint">
-          SBOM export writes CycloneDX 1.5 JSON from lockfile-resolved packages.
-          The export re-reads the root lockfiles, marks unparsed or truncated
-          lockfiles, and includes no license, hash, or advisory data.
-          Installed-state checking is a separate local action that reads
-          node_modules metadata for direct npm packages only. Latest-release and
-          advisory checks are separate, confirmed network actions.
-        </p>
-      </Panel>
-
-      {installedReport ? (
-        <Panel
-          title="Installed state"
-          meta={
-            installedIssues > 0
-              ? `${installedIssues} ${
-                  installedIssues === 1 ? "entry needs" : "entries need"
-                } attention`
-              : installedReport.packages.length
-                ? "all checked packages match"
-                : "no results"
-          }
-          flush
-        >
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-3 py-2 text-[10px] text-faint">
-            <span>
-              Checked {installedReport.checkedPackages} direct npm package{" "}
-              {installedReport.checkedPackages === 1 ? "entry" : "entries"} at{" "}
-              {formatTime(installedReport.checkedAt)}
-            </span>
-            {installedReport.skippedPackages ? (
-              <span>
-                {installedReport.skippedPackages} direct lockfile{" "}
-                {installedReport.skippedPackages === 1 ? "entry" : "entries"}{" "}
-                skipped (not registry-identified npm or rejected package name)
-              </span>
-            ) : null}
-          </div>
-          {installedReport.truncated ? (
-            <p className="border-b border-line px-3 py-1.5 text-[10px] text-warning">
-              The check reached a safety limit; some package metadata was not
-              verified.
-            </p>
-          ) : null}
-          {installedReport.checkedPackages === 0 ? (
-            <p className="px-4 py-6 text-center text-[11px] text-muted-foreground">
-              No direct registry-identified npm packages were available to
-              check. Only direct npm entries resolved in package-lock.json,
-              pnpm-lock.yaml, or yarn.lock are checked; Cargo, Python, Composer,
-              transitive, local, git, unconfirmed, and rejected-name entries are
-              skipped.
-            </p>
-          ) : installedRows.length === 0 ? (
-            <p className="px-4 py-6 text-center text-[11px] text-muted-foreground">
-              No installed-state result matches the current filter.
-            </p>
-          ) : (
-            <div className="table-wrap w-full overflow-x-auto">
-              <Table className="data-table text-[11.5px]">
-                <TableHeader>
-                  <TableRow className="hover:bg-transparent">
-                    <TableHead scope="col">Package</TableHead>
-                    <TableHead scope="col" className="w-[120px]">
-                      Resolved
-                    </TableHead>
-                    <TableHead scope="col" className="w-[120px]">
-                      Installed
-                    </TableHead>
-                    <TableHead scope="col" className="w-[150px]">
-                      Status
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {installedRows.map((pkg) => (
-                    <TableRow
-                      key={`${pkg.source}:${pkg.name}:${pkg.resolvedVersion}`}
-                    >
-                      <TableCell>
-                        <div className="font-mono text-[10.5px] font-medium">
-                          {pkg.name}
-                        </div>
-                        <div className="mt-0.5 text-[9px] text-faint">
-                          npm · {pkg.source}
-                        </div>
-                      </TableCell>
-                      <TableCell className="font-mono text-[10px] text-muted-foreground">
-                        {pkg.resolvedVersion}
-                      </TableCell>
-                      <TableCell className="font-mono text-[10px] text-muted-foreground">
-                        {pkg.installedVersion ?? (
-                          <span
-                            className="text-faint"
-                            title="No installed version was read from node_modules metadata"
-                          >
-                            —
-                          </span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <span
-                          className={cn(
-                            "inline-flex rounded-[3px] border px-1.5 py-px text-[9px] font-medium",
-                            INSTALLED_STATUS_CLASS[pkg.status]
-                          )}
-                        >
-                          {INSTALLED_STATUS_LABEL[pkg.status]}
-                        </span>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-          <p className="border-t border-line px-3 py-2 text-[10px] text-faint">
-            Reads node_modules/&lt;package&gt;/package.json on explicit action for
-            direct registry-identified npm entries in package-lock.json,
-            pnpm-lock.yaml, or yarn.lock only. Rejects symlinked or
-            reparse-point paths and metadata outside the project root, and
-            caps checked packages at 200, each metadata file at 256 KiB, and
-            total metadata reads at 4 MiB. It does not check Cargo, Python, or
-            Composer packages, transitive packages, declared-range
-            compatibility, or advisories, and it does not modify project files
-            or use the network.
-          </p>
-        </Panel>
-      ) : null}
-
-      {advisoryReport ? (
-        <Panel
-          title="Advisories"
-          meta={
-            advisoryReport.packages.length
-              ? `${advisoryReport.packages.length} ${
-                  advisoryReport.packages.length === 1
-                    ? "package"
-                    : "packages"
-                } flagged`
-              : "none reported"
-          }
-          flush
-        >
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-3 py-2 text-[10px] text-faint">
-            <span>
-              Checked {advisoryReport.checkedPackages} registry{" "}
-              {advisoryReport.checkedPackages === 1 ? "package" : "packages"} on
-              OSV.dev at {formatTime(advisoryReport.checkedAt)}
-            </span>
-            {advisoryReport.skippedPackages ? (
-              <span>
-                {advisoryReport.skippedPackages} lockfile{" "}
-                {advisoryReport.skippedPackages === 1 ? "entry" : "entries"}{" "}
-                skipped (local or unconfirmed registry identity)
-              </span>
-            ) : null}
-          </div>
-          {advisoryReport.truncated ? (
-            <p className="border-b border-line px-3 py-1.5 text-[10px] text-warning">
-              The query or results were truncated by a safety limit; some
-              packages or advisories may be missing.
-            </p>
-          ) : null}
-          {advisoryReport.checkedPackages === 0 ? (
-            <p className="px-4 py-6 text-center text-[11px] text-muted-foreground">
-              No registry-identified packages were available to check. Local
-              and unconfirmed entries are not sent to OSV.dev.
-            </p>
-          ) : advisoryReport.packages.length === 0 ? (
-            <p className="px-4 py-6 text-center text-[11px] text-muted-foreground">
-              OSV.dev returned no advisories for the checked versions. This is
-              not a guarantee that the packages are unaffected.
-            </p>
-          ) : (
-            <div className="table-wrap w-full overflow-x-auto">
-              <Table className="data-table text-[11.5px]">
-                <TableHeader>
-                  <TableRow className="hover:bg-transparent">
-                    <TableHead scope="col">Package</TableHead>
-                    <TableHead scope="col" className="w-[100px]">
-                      Version
-                    </TableHead>
-                    <TableHead scope="col" className="w-[150px]">
-                      Advisory
-                    </TableHead>
-                    <TableHead scope="col" className="w-[90px]">
-                      Severity
-                    </TableHead>
-                    <TableHead scope="col">Summary</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {advisoryRows.slice(0, 100).map(({ pkg, id, detail }) => (
-                    <TableRow
-                      key={`${pkg.ecosystem}:${pkg.name}:${pkg.version}:${id}`}
-                    >
-                      <TableCell>
-                        <div className="font-mono text-[10.5px] font-medium">
-                          {pkg.name}
-                        </div>
-                        <div className="mt-0.5 text-[9px] text-faint">
-                          {pkg.ecosystem} · {pkg.direct ? "direct" : "transitive"}
-                        </div>
-                      </TableCell>
-                      <TableCell className="font-mono text-[10px] text-muted-foreground">
-                        {pkg.version}
-                      </TableCell>
-                      <TableCell className="font-mono text-[10px] text-muted-foreground">
-                        <div>{id}</div>
-                        {detail?.aliases.length ? (
-                          <div className="mt-0.5 font-sans text-[9px] text-faint">
-                            {detail.aliases.join(", ")}
-                          </div>
-                        ) : null}
-                      </TableCell>
-                      <TableCell>
-                        {detail?.severity ? (
-                          <span
-                            className={cn(
-                              "inline-flex rounded-[3px] border px-1.5 py-px text-[9px] font-medium uppercase",
-                              ADVISORY_SEVERITY_CLASS[detail.severity] ??
-                                ADVISORY_SEVERITY_CLASS.info
-                            )}
-                          >
-                            {detail.severity}
-                          </span>
-                        ) : (
-                          <span className="text-[9px] text-faint">
-                            not stated
-                          </span>
-                        )}
-                      </TableCell>
-                      <TableCell className="max-w-[420px] text-[10px] leading-relaxed text-muted-foreground">
-                        {detail?.summary ?? (
-                          <span className="text-faint">Summary unavailable</span>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-          {advisoryRows.length > 100 ? (
-            <p className="border-t border-line px-3 py-2 text-[10px] text-faint">
-              Showing the first 100 of {advisoryRows.length} advisory matches.
-            </p>
-          ) : null}
-          {advisoryReport.detailsTruncated ? (
-            <p className="border-t border-line px-3 py-1.5 text-[10px] text-warning">
-              Some advisory details were not fetched within the safety limits.
-            </p>
-          ) : null}
-          <p className="border-t border-line px-3 py-2 text-[10px] text-faint">
-            This lookup matches OSV.dev records by exact resolved version. It
-            does not check installed state, reachability, or available fixes.
-            An empty result is not a safety guarantee.
-          </p>
-        </Panel>
-      ) : null}
-
-      {outdatedReport ? (
-        <Panel
-          title="Latest registry versions"
-          meta={
-            outdatedUpdates > 0
-              ? `${outdatedUpdates} ${
-                  outdatedUpdates === 1 ? "package has" : "packages have"
-                } updates`
-              : outdatedReport.packages.length
-                ? "no updates found"
-                : "no results"
-          }
-          flush
-        >
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-3 py-2 text-[10px] text-faint">
-            <span>
-              Attempted {outdatedReport.checkedPackages} direct registry{" "}
-              {outdatedReport.checkedPackages === 1 ? "lookup" : "lookups"} at{" "}
-              {formatTime(outdatedReport.checkedAt)}
-            </span>
-            {outdatedReport.skippedPackages ? (
-              <span>
-                {outdatedReport.skippedPackages} direct lockfile{" "}
-                {outdatedReport.skippedPackages === 1 ? "entry" : "entries"}{" "}
-                skipped (local, unconfirmed, or rejected package name)
-              </span>
-            ) : null}
-            {outdatedReport.failures.length ? (
-              <span className="text-warning">
-                {outdatedReport.failures.length} package{" "}
-                {outdatedReport.failures.length === 1 ? "lookup" : "lookups"}{" "}
-                did not return a latest version
-              </span>
-            ) : null}
-          </div>
-          {outdatedReport.failures.length ? (
-            <details className="border-b border-line px-3 py-2 text-[10px]">
-              <summary className="cursor-pointer select-none text-warning">
-                Show failed or unfinished lookups
-              </summary>
-              <ul className="mt-1.5 space-y-1">
-                {outdatedReport.failures.map((failure) => (
-                  <li
-                    key={`${failure.ecosystem}:${failure.name}:${failure.version}:${failure.source}:${failure.kind}`}
-                    className="flex flex-wrap items-baseline gap-x-2 text-[9.5px]"
-                  >
-                    <span className="font-mono text-foreground">
-                      {failure.name}@{failure.version}
-                    </span>
-                    <span className="text-faint">
-                      {failure.ecosystem} · {failure.source}
-                    </span>
-                    <span className="text-warning">
-                      {OUTDATED_FAILURE_LABEL[failure.kind]}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          ) : null}
-          {outdatedReport.truncated ? (
-            <p className="border-b border-line px-3 py-1.5 text-[10px] text-warning">
-              The check reached a safety limit or its time budget; some packages
-              may be missing.
-            </p>
-          ) : null}
-          {outdatedReport.checkedPackages === 0 &&
-          outdatedReport.failures.length === 0 ? (
-            <p className="px-4 py-6 text-center text-[11px] text-muted-foreground">
-              No direct registry-identified packages were available to check.
-              Local, transitive, unconfirmed, and rejected-name entries are not
-              sent to the registries.
-            </p>
-          ) : outdatedRows.length === 0 ? (
-            <p className="px-4 py-6 text-center text-[11px] text-muted-foreground">
-              {outdatedReport.packages.length
-                ? "No latest-version result matches the current filter."
-                : "No latest versions were retrieved. Failed or unfinished lookups are listed above."}
-            </p>
-          ) : (
-            <div className="table-wrap w-full overflow-x-auto">
-              <Table className="data-table text-[11.5px]">
-                <TableHeader>
-                  <TableRow className="hover:bg-transparent">
-                    <TableHead scope="col">Package</TableHead>
-                    <TableHead scope="col" className="w-[120px]">
-                      Resolved
-                    </TableHead>
-                    <TableHead scope="col" className="w-[120px]">
-                      Latest
-                    </TableHead>
-                    <TableHead scope="col" className="w-[150px]">
-                      Status
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {outdatedRows.map((pkg) => (
-                    <TableRow
-                      key={`${pkg.ecosystem}:${pkg.name}:${pkg.version}:${pkg.source}`}
-                    >
-                      <TableCell>
-                        <div className="font-mono text-[10.5px] font-medium">
-                          {pkg.name}
-                        </div>
-                        <div className="mt-0.5 text-[9px] text-faint">
-                          {pkg.ecosystem} · {pkg.source}
-                        </div>
-                      </TableCell>
-                      <TableCell className="font-mono text-[10px] text-muted-foreground">
-                        {pkg.version}
-                      </TableCell>
-                      <TableCell className="font-mono text-[10px] text-muted-foreground">
-                        {pkg.latestVersion}
-                      </TableCell>
-                      <TableCell>
-                        <span
-                          className={cn(
-                            "inline-flex rounded-[3px] border px-1.5 py-px text-[9px] font-medium",
-                            OUTDATED_STATUS_CLASS[pkg.status]
-                          )}
-                        >
-                          {OUTDATED_STATUS_LABEL[pkg.status]}
-                        </span>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-          <p className="border-t border-line px-3 py-2 text-[10px] text-faint">
-            Compares lockfile-resolved direct versions with the current registry
-            latest release (npm <code className="font-mono">latest</code> tag;
-            crates.io highest stable version when reported, otherwise newest
-            version; PyPI <code className="font-mono">info.version</code>;
-            Packagist highest stable version, falling back to the highest
-            pre-release). This check does not check whether the declared
-            requirement accepts that release, installed packages, or advisories,
-            and it does not change project files.
-          </p>
-        </Panel>
-      ) : null}
-
-      <Panel title="Inventory boundary" flush>
-        <p className="p-3 text-[10.5px] leading-relaxed text-muted-foreground">
-          This inventory lists direct declarations from supported manifests and
-          resolved versions from root-level package-lock.json, pnpm-lock.yaml,
-          yarn.lock, Cargo.lock, poetry.lock, Pipfile.lock, and composer.lock.
-          It does not read installed packages or query registries on load.
-          Installed-state checking is a separate local action that reads
-          package.json metadata under node_modules for direct registry-identified
-          npm packages in package-lock.json, pnpm-lock.yaml, or yarn.lock only;
-          it does not check Cargo, Python, or Composer packages, transitive
-          packages, declared-range compatibility, or advisories. Latest-version
-          checks and advisory checks run only after confirmation: latest-version
-          checks send direct registry-identified package names to
-          registry.npmjs.org, crates.io, pypi.org, or repo.packagist.org and
-          compare the lockfile-resolved version with the current latest release;
-          advisory checks send package names, versions, and ecosystems to
-          OSV.dev. Neither network check proves installed state or whether
-          declared ranges accept the latest release. Local packages (Cargo
-          workspace or path, pnpm directory or link, Yarn workspace, portal,
-          link, or file, Poetry directory or file, Pipfile path or file, and
-          Composer path) are marked local; custom-registry, git, direct-URL, and
-          unconfirmed entries are not treated as public registry identities.
-          go.sum is reported without parsing because its checksum entries are
-          not a resolved dependency snapshot.
-          {inventory?.truncated
-            ? " The inventory reached a safety limit; entries may be incomplete."
-            : ""}
-        </p>
-      </Panel>
-    </div>
-  );
-}
+const tabTriggerClass =
+  "tab -mb-px h-8 flex-none rounded-none border-0 border-b-2 border-transparent bg-transparent px-3 py-0 text-[11.5px] font-medium text-muted-foreground shadow-none transition-colors after:hidden hover:bg-transparent hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none";
 
 export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
   const { api, revision, refresh, removeProject } = useDevelopaa();
+  const { confirm } = useConfirmDialog();
   const [environment, setEnvironment] = useState<import("../lib/types").EnvironmentSnapshot | null>(null);
   const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1594,9 +237,13 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
     if (!api) {
       return;
     }
-    const confirmed = window.confirm(
-      `Remove ${project.name} from Developaa?\n\nProject files are not deleted. Managed processes started from this project will be stopped.`
-    );
+    const confirmed = await confirm({
+      title: `Remove ${project.name}?`,
+      description:
+        "Project files are not deleted. Managed processes started from this project will be stopped.",
+      confirmLabel: "Remove project",
+      destructive: true,
+    });
     if (!confirmed) {
       return;
     }
@@ -1610,12 +257,6 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
       setRemoving(false);
     }
   };
-
-  const tabClass = (value: Tab) =>
-    cn(
-      "tab -mb-px inline-flex h-8 items-center gap-1.5 border-b-2 border-transparent px-3 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground",
-      tab === value && "active border-primary text-foreground"
-    );
 
   return (
     <div className="page project-page mx-auto w-full max-w-[1800px] px-[18px] pt-[14px] pb-[22px]">
@@ -1648,15 +289,15 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
             >
               {project.rootPath}
             </code>
-            <button
-              type="button"
-              className="copy-button grid size-5 shrink-0 place-items-center rounded-[3px] text-faint hover:bg-raised hover:text-foreground"
+            <Button
+              variant="ghost"
+              size="icon-sm"
               onClick={() => void copyPath()}
               aria-label="Copy project path"
               title="Copy project path"
             >
               {copied ? <Check size={11} /> : <Copy size={11} />}
-            </button>
+            </Button>
           </div>
 
           <div className="project-meta-row mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10.5px] text-faint">
@@ -1686,10 +327,11 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                   : "Reconnect the project folder before refreshing"
               }
             >
-              <RefreshCw
-                size={11}
-                className={refreshing ? "animate-spin" : undefined}
-              />
+              {refreshing ? (
+                <Spinner className="size-[11px]" />
+              ) : (
+                <RefreshCw size={11} />
+              )}
               Refresh state
             </Button>
             <Button
@@ -1707,100 +349,75 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
           </div>
         </div>
         {!project.available ? (
-          <div
-            role="status"
-            className="mt-3 flex items-start gap-2 rounded border border-warning/30 bg-warning/5 px-3 py-2 text-[10.5px] leading-relaxed text-warning"
-          >
-            <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-            <span>
+          <Alert variant="warning" className="mt-3">
+            <AlertTriangle size={13} className="shrink-0" />
+            <AlertDescription>
               <strong className="font-medium">Project folder unavailable.</strong>{" "}
-              Developaa cannot currently reach this path. Reconnect or restore
-              the folder at{" "}
-              <code className="font-mono text-[10px]">{project.rootPath}</code>,
-              then reopen this workspace. Stored metadata remains visible, but
-              refresh, environment, dependency, source, and service actions need
-              the folder. You can still remove the workspace.
-            </span>
-          </div>
+              Developaa cannot currently reach this path. Reconnect or restore the folder at{" "}
+              <code className="font-mono text-[10px]">{project.rootPath}</code>, then reopen this workspace.
+              Stored metadata remains visible, but refresh, environment, dependency, source, and service actions need the folder.
+              You can still remove the workspace.
+            </AlertDescription>
+          </Alert>
         ) : null}
         {actionError ? (
-          <div
-            role="alert"
-            className="mt-3 rounded border border-destructive/30 bg-destructive/5 px-3 py-2 text-[10.5px] text-destructive"
-          >
-            {actionError}
-          </div>
+          <Alert variant="destructive" className="mt-3">
+            <AlertDescription>{actionError}</AlertDescription>
+          </Alert>
         ) : null}
       </header>
 
-      <div
-        className="tabs mb-3 flex items-center gap-px border-b border-line"
-        role="tablist"
-        aria-label="Project views"
+      <Tabs
+        value={tab}
+        onValueChange={(value) => setTab(value as Tab)}
+        className="gap-0"
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "environment"}
-          className={tabClass("environment")}
-          onClick={() => setTab("environment")}
-        >Environment</button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "dependencies"}
-          className={tabClass("dependencies")}
-          onClick={() => setTab("dependencies")}
+        <TabsList
+          variant="line"
+          aria-label="Project views"
+          className="tabs mb-3 h-auto w-full justify-start gap-px rounded-none border-b border-line bg-transparent p-0 group-data-[orientation=horizontal]/tabs:h-auto"
         >
-          Dependencies
-        </button>
-        <button type="button" role="tab" aria-selected={tab === "services"} className={tabClass("services")} onClick={() => setTab("services")}>Services</button>
-        <button type="button" role="tab" aria-selected={tab === "security"} className={tabClass("security")} onClick={() => setTab("security")}>Security</button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "overview"}
-          className={tabClass("overview")}
-          onClick={() => setTab("overview")}
-        >
-          Overview
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "diagnostics"}
-          className={tabClass("diagnostics")}
-          onClick={() => setTab("diagnostics")}
-        >
-          Diagnostics
-          <span className="tab-count rounded-[3px] bg-overlay px-1 text-[9px] text-muted-foreground tabular-nums">
-            {analysis.totalDiagnostics}
-          </span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "git"}
-          className={tabClass("git")}
-          onClick={() => setTab("git")}
-        >
-          Git state
-          <span className="tab-count rounded-[3px] bg-overlay px-1 text-[9px] text-muted-foreground tabular-nums">
-            {changes}
-          </span>
-        </button>
-      </div>
+          <TabsTrigger value="environment" className={tabTriggerClass}>
+            Environment
+          </TabsTrigger>
+          <TabsTrigger value="dependencies" className={tabTriggerClass}>
+            Dependencies
+          </TabsTrigger>
+          <TabsTrigger value="services" className={tabTriggerClass}>
+            Services
+          </TabsTrigger>
+          <TabsTrigger value="security" className={tabTriggerClass}>
+            Security
+          </TabsTrigger>
+          <TabsTrigger value="overview" className={tabTriggerClass}>
+            Overview
+          </TabsTrigger>
+          <TabsTrigger value="diagnostics" className={tabTriggerClass}>
+            Diagnostics
+            <Badge
+              variant="secondary"
+              className="tab-count h-auto rounded-[3px] bg-overlay px-1 py-0 text-[9px] font-normal text-muted-foreground tabular-nums"
+            >
+              {analysis.totalDiagnostics}
+            </Badge>
+          </TabsTrigger>
+          <TabsTrigger value="git" className={tabTriggerClass}>
+            Git state
+            <Badge
+              variant="secondary"
+              className="tab-count h-auto rounded-[3px] bg-overlay px-1 py-0 text-[9px] font-normal text-muted-foreground tabular-nums"
+            >
+              {changes}
+            </Badge>
+          </TabsTrigger>
+        </TabsList>
 
       {previewPath ? (
         <div className="mb-3">
           <Suspense
             fallback={
-              <div
-                className="flex h-[320px] items-center justify-center gap-2 rounded-lg border border-line bg-surface text-[11px] text-muted-foreground"
-                role="status"
-              >
-                <span className="size-3.5 animate-spin rounded-full border-2 border-line-strong border-t-primary" />
-                Loading local preview…
+              <div className="flex h-[320px] items-center justify-center rounded-lg border border-line bg-surface">
+                <LoadingState label="Loading local preview…" />
               </div>
             }
           >
@@ -1813,8 +430,7 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
         </div>
       ) : null}
 
-      {tab === "overview" ? (
-        <div className="tab-body flex flex-col gap-3">
+      <TabsContent value="overview" className="tab-body flex flex-col gap-3">
           <StatStrip
             items={[
               {
@@ -1884,14 +500,10 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                             {file.count}
                           </TableCell>
                           <TableCell className="rank-bar-col">
-                            <span className="rank-bar block h-[3px] overflow-hidden rounded-full bg-line-strong/60">
-                              <span
-                                className="block h-full rounded-full bg-primary"
-                                style={{
-                                  width: `${(file.count / maxFileCount) * 100}%`,
-                                }}
-                              />
-                            </span>
+                            <Progress
+                              value={(file.count / maxFileCount) * 100}
+                              className="rank-bar h-[3px] rounded-full bg-line-strong/60"
+                            />
                           </TableCell>
                         </TableRow>
                       ))}
@@ -1937,14 +549,10 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                             {rule.count}
                           </TableCell>
                           <TableCell className="rank-bar-col">
-                            <span className="rank-bar block h-[3px] overflow-hidden rounded-full bg-line-strong/60">
-                              <span
-                                className="block h-full rounded-full bg-primary"
-                                style={{
-                                  width: `${(rule.count / maxRuleCount) * 100}%`,
-                                }}
-                              />
-                            </span>
+                            <Progress
+                              value={(rule.count / maxRuleCount) * 100}
+                              className="rank-bar h-[3px] rounded-full bg-line-strong/60"
+                            />
                           </TableCell>
                         </TableRow>
                       ))}
@@ -1994,10 +602,11 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                   {changedFiles.length > 0 ? (
                     <div className="changed-list mt-3 flex flex-col gap-0.5">
                       {changedFiles.slice(0, 4).map((file) => (
-                        <button
-                          type="button"
-                          className="changed-row flex h-6 items-center gap-1.5 rounded-[3px] px-1.5 text-left font-mono text-[10px] text-muted-foreground hover:bg-raised hover:text-foreground"
+                        <Button
                           key={file.path}
+                          variant="ghost"
+                          size="sm"
+                          className="changed-row h-6 w-full justify-start gap-1.5 rounded-[3px] px-1.5 text-left font-mono text-[10px] font-normal text-muted-foreground"
                           title={changedFileTitle(file)}
                           onClick={() => setPreviewPath(file.path)}
                         >
@@ -2006,7 +615,7 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                             {shortPath(file.path, 3)}
                           </span>
                           <Eye size={11} className="shrink-0 text-faint" />
-                        </button>
+                        </Button>
                       ))}
                       {changedFiles.length > 4 ? (
                         <div className="changed-more px-1.5 text-[10px] text-faint">
@@ -2085,11 +694,9 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
               </div>
             </Panel>
           </div>
-        </div>
-      ) : null}
+        </TabsContent>
 
-      {tab === "environment" ? (
-        <div className="tab-body flex flex-col gap-3">
+      <TabsContent value="environment" className="tab-body flex flex-col gap-3">
           <Panel
             title="Runtime requirements"
             meta={
@@ -2200,25 +807,33 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
           <Panel title="Project manifests" meta={`${environment?.manifests.length ?? 0}`} flush>
             <div className="flex flex-wrap gap-1.5 p-3">{(environment?.manifests ?? []).map((manifest) => <code key={manifest} className="rounded border border-line bg-raised px-2 py-1 text-[10px]">{manifest}</code>)}</div>
           </Panel>
-        </div>
-      ) : null}
+        </TabsContent>
 
-      {tab === "dependencies" ? (
-        <ProjectDependencies projectId={project.id} query={query} />
-      ) : null}
+      <TabsContent value="dependencies">
+        <ProjectDependenciesTab projectId={project.id} query={query} />
+      </TabsContent>
 
-      {tab === "services" ? (
-        <ProjectServices projectId={project.id} scripts={environment?.scripts ?? []} />
-      ) : null}
-      {tab === "security" ? <ProjectSecurity projectId={project.id} /> : null}
+      <TabsContent value="services">
+        <ProjectServicesTab
+          projectId={project.id}
+          scripts={environment?.scripts ?? []}
+        />
+      </TabsContent>
 
-      {tab === "diagnostics" ? (
-        <div className="tab-body flex flex-col gap-3">
+      <TabsContent value="security">
+        <ProjectSecurityTab projectId={project.id} />
+      </TabsContent>
+
+      <TabsContent value="diagnostics" className="tab-body flex flex-col gap-3">
           <div className="toolbar flex min-h-[26px] flex-wrap items-center gap-2">
-            <div
-              className="filter-tabs inline-flex items-center gap-px rounded-[4px] border border-line bg-raised p-px"
-              role="group"
+            <ToggleGroup
+              type="single"
+              value={severity}
+              onValueChange={(value) => {
+                if (value) setSeverity(value as SeverityFilter);
+              }}
               aria-label="Filter by severity"
+              className="filter-tabs inline-flex items-center gap-px rounded-[4px] border border-line bg-raised p-px"
             >
               {SEVERITIES.map((item) => {
                 const count =
@@ -2228,15 +843,10 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                         (diagnostic) => diagnostic.severity === item.value
                       ).length;
                 return (
-                  <button
+                  <ToggleGroupItem
                     key={item.value}
-                    type="button"
-                    className={cn(
-                      "filter-tab inline-flex h-[23px] items-center gap-1.5 rounded-[2px] px-2.5 text-[11px] whitespace-nowrap text-muted-foreground transition-colors hover:bg-overlay hover:text-foreground",
-                      severity === item.value &&
-                        "active bg-primary text-primary-foreground"
-                    )}
-                    onClick={() => setSeverity(item.value)}
+                    value={item.value}
+                    className="filter-tab h-6 gap-1.5 rounded-[2px] px-2.5 text-[11px] whitespace-nowrap text-muted-foreground hover:bg-overlay hover:text-foreground data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
                   >
                     {item.label}
                     <span
@@ -2248,10 +858,10 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                     >
                       {count}
                     </span>
-                  </button>
+                  </ToggleGroupItem>
                 );
               })}
-            </div>
+            </ToggleGroup>
             <span className="toolbar-meta ml-auto text-[11px] whitespace-nowrap text-faint">
               {query ? `Filtered by “${query}” · ` : ""}
               {issues.length} shown
@@ -2276,11 +886,9 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
               />
             </Panel>
           )}
-        </div>
-      ) : null}
+        </TabsContent>
 
-      {tab === "git" ? (
-        <div className="tab-body flex flex-col gap-3">
+      <TabsContent value="git" className="tab-body flex flex-col gap-3">
           {git?.isRepository ? (
             <>
               <div className="git-branch-bar flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3">
@@ -2494,17 +1102,18 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                   disabled={refreshing}
                   onClick={() => void collectProject()}
                 >
-                  <RefreshCw
-                    size={11}
-                    className={refreshing ? "animate-spin" : undefined}
-                  />
+                  {refreshing ? (
+                    <Spinner className="size-[11px]" />
+                  ) : (
+                    <RefreshCw size={11} />
+                  )}
                   Collect now
                 </Button>
               </div>
             </Panel>
           )}
-        </div>
-      ) : null}
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

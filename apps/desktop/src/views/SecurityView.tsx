@@ -8,12 +8,14 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
 import { Panel } from "../components/Panel";
 import { StatStrip } from "../components/StatStrip";
+import { Button } from "../components/ui/button";
+import { cn } from "../lib/utils";
 import { relativeTime } from "../lib/format";
 import type { SecurityFinding } from "../lib/types";
-import { cn } from "../lib/utils";
 import { recentProject } from "../lib/workspace";
 import { useDevelopaa } from "../state/DevelopaaProvider";
 
@@ -161,18 +163,12 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
   if (projects.length === 0) {
     return (
       <div className="page mx-auto w-full max-w-[1400px] p-3">
-        <div className="rounded-lg border border-line bg-surface px-4 py-10 text-center">
-          <ShieldCheck
-            size={22}
-            strokeWidth={1.5}
-            className="mx-auto text-faint"
-          />
-          <h2 className="mt-2 text-[13px] font-medium">No workspaces to scan</h2>
-          <p className="mx-auto mt-1 max-w-[460px] text-[11px] leading-relaxed text-muted-foreground">
-            Security inspection runs against files inside registered project
-            roots. Register a workspace through an IDE connector to begin.
-          </p>
-        </div>
+        <EmptyState
+          variant="page"
+          icon={ShieldCheck}
+          title="No workspaces to scan"
+          description="Security inspection runs against files inside registered project roots. Register a workspace through an IDE connector to begin."
+        />
       </div>
     );
   }
@@ -192,18 +188,14 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
             settings. Findings never include the matched secret value.
           </p>
         </div>
-        <button
-          type="button"
-          className="inline-flex h-7 items-center gap-1.5 rounded-[4px] bg-primary px-2.5 text-[10.5px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+        <Button
+          size="sm"
           disabled={scanAllBusy || !api?.live}
           onClick={() => void scanAll()}
         >
-          <ScanSearch
-            size={12}
-            className={scanAllBusy ? "animate-pulse" : undefined}
-          />
+          <ScanSearch size={12} className={scanAllBusy ? "animate-pulse" : undefined} />
           {scanAllBusy ? "Scanning workspaces…" : "Scan all workspaces"}
-        </button>
+        </Button>
       </header>
 
       <StatStrip
@@ -245,10 +237,10 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
               const active = selected?.id === project.id;
               return (
                 <li key={project.id}>
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
                     className={cn(
-                      "flex w-full items-start gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-raised/70",
+                      "flex w-full h-auto items-start gap-2.5 px-3 py-2.5 justify-start text-left",
                       active && "bg-raised/80"
                     )}
                     onClick={() => setSelectedId(project.id)}
@@ -297,7 +289,7 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
                         </span>
                       ) : null}
                     </span>
-                  </button>
+                  </Button>
                 </li>
               );
             })}
@@ -322,22 +314,24 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
             action={
               selected ? (
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    className="text-[10px] text-info hover:underline"
+                  <Button
+                    variant="link"
+                    size="sm"
+                    className="h-auto p-0 text-[10px] text-info"
                     onClick={() => onOpenProject(selected.id)}
                   >
                     Open project
-                  </button>
-                  <button
-                    type="button"
-                    className="inline-flex h-6 items-center gap-1 rounded-[4px] border border-line px-2 text-[10px] text-muted-foreground hover:bg-raised hover:text-foreground disabled:opacity-50"
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-6"
                     disabled={selectedScan?.scanning || !api?.live}
                     onClick={() => void scanProject(selected.id)}
                   >
                     <ScanSearch size={11} />
                     {selectedScan?.scanning ? "Scanning…" : "Scan"}
-                  </button>
+                  </Button>
                 </div>
               ) : null
             }
@@ -352,36 +346,17 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
                 <LoadingState label="Scanning project files locally…" />
               </div>
             ) : !selectedScan?.result ? (
-              <div className="px-4 py-8 text-center">
-                <ShieldCheck
-                  size={20}
-                  strokeWidth={1.5}
-                  className="mx-auto text-faint"
-                />
-                <p className="mt-2 text-[11px] text-muted-foreground">
-                  This workspace has not been scanned in the current session.
-                </p>
-                <p className="mx-auto mt-1 max-w-[440px] text-[10px] leading-relaxed text-faint">
-                  The scan reads bounded text files under the registered project
-                  root and stops at 500 findings. Dependency advisories are not
-                  part of this scanner.
-                </p>
-              </div>
+              <EmptyState
+                icon={ShieldCheck}
+                title="This workspace has not been scanned in the current session."
+                description="The scan reads bounded text files under the registered project root and stops at 500 findings. Dependency advisories are not part of this scanner."
+              />
             ) : findings.length === 0 ? (
-              <div className="px-4 py-8 text-center">
-                <CircleCheck
-                  size={22}
-                  strokeWidth={1.5}
-                  className="mx-auto text-success"
-                />
-                <p className="mt-2 text-[11px] font-medium text-success">
-                  No matching patterns found
-                </p>
-                <p className="mt-1 text-[10px] text-muted-foreground">
-                  This is a limited local pattern scan, not a full security
-                  audit.
-                </p>
-              </div>
+              <EmptyState
+                icon={CircleCheck}
+                title="No matching patterns found"
+                description="This is a limited local pattern scan, not a full security audit."
+              />
             ) : (
               <ul className="divide-y divide-line">
                 {findings.map((finding, index) => (

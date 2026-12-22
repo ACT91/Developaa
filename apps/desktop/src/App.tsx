@@ -1,5 +1,7 @@
-import { Check, X } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { Button } from "./components/ui/button";
+import { Alert } from "./components/ui/alert";
+import { Toaster } from "./components/ui/sonner";
 
 import { ActivityBar, type ActivityTarget } from "./components/ActivityBar";
 import { BottomPanel } from "./components/BottomPanel";
@@ -25,7 +27,14 @@ import {
   hasDismissedOnboarding,
   markOnboardingDismissed,
 } from "./lib/onboarding";
-import { applyTheme, getInitialTheme, type Theme } from "./lib/theme";
+import {
+  applyTheme,
+  getInitialTheme,
+  pairedTheme,
+  themeDefinition,
+  themeScheme,
+  type Theme,
+} from "./lib/theme";
 import type { View } from "./lib/types";
 import { cn } from "./lib/utils";
 import { viewKey, viewTitle } from "./lib/views";
@@ -176,8 +185,6 @@ export default function App() {
     refreshing,
     refresh,
     error,
-    notice,
-    dismissNotice,
   } = useDevelopaa();
 
   const [nav, dispatch] = useReducer(navigationReducer, INITIAL_NAVIGATION);
@@ -258,7 +265,7 @@ export default function App() {
   }, []);
 
   const toggleTheme = useCallback(() => {
-    setTheme((current) => (current === "dark" ? "light" : "dark"));
+    setTheme((current) => pairedTheme(current));
   }, []);
 
   const handleActivity = (target: ActivityTarget) => {
@@ -294,7 +301,7 @@ export default function App() {
     void import("@tauri-apps/api/window")
       .then(({ getCurrentWindow }) => {
         if ("__TAURI_INTERNALS__" in window) {
-          void getCurrentWindow().setTheme(theme).catch(() => undefined);
+          void getCurrentWindow().setTheme(themeScheme(theme)).catch(() => undefined);
         }
       })
       .catch(() => undefined);
@@ -420,9 +427,10 @@ export default function App() {
     },
     {
       id: "view.theme",
-      label: `Switch to ${theme === "dark" ? "Light" : "Dark"} Theme`,
+      label: `Switch to ${themeDefinition(pairedTheme(theme)).label} Theme`,
       detail: "Appearance",
-      keywords: "color mode dark light",
+      keywords:
+        "color mode dark light solarized catppuccin daylight graphite appearance",
       run: toggleTheme,
     },
     {
@@ -563,19 +571,20 @@ export default function App() {
             />
 
             {error ? (
-              <div
-                className="banner flex items-center gap-3 border-b border-destructive/25 bg-destructive/5 px-3 py-1.5 text-[11px]"
-                role="alert"
+              <Alert
+                variant="destructive"
+                className="banner flex items-center gap-3 rounded-none border-x-0 border-t-0 border-b border-destructive/25 bg-destructive/5 px-3 py-1.5 text-[11px]"
               >
                 <span className="min-w-0 flex-1 truncate">{error}</span>
-                <button
-                  type="button"
-                  className="link-button shrink-0 text-info hover:underline"
+                <Button
+                  variant="link"
+                  size="sm"
+                  className="shrink-0 h-auto p-0 text-[11px] text-info"
                   onClick={refresh}
                 >
                   Retry
-                </button>
-              </div>
+                </Button>
+              </Alert>
             ) : null}
 
             <main
@@ -689,25 +698,19 @@ export default function App() {
         onClose={closePalette}
       />
 
-      {notice ? (
-        <div
-          className="toast fixed right-3.5 bottom-9 z-50 flex max-w-100 items-center gap-2 rounded-md border border-line-strong bg-overlay px-3 py-2 text-[11px] shadow-lg"
-          role="status"
-        >
-          <span className="toast-icon flex text-success">
-            <Check size={12} />
-          </span>
-          <span className="min-w-0 flex-1">{notice}</span>
-          <button
-            type="button"
-            className="toast-close grid size-4.5 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-raised hover:text-foreground"
-            onClick={dismissNotice}
-            aria-label="Dismiss notification"
-          >
-            <X size={11} />
-          </button>
-        </div>
-      ) : null}
+      <Toaster
+        theme={themeScheme(theme)}
+        position="bottom-right"
+        toastOptions={{
+          classNames: {
+            toast:
+              "toast rounded-md border border-line-strong bg-overlay px-3 py-2 text-[11px] text-foreground shadow-lg",
+            description: "text-muted-foreground",
+            closeButton:
+              "border-line bg-overlay text-muted-foreground hover:text-foreground",
+          },
+        }}
+      />
     </div>
   );
 }

@@ -10,21 +10,19 @@ import {
 import { useState, type ReactNode } from "react";
 
 import type { View } from "../lib/types";
-import { cn } from "../lib/utils";
 import { useDevelopaa } from "../state/DevelopaaProvider";
-
-const VSCODE_INSTALL_COMMAND =
-  "code --install-extension developaa-vscode-0.1.0.vsix";
+import { Button } from "../components/ui/button";
+import { Badge } from "../components/ui/badge";
+import { Alert, AlertDescription } from "../components/ui/alert";
+import { Separator } from "../components/ui/separator";
 
 interface OnboardingViewProps {
   onNavigate: (view: View) => void;
   onDismiss: () => void;
 }
 
-const primaryButton =
-  "inline-flex h-8 items-center gap-1.5 rounded bg-primary px-3 text-[11px] font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50";
-const secondaryButton =
-  "inline-flex h-8 items-center gap-1.5 rounded border border-line bg-raised px-3 text-[11px] text-foreground transition-colors hover:bg-overlay disabled:opacity-50";
+const VSCODE_INSTALL_COMMAND =
+  "code --install-extension developaa-vscode-0.1.0.vsix";
 
 export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
   const { api, dashboard, addProject } = useDevelopaa();
@@ -65,37 +63,34 @@ export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
 
   return (
     <div className="onboarding-view mx-auto flex w-full max-w-[1040px] flex-col gap-3 px-[18px] pt-[14px] pb-[22px]">
+      {/* Hero */}
       <header className="onboarding-hero overflow-hidden rounded-lg border border-line bg-surface px-5 py-5">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-info/30 bg-info/10 px-2 py-0.5 text-[9.5px] font-medium tracking-[0.05em] text-info uppercase">
+        <Badge variant="info" className="normal-case tracking-normal text-[9.5px]">
           <LockKeyhole size={11} />
           Local-first developer preview
-        </span>
+        </Badge>
         <h1 className="mt-3 text-[22px] font-semibold tracking-tight text-foreground">
           Welcome to Developaa
         </h1>
         <p className="mt-1.5 max-w-[680px] text-[12px] leading-relaxed text-muted-foreground">
-          A workspace for the projects already on this machine. There is no
-          account, no telemetry endpoint, and no sample project. The dashboard
-          stays empty until you register a real folder.
+          A workspace for the projects already on this machine. There is no account, no telemetry
+          endpoint, and no sample project. The dashboard stays empty until you register a real folder.
         </p>
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            className={primaryButton}
+          <Button
             onClick={() => void addFirstProject()}
             disabled={!api?.live || adding}
           >
             <FolderPlus size={13} />
             {adding ? "Opening folder picker…" : "Add your first project"}
             {!adding ? <ArrowRight size={12} /> : null}
-          </button>
-          <button
-            type="button"
-            className={secondaryButton}
+          </Button>
+          <Button
+            variant="secondary"
             onClick={() => onNavigate({ name: "security" })}
           >
             Review the local boundary
-          </button>
+          </Button>
           <span className="text-[10px] text-faint">
             {api?.live
               ? `${projects} ${projects === 1 ? "project" : "projects"} registered`
@@ -103,12 +98,15 @@ export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
           </span>
         </div>
         {error ? (
-          <p className="mt-2 text-[10.5px] text-destructive" role="alert">
-            {error}
-          </p>
+          <Alert variant="destructive" className="mt-2 py-2 text-[10.5px]">
+            <AlertDescription className="text-[10.5px]">
+              {error}
+            </AlertDescription>
+          </Alert>
         ) : null}
       </header>
 
+      {/* Steps */}
       <div className="onboarding-steps grid grid-cols-3 gap-3 max-[900px]:grid-cols-1">
         <Step
           index="01"
@@ -117,8 +115,8 @@ export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
           detail="Developaa reads manifests, Git state, diagnostics, and ports on this machine. It does not edit project files, and workspace data is not uploaded."
         >
           <p className="mt-2 text-[10px] leading-relaxed text-faint">
-            Network requests happen only when you explicitly send one, and
-            application logs stay in the local app-data directory.
+            Network requests happen only when you explicitly send one, and application logs stay in
+            the local app-data directory.
           </p>
         </Step>
 
@@ -128,15 +126,16 @@ export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
           title="Register a real project"
           detail="Choose any local folder. Developaa reads it in place and keeps only workspace metadata, so nothing is copied into the app."
         >
-          <button
-            type="button"
-            className={cn(secondaryButton, "mt-3")}
+          <Button
+            variant="secondary"
+            size="sm"
+            className="mt-3"
             onClick={() => void addFirstProject()}
             disabled={!api?.live || adding}
           >
             <FolderPlus size={12} />
             Add project
-          </button>
+          </Button>
         </Step>
 
         <Step
@@ -149,9 +148,9 @@ export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
             <code className="min-w-0 flex-1 truncate px-1 font-mono text-[9.5px] text-muted-foreground">
               {VSCODE_INSTALL_COMMAND}
             </code>
-            <button
-              type="button"
-              className="grid size-5 shrink-0 place-items-center rounded-sm text-faint hover:bg-raised hover:text-foreground"
+            <Button
+              variant="ghost"
+              size="icon-sm"
               onClick={() => void copyCommand()}
               aria-label="Copy VS Code extension install command"
               title="Copy command"
@@ -161,27 +160,33 @@ export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
               ) : (
                 <Copy size={11} />
               )}
-            </button>
+            </Button>
           </div>
-          <button
-            type="button"
-            className="link-button mt-2 inline-flex items-center gap-0.5 text-[10px] font-medium text-info hover:underline"
+          <Button
+            variant="link"
+            size="sm"
+            className="mt-2 h-auto p-0 text-[10px]"
             onClick={() => onNavigate({ name: "extensions" })}
           >
             Open connector setup
-            <ArrowRight size={11} />
-          </button>
+            <span className="contents">
+              <ArrowRight size={11} />
+            </span>
+          </Button>
         </Step>
       </div>
 
+      <Separator />
+
+      {/* Footer */}
       <footer className="onboarding-footer flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-raised/40 px-4 py-3">
         <p className="text-[10.5px] leading-relaxed text-muted-foreground">
           Reopen this guide from the command palette with{" "}
           <span className="font-mono text-[10px]">Open Welcome Guide</span>.
         </p>
-        <button type="button" className={secondaryButton} onClick={onDismiss}>
+        <Button variant="secondary" size="sm" onClick={onDismiss}>
           Skip for now
-        </button>
+        </Button>
       </footer>
     </div>
   );
@@ -209,9 +214,7 @@ function Step({
         <span className="font-mono text-[9.5px] text-faint">{index}</span>
       </div>
       <h2 className="mt-3 text-[12px] font-medium text-foreground">{title}</h2>
-      <p className="mt-1 text-[10.5px] leading-relaxed text-muted-foreground">
-        {detail}
-      </p>
+      <p className="mt-1 text-[10.5px] leading-relaxed text-muted-foreground">{detail}</p>
       <div className="mt-auto">{children}</div>
     </section>
   );

@@ -4,6 +4,7 @@ import type {
 } from "react";
 
 import { cn } from "../lib/utils";
+import { Separator } from "./ui/separator";
 
 interface ResizeHandleProps {
   orientation: "vertical" | "horizontal";
@@ -42,16 +43,16 @@ export function ResizeHandle({
   };
 
   return (
-    <div
+    <Separator
+      decorative={false}
+      orientation={orientation}
       className={cn(
-        "resize-handle group relative z-20 outline-none",
+        "resize-handle group relative z-20 cursor-col-resize border-0 bg-transparent p-0 outline-none data-[orientation=horizontal]:cursor-row-resize",
         vertical
-          ? "vertical absolute inset-y-0 right-0 w-1 cursor-col-resize"
-          : "horizontal h-1 w-full shrink-0 cursor-row-resize"
+          ? "vertical absolute inset-y-0 right-0 w-1 data-[orientation=vertical]:h-full data-[orientation=vertical]:w-1 data-[orientation=vertical]:bg-transparent"
+          : "horizontal h-1 w-full shrink-0 data-[orientation=horizontal]:h-1 data-[orientation=horizontal]:w-full data-[orientation=horizontal]:bg-transparent"
       )}
-      role="separator"
       aria-label={label}
-      aria-orientation={orientation}
       aria-valuemin={min}
       aria-valuemax={max}
       aria-valuenow={Math.round(value)}
@@ -61,13 +62,13 @@ export function ResizeHandle({
     >
       <span
         className={cn(
-          "absolute bg-primary opacity-0 transition-opacity group-hover:opacity-70 group-focus-visible:opacity-100",
+          "pointer-events-none absolute bg-primary opacity-0 transition-opacity group-hover:opacity-70 group-focus-visible:opacity-100",
           vertical
             ? "inset-y-0 right-0 w-px"
             : "inset-x-0 top-1/2 h-px -translate-y-1/2"
         )}
         aria-hidden="true"
       />
-    </div>
+    </Separator>
   );
 }

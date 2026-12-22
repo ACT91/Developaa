@@ -11,6 +11,9 @@ import { useMemo } from "react";
 import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
 import { StatStrip } from "../components/StatStrip";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import { Progress } from "../components/ui/progress";
 import { healthTone, relativeTime, shortPath } from "../lib/format";
 import type { PriorityIssue, Severity, View } from "../lib/types";
 import { cn } from "../lib/utils";
@@ -28,9 +31,6 @@ interface DashboardViewProps {
   onNavigate: (view: View) => void;
   onOpenProject: (id: string) => void;
 }
-
-const linkButton =
-  "link-button inline-flex h-5 items-center gap-0.5 rounded-[3px] px-1 text-[10px] font-medium text-info hover:bg-raised";
 
 function SeverityIcon({ severity }: { severity: Severity }) {
   const Icon =
@@ -231,9 +231,12 @@ export function DashboardView({
             <header className="dashboard-section-head flex h-9 items-center justify-between gap-2 border-b border-line bg-raised/60 px-3">
               <div className="dashboard-section-title flex min-w-0 items-center gap-1.5 text-[11.5px] font-medium">
                 <span>Diagnostics</span>
-                <span className="dashboard-head-count rounded-[3px] bg-overlay px-1 text-[9.5px] font-medium text-muted-foreground tabular-nums">
+                <Badge
+                  variant="secondary"
+                  className="dashboard-head-count h-auto rounded-[3px] bg-overlay px-1 py-0 text-[9.5px] font-medium text-muted-foreground tabular-nums"
+                >
                   {normalizedQuery ? filteredIssues.length : diagnosticsCount}
-                </span>
+                </Badge>
               </div>
               <div className="dashboard-section-tools flex shrink-0 items-center gap-2">
                 <span className="dashboard-section-meta flex items-center gap-1.5 text-[10px] text-muted-foreground">
@@ -249,14 +252,17 @@ export function DashboardView({
                       ? "From IDE bridges"
                       : "Desktop runtime required"}
                 </span>
-                <button
-                  type="button"
-                  className={linkButton}
+                <Button
+                  variant="link"
+                  size="sm"
+                  className="h-5 gap-0.5 px-1 text-[10px] text-info"
                   onClick={() => onNavigate({ name: "diagnostics" })}
                 >
                   View all
-                  <ChevronRight size={12} />
-                </button>
+                  <span className="contents">
+                    <ChevronRight size={12} />
+                  </span>
+                </Button>
               </div>
             </header>
 
@@ -275,9 +281,11 @@ export function DashboardView({
                   <li
                     key={`${issue.workspaceId}-${issue.diagnostic.file}-${issue.diagnostic.line}-${index}`}
                   >
-                    <button
+                    <Button
                       type="button"
-                      className="dashboard-diagnostic flex w-full items-start gap-2 px-3 py-2 text-left transition-colors hover:bg-raised/60"
+                      variant="ghost"
+                      size="sm"
+                      className="dashboard-diagnostic flex h-auto w-full items-start justify-start gap-2 rounded-none px-3 py-2 text-left text-[11px] font-normal whitespace-normal transition-colors hover:bg-raised/60"
                       onClick={() => onOpenProject(issue.workspaceId)}
                       title={`Open ${issue.projectName}`}
                     >
@@ -304,7 +312,7 @@ export function DashboardView({
                           issue.diagnostic.source ??
                           "diagnostic"}
                       </code>
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ul>
@@ -315,19 +323,25 @@ export function DashboardView({
             <header className="dashboard-section-head flex h-9 items-center justify-between gap-2 border-b border-line bg-raised/60 px-3">
               <div className="dashboard-section-title flex min-w-0 items-center gap-1.5 text-[11.5px] font-medium">
                 <span>Recurring Rules</span>
-                <span className="dashboard-head-count rounded-[3px] bg-overlay px-1 text-[9.5px] font-medium text-muted-foreground tabular-nums">
+                <Badge
+                  variant="secondary"
+                  className="dashboard-head-count h-auto rounded-[3px] bg-overlay px-1 py-0 text-[9.5px] font-medium text-muted-foreground tabular-nums"
+                >
                   {signals.length}
-                </span>
+                </Badge>
               </div>
               <div className="dashboard-section-tools flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  className={linkButton}
+                <Button
+                  variant="link"
+                  size="sm"
+                  className="h-5 gap-0.5 px-1 text-[10px] text-info"
                   onClick={() => onNavigate({ name: "diagnostics" })}
                 >
                   Inspect
-                  <ChevronRight size={12} />
-                </button>
+                  <span className="contents">
+                    <ChevronRight size={12} />
+                  </span>
+                </Button>
               </div>
             </header>
 
@@ -355,12 +369,11 @@ export function DashboardView({
                         {count}
                       </span>
                     </div>
-                    <span className="dashboard-rule-track mt-1.5 block h-[2px] overflow-hidden rounded-full bg-line">
-                      <span
-                        className="block h-full rounded-full bg-primary"
-                        style={{ width: `${(count / maxSignal) * 100}%` }}
-                      />
-                    </span>
+                    <Progress
+                      value={(count / maxSignal) * 100}
+                      className="dashboard-rule-track mt-1.5 h-[2px] rounded-full bg-line"
+                      indicatorClassName="bg-primary"
+                    />
                   </div>
                 ))}
               </div>
@@ -376,19 +389,25 @@ export function DashboardView({
             <header className="dashboard-section-head flex h-9 items-center justify-between gap-2 border-b border-line bg-raised/60 px-3">
               <div className="dashboard-section-title flex min-w-0 items-center gap-1.5 text-[11.5px] font-medium">
                 <span>Projects</span>
-                <span className="dashboard-head-count rounded-[3px] bg-overlay px-1 text-[9.5px] font-medium text-muted-foreground tabular-nums">
+                <Badge
+                  variant="secondary"
+                  className="dashboard-head-count h-auto rounded-[3px] bg-overlay px-1 py-0 text-[9.5px] font-medium text-muted-foreground tabular-nums"
+                >
                   {normalizedQuery ? projects.length : dashboard.totalProjects}
-                </span>
+                </Badge>
               </div>
               <div className="dashboard-section-tools flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  className={linkButton}
+                <Button
+                  variant="link"
+                  size="sm"
+                  className="h-5 gap-0.5 px-1 text-[10px] text-info"
                   onClick={() => onNavigate({ name: "projects" })}
                 >
                   Open all
-                  <ChevronRight size={12} />
-                </button>
+                  <span className="contents">
+                    <ChevronRight size={12} />
+                  </span>
+                </Button>
               </div>
             </header>
 
@@ -408,10 +427,12 @@ export function DashboardView({
                   const projectTone = healthTone(project.analysis.healthScore);
                   return (
                     <li key={project.id}>
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="sm"
                         className={cn(
-                          "dashboard-project flex w-full items-center justify-between gap-3 px-3 py-2 text-left transition-colors hover:bg-raised/60",
+                          "dashboard-project flex h-auto w-full items-center justify-between gap-3 rounded-none px-3 py-2 text-left text-[11px] font-normal whitespace-normal transition-colors hover:bg-raised/60",
                           recent?.id === project.id && "recent bg-raised/60"
                         )}
                         onClick={() => onOpenProject(project.id)}
@@ -446,7 +467,7 @@ export function DashboardView({
                             {project.analysis.healthScore}
                           </span>
                         </span>
-                      </button>
+                      </Button>
                     </li>
                   );
                 })}
@@ -458,9 +479,12 @@ export function DashboardView({
             <header className="dashboard-section-head flex h-9 items-center justify-between gap-2 border-b border-line bg-raised/60 px-3">
               <div className="dashboard-section-title flex min-w-0 items-center gap-1.5 text-[11.5px] font-medium">
                 <span>Active Editors</span>
-                <span className="dashboard-head-count rounded-[3px] bg-overlay px-1 text-[9.5px] font-medium text-muted-foreground tabular-nums">
+                <Badge
+                  variant="secondary"
+                  className="dashboard-head-count h-auto rounded-[3px] bg-overlay px-1 py-0 text-[9.5px] font-medium text-muted-foreground tabular-nums"
+                >
                   {activeEditors.length}
-                </span>
+                </Badge>
               </div>
             </header>
 
@@ -473,9 +497,11 @@ export function DashboardView({
               <ul className="dashboard-editor-list divide-y divide-line">
                 {activeEditors.map((project) => (
                   <li key={project.id}>
-                    <button
+                    <Button
                       type="button"
-                      className="dashboard-editor flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-raised/60"
+                      variant="ghost"
+                      size="sm"
+                      className="dashboard-editor flex h-auto w-full items-center justify-start gap-2 rounded-none px-3 py-2 text-left text-[11px] font-normal whitespace-normal transition-colors hover:bg-raised/60"
                       onClick={() => onOpenProject(project.id)}
                     >
                       <span
@@ -499,7 +525,7 @@ export function DashboardView({
                       <span className="dashboard-editor-time shrink-0 text-[9.5px] whitespace-nowrap text-faint">
                         {relativeTime(project.activity?.updatedAt)}
                       </span>
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ul>

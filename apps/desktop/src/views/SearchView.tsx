@@ -8,6 +8,7 @@ import {
   Globe,
   RefreshCw,
   Search,
+  TriangleAlert,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -18,6 +19,16 @@ import { LoadingState } from "../components/LoadingState";
 import { Panel } from "../components/Panel";
 import { SeverityBadge } from "../components/SeverityBadge";
 import { StatStrip } from "../components/StatStrip";
+import { Alert, AlertDescription } from "../components/ui/alert";
+import { Button } from "../components/ui/button";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "../components/ui/input-group";
+import { Kbd } from "../components/ui/kbd";
+import { Spinner } from "../components/ui/spinner";
+import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import { formatTime, relativeTime } from "../lib/format";
 import type {
   IndexedPort,
@@ -385,18 +396,19 @@ export function SearchView({
               {formatTime(index.generatedAt)}
             </span>
           ) : null}
-          <button
-            type="button"
-            className="inline-flex h-7 items-center gap-1.5 rounded-[4px] border border-line bg-surface px-2 text-[10.5px] text-muted-foreground hover:bg-raised hover:text-foreground disabled:opacity-50"
+          <Button
+            variant="secondary"
+            size="default"
             disabled={loading || !live}
             onClick={loadIndex}
           >
-            <RefreshCw
-              size={12}
-              className={loading ? "animate-spin" : undefined}
-            />
+            {loading ? (
+              <Spinner className="size-3" />
+            ) : (
+              <RefreshCw size={12} />
+            )}
             {loading ? "Building index…" : "Refresh index"}
-          </button>
+          </Button>
         </div>
       </header>
 
@@ -411,28 +423,32 @@ export function SearchView({
       </div>
 
       {warnings.length > 0 ? (
-        <ul
-          className="mb-3 space-y-1 rounded-lg border border-warning/25 bg-warning/5 px-3 py-2 text-[10.5px] text-warning"
-          aria-label="Index limitations"
-        >
-          {warnings.map((warning, index) => (
-            <li key={`${warning}-${index}`}>{warning}</li>
-          ))}
-        </ul>
+        <Alert variant="warning" className="mb-3">
+          <TriangleAlert size={13} className="shrink-0" />
+          <AlertDescription>
+            <ul
+              className="space-y-1 text-[10.5px]"
+              aria-label="Index limitations"
+            >
+              {warnings.map((warning, index) => (
+                <li key={`${warning}-${index}`}>{warning}</li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
       ) : null}
 
       {error ? (
-        <div
-          role="alert"
-          className="mb-3 flex flex-wrap items-center gap-2 rounded border border-destructive/30 bg-destructive/5 p-3 text-[11px] text-destructive"
-        >
-          <span className="min-w-0 flex-1">{error}</span>
-          {index ? (
-            <span className="text-[10px] text-muted-foreground">
-              Showing the last successful index.
-            </span>
-          ) : null}
-        </div>
+        <Alert variant="destructive" className="mb-3">
+          <AlertDescription className="flex flex-wrap items-center gap-2 text-[11px]">
+            <span className="min-w-0 flex-1">{error}</span>
+            {index ? (
+              <span className="text-[10px] text-muted-foreground">
+                Showing the last successful index.
+              </span>
+            ) : null}
+          </AlertDescription>
+        </Alert>
       ) : null}
 
       <StatStrip
@@ -472,51 +488,57 @@ export function SearchView({
       />
 
       <div className="toolbar mb-2 flex min-h-[26px] flex-wrap items-center gap-2">
-        <label className="command-center flex h-8 min-w-[240px] flex-1 items-center gap-2 rounded-md border border-line bg-surface px-2.5 text-muted-foreground focus-within:border-line-strong">
-          <Search size={13} aria-hidden="true" className="shrink-0" />
-          <input
+        <InputGroup className="command-center h-8 min-w-[240px] flex-1 rounded-md border-line bg-surface text-muted-foreground focus-within:border-ring has-[[data-slot=input-group-control]:focus-visible]:border-ring">
+          <InputGroupAddon className="py-0 pr-0 pl-2.5 text-muted-foreground">
+            <Search size={13} aria-hidden="true" className="shrink-0" />
+          </InputGroupAddon>
+          <InputGroupInput
             type="search"
             value={query}
             onChange={(event) => onQuery(event.target.value)}
             placeholder="Filter projects, diagnostics, dependencies, ports, and actions…"
             aria-label="Filter cross-project index"
             autoFocus
-            className="h-full min-w-0 flex-1 border-0 bg-transparent text-[11px] text-foreground outline-none placeholder:text-faint"
+            className="h-full min-w-0 flex-1 px-0 text-[11px] text-foreground placeholder:text-faint"
           />
-          {query ? (
-            <button
-              type="button"
-              className="command-clear grid size-4 shrink-0 place-items-center rounded-[3px] text-muted-foreground hover:bg-raised hover:text-foreground"
-              onClick={() => onQuery("")}
-              aria-label="Clear index filter"
-            >
-              <X size={11} />
-            </button>
-          ) : (
-            <kbd className="shrink-0 rounded-[3px] border border-line bg-raised px-1.5 py-px font-mono text-[9px] text-faint">
-              Ctrl K
-            </kbd>
-          )}
-        </label>
+          <InputGroupAddon
+            align="inline-end"
+            className="py-0 pr-1.5 has-[>button]:mr-0 has-[>kbd]:mr-0"
+          >
+            {query ? (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="command-clear size-6 shrink-0 text-muted-foreground"
+                onClick={() => onQuery("")}
+                aria-label="Clear index filter"
+              >
+                <X size={11} />
+              </Button>
+            ) : (
+              <Kbd className="h-4 min-w-0 shrink-0 rounded-[3px] border border-line bg-raised px-1.5 py-px font-mono text-[9px] text-faint">
+                Ctrl K
+              </Kbd>
+            )}
+          </InputGroupAddon>
+        </InputGroup>
       </div>
 
       <div className="toolbar mb-3 flex min-h-[26px] flex-wrap items-center gap-2">
-        <div
-          className="filter-tabs inline-flex flex-wrap items-center gap-px rounded-[4px] border border-line bg-raised p-px"
-          role="group"
+        <ToggleGroup
+          type="single"
+          value={category}
+          onValueChange={(value) => {
+            if (value) setCategory(value as Category);
+          }}
           aria-label="Filter results by category"
+          className="filter-tabs inline-flex flex-wrap items-center gap-px rounded-[4px] border border-line bg-raised p-px"
         >
           {CATEGORIES.map((item) => (
-            <button
+            <ToggleGroupItem
               key={item.value}
-              type="button"
-              aria-pressed={category === item.value}
-              className={cn(
-                "filter-tab inline-flex h-[23px] items-center gap-1.5 rounded-[2px] px-2.5 text-[11px] whitespace-nowrap text-muted-foreground transition-colors hover:bg-overlay hover:text-foreground",
-                category === item.value &&
-                  "active bg-primary text-primary-foreground"
-              )}
-              onClick={() => setCategory(item.value)}
+              value={item.value}
+              className="filter-tab inline-flex h-6 items-center gap-1.5 rounded-[2px] px-2.5 text-[11px] font-normal whitespace-nowrap text-muted-foreground hover:bg-overlay hover:text-foreground data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
             >
               {item.label}
               <span
@@ -527,9 +549,9 @@ export function SearchView({
               >
                 {categoryCounts[item.value]}
               </span>
-            </button>
+            </ToggleGroupItem>
           ))}
-        </div>
+        </ToggleGroup>
 
         <span className="toolbar-meta ml-auto text-[11px] whitespace-nowrap text-faint">
           {index
@@ -563,15 +585,15 @@ export function SearchView({
             title="No projects to index"
             description="Add a local project folder to search its metadata, diagnostics, dependencies, and services. Source file contents are not indexed; Developaa reads project data in place and does not modify project files."
             action={
-              <button
-                type="button"
-                className="inline-flex h-7 items-center gap-1.5 rounded border border-line bg-raised px-2.5 text-[10.5px] text-foreground hover:bg-overlay disabled:opacity-50"
+              <Button
+                variant="secondary"
+                size="sm"
                 onClick={() => void addProject()}
                 disabled={!live}
               >
                 <FolderPlus size={12} />
                 Add project
-              </button>
+              </Button>
             }
           />
         </Panel>
@@ -613,9 +635,11 @@ export function SearchView({
                       .slice(0, RESULT_LIMIT)
                       .map((project) => (
                         <li key={project.id}>
-                          <button
+                          <Button
                             type="button"
-                            className="flex w-full items-start gap-2.5 px-3 py-2 text-left transition-colors hover:bg-raised/60"
+                            variant="ghost"
+                            size="sm"
+                            className="flex h-auto w-full items-start justify-start gap-2.5 rounded-none px-3 py-2 text-left text-[11px] font-normal whitespace-normal transition-colors hover:bg-raised/60"
                             onClick={() => onOpenProject(project.id)}
                           >
                             <FolderTree
@@ -653,7 +677,7 @@ export function SearchView({
                                 {relativeTime(project.lastSeenAt)}
                               </span>
                             </span>
-                          </button>
+                          </Button>
                         </li>
                       ))}
                   </ul>
@@ -692,9 +716,11 @@ export function SearchView({
                         <li
                           key={`${diagnostic.workspaceId}:${diagnostic.file}:${diagnostic.line}:${diagnostic.column}:${itemIndex}`}
                         >
-                          <button
+                          <Button
                             type="button"
-                            className="flex w-full items-start gap-2.5 px-3 py-2 text-left transition-colors hover:bg-raised/60"
+                            variant="ghost"
+                            size="sm"
+                            className="flex h-auto w-full items-start justify-start gap-2.5 rounded-none px-3 py-2 text-left text-[11px] font-normal whitespace-normal transition-colors hover:bg-raised/60"
                             onClick={() =>
                               onOpenProject(diagnostic.workspaceId)
                             }
@@ -717,7 +743,7 @@ export function SearchView({
                                   : ""}
                               </span>
                             </span>
-                          </button>
+                          </Button>
                         </li>
                       ))}
                   </ul>
@@ -767,9 +793,11 @@ export function SearchView({
                         <li
                           key={`${dependency.workspaceId}:${dependency.manifest}:${dependency.name}:${itemIndex}`}
                         >
-                          <button
+                          <Button
                             type="button"
-                            className="flex w-full items-start gap-2.5 px-3 py-2 text-left transition-colors hover:bg-raised/60"
+                            variant="ghost"
+                            size="sm"
+                            className="flex h-auto w-full items-start justify-start gap-2.5 rounded-none px-3 py-2 text-left text-[11px] font-normal whitespace-normal transition-colors hover:bg-raised/60"
                             onClick={() =>
                               onOpenProject(dependency.workspaceId)
                             }
@@ -796,7 +824,7 @@ export function SearchView({
                                 {dependency.manifest}
                               </span>
                             </span>
-                          </button>
+                          </Button>
                         </li>
                       ))}
                   </ul>
@@ -829,9 +857,11 @@ export function SearchView({
                         <li
                           key={`${dependency.workspaceId}:${dependency.source}:${dependency.name}:${dependency.version}:${itemIndex}`}
                         >
-                          <button
+                          <Button
                             type="button"
-                            className="flex w-full items-start gap-2.5 px-3 py-2 text-left transition-colors hover:bg-raised/60"
+                            variant="ghost"
+                            size="sm"
+                            className="flex h-auto w-full items-start justify-start gap-2.5 rounded-none px-3 py-2 text-left text-[11px] font-normal whitespace-normal transition-colors hover:bg-raised/60"
                             onClick={() =>
                               onOpenProject(dependency.workspaceId)
                             }
@@ -876,7 +906,7 @@ export function SearchView({
                                   : ""}
                               </span>
                             </span>
-                          </button>
+                          </Button>
                         </li>
                       ))}
                   </ul>
@@ -955,13 +985,15 @@ export function SearchView({
                             </span>
                           </span>
                           {workspaceId ? (
-                            <button
+                            <Button
                               type="button"
-                              className="shrink-0 rounded-[3px] border border-line bg-surface px-2 py-1 text-[10px] text-muted-foreground transition-colors hover:bg-raised hover:text-foreground"
+                              variant="outline"
+                              size="xs"
+                              className="shrink-0 rounded-[3px] px-2 py-1 text-[10px] font-normal text-muted-foreground hover:bg-raised hover:text-foreground"
                               onClick={() => onOpenProject(workspaceId)}
                             >
                               Open project
-                            </button>
+                            </Button>
                           ) : null}
                         </li>
                       );
@@ -1000,9 +1032,11 @@ export function SearchView({
                       .slice(0, RESULT_LIMIT)
                       .map((action) => (
                         <li key={action.id}>
-                          <button
+                          <Button
                             type="button"
-                            className="flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-raised/60"
+                            variant="ghost"
+                            size="sm"
+                            className="flex h-auto w-full items-center justify-start gap-2.5 rounded-none px-3 py-2 text-left text-[11px] font-normal whitespace-normal transition-colors hover:bg-raised/60"
                             onClick={action.run}
                           >
                             <Command
@@ -1022,7 +1056,7 @@ export function SearchView({
                             <span className="shrink-0 text-[9.5px] text-faint">
                               Run
                             </span>
-                          </button>
+                          </Button>
                         </li>
                       ))}
                   </ul>

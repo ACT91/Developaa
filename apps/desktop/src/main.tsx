@@ -10,8 +10,10 @@ import "@fontsource/jetbrains-mono/latin-500.css";
 import App from "./App";
 import "./index.css";
 import { applyTheme, getInitialTheme } from "./lib/theme";
+import { ConfirmDialogProvider } from "./components/ConfirmDialogProvider";
 import { DevelopaaProvider } from "./state/DevelopaaProvider";
 import { WorkspaceToolsProvider } from "./state/WorkspaceToolsProvider";
+import { TooltipProvider } from "./components/ui/tooltip";
 
 applyTheme(getInitialTheme(), false);
 
@@ -24,7 +26,11 @@ createRoot(root).render(
   <StrictMode>
     <DevelopaaProvider>
       <WorkspaceToolsProvider>
-        <App />
+        <TooltipProvider delayDuration={400}>
+          <ConfirmDialogProvider>
+            <App />
+          </ConfirmDialogProvider>
+        </TooltipProvider>
       </WorkspaceToolsProvider>
     </DevelopaaProvider>
   </StrictMode>
