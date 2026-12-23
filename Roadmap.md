@@ -191,7 +191,7 @@ These are not hidden defects; they are the remaining scope.
   test. The M4 gate for two additional connectors is met by
   the JetBrains and Neovim connectors (validated locally and configured in hosted
   CI); M2 release distribution gates remain open.
-- The WASM plugin host, manifest validator, capability router, Rust SDK crate, plugin CLI, local install flow, local Ed25519 signatures, update/rollback, lifecycle audit log, and two internal plugins exist. In-process adversarial fixtures cover denied host calls, failed, timed-out, and panicking handlers, malformed payloads, per-invocation host-call quotas, fuel and memory limits, oversized output, traps, missing or malformed exports, empty filesystem preopens, blocked TCP creation, and the guest wall-clock timeout. Trusted publisher verification, process-level isolation, cancellation or containment for timed-out handler workers, external security review, and marketplace are not implemented.
+- The WASM plugin host, manifest validator, deterministic `.dap` packaging, capability router, Rust SDK crate, plugin CLI, local install flow, local Ed25519 signatures, update/rollback, lifecycle audit log, and two internal plugins exist. In-process adversarial fixtures cover denied host calls, failed, timed-out, and panicking handlers, malformed payloads, per-invocation host-call quotas, fuel and memory limits, oversized output, traps, missing or malformed exports, empty filesystem preopens, blocked TCP creation, and the guest wall-clock timeout. Trusted publisher verification, process-level isolation, cancellation or containment for timed-out handler workers, external security review, and marketplace are not implemented.
 - There is no AI integration.
 - Sled data and persisted service logs are not encrypted at rest.
 
@@ -636,7 +636,7 @@ open.
 
 ### Milestone 5 — Plugin contracts and threat model
 
-**Status:** ADRs, v1 schemas, per-capability host request payload validation, and local plugin-ID signer pinning implemented; external threat-model review remains
+**Status:** ADRs, v1 schemas, deterministic package archive rules, per-capability host request payload validation, and local plugin-ID signer pinning implemented; external threat-model review remains
 **Relative size:** M, mostly design and specification
 **Depends on:** nothing technically, but M1 storage decisions should be
 understood
@@ -709,7 +709,7 @@ The decisions constrain the implemented local host and identify controls still r
 
 ### Milestone 6 — Plugin host and sandbox
 
-**Status:** Core host, local lifecycle, local signatures with per-plugin signer pinning and explicit replacement, audit log, update/rollback, guest wall-clock timeout, host-handler deadlines, per-invocation host-call quota, and in-process adversarial runtime fixtures implemented; trusted publisher keys, verified revocation, process isolation, handler cancellation or containment, and external review remain
+**Status:** Core host, deterministic local package archives, local lifecycle, local signatures with per-plugin signer pinning and explicit replacement, audit log, update/rollback, guest wall-clock timeout, host-handler deadlines, per-invocation host-call quota, and in-process adversarial runtime fixtures implemented; trusted publisher keys, verified revocation, process isolation, handler cancellation or containment, and external review remain
 **Relative size:** XL
 **Depends on:** M5
 **Why it matters:** This is the security boundary. A plugin host that only works
@@ -1065,7 +1065,10 @@ regardless of which path is chosen.
 Record each decision as an ADR and link it from the plugin architecture document.
 
 - [x] WASM component model, host ABI, and supported authoring languages.
-- [ ] Package archive format and deterministic build rules.
+- [x] Package archive format and deterministic build rules. ADR-002 defines the
+  canonical entry order, fixed ZIP metadata, and re-serialized manifest; tests
+  cover byte-identical `plugin pack` output, unchanged signed-package metadata,
+  and CLI repacking.
 - [x] Manifest v1 fields and compatibility semantics.
 - [x] Capability API v1 and its error model.
 - [x] Permission names, risk levels, and approval rules.

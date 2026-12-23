@@ -28,6 +28,26 @@ pub const DEFAULT_CAPABILITY_CALL_LIMIT: usize = 64;
 const SIGNATURE_FILE: &str = "signature.json";
 pub(crate) static INSTALL_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+/// Fixed ZIP entry metadata for deterministic `.dap` archives.
+///
+/// Entry timestamps, host operating-system attributes, permissions, and
+/// compression level are explicit so identical inputs produce identical bytes
+/// on every platform. The DOS epoch is 1980-01-01 00:00:00.
+pub(crate) fn package_zip_options() -> zip::write::SimpleFileOptions {
+    zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .compression_level(Some(6))
+        .last_modified_time(zip::DateTime::DEFAULT)
+        .system(zip::System::Unix)
+        .unix_permissions(0o644)
+}
+
+/// Serialize a manifest in the canonical form written into packages.
+pub(crate) fn serialize_manifest(manifest: &PluginManifest) -> Result<Vec<u8>> {
+    serde_json::to_vec_pretty(manifest)
+        .map_err(|error| PluginError::InvalidManifest(error.to_string()))
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum PluginError {
     #[error("plugin package exceeds the 20 MB limit")]
@@ -282,6 +302,11 @@ pub fn validate_package(path: impl AsRef<Path>) -> Result<ValidatedPackage> {
     })
 }
 
+/// Package declared source files into a deterministic `.dap` archive.
+///
+/// The archive contains `manifest.json` first, followed by payload files in
+/// sorted path order, with fixed ZIP metadata from [`package_zip_options`].
+/// Source manifests are re-serialized canonically and hashes are recalculated.
 pub fn pack_directory(
     source_directory: impl AsRef<Path>,
     output_path: impl AsRef<Path>,
@@ -355,6 +380,7 @@ pub fn pack_directory(
         .map(|(name, contents)| (name.clone(), format!("{:x}", Sha256::digest(contents))))
         .collect();
     validate_manifest(&manifest, &archive_names)?;
+    let manifest_bytes = serialize_manifest(&manifest)?;
 
     let output = output_path.as_ref();
     let parent = output
@@ -386,16 +412,12 @@ pub fn pack_directory(
             .open(&staging)
             .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
         let mut archive = zip::ZipWriter::new(file);
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
+        let options = package_zip_options();
         archive
             .start_file("manifest.json", options)
             .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
         archive
-            .write_all(
-                &serde_json::to_vec_pretty(&manifest)
-                    .map_err(|error| PluginError::InvalidManifest(error.to_string()))?,
-            )
+            .write_all(&manifest_bytes)
             .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
         for (name, contents) in files {
             archive
@@ -2640,6 +2662,48 @@ mod tests {
         assert_eq!(packed.manifest.id, "example.test");
         assert!(validate_package(&output).is_ok());
         assert!(pack_directory(&source, &output).is_err());
+    }
+
+    #[test]
+    fn pack_directory_is_byte_deterministic_with_fixed_zip_metadata() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = directory.path().join("first");
+        let second = directory.path().join("second");
+        fs::create_dir_all(first.join("assets")).unwrap();
+        fs::create_dir_all(second.join("assets")).unwrap();
+        fs::write(first.join("plugin.wasm"), b"component bytes").unwrap();
+        fs::write(first.join("assets/note.txt"), b"read me").unwrap();
+        fs::write(first.join("ignored.txt"), b"not declared").unwrap();
+        fs::write(second.join("assets/note.txt"), b"read me").unwrap();
+        fs::write(second.join("plugin.wasm"), b"component bytes").unwrap();
+
+        let zeros = "0".repeat(64);
+        let manifest_first = format!(
+            r#"{{"manifestVersion":"1","id":"example.test","name":"Test","version":"1.0.0","publisher":"Developaa","apiVersion":"1","runtime":"wasm32-wasip2","entrypoint":"plugin.wasm","capabilities":[],"files":{{"plugin.wasm":"{zeros}","assets/note.txt":"{zeros}"}}}}"#
+        );
+        let manifest_second = format!(
+            r#"{{"manifestVersion":"1","id":"example.test","name":"Test","version":"1.0.0","publisher":"Developaa","apiVersion":"1","runtime":"wasm32-wasip2","entrypoint":"plugin.wasm","capabilities":[],"files":{{"assets/note.txt":"{zeros}","plugin.wasm":"{zeros}"}}}}"#
+        );
+        fs::write(first.join("manifest.json"), manifest_first).unwrap();
+        fs::write(second.join("manifest.json"), manifest_second).unwrap();
+
+        let output_first = directory.path().join("first.dap");
+        let output_second = directory.path().join("second.dap");
+        pack_directory(&first, &output_first).unwrap();
+        pack_directory(&second, &output_second).unwrap();
+        let first_bytes = fs::read(&output_first).unwrap();
+        assert_eq!(first_bytes, fs::read(&output_second).unwrap());
+
+        let mut archive = zip::ZipArchive::new(File::open(&output_first).unwrap()).unwrap();
+        let names = (0..archive.len())
+            .map(|index| archive.by_index(index).unwrap().name().unwrap().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["manifest.json", "assets/note.txt", "plugin.wasm"]);
+        for index in 0..archive.len() {
+            let entry = archive.by_index(index).unwrap();
+            assert_eq!(entry.last_modified(), Some(zip::DateTime::DEFAULT));
+            assert_eq!(entry.unix_mode(), Some(0o100644));
+        }
     }
 }
 pub mod runtime;

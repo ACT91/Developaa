@@ -81,6 +81,9 @@ try {
   await writeFile(sourceManifestPath, `${JSON.stringify(sourceManifest, null, 2)}\n`);
   const updatePackage = path.join(scaffold, "dist", "dev-example-scaffold-test-0.2.0.dap");
   run(["plugin", "pack", path.join(scaffold, "package"), updatePackage]);
+  const repackedUpdate = path.join(scaffold, "dist", "dev-example-scaffold-test-0.2.0-repacked.dap");
+  run(["plugin", "pack", path.join(scaffold, "package"), repackedUpdate]);
+  assert.deepEqual(await readFile(updatePackage), await readFile(repackedUpdate));
   assert.throws(
     () => run(["plugin", "update", updatePackage, "--yes"]),
     (error) => String(error.stderr).includes("updates require a signed package"),

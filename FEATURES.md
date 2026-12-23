@@ -227,6 +227,11 @@ per-invocation host capability quota and a two-second per-call host-handler
 deadline with audited timeout, panic, and excess-call failures, and provides
 only registered host capabilities. WASI runs without filesystem preopens,
 inherited streams, environment variables, arguments, or TCP/UDP access.
+`plugin pack` and `plugin build` write deterministic archives (canonical
+`manifest.json` first, declared files in sorted path order, fixed 1980-01-01 ZIP
+timestamps, Deflated level 6, and Unix mode `0644`); `plugin sign` rewrites the
+same canonical layout and appends `signature.json` last, so re-signing varies
+only with `signedAt` and the signature.
 
 The desktop Extensions view and CLI can install, list, run, enable, disable,
 update, roll back, and uninstall local plugins. Signed installs pin the plugin
