@@ -1738,18 +1738,18 @@ async fn run_plugin_command(
                 bail!("trusting a signer requires a signed package; run `plugin sign` first");
             }
             match trust_plugin_signer(&package, store) {
-                Ok(trusted) => {
+                Ok(pinned) => {
                     record_audit(
                         store,
                         "trust-signer",
                         &validated.manifest,
                         "success",
-                        Some(format!("pinned signer {}", trusted.key_id)),
+                        Some(format!("pinned signer {}", pinned.key_id)),
                     )?;
-                    println!("Pinned signer {} for {}", trusted.key_id, trusted.plugin_id);
+                    println!("Pinned signer {} for {}", pinned.key_id, pinned.plugin_id);
                     println!(
                         "Future installs and updates for this plugin must be signed by {}. Re-run `plugin trust-signer` only to trust a replacement key you intend to use.",
-                        trusted.key_id
+                        pinned.key_id
                     );
                     println!("This is a local key pin, not publisher identity verification.");
                 }
