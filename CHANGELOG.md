@@ -249,11 +249,16 @@ stable release exists yet.
   `plugin trust-signer <signed-package>` explicitly replaces the pin, and
   removing the last installed version clears it. The pin is local mutable state,
   not publisher identity or revocation.
-- Per-capability v1 request payload schemas enforced before dispatch: read
+- Per-capability v1 request payload schemas enforced before dispatch and
+  successful handler response schemas enforced before returning: read
   capabilities accept only an empty JSON object, `notifications.create` accepts
-  only bounded `title` and `message` fields, unexpected fields are rejected and
-  audited as failures, and manifest-only `ui.panel`/`ui.command` contributions
-  cannot be host-called or registered as handlers.
+  only bounded `title` and `message` fields, unexpected or mistyped fields are
+  rejected and audited as failures, and manifest-only `ui.panel`/`ui.command`
+  contributions cannot be host-called or registered as handlers.
+- `git.status.read` responses are sanitized to documented Git fields with
+  zero-defaulted counts and `changedFiles` defaulting to `[]`; `changedFileDetails`,
+  `recentCommits`, and other project fields are excluded and rejected by the
+  response schema.
 - Rust guest SDK, plugin CLI, template, schemas, and developer documentation.
 - Trusted publisher identity, verified publisher rotation or revocation,
   process-level isolation, cancellation or containment for timed-out handler

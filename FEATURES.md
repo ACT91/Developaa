@@ -221,8 +221,9 @@ cargo run -p developaa-daemon --bin developaa -- doctor
 ## Plugin development tools
 
 Developaa has a local plugin workflow based on Wasmtime WASM components. The
-host validates `.dap` packages and hashes, stores capabilities granted per
-plugin, applies fuel/memory/table/payload limits, enforces a 64-call
+host validates `.dap` packages and hashes, validates v1 capability request and
+response payload schemas, stores capabilities granted per plugin, applies
+fuel/memory/table/payload limits, enforces a 64-call
 per-invocation host capability quota and a two-second per-call host-handler
 deadline with audited timeout, panic, and excess-call failures, and provides
 only registered host capabilities. WASI runs without filesystem preopens,
@@ -242,9 +243,14 @@ remain requested, report new permission requests for approval, and keep
 previously declined capabilities declined. Two first-party plugins exercise
 workspace/diagnostic reads and Git status/notification/UI contributions. A Rust
 guest SDK crate and a plugin template are included in the repository. The host
-validates v1 request payload schemas before dispatch: read capabilities accept
-only an empty JSON object, `notifications.create` accepts only bounded `title`
-and `message` strings, and manifest UI contributions cannot be host-called. The
+validates v1 request payload schemas before dispatch and handler response
+schemas before returning a result: read capabilities accept only an empty JSON
+object, `notifications.create` accepts only bounded `title` and `message`
+strings, missing or unexpected response fields fail the call and are audited,
+and manifest UI contributions cannot be host-called. `git.status.read` responses
+include only documented Git fields, defaulting counts to zero and `changedFiles`
+to `[]`, and omit `changedFileDetails`, `recentCommits`, and other project
+fields. The
 [plugin developer guide](docs/plugins/README.md) covers scaffolding, packaging,
 signing, signer pinning, installation, testing, and the v1 manifest and
 capability reference.
@@ -361,10 +367,11 @@ but no independent review has been completed.
 Local package signatures, per-plugin local signer pinning with explicit
 replacement, plugin update/rollback, lifecycle audit logs, a guest
 wall-clock timeout, a two-second per-call host-handler deadline with worker-thread
-dispatch, a 64-call per-invocation host capability quota, and in-process
+dispatch, a 64-call per-invocation host capability quota, v1 request/response
+schema validation with `git.status.read` sanitization, and in-process
 adversarial runtime fixtures for denied host calls, timed-out or panicking
-handlers, malformed payloads, excess calls, resource limits, traps, and
-blocked filesystem/network access are implemented. Trusted plugin publisher
+handlers, malformed request/response payloads, excess calls, resource limits,
+traps, and blocked filesystem/network access are implemented. Trusted plugin publisher
 identity, verified publisher rotation or revocation, process-level isolation,
 cancellation or containment for timed-out handler workers, an independent
 security review (packet prepared, no reviewer engaged), and the external

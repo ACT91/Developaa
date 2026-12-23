@@ -417,9 +417,12 @@ dependency-aware impact analysis are future work.
 
 The repository now includes a local Wasmtime plugin host, Rust SDK crate,
 plugin CLI and template, local installation UI, and two internal WASM plugins.
-The runtime applies fuel and memory limits and routes only individually granted
-capabilities. Plugin packages remain unsigned, publisher verification and
-update/rollback are unavailable, and external security review remains a gate.
+The runtime applies fuel and memory limits, validates v1 request and response
+schemas (sanitizing `git.status.read` responses to documented Git fields), and
+routes only individually granted capabilities. Local signing, per-plugin signer
+pinning, update/rollback, and an audit log exist; trusted publisher verification,
+process-level isolation, handler cancellation or containment, and external
+security review remain gates.
 
 The external Developer Preview must pass before marketplace work begins. See
 [the plugin architecture](../architecture/plugins.md) for the implementation
@@ -547,7 +550,8 @@ API/database mutations and query execution, service controls, source viewing,
 and network dependency checks remain desktop-only. The host supports local
 package installation, execution, local signing, update/rollback, a lifecycle
 audit log, a guest wall-clock timeout, a two-second per-call host-handler
-deadline with audited timeout and panic failures, and in-process adversarial
+deadline with audited timeout and panic failures, request/response schema
+validation with Git response sanitization, and in-process adversarial
 runtime tests. The external Developer Preview is not ready: trusted publisher
 verification, process-level isolation, cancellation or containment for timed-out
 host-handler workers, external security review, and a preview with

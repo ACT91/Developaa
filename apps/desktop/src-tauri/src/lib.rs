@@ -22,9 +22,9 @@ use developaa_environment::environment::{self, EnvironmentSnapshot};
 use developaa_environment::ports::{collect_listening_ports, ListeningPort};
 use developaa_ipc::{IpcListener, IpcServer, IpcServerConfig};
 use developaa_plugins::{
-    append_audit_event, install_package_with_grants, is_plugin_active, is_plugin_enabled,
-    list_installed, notification_content, project_metadata_payload, read_audit_log,
-    read_permissions, set_active_version, set_plugin_enabled, uninstall_package,
+    append_audit_event, git_status_payload, install_package_with_grants, is_plugin_active,
+    is_plugin_enabled, list_installed, notification_content, project_metadata_payload,
+    read_audit_log, read_permissions, set_active_version, set_plugin_enabled, uninstall_package,
     validate_installed_package, validate_package, AuditEvent, CapabilityRouter, PluginManifest,
     PluginPermissions, PluginSignature, WasmPluginHost,
 };
@@ -2408,8 +2408,9 @@ async fn run_plugin(
     }
 
     let dashboard = state.core.dashboard().await;
-    let projects =
-        project_metadata_payload(&serde_json::to_value(&dashboard.projects).map_err(|error| error.to_string())?);
+    let dashboard_projects =
+        serde_json::to_value(&dashboard.projects).map_err(|error| error.to_string())?;
+    let projects = project_metadata_payload(&dashboard_projects);
     let mut diagnostics = Vec::new();
     for project in &dashboard.projects {
         let snapshot = state
@@ -2427,21 +2428,7 @@ async fn run_plugin(
     }
     let projects_for_router = projects.clone();
     let diagnostics_for_router = serde_json::Value::Array(diagnostics);
-    let git_for_router = serde_json::Value::Array(
-        dashboard
-            .projects
-            .iter()
-            .filter_map(|project| {
-                project.git.as_ref().map(|git| {
-                    serde_json::json!({
-                        "workspaceId": project.id,
-                        "projectName": project.name,
-                        "git": git,
-                    })
-                })
-            })
-            .collect(),
-    );
+    let git_for_router = git_status_payload(&dashboard_projects);
 
     let mut router = CapabilityRouter::new();
     for capability in &permissions.granted_capabilities {

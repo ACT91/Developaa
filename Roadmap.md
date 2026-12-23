@@ -206,8 +206,8 @@ These are not hidden defects; they are the remaining scope.
 | Release engineering | Hosted CI and clean-install smoke confirmed; publish signed packages; updater; independent security review | M2 |
 | Daily workflows | Remaining dependency intelligence; runtime profiles, database drivers/profiles/schema/history/export/cancellation, first-run onboarding, API persistence, service restart/lifecycle/listener reliability, persisted service logs, explicit HTTP health probes, container inspection and confirmed lifecycle controls, and cross-project search are complete | M3 |
 | Reach | Read-only task-oriented CLI, connector protocol hardening, conformance kit, connector guide, and JetBrains and Neovim connectors implemented; M4 release distribution remains tied to M2 gates | M4 |
-| Plugin contracts | ADRs, v1 manifest/capability schemas, and per-capability host request payload validation exist; external threat-model review remains | M5 |
-| Plugin runtime | WASM host, capability router, package validation, resource limits (including the per-invocation host-call quota), guest wall-clock timeout, host-handler deadlines, local lifecycle, permission UI, local signatures, audit log, update/rollback, and in-process adversarial runtime fixtures; trusted publisher keys, process-level isolation, handler cancellation or containment, and external review remain | M6 |
+| Plugin contracts | ADRs, v1 manifest/capability schemas, per-capability host request/response payload validation, and a sanitized `git.status.read` response exist; external threat-model review remains | M5 |
+| Plugin runtime | WASM host, capability router with request/response schema validation, package validation, resource limits (including the per-invocation host-call quota), guest wall-clock timeout, host-handler deadlines, local lifecycle, permission UI, local signatures, audit log, update/rollback, and in-process adversarial runtime fixtures; trusted publisher keys, process-level isolation, handler cancellation or containment, and external review remain | M6 |
 | Internal proof | Two internal plugins run through the host; broaden capability and failure coverage | M7 |
 | Developer kit | Rust SDK crate, plugin CLI, template, validation, local install, local signing, update/rollback, audit, docs; public SDK release, trusted publisher keys, external preview remain | M8 |
 | Marketplace | Registry service, publisher identity, review pipeline, discovery, updates, suspension, policy | M9 |
@@ -636,7 +636,7 @@ open.
 
 ### Milestone 5 — Plugin contracts and threat model
 
-**Status:** ADRs, v1 schemas, deterministic package archive rules, per-capability host request payload validation, and local plugin-ID signer pinning implemented; external threat-model review remains
+**Status:** ADRs, v1 schemas, deterministic package archive rules, per-capability host request/response payload validation, sanitized `git.status.read` responses, and local plugin-ID signer pinning implemented; external threat-model review remains
 **Relative size:** M, mostly design and specification
 **Depends on:** nothing technically, but M1 storage decisions should be
 understood
@@ -671,11 +671,13 @@ The decisions constrain the implemented local host and identify controls still r
    `git.status.read`, `notifications.create`, `ui.panel`, and `ui.command`.
    Host handlers are registered explicitly; see
    `schemas/plugins/capability-v1.schema.json`. Operation-specific request
-   payload definitions are in the schema's `hostCallPayloads`: read capabilities
-   require an empty JSON object, `notifications.create` requires only bounded
-   `title` and `message` strings, and `ui.panel`/`ui.command` are manifest-only
-   contributions that cannot be host-called. The router validates these shapes
-   and grants before dispatch.
+   payload definitions are in `$defs.hostCallPayloads` and response definitions
+   in `$defs.hostCallResponses`: read capabilities require an empty JSON object,
+   `notifications.create` requires only bounded `title` and `message` strings,
+   and `ui.panel`/`ui.command` are manifest-only contributions that cannot be
+   host-called. The router validates request shapes and grants before dispatch,
+   validates successful handler responses before returning them, and sanitizes
+   `git.status.read` to documented Git fields only.
    Defer process execution, credential access, source reading, arbitrary
    filesystem access, and native plugins until each has its own boundary and
    threat review. A permission that cannot be enforced must not ship.
@@ -698,7 +700,7 @@ The decisions constrain the implemented local host and identify controls still r
 #### Definition of done
 
 - Manifest schema validates example packages and rejects malformed ones.
-- Capability IDs, versions, requested grants, UI contributions, and per-capability host-call request payloads are schema-defined. The host validates request shapes and notification byte limits before dispatch, rejects unexpected fields, and prevents host calls to manifest-only UI capabilities.
+- Capability IDs, versions, requested grants, UI contributions, and per-capability host-call request and response payloads are schema-defined. The host validates request shapes and notification byte limits before dispatch, validates handler response shapes before returning them, rejects unexpected fields in either direction, prevents host calls to manifest-only UI capabilities, and excludes undocumented Git fields from `git.status.read`.
 - Permission names, risk levels, and approval rules are written down.
 - The threat model and abuse cases are reviewed.
 - The UI contribution model has an implementation plan that does not expose the
@@ -709,7 +711,7 @@ The decisions constrain the implemented local host and identify controls still r
 
 ### Milestone 6 — Plugin host and sandbox
 
-**Status:** Core host, deterministic local package archives, local lifecycle, local signatures with per-plugin signer pinning and explicit replacement, audit log, update/rollback, guest wall-clock timeout, host-handler deadlines, per-invocation host-call quota, and in-process adversarial runtime fixtures implemented; trusted publisher keys, verified revocation, process isolation, handler cancellation or containment, and external review remain
+**Status:** Core host, deterministic local package archives, local lifecycle, local signatures with per-plugin signer pinning and explicit replacement, audit log, update/rollback, guest wall-clock timeout, host-handler deadlines, per-invocation host-call quota, request/response schema validation with Git response sanitization, and in-process adversarial runtime fixtures implemented; trusted publisher keys, verified revocation, process isolation, handler cancellation or containment, and external review remain
 **Relative size:** XL
 **Depends on:** M5
 **Why it matters:** This is the security boundary. A plugin host that only works
@@ -790,6 +792,7 @@ for cooperative plugins is not a host; it is a suggestion.
 
 - Internal unsigned test packages install, run, disable, enable, and uninstall. A signed scaffolded package exercises install, update, rollback, and audit; local Ed25519 signing, per-plugin signer pinning, mismatch rejection, explicit signer replacement, and verification pass end-to-end tests.
 - Undeclared or ungranted capability calls are denied and written to the local audit log.
+- Capability requests and successful handler responses are validated against the v1 schemas; invalid shapes become audited failures, and `git.status.read` omits `changedFileDetails`, `recentCommits`, and other undocumented fields.
 - Fuel exhaustion and guest traps are surfaced as invocation failures. Tests cover fuel exhaustion, instantiation and growing past the 32 MiB memory cap, oversized output, missing or malformed exports, denied, failed, timed-out, and panicking capability calls with audit events, per-invocation host-call quota rejection with single-excess auditing, empty filesystem preopens, blocked TCP creation, and a guest wall-clock timeout; Wasmtime, disconnected handler threads, and in-process isolation risks remain.
 - Resource limits are enforced and tested. The guest wall-clock timeout covers guest execution and not package compilation; each host capability call has a separate two-second dispatch deadline, the router caps host calls at 64 per invocation by default, but a timed-out handler worker may continue detached until process-level isolation or cancellation exists.
 - No plugin storage capability is exposed in v1.
@@ -1159,9 +1162,9 @@ Start with these, in order:
    packet is prepared, but no reviewer has completed a report**
 3. Write the plugin ADR set: runtime, package, manifest, capabilities,
    permissions, UI contributions, signing, and lifecycle. **M5 — design recorded; implementation limits documented**
-4. Publish manifest v1 JSON Schema and capability v1 definitions. **M5 — operation-specific host-call request payload definitions and host validation implemented; schemas available in-repository, public publication pending**
+4. Publish manifest v1 JSON Schema and capability v1 definitions. **M5 — operation-specific host-call request/response payload definitions and host validation implemented; schemas available in-repository, public publication pending**
 5. Complete the plugin threat model, including adversarial fixtures. **M5/M6 — local threat-model limits documented; in-process adversarial runtime fixtures implemented; external review pending**
-6. Build the `developaa-plugins` host boundary and WASM capability router. **M6 — core host, local signatures, audit, fuel/memory/output limits, guest wall-clock timeout, per-call host-handler deadlines, per-invocation host-call quota, rollback, and adversarial runtime fixtures implemented; trusted publisher keys, process isolation, handler cancellation or containment, and external review remain**
+6. Build the `developaa-plugins` host boundary and WASM capability router. **M6 — core host, local signatures, audit, fuel/memory/output limits, guest wall-clock timeout, per-call host-handler deadlines, per-invocation host-call quota, request/response schema validation, Git response sanitization, rollback, and adversarial runtime fixtures implemented; trusted publisher keys, process isolation, handler cancellation or containment, and external review remain**
 7. Ship one read-only internal plugin and one action internal plugin. **M7 — both implemented; lifecycle execution verification in CI**
 8. Publish the SDK, CLI, templates, docs, signing, and local install flow. **M8 — local tooling and signed packages exist; public SDK release and external preview remain**
 9. Complete the external Developer Preview and fix every blocker. **M8 gate — not started**

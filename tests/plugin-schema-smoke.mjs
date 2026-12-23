@@ -43,6 +43,69 @@ assert.deepEqual(hostCallPayloads.properties["notifications.create"], {
 });
 assert.ok(!("ui.panel" in hostCallPayloads.properties));
 assert.ok(!("ui.command" in hostCallPayloads.properties));
+const hostCallResponses = capability.$defs.hostCallResponses;
+assert.equal(hostCallResponses.additionalProperties, false);
+assert.deepEqual(Object.keys(hostCallResponses.properties).sort(), [
+  "diagnostics.read",
+  "git.status.read",
+  "notifications.create",
+  "workspace.projects.read",
+]);
+assert.deepEqual(hostCallResponses.properties["workspace.projects.read"], {
+  $ref: "#/$defs/workspaceProjectsReadResponse",
+});
+assert.deepEqual(hostCallResponses.properties["diagnostics.read"], {
+  $ref: "#/$defs/diagnosticsReadResponse",
+});
+assert.deepEqual(hostCallResponses.properties["git.status.read"], {
+  $ref: "#/$defs/gitStatusReadResponse",
+});
+assert.deepEqual(hostCallResponses.properties["notifications.create"], {
+  $ref: "#/$defs/notificationCreateResponse",
+});
+assert.ok(!("ui.panel" in hostCallResponses.properties));
+assert.ok(!("ui.command" in hostCallResponses.properties));
+assert.deepEqual(capability.$defs.projectMetadata.required, ["id", "name"]);
+assert.equal(capability.$defs.projectMetadata.additionalProperties, false);
+assert.deepEqual(capability.$defs.workspaceProjectsReadResponse.items, {
+  $ref: "#/$defs/projectMetadata",
+});
+assert.equal(
+  capability.$defs.diagnosticsReadResponse.items.properties.diagnostic.properties.severity.enum.includes(
+    "warning"
+  ),
+  true
+);
+const gitResponseSchema = capability.$defs.gitStatusReadResponse.items.properties.git;
+const gitResponseProperties = gitResponseSchema.properties;
+assert.ok(!("changedFileDetails" in gitResponseProperties));
+assert.ok(!("recentCommits" in gitResponseProperties));
+for (const field of [
+  "isRepository",
+  "ahead",
+  "behind",
+  "staged",
+  "modified",
+  "untracked",
+  "deleted",
+  "renamed",
+  "changedFiles",
+  "collectedAt",
+]) {
+  assert.ok(gitResponseSchema.required.includes(field), `git response requires ${field}`);
+}
+assert.ok(!gitResponseSchema.required.includes("branch"));
+assert.ok(!gitResponseSchema.required.includes("upstream"));
+const diagnosticSchema =
+  capability.$defs.diagnosticsReadResponse.items.properties.diagnostic;
+assert.deepEqual(diagnosticSchema.required, [
+  "file",
+  "severity",
+  "message",
+  "line",
+  "column",
+]);
+assert.equal(capability.$defs.notificationCreateResponse.properties.delivered.const, true);
 assert.equal(signature.properties.algorithm.const, "ed25519");
 assert.equal(signature.properties.keyId.pattern, "^ed25519:[0-9a-f]{16}$");
 assert.deepEqual(signature.required, [
