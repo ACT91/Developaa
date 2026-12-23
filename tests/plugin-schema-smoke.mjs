@@ -14,6 +14,35 @@ assert.equal(manifest.properties.runtime.const, "wasm32-wasip2");
 assert.deepEqual(manifest.properties.capabilities.items, { $ref: "capability-v1.schema.json#/$defs/capabilityRequest" });
 assert.ok(capability.$defs.capabilityRequest.properties.id.enum.includes("workspace.projects.read"));
 assert.ok(!capability.$defs.capabilityRequest.properties.id.enum.includes("process.exec"));
+assert.deepEqual(capability.$defs.emptyHostCallPayload, {
+  description:
+    "Request payload for parameterless host-callable capabilities. The host requires an empty JSON object and rejects unexpected fields.",
+  type: "object",
+  additionalProperties: false,
+  maxProperties: 0,
+});
+assert.deepEqual(capability.$defs.notificationCreatePayload.required, ["title", "message"]);
+assert.equal(capability.$defs.notificationCreatePayload.additionalProperties, false);
+assert.equal(capability.$defs.notificationCreatePayload.properties.title.pattern, "\\S");
+assert.equal(capability.$defs.notificationCreatePayload.properties.message.maxLength, 500);
+const hostCallPayloads = capability.$defs.hostCallPayloads;
+assert.equal(hostCallPayloads.additionalProperties, false);
+assert.deepEqual(Object.keys(hostCallPayloads.properties).sort(), [
+  "diagnostics.read",
+  "git.status.read",
+  "notifications.create",
+  "workspace.projects.read",
+]);
+for (const capabilityId of ["workspace.projects.read", "diagnostics.read", "git.status.read"]) {
+  assert.deepEqual(hostCallPayloads.properties[capabilityId], {
+    $ref: "#/$defs/emptyHostCallPayload",
+  });
+}
+assert.deepEqual(hostCallPayloads.properties["notifications.create"], {
+  $ref: "#/$defs/notificationCreatePayload",
+});
+assert.ok(!("ui.panel" in hostCallPayloads.properties));
+assert.ok(!("ui.command" in hostCallPayloads.properties));
 assert.equal(signature.properties.algorithm.const, "ed25519");
 assert.equal(signature.properties.keyId.pattern, "^ed25519:[0-9a-f]{16}$");
 assert.deepEqual(signature.required, [

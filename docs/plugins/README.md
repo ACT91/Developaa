@@ -98,7 +98,11 @@ A plugin exports one `run` function. It may request these capabilities:
 A plugin cannot receive arguments, keep background timers, open a network
 connection, read an arbitrary file, execute a process, or write to the Developaa
 database. Every capability call is checked against the manifest and the saved
-grant at call time.
+grant at call time. The host validates v1 request payloads against
+[`capability-v1.schema.json`](../../schemas/plugins/capability-v1.schema.json):
+read capabilities require `{}`, `notifications.create` requires only bounded
+`title` and `message` strings, and `ui.panel`/`ui.command` are manifest
+contributions that cannot be host-called.
 
 ## Release gates
 
@@ -108,7 +112,6 @@ The plugin platform is not ready for third-party distribution until it has:
 - an external security review;
 - process-level isolation or equivalent containment, plus cancellation or
   containment for timed-out host-handler workers;
-- per-capability payload-schema validation;
 - hosted cross-platform CI and signed installers;
 - an external Developer Preview with developers who are not contributors.
 

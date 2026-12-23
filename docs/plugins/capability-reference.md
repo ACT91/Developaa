@@ -53,10 +53,11 @@ interface host {
 }
 ```
 
-The payload and successful response are JSON strings. Send a JSON object even
-for read capabilities; `{}` is conventional. Read handlers ignore payload
-contents, but the payload still has to be valid JSON. The guest SDK helper wraps
-encoding and decoding:
+The payload and successful response are JSON strings. Every request payload
+must match the schema for its capability: read capabilities accept only an empty
+JSON object, and `notifications.create` accepts only `title` and `message`.
+Unexpected fields are rejected. The guest SDK helper wraps encoding and
+decoding:
 
 ```rust
 let projects = call_json(
@@ -73,11 +74,13 @@ Limits:
 - Capability calls are synchronous; a plugin cannot start a background task.
 - A denied call returns an error string to the guest and is audited as `denied`.
   A handler failure returns an error string and is audited as `failed`.
-- An unsupported capability, malformed JSON, oversized payload, or missing host
-  handler returns an error. It is not silently ignored.
+- An unsupported capability, malformed JSON, oversized payload, missing host
+  handler, or payload that does not match the documented request shape returns
+  an error. It is not silently ignored.
 
-The host does not parse operation-specific schemas beyond the checks documented
-below. The guest must handle missing or unexpected fields defensively.
+The host validates request payloads against the capability schemas below.
+Response shapes are host-handler contracts; the guest must still handle missing
+or unexpected fields defensively.
 
 ## Read capabilities
 
@@ -87,7 +90,7 @@ Risk: medium. Reveals registered project identities, local root paths, language,
 framework, IDE metadata, and availability. It does not return Git details, editor
 activity, or analysis details.
 
-Request: `{}` (contents ignored).
+Request: `{}` (an empty JSON object; no other fields are accepted).
 
 Response: an array of project metadata objects:
 
@@ -119,7 +122,7 @@ capabilities. Do not assume a field exists just because the desktop displays it.
 Risk: medium. Reveals diagnostic messages and file paths. It does not return
 source contents.
 
-Request: `{}` (contents ignored).
+Request: `{}` (an empty JSON object; no other fields are accepted).
 
 Response: an array with one entry per diagnostic across all registered projects:
 
@@ -150,7 +153,7 @@ contribute no entries.
 Risk: medium. Reveals branch names, upstream names, change counts, and changed
 file paths. It does not return file contents or diffs.
 
-Request: `{}` (contents ignored).
+Request: `{}` (an empty JSON object; no other fields are accepted).
 
 Response: an array with Git state for each registered repository:
 
@@ -197,9 +200,10 @@ Request:
 }
 ```
 
-`title` must be a non-empty string of at most 80 UTF-8 bytes. `message` must be a
-string of at most 500 UTF-8 bytes. The payload must be a JSON object. Successful
-response:
+`title` must be a string containing non-whitespace text and at most 80 UTF-8
+bytes. `message` must be a string of at most 500 UTF-8 bytes. The payload must be
+a JSON object containing only these two fields; unexpected fields are rejected.
+Successful response:
 
 ```json
 { "delivered": true }
@@ -257,9 +261,10 @@ add a native sidecar or a second IPC channel to work around the host.
 Every invocation is subject to the host limits: 10 million fuel units, a
 five-second guest wall-clock timeout including instantiation, 32 MiB of guest
 memory, 16 MiB component size, and 1 MiB payload/output limits. Each host
-capability call also has a two-second handler deadline by default. Exceeding a
-guest limit, trapping, or a host-handler timeout or panic produces a capability
-or invocation failure and a `failed` audit event.
+capability call also has a two-second handler deadline by default. A granted
+capability call with an invalid request shape, an exceeded guest limit, a trap,
+or a host-handler timeout or panic produces a capability or invocation failure
+and a `failed` audit event.
 
 The guest timeout stops runaway guest code. It does not interrupt a running host
 handler, and it does not cover package validation or component compilation. The

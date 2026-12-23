@@ -206,7 +206,7 @@ These are not hidden defects; they are the remaining scope.
 | Release engineering | Hosted CI and clean-install smoke confirmed; publish signed packages; updater; independent security review | M2 |
 | Daily workflows | Remaining dependency intelligence; runtime profiles, database drivers/profiles/schema/history/export/cancellation, first-run onboarding, API persistence, service restart/lifecycle/listener reliability, persisted service logs, explicit HTTP health probes, container inspection and confirmed lifecycle controls, and cross-project search are complete | M3 |
 | Reach | Read-only task-oriented CLI, connector protocol hardening, conformance kit, connector guide, and JetBrains and Neovim connectors implemented; M4 release distribution remains tied to M2 gates | M4 |
-| Plugin contracts | ADRs and v1 manifest/capability schemas exist; external threat-model review remains | M5 |
+| Plugin contracts | ADRs, v1 manifest/capability schemas, and per-capability host request payload validation exist; external threat-model review remains | M5 |
 | Plugin runtime | WASM host, capability router, package validation, resource limits, guest wall-clock timeout, host-handler deadlines, local lifecycle, permission UI, local signatures, audit log, update/rollback, and in-process adversarial runtime fixtures; trusted publisher keys, process-level isolation, handler cancellation or containment, and external review remain | M6 |
 | Internal proof | Two internal plugins run through the host; broaden capability and failure coverage | M7 |
 | Developer kit | Rust SDK crate, plugin CLI, template, validation, local install, local signing, update/rollback, audit, docs; public SDK release, trusted publisher keys, external preview remain | M8 |
@@ -636,7 +636,7 @@ open.
 
 ### Milestone 5 — Plugin contracts and threat model
 
-**Status:** ADRs and v1 schemas recorded; threat-model review remains
+**Status:** ADRs, v1 schemas, and per-capability host request payload validation implemented; external threat-model review remains
 **Relative size:** M, mostly design and specification
 **Depends on:** nothing technically, but M1 storage decisions should be
 understood
@@ -668,7 +668,12 @@ The decisions constrain the implemented local host and identify controls still r
    The implemented v1 set is `workspace.projects.read`, `diagnostics.read`,
    `git.status.read`, `notifications.create`, `ui.panel`, and `ui.command`.
    Host handlers are registered explicitly; see
-   `schemas/plugins/capability-v1.schema.json`.
+   `schemas/plugins/capability-v1.schema.json`. Operation-specific request
+   payload definitions are in the schema's `hostCallPayloads`: read capabilities
+   require an empty JSON object, `notifications.create` requires only bounded
+   `title` and `message` strings, and `ui.panel`/`ui.command` are manifest-only
+   contributions that cannot be host-called. The router validates these shapes
+   and grants before dispatch.
    Defer process execution, credential access, source reading, arbitrary
    filesystem access, and native plugins until each has its own boundary and
    threat review. A permission that cannot be enforced must not ship.
@@ -691,7 +696,7 @@ The decisions constrain the implemented local host and identify controls still r
 #### Definition of done
 
 - Manifest schema validates example packages and rejects malformed ones.
-- Capability IDs, versions, requested grants, and UI contributions are schema-defined. Basic host-side request shape and notification byte-limit checks are implemented; full operation-specific payload schemas remain incomplete.
+- Capability IDs, versions, requested grants, UI contributions, and per-capability host-call request payloads are schema-defined. The host validates request shapes and notification byte limits before dispatch, rejects unexpected fields, and prevents host calls to manifest-only UI capabilities.
 - Permission names, risk levels, and approval rules are written down.
 - The threat model and abuse cases are reviewed.
 - The UI contribution model has an implementation plan that does not expose the
@@ -1141,7 +1146,7 @@ Start with these, in order:
    packet is prepared, but no reviewer has completed a report**
 3. Write the plugin ADR set: runtime, package, manifest, capabilities,
    permissions, UI contributions, signing, and lifecycle. **M5 — design recorded; implementation limits documented**
-4. Publish manifest v1 JSON Schema and capability v1 definitions. **M5 — schemas available in-repository; public publication pending**
+4. Publish manifest v1 JSON Schema and capability v1 definitions. **M5 — operation-specific host-call request payload definitions and host validation implemented; schemas available in-repository, public publication pending**
 5. Complete the plugin threat model, including adversarial fixtures. **M5/M6 — local threat-model limits documented; in-process adversarial runtime fixtures implemented; external review pending**
 6. Build the `developaa-plugins` host boundary and WASM capability router. **M6 — core host, local signatures, audit, fuel/memory/output limits, guest wall-clock timeout, per-call host-handler deadlines, rollback, and adversarial runtime fixtures implemented; trusted publisher keys, process isolation, handler cancellation or containment, and external review remain**
 7. Ship one read-only internal plugin and one action internal plugin. **M7 — both implemented; lifecycle execution verification in CI**

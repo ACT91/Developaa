@@ -232,6 +232,11 @@ stable release exists yet.
 - Local Ed25519 package signing, install, update, rollback, enable/disable, and
   uninstall.
 - Local lifecycle audit log and host-rendered panels and commands.
+- Per-capability v1 request payload schemas enforced before dispatch: read
+  capabilities accept only an empty JSON object, `notifications.create` accepts
+  only bounded `title` and `message` fields, unexpected fields are rejected and
+  audited as failures, and manifest-only `ui.panel`/`ui.command` contributions
+  cannot be host-called or registered as handlers.
 - Rust guest SDK, plugin CLI, template, schemas, and developer documentation.
 - Trusted publisher identity, process-level isolation, cancellation or
   containment for timed-out handler workers, marketplace distribution, and an

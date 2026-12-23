@@ -584,17 +584,21 @@ depth, so a developer should still review the preview before sharing it.
 
 Developaa runs local `.dap` packages as WebAssembly components through Wasmtime.
 The host validates manifests and file hashes, checks each capability call
-against persisted per-plugin grants, and applies fuel, memory, instance, table,
-and payload limits.
+against persisted per-plugin grants and the v1 request payload schema, and
+applies fuel, memory, instance, table, and payload limits. Read capabilities
+accept only an empty JSON object, `notifications.create` accepts only bounded
+`title` and `message` strings with no unexpected fields, and manifest-only
+`ui.panel`/`ui.command` contributions cannot be host-called.
 
 The configured WASI context has no filesystem preopens, inherited standard
 streams, environment variables, arguments, TCP, or UDP access. Host callbacks
 expose only registered versioned capabilities. Plugins do not receive raw
 Tauri commands, arbitrary filesystem paths, credentials, or the local IPC token.
 Each capability dispatch waits up to a two-second default handler deadline;
-timeouts and panics become failed capability calls recorded in the local plugin
-audit log without payloads. A timed-out handler cannot be forcibly cancelled and
-may continue detached on its worker thread.
+invalid request payload shapes, timeouts, and panics become failed capability
+calls recorded in the local plugin audit log without payloads. A timed-out
+handler cannot be forcibly cancelled and may continue detached on its worker
+thread.
 
 This is a development sandbox boundary, not a security certification. Plugins
 execute in the application process; resource limits and WASM isolation do not

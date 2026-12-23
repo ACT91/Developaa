@@ -638,14 +638,17 @@ fn valid_semver(version: &str) -> bool {
 }
 
 pub fn supported_capability(id: &str) -> bool {
+    host_callable_capability(id) || matches!(id, "ui.panel" | "ui.command")
+}
+
+/// Capabilities callable through `developaa:plugin/host@1.0.0.call`.
+///
+/// `ui.panel` and `ui.command` are declarative manifest contributions and
+/// cannot be called through the host interface.
+pub fn host_callable_capability(id: &str) -> bool {
     matches!(
         id,
-        "workspace.projects.read"
-            | "diagnostics.read"
-            | "git.status.read"
-            | "ui.panel"
-            | "ui.command"
-            | "notifications.create"
+        "workspace.projects.read" | "diagnostics.read" | "git.status.read" | "notifications.create"
     )
 }
 
@@ -656,9 +659,22 @@ pub const MAX_NOTIFICATION_MESSAGE_BYTES: usize = 500;
 
 /// Extract and validate the title and message of a `notifications.create`
 /// request. Both hosts use this so the accepted request shape cannot drift from
-/// the router's validation.
+/// the router's validation. Only `title` and `message` are accepted.
 pub fn notification_content(payload: &serde_json::Value) -> Result<(&str, &str)> {
-    let title = payload
+    let object = payload.as_object().ok_or_else(|| {
+        PluginError::InvalidCapabilityPayload(
+            "notifications.create expects a JSON object request".into(),
+        )
+    })?;
+    if let Some(field) = object
+        .keys()
+        .find(|field| !matches!(field.as_str(), "title" | "message"))
+    {
+        return Err(PluginError::InvalidCapabilityPayload(format!(
+            "notifications.create request has unexpected field: {field}"
+        )));
+    }
+    let title = object
         .get("title")
         .and_then(serde_json::Value::as_str)
         .filter(|value| !value.trim().is_empty() && value.len() <= MAX_NOTIFICATION_TITLE_BYTES)
@@ -667,7 +683,7 @@ pub fn notification_content(payload: &serde_json::Value) -> Result<(&str, &str)>
                 "notification title must be 1 to 80 UTF-8 bytes".into(),
             )
         })?;
-    let message = payload
+    let message = object
         .get("message")
         .and_then(serde_json::Value::as_str)
         .filter(|value| value.len() <= MAX_NOTIFICATION_MESSAGE_BYTES)
@@ -679,25 +695,28 @@ pub fn notification_content(payload: &serde_json::Value) -> Result<(&str, &str)>
     Ok((title, message))
 }
 
-/// Validate the request shape for a callable v1 capability.
+/// Validate the request payload for a callable v1 capability.
 ///
-/// Read capabilities accept any JSON object because their handlers ignore the
-/// request contents. Notifications require a non-empty bounded title and a
-/// bounded message. The `ui.*` capabilities are manifest contributions and have
-/// no host-call request schema.
+/// Read capabilities accept only an empty JSON object. Notifications accept
+/// only a non-whitespace bounded `title` and bounded `message` string. The
+/// `ui.*` capabilities are manifest contributions and have no host-call request
+/// schema.
 pub fn validate_capability_request(capability: &str, payload: &serde_json::Value) -> Result<()> {
     match capability {
         "workspace.projects.read" | "diagnostics.read" | "git.status.read" => {
-            if payload.is_object() {
+            if payload.as_object().is_some_and(|object| object.is_empty()) {
                 Ok(())
             } else {
                 Err(PluginError::InvalidCapabilityPayload(format!(
-                    "{capability} expects a JSON object request"
+                    "{capability} expects an empty JSON object request"
                 )))
             }
         }
         "notifications.create" => notification_content(payload).map(|_| ()),
-        _ => Ok(()),
+        "ui.panel" | "ui.command" => Err(PluginError::InvalidCapabilityPayload(format!(
+            "{capability} is a manifest UI contribution, not a host-call capability"
+        ))),
+        _ => Err(PluginError::UnsupportedCapability(capability.to_string())),
     }
 }
 
@@ -1580,7 +1599,7 @@ impl CapabilityRouter {
         F: Fn(&serde_json::Value) -> Result<serde_json::Value> + Send + Sync + 'static,
     {
         let capability = capability.into();
-        if !supported_capability(&capability) {
+        if !host_callable_capability(&capability) {
             return Err(PluginError::UnsupportedCapability(capability));
         }
         self.handlers.insert(capability, Arc::new(handler));
@@ -1625,12 +1644,12 @@ impl CapabilityRouter {
         {
             return Err(PluginError::PermissionDenied(capability.to_string()));
         }
+        validate_capability_request(capability, payload)?;
         let handler = Arc::clone(
             self.handlers
                 .get(capability)
                 .ok_or_else(|| PluginError::NoHandler(capability.to_string()))?,
         );
-        validate_capability_request(capability, payload)?;
         let result = invoke_handler(capability, handler, payload.clone(), self.handler_timeout)?;
         if serde_json::to_vec(&result)
             .map_err(|error| PluginError::InvalidPackage(error.to_string()))?
@@ -1740,13 +1759,26 @@ mod tests {
 
     #[test]
     fn capability_requests_enforce_the_documented_shapes_and_byte_limits() {
-        assert!(
-            validate_capability_request("workspace.projects.read", &serde_json::json!({})).is_ok()
-        );
-        assert!(matches!(
-            validate_capability_request("workspace.projects.read", &serde_json::json!([])),
-            Err(PluginError::InvalidCapabilityPayload(_))
-        ));
+        for capability in [
+            "workspace.projects.read",
+            "diagnostics.read",
+            "git.status.read",
+        ] {
+            assert!(validate_capability_request(capability, &serde_json::json!({})).is_ok());
+            for invalid in [
+                serde_json::json!([]),
+                serde_json::Value::Null,
+                serde_json::json!({ "unexpected": true }),
+            ] {
+                assert!(
+                    matches!(
+                        validate_capability_request(capability, &invalid),
+                        Err(PluginError::InvalidCapabilityPayload(_))
+                    ),
+                    "{capability} unexpectedly accepted {invalid}"
+                );
+            }
+        }
 
         let at_limit = serde_json::json!({
             "title": "t".repeat(MAX_NOTIFICATION_TITLE_BYTES),
@@ -1780,6 +1812,97 @@ mod tests {
             validate_capability_request("notifications.create", &oversized_message),
             Err(PluginError::InvalidCapabilityPayload(_))
         ));
+
+        for invalid in [
+            serde_json::json!([]),
+            serde_json::json!({ "title": "only a title" }),
+            serde_json::json!({ "message": "only a message" }),
+            serde_json::json!({ "title": "   ", "message": "ok" }),
+            serde_json::json!({ "title": 42, "message": "ok" }),
+            serde_json::json!({ "title": "ok", "message": null }),
+            serde_json::json!({
+                "title": "ok",
+                "message": "ok",
+                "unexpected": true
+            }),
+        ] {
+            assert!(
+                matches!(
+                    validate_capability_request("notifications.create", &invalid),
+                    Err(PluginError::InvalidCapabilityPayload(_))
+                ),
+                "notifications.create unexpectedly accepted {invalid}"
+            );
+        }
+    }
+
+    #[test]
+    fn ui_contributions_are_manifest_only_and_cannot_be_host_called() {
+        for capability in [
+            "workspace.projects.read",
+            "diagnostics.read",
+            "git.status.read",
+            "notifications.create",
+        ] {
+            assert!(host_callable_capability(capability));
+            assert!(supported_capability(capability));
+        }
+        assert!(supported_capability("ui.panel"));
+        assert!(supported_capability("ui.command"));
+        assert!(!host_callable_capability("ui.panel"));
+        assert!(!host_callable_capability("ui.command"));
+
+        let mut router = CapabilityRouter::new();
+        for capability in ["ui.panel", "ui.command"] {
+            assert!(matches!(
+                router.register_handler(capability, |_| Ok(serde_json::json!({}))),
+                Err(PluginError::UnsupportedCapability(_))
+            ));
+            assert!(matches!(
+                validate_capability_request(capability, &serde_json::json!({})),
+                Err(PluginError::InvalidCapabilityPayload(_))
+            ));
+        }
+        router.grant("sample.plugin", "ui.panel").unwrap();
+        assert!(matches!(
+            router.dispatch("sample.plugin", "ui.panel", &serde_json::json!({})),
+            Err(PluginError::InvalidCapabilityPayload(_))
+        ));
+        assert!(matches!(
+            validate_capability_request("process.exec", &serde_json::json!({})),
+            Err(PluginError::UnsupportedCapability(_))
+        ));
+    }
+
+    #[test]
+    fn router_rejects_invalid_request_shapes_and_audits_failed_calls() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path().join("plugins");
+        let mut router = CapabilityRouter::new();
+        router
+            .register_handler("diagnostics.read", |_| Ok(serde_json::json!([])))
+            .unwrap();
+        router.grant("sample.plugin", "diagnostics.read").unwrap();
+        router.enable_audit(&store, "sample.plugin", "1.0.0", "Developaa");
+
+        let error = router
+            .dispatch(
+                "sample.plugin",
+                "diagnostics.read",
+                &serde_json::json!({ "unexpected": true }),
+            )
+            .unwrap_err();
+        assert!(matches!(error, PluginError::InvalidCapabilityPayload(_)));
+
+        let events = read_audit_log(&store, 10).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action, "capability");
+        assert_eq!(events[0].outcome, "failed");
+        assert!(events[0]
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("empty JSON object"));
     }
 
     #[test]

@@ -696,6 +696,38 @@ mod tests {
         assert!(crate::read_audit_log(&store, 10).unwrap().is_empty());
     }
 
+    #[test]
+    fn invalid_capability_payload_shapes_are_rejected_and_audited() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path().join("store");
+        let wasm = host_call_component("diagnostics.read", "[]");
+        let package = package_with_component(directory.path(), &wasm);
+        let mut router = CapabilityRouter::new();
+        router
+            .grant("example.runtime-test", "diagnostics.read")
+            .unwrap();
+        router
+            .register_handler("diagnostics.read", |_| Ok(serde_json::json!([])))
+            .unwrap();
+        router.enable_audit(&store, "example.runtime-test", "1.0.0", "Developaa");
+
+        let output = WasmPluginHost::new()
+            .unwrap()
+            .invoke(&package, router, "run")
+            .unwrap();
+        assert_eq!(output, "failed");
+
+        let events = crate::read_audit_log(&store, 10).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action, "capability");
+        assert_eq!(events[0].outcome, "failed");
+        assert!(events[0]
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("empty JSON object"));
+    }
+
     fn wasi_filesystem_component() -> Vec<u8> {
         component(
             r#"(component

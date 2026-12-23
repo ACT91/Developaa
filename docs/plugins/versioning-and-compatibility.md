@@ -47,7 +47,13 @@ authentic.
 `apiVersion: "1"` may call only the capability IDs and payload shapes documented
 for v1. The host does not provide a compatibility shim for another API version.
 
-Within API v1:
+Within API v1, request payloads are validated against the per-capability
+definitions in
+[`capability-v1.schema.json`](../../schemas/plugins/capability-v1.schema.json):
+read capabilities accept only an empty JSON object, and `notifications.create`
+accepts only bounded `title` and `message` strings with no unexpected fields.
+Adding, removing, or changing request or response payload shapes requires the
+compatibility review described below.
 
 - capability IDs and their version string are exact matches;
 - adding a capability requires a host change, documentation, and permission
