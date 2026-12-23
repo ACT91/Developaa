@@ -191,7 +191,7 @@ These are not hidden defects; they are the remaining scope.
   test. The M4 gate for two additional connectors is met by
   the JetBrains and Neovim connectors (validated locally and configured in hosted
   CI); M2 release distribution gates remain open.
-- The WASM plugin host, manifest validator, capability router, Rust SDK crate, plugin CLI, local install flow, local Ed25519 signatures, update/rollback, lifecycle audit log, and two internal plugins exist. In-process adversarial fixtures cover denied host calls, failed, timed-out, and panicking handlers, malformed payloads, fuel and memory limits, oversized output, traps, missing or malformed exports, empty filesystem preopens, blocked TCP creation, and the guest wall-clock timeout. Trusted publisher verification, process-level isolation, cancellation or containment for timed-out handler workers, external security review, and marketplace are not implemented.
+- The WASM plugin host, manifest validator, capability router, Rust SDK crate, plugin CLI, local install flow, local Ed25519 signatures, update/rollback, lifecycle audit log, and two internal plugins exist. In-process adversarial fixtures cover denied host calls, failed, timed-out, and panicking handlers, malformed payloads, per-invocation host-call quotas, fuel and memory limits, oversized output, traps, missing or malformed exports, empty filesystem preopens, blocked TCP creation, and the guest wall-clock timeout. Trusted publisher verification, process-level isolation, cancellation or containment for timed-out handler workers, external security review, and marketplace are not implemented.
 - There is no AI integration.
 - Sled data and persisted service logs are not encrypted at rest.
 
@@ -207,7 +207,7 @@ These are not hidden defects; they are the remaining scope.
 | Daily workflows | Remaining dependency intelligence; runtime profiles, database drivers/profiles/schema/history/export/cancellation, first-run onboarding, API persistence, service restart/lifecycle/listener reliability, persisted service logs, explicit HTTP health probes, container inspection and confirmed lifecycle controls, and cross-project search are complete | M3 |
 | Reach | Read-only task-oriented CLI, connector protocol hardening, conformance kit, connector guide, and JetBrains and Neovim connectors implemented; M4 release distribution remains tied to M2 gates | M4 |
 | Plugin contracts | ADRs, v1 manifest/capability schemas, and per-capability host request payload validation exist; external threat-model review remains | M5 |
-| Plugin runtime | WASM host, capability router, package validation, resource limits, guest wall-clock timeout, host-handler deadlines, local lifecycle, permission UI, local signatures, audit log, update/rollback, and in-process adversarial runtime fixtures; trusted publisher keys, process-level isolation, handler cancellation or containment, and external review remain | M6 |
+| Plugin runtime | WASM host, capability router, package validation, resource limits (including the per-invocation host-call quota), guest wall-clock timeout, host-handler deadlines, local lifecycle, permission UI, local signatures, audit log, update/rollback, and in-process adversarial runtime fixtures; trusted publisher keys, process-level isolation, handler cancellation or containment, and external review remain | M6 |
 | Internal proof | Two internal plugins run through the host; broaden capability and failure coverage | M7 |
 | Developer kit | Rust SDK crate, plugin CLI, template, validation, local install, local signing, update/rollback, audit, docs; public SDK release, trusted publisher keys, external preview remain | M8 |
 | Marketplace | Registry service, publisher identity, review pipeline, discovery, updates, suspension, policy | M9 |
@@ -707,7 +707,7 @@ The decisions constrain the implemented local host and identify controls still r
 
 ### Milestone 6 — Plugin host and sandbox
 
-**Status:** Core host, local lifecycle, local signatures, audit log, update/rollback, guest wall-clock timeout, host-handler deadlines, and in-process adversarial runtime fixtures implemented; trusted publisher keys, process isolation, handler cancellation or containment, and external review remain
+**Status:** Core host, local lifecycle, local signatures, audit log, update/rollback, guest wall-clock timeout, host-handler deadlines, per-invocation host-call quota, and in-process adversarial runtime fixtures implemented; trusted publisher keys, process isolation, handler cancellation or containment, and external review remain
 **Relative size:** XL
 **Depends on:** M5
 **Why it matters:** This is the security boundary. A plugin host that only works
@@ -732,10 +732,14 @@ for cooperative plugins is not a host; it is a suggestion.
    environment, process, or network access.
 
 4. **Enforce resource limits.** Implemented for fuel, memory, output-size,
-   instance/table counts, a five-second guest wall-clock timeout via Wasmtime
-   epoch interruption, and a two-second per-call host-handler deadline via
-   worker-thread dispatch (`CapabilityRouter::with_handler_timeout` accepts a
-   non-zero custom duration). Timeouts and handler panics return audited
+   instance/table counts, a 64-call per-invocation host capability quota
+   (`CapabilityRouter::with_call_limit` accepts a non-zero custom limit), a
+   five-second guest wall-clock timeout via Wasmtime epoch interruption, and a
+   two-second per-call host-handler deadline via worker-thread dispatch
+   (`CapabilityRouter::with_handler_timeout` accepts a non-zero custom
+   duration). Every capability dispatch counts toward the quota, including
+   denied calls and calls with invalid request payload shapes; excess calls
+   fail before handler dispatch, and only the first excess call is audited. Timeouts and handler panics return audited
    failures. A runaway guest is stopped without corrupting shared state. A
    timed-out handler cannot be forcibly cancelled and may continue detached on
    its worker thread; process-level isolation remains open.
@@ -769,10 +773,11 @@ for cooperative plugins is not a host; it is a suggestion.
 11. **Build adversarial fixtures.** Implemented as in-process WAT components
     that cross the real host import and WASI linking boundary. Coverage includes
     denied and failed capability calls, timed-out and panicking host handlers,
-    malformed payloads, fuel exhaustion, memory reservation and growth beyond
-    32 MiB, oversized output, guest traps, missing and malformed exports, empty
-    filesystem preopens, blocked TCP socket creation, and the five-second guest
-    wall-clock timeout. Package path traversal is covered by validator tests.
+    malformed payloads, per-invocation host-call quotas, fuel exhaustion,
+    memory reservation and growth beyond 32 MiB, oversized output, guest traps,
+    missing and malformed exports, empty filesystem preopens, blocked TCP socket
+    creation, and the five-second guest wall-clock timeout. Package path
+    traversal is covered by validator tests.
     The guest timeout does not interrupt a running host handler, and a timed-out
     handler thread cannot be forcibly cancelled and may continue detached.
 
@@ -780,8 +785,8 @@ for cooperative plugins is not a host; it is a suggestion.
 
 - Internal unsigned test packages install, run, disable, enable, and uninstall. A signed scaffolded package exercises install, update, rollback, and audit; local Ed25519 signing and verification pass end-to-end tests.
 - Undeclared or ungranted capability calls are denied and written to the local audit log.
-- Fuel exhaustion and guest traps are surfaced as invocation failures. Tests cover fuel exhaustion, instantiation and growing past the 32 MiB memory cap, oversized output, missing or malformed exports, denied, failed, timed-out, and panicking capability calls with audit events, empty filesystem preopens, blocked TCP creation, and a guest wall-clock timeout; Wasmtime, disconnected handler threads, and in-process isolation risks remain.
-- Resource limits are enforced and tested. The guest wall-clock timeout covers guest execution and not package compilation; each host capability call has a separate two-second dispatch deadline, but a timed-out handler worker may continue detached until process-level isolation or cancellation exists.
+- Fuel exhaustion and guest traps are surfaced as invocation failures. Tests cover fuel exhaustion, instantiation and growing past the 32 MiB memory cap, oversized output, missing or malformed exports, denied, failed, timed-out, and panicking capability calls with audit events, per-invocation host-call quota rejection with single-excess auditing, empty filesystem preopens, blocked TCP creation, and a guest wall-clock timeout; Wasmtime, disconnected handler threads, and in-process isolation risks remain.
+- Resource limits are enforced and tested. The guest wall-clock timeout covers guest execution and not package compilation; each host capability call has a separate two-second dispatch deadline, the router caps host calls at 64 per invocation by default, but a timed-out handler worker may continue detached until process-level isolation or cancellation exists.
 - No plugin storage capability is exposed in v1.
 - Audit logging is local and mutable; trusted remote retention and external review remain M6 gates.
 - The UI displays only real installed state, active version, signature status, and audit history.
@@ -1148,7 +1153,7 @@ Start with these, in order:
    permissions, UI contributions, signing, and lifecycle. **M5 — design recorded; implementation limits documented**
 4. Publish manifest v1 JSON Schema and capability v1 definitions. **M5 — operation-specific host-call request payload definitions and host validation implemented; schemas available in-repository, public publication pending**
 5. Complete the plugin threat model, including adversarial fixtures. **M5/M6 — local threat-model limits documented; in-process adversarial runtime fixtures implemented; external review pending**
-6. Build the `developaa-plugins` host boundary and WASM capability router. **M6 — core host, local signatures, audit, fuel/memory/output limits, guest wall-clock timeout, per-call host-handler deadlines, rollback, and adversarial runtime fixtures implemented; trusted publisher keys, process isolation, handler cancellation or containment, and external review remain**
+6. Build the `developaa-plugins` host boundary and WASM capability router. **M6 — core host, local signatures, audit, fuel/memory/output limits, guest wall-clock timeout, per-call host-handler deadlines, per-invocation host-call quota, rollback, and adversarial runtime fixtures implemented; trusted publisher keys, process isolation, handler cancellation or containment, and external review remain**
 7. Ship one read-only internal plugin and one action internal plugin. **M7 — both implemented; lifecycle execution verification in CI**
 8. Publish the SDK, CLI, templates, docs, signing, and local install flow. **M8 — local tooling and signed packages exist; public SDK release and external preview remain**
 9. Complete the external Developer Preview and fix every blocker. **M8 gate — not started**

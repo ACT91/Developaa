@@ -53,7 +53,9 @@ definitions in
 read capabilities accept only an empty JSON object, and `notifications.create`
 accepts only bounded `title` and `message` strings with no unexpected fields.
 Adding, removing, or changing request or response payload shapes requires the
-compatibility review described below.
+compatibility review described below. Host resource limits such as the 64-call
+per-invocation host-call quota are enforced independently of payload shapes;
+plugins should not assume unlimited host calls within one invocation.
 
 - capability IDs and their version string are exact matches;
 - adding a capability requires a host change, documentation, and permission

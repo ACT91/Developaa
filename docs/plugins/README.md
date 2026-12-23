@@ -19,7 +19,8 @@ Implemented locally:
 - per-capability grants, update/rollback, enable/disable, uninstall, and a local
   audit log;
 - a Wasmtime/WASI Preview 2 host with fuel, memory, payload, guest
-  wall-clock limits, and a two-second per-call host-handler deadline;
+  wall-clock limits, a 64-call per-invocation host-call quota, and a
+  two-second per-call host-handler deadline;
 - CLI and desktop Extensions views over the same local plugin store.
 
 Not implemented:
@@ -91,7 +92,7 @@ A plugin exports one `run` function. It may request these capabilities:
 | `workspace.projects.read` | Registered project summaries |
 | `diagnostics.read` | Current diagnostics for registered projects |
 | `git.status.read` | Git status for registered projects |
-| `notifications.create` | Local desktop notification events and CLI output |
+| `notifications.create` | Local desktop notification events and CLI output (bounded by the host call quota) |
 | `ui.panel` | Declare host-rendered panels that display `run` output |
 | `ui.command` | Declare host-rendered buttons that invoke `run` |
 
@@ -102,7 +103,9 @@ grant at call time. The host validates v1 request payloads against
 [`capability-v1.schema.json`](../../schemas/plugins/capability-v1.schema.json):
 read capabilities require `{}`, `notifications.create` requires only bounded
 `title` and `message` strings, and `ui.panel`/`ui.command` are manifest
-contributions that cannot be host-called.
+contributions that cannot be host-called. Each plugin invocation can make at
+most 64 host capability calls by default; extra attempts fail before handler
+dispatch, and only the first excess call is audited.
 
 ## Release gates
 

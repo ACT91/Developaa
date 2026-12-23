@@ -194,6 +194,7 @@ The manifest cannot raise these host limits:
 | Guest fuel | 10,000,000 instructions |
 | Guest wall-clock time | 5 seconds per invocation, including instantiation |
 | Host handler dispatch | 2 seconds per capability call by default (host-configurable) |
+| Host capability calls | 64 per invocation by default (host-configurable non-zero limit; every capability dispatch counts, including denied calls and invalid request payload shapes) |
 | Guest memory | 32 MiB |
 | Component size | 16 MiB |
 | Capability request, response, or `run` output | 1 MiB |
@@ -203,5 +204,7 @@ The wall-clock timeout stops runaway guest code. It does not cover package
 compilation and does not interrupt a running host handler. Each capability call
 has a separate two-second handler deadline by default; after a timeout or
 handler panic the guest receives a failure and the host records a failed audit
-event, while a timed-out handler thread may continue detached. Plugins run inside
+event, while a timed-out handler thread may continue detached. Calls beyond the
+64-call per-invocation quota (or a lower host-configured limit) fail before
+handler dispatch, and only the first excess call is audited. Plugins run inside
 the desktop or CLI process, so this is not process-level isolation.

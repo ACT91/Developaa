@@ -309,10 +309,12 @@ contributions.
 
 The WASI context has no filesystem preopens, inherited streams, environment,
 arguments, TCP, or UDP access. Runtime fuel, memory, instance/table, payload,
-and guest wall-clock limits are enforced, and capability handlers run on worker
-threads with a two-second per-call deadline that returns audited failures for
-timeouts or panics; a timed-out handler cannot be forcibly cancelled and may
-continue detached. Local packages may be side-loaded unsigned for a first
+guest wall-clock, and 64-call per-invocation host-call quota limits are enforced,
+and capability handlers run on worker threads with a two-second per-call
+deadline that returns audited failures for timeouts or panics; a timed-out
+handler cannot be forcibly cancelled and may continue detached. Calls beyond
+the host-call quota fail before handler dispatch and only the first excess call
+is audited. Local packages may be side-loaded unsigned for a first
 version or signed with local Ed25519 keys; signatures prove package integrity,
 not publisher identity. Local lifecycle audit logs and update/rollback exist,
 while trusted publisher verification, process-level isolation, handler

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
@@ -22,6 +22,7 @@ pub const MAX_PACKAGE_FILES: usize = 256;
 pub const MAX_UNPACKED_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_CAPABILITY_PAYLOAD_BYTES: usize = 1024 * 1024;
 pub const DEFAULT_HANDLER_TIMEOUT: Duration = Duration::from_secs(2);
+pub const DEFAULT_CAPABILITY_CALL_LIMIT: usize = 64;
 const SIGNATURE_FILE: &str = "signature.json";
 pub(crate) static INSTALL_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -52,6 +53,8 @@ pub enum PluginError {
     },
     #[error("host handler for {capability} failed: {detail}")]
     HandlerFailed { capability: String, detail: String },
+    #[error("capability call limit of {limit} reached before {capability}")]
+    CallLimitExceeded { capability: String, limit: usize },
 }
 
 pub type Result<T> = std::result::Result<T, PluginError>;
@@ -1527,6 +1530,8 @@ pub struct CapabilityRouter {
     grants: HashMap<String, BTreeSet<String>>,
     handlers: HashMap<String, Arc<CapabilityHandler>>,
     handler_timeout: Duration,
+    call_limit: usize,
+    calls: AtomicUsize,
     audit: Option<AuditContext>,
 }
 
@@ -1549,17 +1554,42 @@ impl CapabilityRouter {
         Ok(Self::with_handler_timeout_inner(timeout))
     }
 
+    /// Create a router that allows a bounded number of host capability calls
+    /// per plugin invocation. Every capability dispatch through the router
+    /// counts, including denied calls and calls with invalid request payload
+    /// shapes. Exceeding the limit returns `CallLimitExceeded` without
+    /// dispatching a handler; only the first excess call is audited, and later
+    /// excess calls return the error without appending more audit events.
+    pub fn with_call_limit(call_limit: usize) -> Result<Self> {
+        if call_limit == 0 {
+            return Err(PluginError::InvalidPackage(
+                "capability call limit must be non-zero".into(),
+            ));
+        }
+        Ok(Self::with_limits_inner(DEFAULT_HANDLER_TIMEOUT, call_limit))
+    }
+
     fn with_handler_timeout_inner(timeout: Duration) -> Self {
+        Self::with_limits_inner(timeout, DEFAULT_CAPABILITY_CALL_LIMIT)
+    }
+
+    fn with_limits_inner(timeout: Duration, call_limit: usize) -> Self {
         Self {
             grants: HashMap::new(),
             handlers: HashMap::new(),
             handler_timeout: timeout,
+            call_limit,
+            calls: AtomicUsize::new(0),
             audit: None,
         }
     }
 
     pub fn handler_timeout(&self) -> Duration {
         self.handler_timeout
+    }
+
+    pub fn call_limit(&self) -> usize {
+        self.call_limit
     }
 
     /// Record denied or failed capability calls in the local plugin audit log.
@@ -1612,16 +1642,30 @@ impl CapabilityRouter {
         capability: &str,
         payload: &serde_json::Value,
     ) -> Result<serde_json::Value> {
-        let result = self.dispatch_inner(plugin_id, capability, payload);
+        let sequence = self.calls.fetch_add(1, Ordering::AcqRel);
+        let result = if sequence >= self.call_limit {
+            Err(PluginError::CallLimitExceeded {
+                capability: capability.to_string(),
+                limit: self.call_limit,
+            })
+        } else {
+            self.dispatch_inner(plugin_id, capability, payload)
+        };
         if let (Err(error), Some(audit)) = (&result, &self.audit) {
-            audit::append_audit_failure(
-                &audit.store,
-                &audit.plugin_id,
-                &audit.version,
-                &audit.publisher,
-                capability,
-                error,
-            );
+            // Audit the first call rejected by the quota, then stop writing
+            // audit entries so a looping guest cannot amplify log writes.
+            let should_audit = !matches!(error, PluginError::CallLimitExceeded { .. })
+                || sequence == self.call_limit;
+            if should_audit {
+                audit::append_audit_failure(
+                    &audit.store,
+                    &audit.plugin_id,
+                    &audit.version,
+                    &audit.publisher,
+                    capability,
+                    error,
+                );
+            }
         }
         result
     }
@@ -1954,6 +1998,113 @@ mod tests {
                 .handler_timeout(),
             Duration::from_millis(75)
         );
+    }
+
+    #[test]
+    fn router_call_limit_defaults_and_rejects_zero() {
+        assert_eq!(
+            CapabilityRouter::new().call_limit(),
+            DEFAULT_CAPABILITY_CALL_LIMIT
+        );
+        assert_eq!(DEFAULT_CAPABILITY_CALL_LIMIT, 64);
+        assert!(matches!(
+            CapabilityRouter::with_call_limit(0),
+            Err(PluginError::InvalidPackage(_))
+        ));
+        assert_eq!(
+            CapabilityRouter::with_call_limit(7).unwrap().call_limit(),
+            7
+        );
+        assert_eq!(
+            CapabilityRouter::with_handler_timeout(Duration::from_millis(75))
+                .unwrap()
+                .call_limit(),
+            DEFAULT_CAPABILITY_CALL_LIMIT
+        );
+    }
+
+    #[test]
+    fn router_bounds_capability_calls_and_audits_the_first_excess_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path().join("plugins");
+        let invocations = Arc::new(AtomicUsize::new(0));
+        let handler_invocations = Arc::clone(&invocations);
+        let mut router = CapabilityRouter::with_call_limit(2).unwrap();
+        router
+            .register_handler("diagnostics.read", move |_| {
+                handler_invocations.fetch_add(1, AtomicOrdering::SeqCst);
+                Ok(serde_json::json!([]))
+            })
+            .unwrap();
+        router.grant("sample.plugin", "diagnostics.read").unwrap();
+        router.enable_audit(&store, "sample.plugin", "1.0.0", "Developaa");
+
+        let payload = serde_json::json!({});
+        assert_eq!(
+            router
+                .dispatch("sample.plugin", "diagnostics.read", &payload)
+                .unwrap(),
+            serde_json::json!([])
+        );
+        assert_eq!(
+            router
+                .dispatch("sample.plugin", "diagnostics.read", &payload)
+                .unwrap(),
+            serde_json::json!([])
+        );
+        for _ in 0..3 {
+            let error = router
+                .dispatch("sample.plugin", "diagnostics.read", &payload)
+                .unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    PluginError::CallLimitExceeded {
+                        ref capability,
+                        limit,
+                    } if capability == "diagnostics.read" && limit == 2
+                ),
+                "unexpected error: {error:?}"
+            );
+        }
+        assert_eq!(invocations.load(AtomicOrdering::SeqCst), 2);
+
+        let events = read_audit_log(&store, 10).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action, "capability");
+        assert_eq!(events[0].outcome, "failed");
+        let detail = events[0].detail.as_deref().unwrap();
+        assert!(detail.contains("diagnostics.read"));
+        assert!(detail.contains("call limit"));
+    }
+
+    #[test]
+    fn denied_capability_calls_count_toward_the_call_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path().join("plugins");
+        let mut router = CapabilityRouter::with_call_limit(1).unwrap();
+        router
+            .register_handler("diagnostics.read", |_| Ok(serde_json::json!([])))
+            .unwrap();
+        router.enable_audit(&store, "sample.plugin", "1.0.0", "Developaa");
+
+        let payload = serde_json::json!({});
+        assert!(matches!(
+            router.dispatch("sample.plugin", "diagnostics.read", &payload),
+            Err(PluginError::PermissionDenied(_))
+        ));
+        assert!(matches!(
+            router.dispatch("sample.plugin", "diagnostics.read", &payload),
+            Err(PluginError::CallLimitExceeded { limit: 1, .. })
+        ));
+
+        let events = read_audit_log(&store, 10).unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].outcome, "denied");
+        assert_eq!(events[1].outcome, "failed");
+        assert!(events[1].detail.as_deref().unwrap().contains("call limit"));
     }
 
     #[test]

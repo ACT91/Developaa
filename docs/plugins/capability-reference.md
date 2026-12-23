@@ -71,6 +71,11 @@ Limits:
 
 - Request and response payloads are at most 1 MiB each.
 - `run` output is at most 1 MiB.
+- Each plugin invocation can make at most 64 host capability calls by default
+  (the host may configure a different non-zero limit). Every capability
+  dispatch counts, including denied calls and calls with invalid request
+  payload shapes; later calls return a call-limit error before a handler is
+  dispatched.
 - Capability calls are synchronous; a plugin cannot start a background task.
 - A denied call returns an error string to the guest and is audited as `denied`.
   A handler failure returns an error string and is audited as `failed`.
@@ -188,8 +193,8 @@ Counts default to zero. An empty result returns `[]`.
 ### `notifications.create`
 
 Risk: low to medium. Displays developer-supplied text attributed to the plugin.
-It cannot open a URL, run a command, or read data. There is no rate limit in v1,
-so a plugin can emit repeated notices while it has execution time.
+It cannot open a URL, run a command, or read data. The per-invocation host call
+quota bounds notices; a plugin cannot emit unlimited notifications in one run.
 
 Request:
 
@@ -260,11 +265,13 @@ add a native sidecar or a second IPC channel to work around the host.
 
 Every invocation is subject to the host limits: 10 million fuel units, a
 five-second guest wall-clock timeout including instantiation, 32 MiB of guest
-memory, 16 MiB component size, and 1 MiB payload/output limits. Each host
-capability call also has a two-second handler deadline by default. A granted
-capability call with an invalid request shape, an exceeded guest limit, a trap,
-or a host-handler timeout or panic produces a capability or invocation failure
-and a `failed` audit event.
+memory, 16 MiB component size, 1 MiB payload/output limits, and 64 host
+capability calls by default. Each host capability call also has a two-second
+handler deadline by default. A granted capability call with an invalid request
+shape, a denied or over-quota call, an exceeded guest limit, a trap, or a
+host-handler timeout or panic produces a capability or invocation failure and a
+`failed` audit event. Only the first over-quota call is audited; further excess
+calls return the error without appending more audit entries.
 
 The guest timeout stops runaway guest code. It does not interrupt a running host
 handler, and it does not cover package validation or component compilation. The
