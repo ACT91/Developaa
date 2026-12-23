@@ -222,7 +222,7 @@ planned.
 | Security Inspection | Partial | Local pattern scan only; advisory lookup is a separate dependency action; broader advisory intelligence is planned |
 | Extension Platform | Planned | Plugin host, SDK, permissions, signing, sandbox, marketplace |
 | AI Integration | Planned | No provider or context assembly surface |
-| CLI | Available (read-only) | Read-only engine commands (`status`, `projects`, `project`, `diagnostics`, `dependencies`, `ports`, `environment`, `doctor`) over authenticated local IPC with JSON output and stable exit codes, plus local plugin lifecycle commands; requires a running desktop or headless engine; no service/API/database mutations, `open`, or network dependency checks; `ports` omits desktop managed-service annotations |
+| CLI | Available (read-only) | Read-only engine commands (`status`, `projects`, `project`, `diagnostics`, `dependencies`, `ports`, `environment`, `api`, `database`, `services`, `doctor`) over authenticated local IPC with JSON output and stable exit codes, plus local OS file-manager `open` after read-only workspace resolution and local plugin lifecycle commands; requires a running desktop or headless engine; no API/database mutations or query execution, service controls, network dependency checks, or source viewing; `ports` omits desktop managed-service annotations and `services` is empty on a headless engine |
 | Additional IDE connectors | Available | JetBrains (IntelliJ Platform 2024.3+) and Neovim (0.10+) metadata connectors |
 
 ### 5.1 Project intelligence
@@ -268,9 +268,10 @@ root, caps checked packages at 200, each metadata file at 256 KiB, and total
 reads at 4 MiB, reports match, mismatch, missing, and unverified states plus
 skipped entries and truncation, uses no network, and writes nothing. The
 read-only task-oriented CLI exposes the dependency inventory, the local npm
-installed-state check, environment inspection, and port listing through the same
-engine and shared `developaa-environment` crate; it does not expose the
-confirmed network checks or any mutation. Cargo, Python, and Composer installed
+installed-state check, environment inspection, port listing, saved API/database
+metadata with redacted history, and the desktop managed-service snapshot through
+the same engine and shared crates; it does not expose the confirmed network
+checks, requests/queries, mutations, or service controls. Cargo, Python, and Composer installed
 state, transitive-package installed state, pnpm symlink layouts, Yarn
 Plug'n'Play, declared-range compatibility, `go.sum` parsing, automated advisory
 feeds, reachability, and fix guidance remain future work.
@@ -305,7 +306,10 @@ explicit listing and control actions contact it. Container logs, `exec`/`rm`,
 and Compose launch are not implemented. Explicit HTTP health probes send one GET
 to a validated HTTP/HTTPS URL without embedded credentials, disable redirects,
 time out after 5 seconds, discard at most 64 KiB of body, and show session
-status/timing metadata without changing the listener health below.
+status/timing metadata without changing the listener health below. The CLI
+`services` command lists the desktop's tracked process metadata (PID, workspace,
+script, start time, running/orphaned state) read-only and returns an empty list
+on a headless engine; it does not control processes or read captured output.
 
 Listener health in the service view is derived only from tracked process
 liveness and the local port inspection exact-PID correlation below; when port
@@ -329,8 +333,10 @@ and timing.
 Everything attaches to the registered workspace identity rather than a separate
 configuration store. Secret values live only in the operating system credential
 store, history excludes headers and bodies, and import/export excludes secret
-values and history. Cross-device sync, collection scripts, and arbitrary
-authentication schemes are not implemented.
+values and history. The read-only CLI `api` command shows the saved collections,
+environment metadata (secret variables without values), and redacted history
+for a workspace; it cannot send requests or edit state. Cross-device sync,
+collection scripts, and arbitrary authentication schemes are not implemented.
 
 ### 5.5 Database inspector
 
@@ -350,7 +356,11 @@ over a separate same-profile connection, and SQLite interrupts locally with a
 progress handler. Cancelled attempts are recorded as `cancelled` history
 entries without rows or error text; existing read-only limits and timeouts are
 unchanged. Local query history is bounded and clearable, with redacted errors;
-result snapshots can be exported as CSV or versioned JSON.
+result snapshots can be exported as CSV or versioned JSON. The read-only CLI
+`database` command shows saved profiles (password-free) and bounded query
+history with redacted errors; it cannot execute queries, cancel queries, export
+results, or edit profiles, and displayed query history can contain literals the
+developer typed until cleared.
 
 Writes and migrations are outside the current boundary.
 
@@ -432,9 +442,12 @@ The engine is a library embedded by the desktop and by the headless daemon. It i
 not an HTTP service. The task-oriented CLI talks to the running engine over
 authenticated local IPC; it is not a second implementation. IDE connectors are
 stateless metadata adapters. Desktop tool adapters are explicit local actions;
-the read-only environment, dependency, and port subset is available over
-authenticated local IPC to the CLI, while source viewing, network checks,
-service controls, HTTP, and database tools remain desktop-only.
+the read-only environment, dependency, port, saved API/database metadata, and
+managed-service snapshot subset is available over authenticated local IPC to the
+CLI, while source viewing, network checks, service lifecycle controls, HTTP
+requests, and database queries remain desktop-only. The CLI `open` command
+resolves a registered workspace over read-only IPC and then launches the local
+OS file manager for the validated folder.
 
 ## 9. Surfaces
 
@@ -443,7 +456,7 @@ service controls, HTTP, and database tools remain desktop-only.
 | Desktop | Available | Primary local workspace and all current tool surfaces |
 | VS Code connector | Available | Metadata-only project registration and collection |
 | Headless daemon | Available | Engine without the desktop window |
-| Task-oriented CLI | Available (read-only) | Scriptable local status, diagnostics, dependencies, ports, environment, and doctor over authenticated local IPC; requires a running engine; plugin lifecycle commands remain local |
+| Task-oriented CLI | Available (read-only) | Scriptable local status, diagnostics, dependencies, ports, environment, saved API/database metadata, services, `open`, and doctor over authenticated local IPC; requires a running engine; plugin lifecycle commands remain local |
 | JetBrains connector | Available | Metadata-only project registration and collection for IntelliJ Platform 2024.3+ |
 | Neovim connector | Available | Metadata-only project registration and collection for Neovim 0.10+ |
 | Plugin platform | Planned | Third-party capabilities behind a permissioned host |
@@ -465,8 +478,11 @@ service controls, HTTP, and database tools remain desktop-only.
   project metadata, diagnostics, supported dependency files, and TCP listeners;
   it does not read source files, persist, or contact the network.
 - The task-oriented CLI connects only to the authenticated local engine, sends
-  documented read-only requests, never prints the runtime token, and makes no
-  network request or engine write.
+  documented read-only requests (including saved API/database metadata and
+  redacted history and the desktop managed-service snapshot), never prints the
+  runtime token or secret values/passwords, and makes no network request or
+  engine write; `open` launches the local OS file manager for a validated
+  registered directory.
 - Service output is session-scoped in memory by default. Opt-in persisted service
   logs stay local in the application data directory, are sanitized before
   writing, bounded, and clearable, and are not written to Sled. Container
@@ -524,9 +540,11 @@ plugin host, local Rust
 SDK, plugin CLI, template, in-process adversarial runtime fixtures, and two
 internal plugins are implemented. The read-only CLI covers engine status,
 projects, project details, diagnostics, dependency inventory plus the local npm
-installed-state check, ports, environment inspection, and doctor with JSON output
-and stable exit codes; service/API/database mutations, `open`, and network
-dependency checks remain desktop-only or unimplemented. The host supports local
+installed-state check, ports, environment inspection, saved API/database
+metadata with redacted history, desktop managed-service listing, local
+file-manager `open`, and doctor with JSON output and stable exit codes;
+API/database mutations and query execution, service controls, source viewing,
+and network dependency checks remain desktop-only. The host supports local
 package installation, execution, local signing, update/rollback, a lifecycle
 audit log, a guest wall-clock timeout, and in-process adversarial runtime tests.
 The external Developer Preview is not ready: trusted publisher verification,

@@ -90,7 +90,10 @@ Success:
         "dependencies/installed",
         "ports/list",
         "environment/inspect",
-        "environment/tools"
+        "environment/tools",
+        "api/get",
+        "database/get",
+        "services/list"
       ],
       "rateLimit": { "burst": 80, "requestsPerSecond": 40 }
     },
@@ -136,12 +139,15 @@ Parameters and results use camelCase JSON except where noted; `ping` returns
 | `ports/list` | `{}` | `ListeningPort[]` |
 | `environment/inspect` | `workspaceId` | `EnvironmentSnapshot` |
 | `environment/tools` | `{}` | `EnvironmentTool[]` |
+| `api/get` | `workspaceId` | `ApiWorkspaceState` |
+| `database/get` | `workspaceId` | `DatabaseWorkspaceState` |
+| `services/list` | `{}` | `ManagedServiceInfo[]` |
 
 `diagnostics/publish`, `git/publish`, and `activity/publish` may also be sent as
 notifications (no `id`, no response). `workspace/register` must be a request
 because the connector needs the assigned project info.
 
-The last five methods are the read-only local IPC surface used by the
+The last eight methods are the read-only local IPC surface used by the
 task-oriented CLI and are also available to other authenticated local clients.
 `dependencies/get` reads supported root manifests and root-level lockfiles for a
 registered workspace and does not read installed packages or contact registries.
@@ -155,8 +161,26 @@ installs or switches tools. `ports/list` collects local TCP listeners with
 `netstat`/`tasklist` or `lsof`/`ss` and returns them sorted by port, address, and
 PID. The raw IPC result contains no desktop managed-service annotations
 (`workspaceId` and `script`); those are added only inside the desktop host.
-Environment and port inspection share the read-only `developaa-environment`
-crate with the desktop.
+`api/get` returns the registered workspace's saved API collections, environment
+metadata, and bounded redacted request history; secret variables keep only their
+name and `secret: true` flag with no value, and the result never includes
+credential-store values. `database/get` returns the workspace's saved
+connection profiles (without passwords) and bounded query history, including
+the stored SQL text; errors are redacted, and no result rows or resolved
+connection URLs are returned. `services/list` returns the set of desktop-managed
+npm script processes currently tracked by the engine host as sorted
+`ManagedServiceInfo` entries (`pid`, `workspaceId`, `script`, `startedAt`,
+`state`). The desktop provides this in-memory session snapshot; a headless
+`developaa-daemon` has no service map and returns an empty list. It does not
+reap processes, refresh service state, capture output, or emit service events.
+All eight methods are read-only and make no network requests; none can mutate
+API or database state, start or stop services, or expose secret values.
+Environment, port, API, and database read models are shared between the desktop
+and IPC where applicable.
+
+`api/get` and `database/get` return `NOT_FOUND` for an unknown workspace, like
+`project/get`. `services/list` takes no workspace and reports process state
+recorded by the desktop host until existing service operations refresh it.
 
 `workspace/register` treats the project path as the identity. The core normalizes
 the path, derives a stable `ws-` identifier, and reuses an existing record when
@@ -246,13 +270,22 @@ Both carry the same information.
 
 ## Task-oriented CLI client
 
-The `developaa` binary's read-only engine commands connect to the running desktop
-or headless engine using the runtime handshake file (the platform default,
+The `developaa` binary's engine commands connect to the running desktop or
+headless engine using the runtime handshake file (the platform default,
 `--runtime-file`, or `DEVELOPAA_RUNTIME_FILE`). They send `initialize` with
 `kind: "cli"` and the runtime token, then call only the read-only methods listed
 above: `ping`, `project/list`, `project/get`, `dashboard/get`,
 `dependencies/get`, `dependencies/installed`, `ports/list`,
-`environment/inspect`, and `environment/tools`.
+`environment/inspect`, `environment/tools`, `api/get`, `database/get`, and
+`services/list`. `api` and `database` resolve a workspace selector read-only
+before calling `api/get` or `database/get`; they defensively clear any API
+secret variable values and re-redact API history URLs/errors and database
+history errors before rendering. `services` calls `services/list` and reports
+an empty list when connected to the headless daemon. `open <workspace>` is not
+an IPC action: it resolves the workspace read-only over IPC and then launches
+the local OS file manager for the validated registered folder without a shell;
+it exits with code 3 for a missing workspace and code 1 when the folder is
+unavailable or the file manager cannot be launched.
 
 The reusable `developaa-ipc` client sends `supportedProtocolVersions`, validates
 the negotiated version, skips live-update notifications while waiting for the
@@ -261,9 +294,10 @@ a 30-second request timeout, and never logs or prints the runtime token. Its
 errors retain RPC error `data` (`kind`, `retryable`, `retryAfterMs`). The CLI
 bounds connect plus handshake at 25 seconds; an unsupported-version response is
 reported with the engine's advertised `supportedVersions`. Engine commands are
-read-only: they do not write engine data and do not expose the latest-release,
-advisory, service, API, or database actions. Plugin lifecycle subcommands stay
-local to the plugin store and reject `--json`.
+read-only: they do not write engine data, contact the network, expose
+latest-release/advisory checks, invoke service lifecycle actions, mutate API or
+database state, trigger requests or queries, or read source files. Plugin
+lifecycle subcommands stay local to the plugin store and reject `--json`.
 
 ## Connector behavior
 

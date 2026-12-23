@@ -170,10 +170,15 @@ These are not hidden defects; they are the remaining scope.
   refresh.
 - The CLI provides plugin development and lifecycle commands plus read-only
   engine commands (`status`, `projects`, `project`, `diagnostics`,
-  `dependencies`, `ports`, `environment`, `doctor`) over authenticated local
-  IPC, with JSON output and stable exit codes. It does not expose service, API,
-  or database mutations, network registry/advisory checks, or an `open` command,
-  and `ports` omits desktop-only managed-service annotations.
+  `dependencies`, `ports`, `environment`, `api`, `database`, `services`,
+  `open`, `doctor`) over authenticated local IPC, with JSON output and stable
+  exit codes. `api`/`database` return saved metadata and redacted history without
+  secret values or passwords; `services` lists desktop-tracked processes (empty
+  on a headless engine); `open` launches the local OS file manager after
+  read-only workspace resolution. It does not expose API/database mutations or
+  query execution, service lifecycle controls, network registry/advisory
+  checks, or source viewing, and `ports` omits desktop-only managed-service
+  annotations.
 - Connector protocol negotiation, capability discovery, structured errors,
   per-connection rate limits, bounded outbound queue, and reconnect/backpressure
   behavior are implemented for protocol 1.0, with a reusable local conformance
@@ -554,17 +559,23 @@ open.
 1. **Build a task-oriented CLI.**
    Implemented: the read-only subset is available in the `developaa` binary:
    `status`, `projects`, `project`, `diagnostics`, `dependencies` (with
-   `--installed` for the local npm metadata check), `ports`, `environment`, and
-   `doctor`, with `--json`, `--runtime-file`/`DEVELOPAA_RUNTIME_FILE`, and
-   stable exit codes (0 success, 1 command/doctor failure, 2 usage, 3 workspace
-   selector not found or ambiguous, 4 engine unavailable or handshake failure).
-   Commands connect to the running desktop or headless engine over authenticated
-   local IPC, negotiate a supported protocol version, and call only documented
-   read-only methods; they do not write engine data or contact the network.
-   `ports` returns raw listeners without the desktop's managed-service
-   annotations. Plugin lifecycle subcommands remain unchanged and reject
-   `--json`. The `open` command and service/API/database command surfaces remain
-   unimplemented.
+   `--installed` for the local npm metadata check), `ports`, `environment`,
+   `api`, `database`, `services`, `open`, and `doctor`, with `--json`,
+   `--runtime-file`/`DEVELOPAA_RUNTIME_FILE`, and stable exit codes (0 success,
+   1 command/doctor failure, 2 usage, 3 workspace selector not found or
+   ambiguous, 4 engine unavailable or handshake failure). Engine commands
+   connect to the running desktop or headless engine over authenticated local
+   IPC, negotiate a supported protocol version, and call only documented
+   read-only methods (`services` reports desktop-managed process metadata and is
+   empty on the headless daemon); they do not write engine data or contact the
+   network. `api`/`database` show saved state and redacted history without
+   secret values, passwords, or query execution. `open` resolves a registered
+   workspace over read-only IPC and launches the local OS file manager for the
+   validated folder without a shell. `ports` returns raw listeners without the
+   desktop's managed-service annotations. Plugin lifecycle subcommands remain
+   unchanged and reject `--json`. API/database mutations and request/query
+   execution, service lifecycle controls, network checks, source viewing, and
+   direct IPC desktop GUI launch remain unimplemented.
    Original target: Introduce a `developaa` binary with commands such as
    `status`, `projects`, `project`, `diagnostics`, `dependencies`, `ports`,
    `environment`, `open`, and `doctor`. Support JSON output and stable exit codes

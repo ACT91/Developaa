@@ -264,6 +264,24 @@ pub struct PriorityIssue {
     pub diagnostic: Diagnostic,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ManagedServiceState {
+    Running,
+    Orphaned,
+}
+
+/// Session-scoped desktop-managed project script process metadata.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagedServiceInfo {
+    pub pid: u32,
+    pub workspace_id: String,
+    pub script: String,
+    pub started_at: String,
+    pub state: ManagedServiceState,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct DashboardSnapshot {

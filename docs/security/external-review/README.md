@@ -34,9 +34,11 @@ In scope:
 
 - the Tauri 2 desktop shell and its Rust command surface;
 - the embedded Rust engine, local storage, and local IPC server;
-- the read-only task-oriented CLI (`developaa` engine commands), its local IPC
-  client, workspace selector resolution, JSON output, and exit codes, plus the
-  shared read-only `developaa-environment` environment/port provider;
+- the read-only task-oriented CLI (`developaa` engine commands, including
+  read-only API/database view and service snapshot rendering and local
+  file-manager `open`), its local IPC client, workspace selector resolution, JSON
+  output, and exit codes, plus the shared read-only `developaa-environment`
+  environment/port provider;
 - the VS Code connector and its JSON-RPC client, including protocol version
   negotiation, capability checks, structured error handling, rate-limit retry,
   bounded buffering, and reconnect behavior, plus the local connector
@@ -218,8 +220,13 @@ Ranked by expected risk:
    waiting for matching response IDs, bound connect/handshake/request waits, never
    print or log the runtime token, resolve workspace selectors read-only, make no
    network requests or engine writes, and do not expose desktop-only
-   managed-service port annotations; plugin subcommands must keep their existing
-   local lifecycle behavior and reject `--json`.
+   managed-service port annotations; check that `api/get`/`database/get` never
+   return secret values or passwords, CLI output clears API secret values and
+   re-redacts history URLs/errors, `services/list` is empty on a headless daemon
+   and never reaps or streams output, and `open` only launches the OS file
+   manager for an existing registered directory without a shell; plugin
+   subcommands must keep their existing local lifecycle behavior and reject
+   `--json`.
 6. **Plugin host.** Check package/manifest validation, hash coverage, signature
    verification, capability routing, fuel/memory/time/output limits, host
    handler behavior, and whether a guest can reach ambient capabilities.

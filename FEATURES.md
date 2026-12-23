@@ -111,21 +111,29 @@ cargo run -p developaa-daemon --bin developaa -- doctor
 
 - Commands: `status`, `projects`, `project <workspace>`, `diagnostics
   [workspace] [--severity]`, `dependencies <workspace> [--installed]`, `ports`,
-  `environment <workspace>`, and `doctor`. Workspace selectors accept an exact
-  workspace ID, a path, or a unique name.
+  `environment <workspace>`, `api <workspace>`, `database <workspace>`,
+  `services`, `open <workspace>`, and `doctor`. Workspace selectors accept an
+  exact workspace ID, a path, or a unique name.
 - `--json` prints machine-readable JSON for engine commands and is rejected for
   plugin commands. `--runtime-file` or `DEVELOPAA_RUNTIME_FILE` selects a
   non-default runtime handshake file.
 - Stable exit codes: 0 success, 1 command/doctor failure, 2 usage or unsupported
   option combination, 3 workspace selector not found or ambiguous, 4 engine
   unavailable, unreachable, or handshake failure.
-- Engine commands are read-only: they never print the runtime token, write
-  engine data, or contact the network. `dependencies --installed` runs the same
-  local npm-only metadata check available in the desktop; the network latest-
-  release and advisory checks remain desktop-only. `ports` returns raw local TCP
-  listeners without the desktop's managed-service `workspaceId`/`script`
-  annotations. Service, API, database, source viewing, and `open` workflows are
-  not available through the CLI.
+- Engine commands are read-only over authenticated local IPC: they never print
+  the runtime token, write engine data, or contact the network. `dependencies
+  --installed` runs the same local npm-only metadata check available in the
+  desktop; the network latest-release and advisory checks remain desktop-only.
+  `ports` returns raw local TCP listeners without the desktop's managed-service
+  `workspaceId`/`script` annotations. `api` reports saved collections,
+  environment metadata, and redacted history without API secret values;
+  `database` reports password-free profiles and query history with redacted
+  errors; `services` lists the desktop's tracked managed processes (empty on a
+  headless engine) without stream output or lifecycle control. `open` is a
+  local OS action: after resolving the workspace read-only over IPC, it opens
+  the validated registered folder in the local file manager without a shell.
+  API/database mutations and request/query execution, network checks, source
+  viewing, and service controls remain unavailable through the CLI.
 - A running desktop or headless engine is required; the CLI is not a second
   engine implementation. Local `developaa plugin` commands remain unchanged and
   do not use the engine connection.
@@ -256,8 +264,11 @@ registry or marketplace.
   structured errors, per-connection rate limits (advertised before use), and
   bounded framing/write queues. The read-only task-oriented CLI uses the same
   authenticated local IPC surface to request status, project, diagnostic,
-  dependency, environment, and port reads from the running engine; it never
-  prints the runtime token, writes engine data, or contacts the network.
+  dependency, environment, port, saved API/database metadata with redacted
+  history, and desktop managed-service snapshot reads from the running engine;
+  it never prints the runtime token, exposes secret values or passwords, writes
+  engine data, or contacts the network. Its `open` command launches the local OS
+  file manager only after resolving a registered workspace over read-only IPC.
 - Project data stays local. There is no account, telemetry endpoint, or
   background upload path.
 - API requests, database connections, explicit HTTP health probes, and container

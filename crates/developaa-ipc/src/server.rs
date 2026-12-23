@@ -11,6 +11,7 @@ use developaa_protocol::message::{
     RpcNotification, RpcRequest, RpcResponse,
 };
 use developaa_protocol::methods::*;
+use developaa_protocol::types::ManagedServiceInfo;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::io::BufReader;
@@ -52,6 +53,30 @@ impl RateLimitConfig {
     }
 }
 
+pub type ManagedServiceSnapshot = Arc<dyn Fn() -> Vec<ManagedServiceInfo> + Send + Sync>;
+
+#[derive(Clone)]
+pub struct ManagedServiceSource(ManagedServiceSnapshot);
+
+impl ManagedServiceSource {
+    pub fn new<F>(provider: F) -> Self
+    where
+        F: Fn() -> Vec<ManagedServiceInfo> + Send + Sync + 'static,
+    {
+        Self(Arc::new(provider))
+    }
+
+    fn snapshot(&self) -> Vec<ManagedServiceInfo> {
+        (self.0)()
+    }
+}
+
+impl std::fmt::Debug for ManagedServiceSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ManagedServiceSource")
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct IpcServerConfig {
     pub token: String,
@@ -59,6 +84,7 @@ pub struct IpcServerConfig {
     pub rate_limit: RateLimitConfig,
     pub queue_timeout: Duration,
     pub write_timeout: Duration,
+    pub managed_services: Option<ManagedServiceSource>,
 }
 
 impl IpcServerConfig {
@@ -69,7 +95,19 @@ impl IpcServerConfig {
             rate_limit: RateLimitConfig::default(),
             queue_timeout: DEFAULT_QUEUE_TIMEOUT,
             write_timeout: DEFAULT_WRITE_TIMEOUT,
+            managed_services: None,
         }
+    }
+
+    /// Supply the desktop-managed service snapshot for `services/list`.
+    /// Hosts without managed services (such as the headless daemon) omit it
+    /// and report an empty list.
+    pub fn with_managed_services<F>(mut self, provider: F) -> Self
+    where
+        F: Fn() -> Vec<ManagedServiceInfo> + Send + Sync + 'static,
+    {
+        self.managed_services = Some(ManagedServiceSource::new(provider));
+        self
     }
 
     pub fn with_rate_limit(mut self, burst: u32, requests_per_second: u32) -> Self {
@@ -491,14 +529,14 @@ async fn read_loop(
 
         match incoming {
             IncomingMessage::Request(request) => {
-                let response = handle_request(core, &request).await;
+                let response = handle_request(core, config, &request).await;
                 if let Err(error) = send_response(writer, response, config.queue_timeout).await {
                     debug!(error = %error, "failed to write response");
                     break;
                 }
             }
             IncomingMessage::Notification(notification) => {
-                if let Err(error) = handle_notification(core, &notification).await {
+                if let Err(error) = handle_notification(core, config, &notification).await {
                     debug!(method = %notification.method, error = %error.message, "notification failed");
                 }
             }
@@ -508,8 +546,12 @@ async fn read_loop(
     Ok(())
 }
 
-async fn handle_request(core: &Arc<Core>, request: &RpcRequest) -> RpcResponse {
-    match dispatch(core, &request.method, request.params.clone()).await {
+async fn handle_request(
+    core: &Arc<Core>,
+    config: &IpcServerConfig,
+    request: &RpcRequest,
+) -> RpcResponse {
+    match dispatch(core, config, &request.method, request.params.clone()).await {
         Ok(result) => RpcResponse::success(request.id.clone(), result),
         Err(error) => RpcResponse::failure(request.id.clone(), error),
     }
@@ -517,11 +559,18 @@ async fn handle_request(core: &Arc<Core>, request: &RpcRequest) -> RpcResponse {
 
 async fn handle_notification(
     core: &Arc<Core>,
+    config: &IpcServerConfig,
     notification: &RpcNotification,
 ) -> std::result::Result<(), RpcErrorObject> {
     match notification.method.as_str() {
         method::ACTIVITY_PUBLISH | method::DIAGNOSTICS_PUBLISH | method::GIT_PUBLISH => {
-            dispatch(core, &notification.method, notification.params.clone()).await?;
+            dispatch(
+                core,
+                config,
+                &notification.method,
+                notification.params.clone(),
+            )
+            .await?;
             Ok(())
         }
         _ => Err(structured_error(
@@ -536,6 +585,7 @@ async fn handle_notification(
 
 async fn dispatch(
     core: &Arc<Core>,
+    config: &IpcServerConfig,
     method_name: &str,
     params: Value,
 ) -> std::result::Result<Value, RpcErrorObject> {
@@ -670,6 +720,33 @@ async fn dispatch(
             })
             .await?;
             Ok(serde_json::to_value(tools).map_err(internal_error)?)
+        }
+
+        method::API_GET => {
+            let params: ProjectGetParams = parse_params(params)?;
+            let state = core
+                .api_state(&params.workspace_id)
+                .await
+                .map_err(core_error)?;
+            Ok(serde_json::to_value(state).map_err(internal_error)?)
+        }
+
+        method::DATABASE_GET => {
+            let params: ProjectGetParams = parse_params(params)?;
+            let state = core
+                .database_state(&params.workspace_id)
+                .await
+                .map_err(core_error)?;
+            Ok(serde_json::to_value(state).map_err(internal_error)?)
+        }
+
+        method::SERVICES_LIST => {
+            let services = config
+                .managed_services
+                .as_ref()
+                .map(ManagedServiceSource::snapshot)
+                .unwrap_or_default();
+            Ok(serde_json::to_value(services).map_err(internal_error)?)
         }
 
         _ => Err(structured_error(
@@ -1017,5 +1094,161 @@ mod tests {
             matches!(&error, Error::Transport(message) if message.contains("write queue full")),
             "unexpected error: {error:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn state_and_service_methods_are_read_only_workspace_views() {
+        use developaa_api::{
+            ApiCollection, ApiEnvironment, ApiEnvironmentVariable, ApiHistoryEntry,
+        };
+        use developaa_database::{
+            DatabaseConnectionProfile, DatabaseDriver, DatabaseHistoryEntry, DatabaseHistoryStatus,
+        };
+        use developaa_protocol::methods::WorkspaceRegisterParams;
+        use developaa_protocol::types::WorkspaceId;
+
+        let directory = tempfile::tempdir().expect("temp dir");
+        let project_dir = directory.path().join("demo-app");
+        std::fs::create_dir_all(&project_dir).expect("project dir");
+        let core = Arc::new(Core::open(directory.path().join("data")).expect("core"));
+        let project = core
+            .register_workspace(WorkspaceRegisterParams {
+                workspace_id: WorkspaceId::new(),
+                path: project_dir.to_string_lossy().to_string(),
+                ide: None,
+                language: None,
+                framework: None,
+            })
+            .await
+            .expect("register");
+        let id = project.id;
+
+        core.save_api_workspace(
+            &id,
+            vec![ApiCollection {
+                id: "col_1".to_string(),
+                name: "Users".to_string(),
+                folders: vec![],
+            }],
+            vec![ApiEnvironment {
+                id: "env_1".to_string(),
+                name: "Development".to_string(),
+                variables: vec![ApiEnvironmentVariable {
+                    name: "TOKEN".to_string(),
+                    value: None,
+                    secret: true,
+                }],
+            }],
+        )
+        .await
+        .expect("save API workspace");
+        core.record_api_history(
+            &id,
+            ApiHistoryEntry {
+                id: "hist_1".to_string(),
+                method: "GET".to_string(),
+                url: "https://api.example.com/users?token=[REDACTED]".to_string(),
+                request_name: Some("List users".to_string()),
+                environment_name: Some("Development".to_string()),
+                status: Some(200),
+                status_text: Some("OK".to_string()),
+                duration_ms: Some(8),
+                error: None,
+                recorded_at: "2026-12-17T00:00:00Z".to_string(),
+            },
+        )
+        .await
+        .expect("record API history");
+        core.save_database_workspace(
+            &id,
+            vec![DatabaseConnectionProfile {
+                id: "profile_1".to_string(),
+                name: "Local development".to_string(),
+                driver: DatabaseDriver::PostgreSql,
+                url: "postgresql://dev@localhost:5432/app".to_string(),
+            }],
+        )
+        .await
+        .expect("save database workspace");
+        core.record_database_history(
+            &id,
+            DatabaseHistoryEntry {
+                id: "hist_1".to_string(),
+                profile_id: Some("profile_1".to_string()),
+                profile_name: "Local development".to_string(),
+                driver: DatabaseDriver::PostgreSql,
+                query: "SELECT 1".to_string(),
+                status: DatabaseHistoryStatus::Succeeded,
+                duration_ms: Some(2),
+                row_count: Some(1),
+                error: None,
+                recorded_at: "2026-12-17T00:00:00Z".to_string(),
+            },
+        )
+        .await
+        .expect("record database history");
+
+        let config = IpcServerConfig::new("token").with_managed_services(|| {
+            vec![ManagedServiceInfo {
+                pid: 4242,
+                workspace_id: "ws-test".to_string(),
+                script: "dev".to_string(),
+                started_at: "2026-12-17T00:00:00Z".to_string(),
+                state: developaa_protocol::types::ManagedServiceState::Running,
+            }]
+        });
+
+        let api = dispatch(
+            &core,
+            &config,
+            method::API_GET,
+            serde_json::json!({ "workspaceId": id.as_str() }),
+        )
+        .await
+        .expect("api/get");
+        assert_eq!(api["collections"][0]["name"], "Users");
+        assert_eq!(api["environments"][0]["variables"][0]["secret"], true);
+        assert!(api["environments"][0]["variables"][0]
+            .get("value")
+            .is_none());
+        assert_eq!(api["history"][0]["method"], "GET");
+
+        let database = dispatch(
+            &core,
+            &config,
+            method::DATABASE_GET,
+            serde_json::json!({ "workspaceId": id.as_str() }),
+        )
+        .await
+        .expect("database/get");
+        assert_eq!(database["profiles"][0]["driver"], "postgresql");
+        assert_eq!(database["history"][0]["query"], "SELECT 1");
+
+        let services = dispatch(&core, &config, method::SERVICES_LIST, serde_json::json!({}))
+            .await
+            .expect("services/list");
+        assert_eq!(services[0]["pid"], 4242);
+        assert_eq!(services[0]["state"], "running");
+
+        let headless = IpcServerConfig::new("token");
+        let no_services = dispatch(
+            &core,
+            &headless,
+            method::SERVICES_LIST,
+            serde_json::json!({}),
+        )
+        .await
+        .expect("headless services/list");
+        assert_eq!(no_services, serde_json::json!([]));
+
+        let missing = dispatch(
+            &core,
+            &headless,
+            method::API_GET,
+            serde_json::json!({ "workspaceId": "ws-missing" }),
+        )
+        .await
+        .expect_err("missing workspace must fail");
+        assert_eq!(missing.code, error_codes::NOT_FOUND);
     }
 }

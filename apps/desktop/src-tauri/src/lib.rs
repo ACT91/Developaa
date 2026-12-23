@@ -29,7 +29,9 @@ use developaa_plugins::{
     PluginPermissions, PluginSignature, WasmPluginHost,
 };
 use developaa_protocol::runtime::RuntimeInfo;
-use developaa_protocol::types::{now, DashboardSnapshot, ProjectSnapshot, WorkspaceId};
+use developaa_protocol::types::{
+    now, DashboardSnapshot, ManagedServiceInfo, ManagedServiceState, ProjectSnapshot, WorkspaceId,
+};
 use futures_util::{stream, StreamExt};
 use serde::Serialize;
 use tauri::{Emitter, Manager, RunEvent, State};
@@ -53,7 +55,7 @@ struct DesktopState {
     shutdown: Mutex<Option<watch::Sender<bool>>>,
     runtime_file: PathBuf,
     token: String,
-    services: Mutex<HashMap<u32, ManagedService>>,
+    services: Arc<Mutex<HashMap<u32, ManagedService>>>,
     service_logs: Arc<ServiceLogStore>,
     plugin_host: Arc<WasmPluginHost>,
     plugin_store: PathBuf,
@@ -99,23 +101,6 @@ struct LogExportPreview {
 
 struct ManagedService {
     child: Child,
-    workspace_id: String,
-    script: String,
-    started_at: String,
-    state: ManagedServiceState,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-enum ManagedServiceState {
-    Running,
-    Orphaned,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ManagedServiceInfo {
-    pid: u32,
     workspace_id: String,
     script: String,
     started_at: String,
@@ -753,6 +738,26 @@ async fn fetch_latest_version(
     let latest = outdated::parse_latest(&target, &value)
         .map_err(|_| outdated::lookup_failure(&target))?;
     Ok(outdated::build_package(&target, latest))
+}
+
+fn managed_service_snapshot(
+    services: &Arc<Mutex<HashMap<u32, ManagedService>>>,
+) -> Vec<ManagedServiceInfo> {
+    let Ok(services) = services.lock() else {
+        return Vec::new();
+    };
+    let mut infos: Vec<ManagedServiceInfo> = services
+        .iter()
+        .map(|(pid, service)| ManagedServiceInfo {
+            pid: *pid,
+            workspace_id: service.workspace_id.clone(),
+            script: service.script.clone(),
+            started_at: service.started_at.clone(),
+            state: service.state,
+        })
+        .collect();
+    infos.sort_by_key(|info| info.pid);
+    infos
 }
 
 fn annotate_managed_ports(
@@ -2715,9 +2720,12 @@ pub fn run() {
             }
             .write(&runtime_file)?;
 
+            let services = Arc::new(Mutex::new(HashMap::new()));
+            let ipc_services = services.clone();
             let server = Arc::new(IpcServer::new(
                 core.clone(),
-                IpcServerConfig::new(token.clone()),
+                IpcServerConfig::new(token.clone())
+                    .with_managed_services(move || managed_service_snapshot(&ipc_services)),
             ));
             let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
@@ -2757,7 +2765,7 @@ pub fn run() {
                 shutdown: Mutex::new(Some(shutdown_tx)),
                 runtime_file,
                 token,
-                services: Mutex::new(HashMap::new()),
+                services,
                 service_logs,
                 plugin_host,
                 plugin_store,

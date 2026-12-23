@@ -557,8 +557,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "developaa-api",
  "developaa-common",
  "developaa-core",
+ "developaa-database",
  "developaa-environment",
  "developaa-ipc",
  "developaa-plugins",
@@ -567,6 +569,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -617,12 +620,15 @@ dependencies = [
 name = "developaa-ipc"
 version = "0.1.0"
 dependencies = [
+ "developaa-api",
  "developaa-common",
  "developaa-core",
+ "developaa-database",
  "developaa-environment",
  "developaa-protocol",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 1.0.69",
  "tokio",
  "tracing",
