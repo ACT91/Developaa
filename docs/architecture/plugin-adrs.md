@@ -35,6 +35,19 @@ optional declared static assets. A signed package adds the reserved
 oversized packages, undeclared files, and file hash mismatches. Local
 installation requires no registry.
 
+`plugin pack` and the packaging step of `plugin build` write deterministic
+archives: canonical pretty-printed `manifest.json` first with recalculated
+hashes and sorted `files` keys, declared payload files in sorted path order,
+fixed Deflated level 6, DOS timestamp 1980-01-01 00:00:00, and Unix regular-file
+mode `0644`, ignoring source modification times, directory order, and undeclared
+files. Identical declared contents and manifest under the same Developaa release
+produce byte-identical `.dap` files on every platform. Cargo-produced component
+bytes remain an input, so compiler differences still change the package.
+`plugin sign` rewrites the same canonical layout, re-serializes the manifest,
+and appends `signature.json` last. Because `signedAt` records signing time,
+re-signing changes archive bytes and signature; verification covers the parsed
+manifest and declared hashes, not ZIP metadata.
+
 `plugin sign` creates an Ed25519 signature over the parsed manifest, including
 its declared file hashes, and writes a new archive. The host verifies the
 signature before install and when reading an installed package. The signature

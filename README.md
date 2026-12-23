@@ -67,7 +67,9 @@ node tests/plugin-cli-e2e.mjs
 ```
 
 Packages can be installed locally and granted specific host capabilities.
-`plugin keygen` creates an Ed25519 developer key, `plugin sign` produces a
+`plugin pack` and `plugin build` write deterministic `.dap` archives with
+canonical manifest ordering and fixed ZIP metadata. `plugin keygen` creates an
+Ed25519 developer key, `plugin sign` produces a
 signed package that the host verifies before install, and a signed install pins
 that key for the plugin ID. Installing or updating with a different key fails
 until `plugin trust-signer` explicitly replaces the pin. The first version of a

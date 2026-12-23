@@ -236,6 +236,12 @@ stable release exists yet.
   writes.
 - Local Ed25519 package signing, install, update, rollback, enable/disable, and
   uninstall.
+- Deterministic `.dap` packaging for `plugin pack` and `plugin build`:
+  canonical pretty-printed `manifest.json` first, declared files sorted by path,
+  Deflated level 6, fixed 1980-01-01 ZIP timestamps, and Unix mode `0644`,
+  ignoring source modification times and undeclared files; `plugin sign`
+  rewrites the same canonical layout and appends `signature.json` last, with
+  re-signing varying only in `signedAt` and the signature.
 - Local lifecycle audit log and host-rendered panels and commands.
 - Local per-plugin signer pinning: the first signed install records the package
   Ed25519 key ID and public key under `.state/<plugin-id>/trusted-signer.json`;

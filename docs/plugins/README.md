@@ -15,9 +15,9 @@ distribution channel.
 Implemented locally:
 
 - Rust guest SDK source, project template, and `developaa plugin` CLI;
-- `.dap` package validation, SHA-256 file integrity, local Ed25519 signing, and
-  local per-plugin signer pinning with explicit `plugin trust-signer`
-  replacement;
+- `.dap` package validation, deterministic package archives, SHA-256 file
+  integrity, local Ed25519 signing, and local per-plugin signer pinning with
+  explicit `plugin trust-signer` replacement;
 - per-capability grants, update/rollback, enable/disable, uninstall, and a local
   audit log;
 - a Wasmtime/WASI Preview 2 host with fuel, memory, payload, guest

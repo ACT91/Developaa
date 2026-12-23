@@ -124,6 +124,15 @@ developaa plugin pack ../hello-plugin/package ../hello-plugin/dist/custom.dap
 manifest keeps its placeholder values; always pack after changing files. Output
 paths are never overwritten.
 
+`pack` and the packaging step of `build` are deterministic: `manifest.json` is
+written first as canonical pretty-printed JSON, declared payload files follow in
+sorted path order, and every ZIP entry uses Deflated level 6, a fixed
+1980-01-01 00:00:00 timestamp, and Unix mode `0644`. Source file modification
+times, directory iteration order, and undeclared source files do not affect the
+result. Packing the same declared contents and manifest twice with the same
+Developaa release produces byte-identical packages; the Cargo-produced component
+bytes still determine the entrypoint content.
+
 ## 4. Validate before installing
 
 ```sh
@@ -159,7 +168,10 @@ developaa plugin sign \
 
 Signing does not overwrite the unsigned archive. Re-sign after every pack or
 manifest change because the signature covers the parsed manifest and file
-hashes, not the ZIP container bytes. The first signed install records this key
+hashes, not the ZIP container bytes. The signed archive is rewritten in the same
+canonical order and fixed ZIP metadata as packaging, with `signature.json`
+appended last; `signedAt` records the signing time, so re-signing changes the
+signed archive bytes and signature. The first signed install records this key
 as the plugin's local pinned signer; keep the key file for future updates.
 
 ## 6. Install

@@ -17,6 +17,14 @@ way to catch malformed JSON, unknown fields, unsafe paths, unsupported
 capabilities, missing files, and stale hashes. Validate the exact package you
 will install, not the source directory.
 
+`plugin pack` and the packaging step of `plugin build` are deterministic: the
+same declared file contents and manifest under the same Developaa release
+produce byte-identical `.dap` files, regardless of source modification times,
+directory order, or undeclared source files. If a rebuild produces different
+bytes, compare the entrypoint component content and the manifest first; see the
+[manifest reference](manifest-reference.md#deterministic-packaging) for the
+fixed ordering and ZIP metadata rules.
+
 To inspect a package without installing it, use the desktop Extensions file
 picker or `plugin validate`. There is no `plugin inspect` command and no
 simulated install preview.
@@ -128,9 +136,9 @@ cargo clippy -j 1 -p developaa-plugins -p developaa-daemon --all-targets -- -D w
 
 `build-internal-plugins.mjs` builds the two real internal plugins used to
 exercise the public boundary. The CLI E2E covers validation, key generation,
-signing, signed install, execution, enable/disable, update with grant
-preservation, signer pinning and mismatch rejection, explicit signer
-replacement, rollback, audit export, uninstall, and a freshly scaffolded
+deterministic repacking, signing, signed install, execution, enable/disable,
+update with grant preservation, signer pinning and mismatch rejection, explicit
+signer replacement, rollback, audit export, uninstall, and a freshly scaffolded
 package. These are local checks, not an external security review.
 
 For the full workspace, use the commands in

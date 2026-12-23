@@ -303,10 +303,9 @@ are not available to IDE connectors.
 The desktop can install local `.dap` packages, display requested capabilities,
 persist user grants, run plugins through the Wasmtime host, and enable, disable,
 and uninstall installed versions. The `developaa plugin` CLI provides the same
-local developer lifecycle plus key generation, signing, and explicit local
-signer pinning. Two internal WASM
-plugins exercise project/diagnostic reads and Git status/notification/UI
-contributions.
+local developer lifecycle plus deterministic package building, key generation,
+signing, and explicit local signer pinning. Two internal WASM plugins exercise
+project/diagnostic reads and Git status/notification/UI contributions.
 
 The WASI context has no filesystem preopens, inherited streams, environment,
 arguments, TCP, or UDP access. Runtime fuel, memory, instance/table, payload,

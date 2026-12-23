@@ -33,6 +33,32 @@ segments, and undeclared files are rejected.
 The default package size limit is 20 MiB for the archive and 64 MiB for unpacked
 content. A package can contain at most 256 ZIP entries and 255 declared files.
 
+## Deterministic packaging
+
+`plugin pack` and the packaging step of `plugin build` write reproducible
+archives:
+
+- `manifest.json` comes first as pretty-printed JSON in fixed field order.
+  `files` is re-serialized in sorted path order with recalculated lower-case
+  SHA-256 hashes; capability and UI array order from the source manifest is
+  preserved, and absent optional fields are omitted.
+- Declared payload files follow in sorted archive-path order. Undeclared source
+  files are ignored; symlinks and non-regular entries are rejected.
+- Every ZIP entry uses Deflated compression at level 6, the fixed DOS timestamp
+  1980-01-01 00:00:00, and Unix regular-file mode `0644`, with no extra fields
+  or comments.
+- The archive is staged beside the output, validated, and then linked to the
+  requested path; an existing output is never overwritten.
+
+Packaging the same declared file contents and manifest with the same Developaa
+release produces byte-identical `.dap` files on Windows, macOS, and Linux,
+independent of source file modification times, directory creation order, or
+undeclared files. `plugin build` still depends on the Cargo-produced entrypoint
+bytes: if compilation emits a different component, the package content and
+hashes differ. Archive bytes are not covered by package signatures, so packaging
+or manifest-formatting changes across releases do not invalidate an existing
+signature.
+
 ## Manifest example
 
 ```json
@@ -161,6 +187,12 @@ capability requests, UI entries, and declared file hashes. It does not cover
 arbitrary ZIP metadata. Verification checks the algorithm, key ID derivation,
 manifest digest, and Ed25519 signature. `signedAt` is recorded but is not a
 trusted timestamp.
+
+`plugin sign` rewrites a validated package in the same canonical order and fixed
+ZIP metadata used by packaging: `manifest.json` (re-serialized), declared files
+in sorted path order, then `signature.json` last. Because `signedAt` records the
+signing time, re-signing changes the signed archive bytes and signature even
+when the manifest and files are unchanged.
 
 The developer key file produced by `plugin keygen` is a separate JSON file with
 `schemaVersion`, `algorithm`, `publicKey`, and an unencrypted `privateKey`. Keep

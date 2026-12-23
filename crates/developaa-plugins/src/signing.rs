@@ -1,5 +1,5 @@
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
-use crate::{validate_package, PluginError, PluginManifest, Result};
+use crate::{
+    package_zip_options, serialize_manifest, validate_package, PluginError, PluginManifest, Result,
+};
 
 const MAX_KEY_BYTES: u64 = 8 * 1024;
 const KEY_SCHEMA_VERSION: &str = "1";
@@ -141,7 +143,10 @@ fn read_developer_key(path: &Path) -> Result<SigningKey> {
 ///
 /// The signature covers the parsed manifest, including every declared file
 /// hash, so both the manifest and payload are tamper-evident. The archive's
-/// ZIP-level bytes are not signed.
+/// ZIP-level bytes are not signed. The signed output is written in canonical
+/// order (`manifest.json`, sorted declared files, then `signature.json`) with
+/// fixed ZIP metadata; only the `signedAt` timestamp and resulting signature
+/// change between signings.
 pub fn sign_package(
     package_path: impl AsRef<Path>,
     key_path: impl AsRef<Path>,
@@ -177,6 +182,7 @@ pub fn sign_package(
         std::process::id()
     ));
 
+    let manifest_bytes = serialize_manifest(&validated.manifest)?;
     let result = (|| {
         let source = File::open(package_path)
             .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
@@ -188,45 +194,30 @@ pub fn sign_package(
             .open(&staging)
             .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
         let mut writer = zip::ZipWriter::new(file);
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
+        let options = package_zip_options();
         let signature_bytes = serde_json::to_vec_pretty(&signature)
             .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
 
-        for index in 0..archive.len() {
+        writer
+            .start_file("manifest.json", options)
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        writer
+            .write_all(&manifest_bytes)
+            .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+        for name in validated.manifest.files.keys() {
             let mut entry = archive
-                .by_index(index)
+                .by_name(name)
                 .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
-            let Some(name) = entry.enclosed_name() else {
-                return Err(PluginError::InvalidPackage(
-                    "archive path escapes package root".into(),
-                ));
-            };
-            let name = name.to_string_lossy().replace('\\', "/");
-            if name == SIGNATURE_FILE {
-                continue;
-            }
             if entry.is_dir() {
-                writer
-                    .add_directory(name.trim_end_matches('/'), options)
-                    .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
-                continue;
+                return Err(PluginError::InvalidPackage(format!(
+                    "declared file is a directory: {name}"
+                )));
             }
             writer
-                .start_file(&name, options)
+                .start_file(name.as_str(), options)
                 .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
-            let mut buffer = [0_u8; 16 * 1024];
-            loop {
-                let read = entry
-                    .read(&mut buffer)
-                    .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
-                if read == 0 {
-                    break;
-                }
-                writer
-                    .write_all(&buffer[..read])
-                    .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
-            }
+            std::io::copy(&mut entry, &mut writer)
+                .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
         }
         writer
             .start_file(SIGNATURE_FILE, options)
@@ -359,7 +350,7 @@ fn decode_fixed<const N: usize>(value: &str, label: &str) -> Result<[u8; N]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use std::io::{Read, Write};
 
     fn write_package(path: &Path) {
         let wasm = b"\0asm\x01\0\0\0";
@@ -400,6 +391,36 @@ mod tests {
 
         let mut archive = zip::ZipArchive::new(File::open(&signed).unwrap()).unwrap();
         assert!(archive.by_name("signature.json").is_ok());
+    }
+
+    #[test]
+    fn signed_package_uses_canonical_order_and_fixed_zip_metadata() {
+        let directory = tempfile::tempdir().unwrap();
+        let package = directory.path().join("plugin.dap");
+        let key = directory.path().join("developer.key");
+        let signed = directory.path().join("plugin-signed.dap");
+        write_package(&package);
+        create_developer_key(&key).unwrap();
+        sign_package(&package, &key, &signed).unwrap();
+
+        let validated = validate_package(&signed).unwrap();
+        let mut archive = zip::ZipArchive::new(File::open(&signed).unwrap()).unwrap();
+        let names = (0..archive.len())
+            .map(|index| archive.by_index(index).unwrap().name().unwrap().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["manifest.json", "plugin.wasm", "signature.json"]);
+        for index in 0..archive.len() {
+            let entry = archive.by_index(index).unwrap();
+            assert_eq!(entry.last_modified(), Some(zip::DateTime::DEFAULT));
+            assert_eq!(entry.unix_mode(), Some(0o100644));
+        }
+        let mut manifest_entry = archive.by_name("manifest.json").unwrap();
+        let mut manifest_bytes = Vec::new();
+        manifest_entry.read_to_end(&mut manifest_bytes).unwrap();
+        assert_eq!(
+            manifest_bytes,
+            crate::serialize_manifest(&validated.manifest).unwrap()
+        );
     }
 
     #[test]

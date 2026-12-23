@@ -20,7 +20,14 @@ the reserved `signature.json` entry. The manifest includes a reverse DNS ID,
 SemVer version, API version, requested capability IDs, and SHA-256 file hashes.
 The validator rejects malformed manifests, unsupported capabilities, undeclared
 files, path traversal, duplicate paths, symlinks, excessive package size, and
-hash mismatches.
+hash mismatches. `plugin pack` and `plugin build` write deterministic archives:
+`manifest.json` first (canonical pretty-printed JSON with sorted file hashes),
+declared payload files in sorted path order, fixed 1980-01-01 ZIP timestamps,
+Deflated level 6, and Unix mode `0644`; source modification times and undeclared
+files do not affect the bytes. `plugin sign` rewrites the same canonical layout
+and appends `signature.json`; `signedAt` makes re-signing change the archive
+bytes, while verification covers the parsed manifest and hashes rather than ZIP
+metadata.
 
 Hashes verify file integrity. A local Ed25519 signature binds the manifest and
 declared hashes to a developer key, and the host verifies it before install.
