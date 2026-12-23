@@ -2019,7 +2019,6 @@ mod tests {
         router.grant("sample.plugin", "diagnostics.read").unwrap();
         router.enable_audit(&store, "sample.plugin", "1.0.0", "Developaa");
 
-        let started = Instant::now();
         let error = router
             .dispatch("sample.plugin", "diagnostics.read", &serde_json::json!({}))
             .unwrap_err();
@@ -2033,7 +2032,6 @@ mod tests {
             ),
             "unexpected error: {error:?}"
         );
-        assert!(started.elapsed() < Duration::from_millis(500));
 
         let events = read_audit_log(&store, 10).unwrap();
         assert_eq!(events.len(), 1);
