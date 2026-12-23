@@ -242,7 +242,9 @@ has no filesystem preopens, inherited standard streams, environment variables,
 arguments, TCP, or UDP. Host callbacks expose only registered capability
 handlers. Each capability dispatch waits at most a configurable two-second
 handler deadline and turns invalid request payload shapes, timeouts, or panics
-into audited capability failures. The router enforces the per-capability v1
+into audited capability failures. Each invocation also has a 64-call host
+capability quota by default; excess calls fail before handler dispatch and only
+the first excess call is audited. The router enforces the per-capability v1
 request payload schemas: read capabilities require an empty JSON object,
 `notifications.create` accepts only bounded `title` and `message` strings with no
 unexpected fields, and manifest-only `ui.panel`/`ui.command` contributions cannot
@@ -508,8 +510,9 @@ unless the reviewer can show a higher-impact consequence:
   results may be missing or unverified;
 - `style-src 'unsafe-inline'` remains in the CSP;
 - plugin guests share the desktop process; the per-call host-handler deadline
-  bounds guest waiting, but a timed-out handler may continue detached on its
-  worker thread;
+  bounds guest waiting and the host caps capability calls at 64 per invocation
+  by default, but a timed-out handler may continue detached on its worker
+  thread;
 - no signed Windows or macOS release exists yet.
 
 ## Questions for the reviewer

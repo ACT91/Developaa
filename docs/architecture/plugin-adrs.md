@@ -11,8 +11,8 @@ Plugins execute as WebAssembly components using WASI Preview 2 and Wasmtime.
 Native plugin binaries and arbitrary host-process execution are out of scope.
 The host applies a default 10-million fuel budget, a five-second guest
 wall-clock timeout via epoch interruption, a 32 MiB memory cap, bounded
-instance/table counts, bounded input/output, and a two-second per-call
-host-handler deadline.
+instance/table counts, bounded input/output, a 64-call per-invocation host
+capability quota, and a two-second per-call host-handler deadline.
 
 The WASI context has no filesystem preopens, inherited standard streams,
 environment variables, arguments, TCP, or UDP access. Developaa data is exposed
@@ -23,8 +23,9 @@ wall-clock timeout stops runaway guest code but does not interrupt a running
 host handler or cover package validation and compilation. Each host dispatch
 waits up to the configured handler deadline and returns a structured failure for
 timeouts or panics; a timed-out handler cannot be forcibly stopped and may
-finish detached on its worker thread. External security review remains an open
-gate.
+finish detached on its worker thread. Calls beyond the per-invocation quota are
+rejected before handler dispatch, and only the first rejected call is audited.
+External security review remains an open gate.
 
 ## ADR-002: Local package format
 
@@ -59,7 +60,13 @@ payload. The router checks the installed grant, enforces 1 MiB request/response
 limits, validates the documented per-capability request payload schema, and
 dispatches to a registered host handler on a worker thread with a two-second
 default deadline (`CapabilityRouter::with_handler_timeout` accepts a non-zero
-custom duration). Timeouts and panics return structured errors and are audited.
+custom duration). Every capability dispatch counts toward a 64-call
+per-invocation quota (`CapabilityRouter::with_call_limit` accepts a non-zero
+custom limit), including denied calls and calls with invalid request payload
+shapes; further calls return `CallLimitExceeded` before handler dispatch, and
+only the first excess call is audited so a looping guest cannot amplify audit
+writes.
+Timeouts and panics return structured errors and are audited.
 Plugins receive no Rust references or direct application-state access. Denied
 and unknown capabilities return errors.
 
@@ -99,8 +106,9 @@ The local audit log records installs, updates, rollbacks, enable/disable,
 uninstalls, run outcomes, and capability denials in
 `<plugin store>/.state/audit.log`. It rotates at 1 MiB and can be inspected or
 exported as JSON Lines. It is local and mutable, not tamper-resistant external
-evidence. Plugin-owned data management and call-rate limits are not
-implemented. Runtime fuel, memory, instance/table, and payload limits are
+evidence. Plugin-owned data management is not implemented. Host capability
+calls are capped at 64 per invocation by default, configurable by the host.
+Runtime fuel, memory, instance/table, payload, and call-quota limits are
 enforced.
 
 ## ADR-006: Signing and publisher trust
@@ -139,8 +147,9 @@ writes, active-version rollback, fuel exhaustion, rejection of components that
 reserve or grow past the memory cap, the guest wall-clock timeout, oversized
 output, guest traps, missing and malformed exports, empty filesystem preopens,
 blocked TCP socket creation, denied, failed, timed-out, and panicking capability
-handlers, malformed capability payloads, invalid request payload shapes, and an
-end-to-end signed install/run/update/rollback/uninstall path. The runtime
+handlers, malformed capability payloads, invalid request payload shapes, the
+per-invocation host-call quota, and an end-to-end signed
+install/run/update/rollback/uninstall path. The runtime
 fixtures are in-process WAT components, not compiled third-party guests or an
 external review. Before an external preview, add process-level isolation or
 equivalent containment, cancellation/containment for timed-out handler workers,

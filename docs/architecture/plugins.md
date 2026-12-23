@@ -38,6 +38,8 @@ Components run with Wasmtime and WASI Preview 2. The host configures:
 - five-second guest wall-clock timeout via Wasmtime epoch interruption;
 - two-second per-call host-handler deadline by default, configurable through
   `CapabilityRouter::with_handler_timeout`;
+- 64 host capability calls per plugin invocation by default, configurable
+  through `CapabilityRouter::with_call_limit`;
 - 32 MiB guest memory limit, with bounded component instances and tables;
 - 1 MiB maximum capability request and response;
 - no filesystem preopens, inherited standard streams, environment variables,
@@ -47,11 +49,16 @@ Components run with Wasmtime and WASI Preview 2. The host configures:
 Plugins call `developaa:plugin/host@1.0.0.call` with a capability ID and JSON
 payload. The router checks the persisted grant and the v1 request payload schema
 on each call, then invokes only a registered host handler on a worker thread
-while waiting up to the handler deadline. Read capabilities accept only an empty
+while waiting up to the handler deadline. Every capability dispatch through
+the router counts against a 64-call per-invocation quota, including denied
+calls and calls with invalid request payload shapes; calls beyond it return
+`CallLimitExceeded` without dispatching a handler, and only the first excess
+call is audited. Read capabilities accept only an empty
 JSON object, `notifications.create` accepts only bounded `title` and `message`
 strings, and manifest-only `ui.panel` and `ui.command` contributions cannot be
 host-called or registered as handlers. Denied calls, invalid payload shapes,
-and handler failures, timeouts, and panics are appended to the local audit log.
+call-limit rejections, and handler failures, timeouts, and panics are appended
+to the local audit log.
 Current capability IDs are:
 
 - `workspace.projects.read`
@@ -82,8 +89,8 @@ WASI linking boundary. They cover denied and failed capability calls with audit
 events, timed-out and panicking host handlers, malformed capability payloads and
 invalid request payload shapes, fuel exhaustion, memory reservation and growth
 beyond 32 MiB, oversized output, guest traps, missing and malformed exports,
-empty filesystem preopens, blocked TCP socket creation, and the guest
-wall-clock timeout. These fixtures
+empty filesystem preopens, blocked TCP socket creation, the 64-call quota with
+a non-default router limit, and the guest wall-clock timeout. These fixtures
 demonstrate the configured controls; they are not an external security review or
 a substitute for one.
 
@@ -139,8 +146,9 @@ Before third-party preview, Developaa still needs:
   rotating JSONL file;
 - process-level isolation or equivalent containment, cancellation/containment
   for timed-out handler workers, and broader coverage of WASI interfaces and
-  host handler failures beyond the tested error, panic, and timeout paths
-  (capability request payload shapes are validated against the v1 schemas);
+  host handler failures beyond the tested error, panic, timeout, and
+  per-invocation call-quota paths (capability request payload shapes are
+  validated against the v1 schemas);
 - cross-platform hosted CI, a published SDK/schema reference, and an external
   security review;
 - a preview with developers who are not contributors to this repository.

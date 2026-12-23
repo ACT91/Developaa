@@ -595,10 +595,12 @@ streams, environment variables, arguments, TCP, or UDP access. Host callbacks
 expose only registered versioned capabilities. Plugins do not receive raw
 Tauri commands, arbitrary filesystem paths, credentials, or the local IPC token.
 Each capability dispatch waits up to a two-second default handler deadline;
-invalid request payload shapes, timeouts, and panics become failed capability
-calls recorded in the local plugin audit log without payloads. A timed-out
-handler cannot be forcibly cancelled and may continue detached on its worker
-thread.
+invalid request payload shapes, over-quota calls, timeouts, and panics become
+failed capability calls recorded in the local plugin audit log without payloads.
+Each router allows 64 capability calls by invocation by default; later attempts
+return an error before handler dispatch, and only the first over-quota call is
+audited. A timed-out handler cannot be forcibly cancelled and may continue
+detached on its worker thread.
 
 This is a development sandbox boundary, not a security certification. Plugins
 execute in the application process; resource limits and WASM isolation do not

@@ -222,10 +222,11 @@ cargo run -p developaa-daemon --bin developaa -- doctor
 
 Developaa has a local plugin workflow based on Wasmtime WASM components. The
 host validates `.dap` packages and hashes, stores capabilities granted per
-plugin, applies fuel/memory/table/payload limits, enforces a two-second per-call
-host-handler deadline with audited timeout and panic failures, and provides only
-registered host capabilities. WASI runs without filesystem preopens, inherited
-streams, environment variables, arguments, or TCP/UDP access.
+plugin, applies fuel/memory/table/payload limits, enforces a 64-call
+per-invocation host capability quota and a two-second per-call host-handler
+deadline with audited timeout, panic, and excess-call failures, and provides
+only registered host capabilities. WASI runs without filesystem preopens,
+inherited streams, environment variables, arguments, or TCP/UDP access.
 
 The desktop Extensions view and CLI can install, list, run, enable, disable,
 update, roll back, and uninstall local plugins. Updates preserve grants for
@@ -347,8 +348,9 @@ but no independent review has been completed.
 
 Local package signatures, plugin update/rollback, lifecycle audit logs, a guest
 wall-clock timeout, a two-second per-call host-handler deadline with worker-thread
-dispatch, and in-process adversarial runtime fixtures for denied host calls,
-timed-out or panicking handlers, malformed payloads, resource limits, traps, and
+dispatch, a 64-call per-invocation host capability quota, and in-process
+adversarial runtime fixtures for denied host calls, timed-out or panicking
+handlers, malformed payloads, excess calls, resource limits, traps, and
 blocked filesystem/network access are implemented. Trusted plugin publisher
 identity, process-level isolation, cancellation or containment for timed-out
 handler workers, an independent security review (packet prepared, no reviewer

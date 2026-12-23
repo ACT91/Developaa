@@ -229,6 +229,11 @@ stable release exists yet.
   router) with worker-thread dispatch and audited timeout and panic failures;
   timed-out handler threads remain detached because they cannot be forcibly
   cancelled.
+- Per-invocation host capability quota (64 calls by default, configurable by
+  the router) that counts every capability dispatch, including denied and
+  invalid request-shape calls, rejects excess calls before handler dispatch,
+  and audits only the first excess call so a looping guest cannot amplify audit
+  writes.
 - Local Ed25519 package signing, install, update, rollback, enable/disable, and
   uninstall.
 - Local lifecycle audit log and host-rendered panels and commands.

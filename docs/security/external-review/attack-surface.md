@@ -70,7 +70,7 @@ model.
 | `rollback_plugin` | id, version | Activates an installed older version; validates the target. | plugin update/rollback tests |
 | `list_plugin_audit` | limit | Clamps to 1–1000 events; reads the local audit log. | `developaa-plugins` audit tests |
 | `export_plugin_audit` | destination | Writes JSONL only to a new file outside application data; never overwrites; syncs and removes partial output on failure. | `plugin_audit_export_refuses_existing_files_and_app_data` |
-| `run_plugin` | id, version | Validates the installed package and grants; builds a capability router; validates per-capability request payload schemas before dispatch (empty object for reads, exact bounded `title`/`message` for notifications, no host calls to manifest-only `ui.panel`/`ui.command`); runs the guest with fuel, memory, output, and wall-clock limits; runs host handlers on worker threads with a two-second default deadline and returns audited failures for invalid payloads, timeouts, or panics; records audit events. | plugin runtime and router tests |
+| `run_plugin` | id, version | Validates the installed package and grants; builds a capability router with a 64-call default host capability quota; validates per-capability request payload schemas before dispatch (empty object for reads, exact bounded `title`/`message` for notifications, no host calls to manifest-only `ui.panel`/`ui.command`); runs the guest with fuel, memory, output, and wall-clock limits; runs host handlers on worker threads with a two-second default deadline and returns audited failures for invalid payloads, timeouts, or panics; rejects over-quota calls before handler dispatch and audits only the first excess call; records audit events. | plugin runtime and router tests (including host call quota) |
 | `read_project_source` | `workspace_id`, relative path | Rejects absolute paths, traversal, symlink/reparse escapes, sensitive names/suffixes, non-regular files, files over 1 MB, binary/non-UTF-8 data, and dependency/build directories. | `source_tests` |
 
 ### Command surface risks to trace
@@ -289,7 +289,7 @@ Relevant code: `apps/desktop/src-tauri/src/lib.rs`,
 - Internal plugins: `plugins/`.
 
 Tests: `crates/developaa-plugins` unit tests (including invalid request payload
-shapes and host-handler timeout and panic cases), `tests/plugin-schema-smoke.mjs`,
+shapes, host-call quota, and host-handler timeout and panic cases), `tests/plugin-schema-smoke.mjs`,
 `tests/plugin-cli-e2e.mjs`, `scripts/build-internal-plugins.mjs`.
 
 Capability request payload schemas are defined in

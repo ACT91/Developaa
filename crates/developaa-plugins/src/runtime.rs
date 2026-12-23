@@ -481,6 +481,10 @@ mod tests {
     }
 
     fn host_call_component(capability: &str, payload: &str) -> Vec<u8> {
+        host_calls_component(capability, payload, 1)
+    }
+
+    fn host_calls_component(capability: &str, payload: &str, calls: usize) -> Vec<u8> {
         let source = format!(
             r#"(component
                 (type $host-type (instance
@@ -506,16 +510,36 @@ mod tests {
                     (data (i32.const 128) "called")
                     (data (i32.const 144) "failed")
                     (func (export "run") (result i32)
-                        i32.const 32
-                        i32.const {capability_len}
-                        i32.const 96
-                        i32.const {payload_len}
-                        i32.const 512
-                        call $call
+                        (local $attempts i32)
+                        (local $failed i32)
+                        (loop $again
+                            i32.const 32
+                            i32.const {capability_len}
+                            i32.const 96
+                            i32.const {payload_len}
+                            i32.const 512
+                            call $call
+                            i32.const 512
+                            i32.load8_u
+                            if
+                                i32.const 1
+                                local.set $failed
+                            end
+                            local.get $attempts
+                            i32.const 1
+                            i32.add
+                            local.set $attempts
+                            local.get $attempts
+                            i32.const {calls}
+                            i32.lt_u
+                            br_if $again)
                         i32.const 0
-                        (if (result i32) (i32.load8_u (i32.const 512))
-                            (then i32.const 144)
-                            (else i32.const 128))
+                        local.get $failed
+                        if (result i32)
+                            i32.const 144
+                        else
+                            i32.const 128
+                        end
                         i32.store
                         i32.const 4
                         i32.const 6
@@ -555,6 +579,7 @@ mod tests {
                     (canon lift (core func $run) (memory $memory) string-encoding=utf8)))"#,
             capability_len = capability.len(),
             payload_len = payload.len(),
+            calls = calls,
         );
         component(&source)
     }
@@ -726,6 +751,45 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("empty JSON object"));
+    }
+
+    #[test]
+    fn a_looping_guest_is_stopped_by_the_host_call_limit_and_audited_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path().join("store");
+        let wasm = host_calls_component("diagnostics.read", "{}", 4);
+        let package = package_with_component(directory.path(), &wasm);
+        let handler_calls = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::clone(&handler_calls);
+        let mut router = CapabilityRouter::with_call_limit(2).unwrap();
+        router
+            .grant("example.runtime-test", "diagnostics.read")
+            .unwrap();
+        router
+            .register_handler("diagnostics.read", move |_| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(serde_json::json!([]))
+            })
+            .unwrap();
+        router.enable_audit(&store, "example.runtime-test", "1.0.0", "Developaa");
+
+        let output = WasmPluginHost::new()
+            .unwrap()
+            .invoke(&package, router, "run")
+            .unwrap();
+        assert_eq!(output, "failed");
+        assert_eq!(handler_calls.load(Ordering::SeqCst), 2);
+
+        let events = crate::read_audit_log(&store, 10).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action, "capability");
+        assert_eq!(events[0].outcome, "failed");
+        let detail = events[0].detail.as_deref().unwrap();
+        assert!(detail.contains("diagnostics.read"));
+        assert!(detail.contains("call limit"));
     }
 
     fn wasi_filesystem_component() -> Vec<u8> {
