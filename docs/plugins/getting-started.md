@@ -159,7 +159,8 @@ developaa plugin sign \
 
 Signing does not overwrite the unsigned archive. Re-sign after every pack or
 manifest change because the signature covers the parsed manifest and file
-hashes, not the ZIP container bytes.
+hashes, not the ZIP container bytes. The first signed install records this key
+as the plugin's local pinned signer; keep the key file for future updates.
 
 ## 6. Install
 
@@ -177,7 +178,10 @@ lets you select capabilities individually.
 
 The first version of a plugin may be installed unsigned, with a warning.
 Installing any later version requires a signed package. Install records the
-grants per installed version and makes that version active.
+grants per installed version and makes that version active. If the package is
+signed and the plugin has no pinned signer yet, install pins the package's
+`keyId` and public key for the plugin ID. While pinned, installing or updating
+with a different key or an unsigned package fails with a signer-mismatch error.
 
 ## 7. Run, disable, and enable
 
@@ -214,10 +218,29 @@ developaa plugin update path/to/plugin-0.2.0-signed.dap
 ```
 
 Updates require a signed package whose SemVer version is strictly newer than the
-active version. Grants for capabilities still requested by the new manifest are
+active version. The package must also be signed by the plugin ID's local pinned
+signer; a different key or an unsigned package fails with a signer-mismatch
+error. Grants for capabilities still requested by the new manifest are
 preserved. Newly requested capabilities are listed separately and require
 approval. Capabilities that were requested before but declined remain declined;
 they are not silently granted by an update.
+
+If you intentionally replace a developer key, generate and sign the new package
+with the new key, then pin that signer explicitly before updating:
+
+```sh
+developaa plugin trust-signer \
+  ../hello-plugin/dist/dev-example-hello-0.2.0-signed.dap
+developaa plugin update \
+  ../hello-plugin/dist/dev-example-hello-0.2.0-signed.dap
+```
+
+`plugin trust-signer` validates the package and updates only the local signer
+pin for its plugin ID; it does not install anything, change grants, or verify
+publisher identity. Previously installed versions remain rollback targets, and
+the desktop Extensions view reports signer mismatches without changing the pin.
+The last uninstall clears the pin. Run `plugin trust-signer` only for a key and
+package you intend to trust.
 
 Rollback activates an already installed version and keeps the other versions:
 
@@ -239,10 +262,12 @@ developaa plugin uninstall dev.example.hello 0.1.0
 ```
 
 The audit log is local JSON Lines in `<plugin-store>/.state/audit.log`. It records
-installs, updates, rollbacks, enable/disable, uninstalls, run outcomes, and
-capability denials/failures. It rotates at 1 MiB and is not tamper-resistant
-external evidence. Uninstall removes the selected version and its grants; it
-does not remove the plugin's source project or your signing key.
+installs, updates, rollbacks, enable/disable, uninstalls, signer pin changes
+(`trust-signer`), run outcomes, and capability denials/failures. It rotates at
+1 MiB and is not tamper-resistant external evidence. Uninstall removes the
+selected version and its grants; removing the last installed version of a
+plugin also clears its local signer pin. Uninstall does not remove the plugin's
+source project or your signing key.
 
 ## 10. Use the desktop Extensions view
 

@@ -67,14 +67,17 @@ node tests/plugin-cli-e2e.mjs
 ```
 
 Packages can be installed locally and granted specific host capabilities.
-`plugin keygen` creates an Ed25519 developer key and `plugin sign` produces a
-signed package that the host verifies before install. The first version of a
+`plugin keygen` creates an Ed25519 developer key, `plugin sign` produces a
+signed package that the host verifies before install, and a signed install pins
+that key for the plugin ID. Installing or updating with a different key fails
+until `plugin trust-signer` explicitly replaces the pin. The first version of a
 plugin may be side-loaded unsigned; installing another version requires a
 signature. Update, rollback, and a local lifecycle audit log are implemented.
-Local signatures prove integrity, not publisher identity; public publisher
-verification, registry distribution, and marketplace features are not
-available. See the [plugin developer guide](docs/plugins/README.md) for the
-scaffold, packaging, signing, install, and testing workflow.
+Local signatures and pins prove integrity and local key continuity, not
+publisher identity; trusted publisher verification, revocation, registry
+distribution, and marketplace features are not available. See the
+[plugin developer guide](docs/plugins/README.md) for the scaffold, packaging,
+signing, install, and testing workflow.
 
 ## Releases and local data
 

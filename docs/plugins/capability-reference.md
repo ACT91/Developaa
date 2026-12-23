@@ -27,7 +27,9 @@ Approval rules:
   and is intended for scripted local testing.
 - An unsigned first version may be side-loaded with a warning. Any later version
   requires a local signature, and updates require a signed, strictly newer
-  version.
+  version. A signed install or update must also match the plugin ID's local
+  pinned signer unless the developer explicitly replaces it with
+  `plugin trust-signer`.
 - Updates preserve grants for capabilities that remain requested. Newly
   requested capabilities require approval and are reported separately.
   Capabilities that were requested before but declined remain declined.

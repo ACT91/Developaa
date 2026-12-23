@@ -235,7 +235,10 @@ advisories, or fixes.
 ### Plugin content
 
 A `.dap` package is untrusted until validated. The host validates the manifest
-and file hashes, verifies a local Ed25519 signature for updates, stores explicit
+and file hashes, verifies a local Ed25519 signature for updates, pins the first
+signed package's local developer key per plugin ID (a different key requires
+explicit `plugin trust-signer` replacement; the pin is local mutable state, not
+publisher identity or revocation), stores explicit
 per-plugin capability grants, and runs the guest as WebAssembly with fuel,
 memory, instance, table, payload, output, and wall-clock limits. The WASI context
 has no filesystem preopens, inherited standard streams, environment variables,

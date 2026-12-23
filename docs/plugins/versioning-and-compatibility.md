@@ -8,11 +8,11 @@ not be conflated.
 | `manifestVersion` | manifest | Shape of the manifest document |
 | `apiVersion` | manifest | Capability API major version the plugin targets |
 | `version` | manifest | SemVer release of this plugin |
-| `schemaVersion` | `signature.json` and developer key files | Local signing format |
+| `schemaVersion` | `signature.json`, developer key files, and `trusted-signer.json` | Local signing and signer-pin formats |
 
 The current values are `manifestVersion: "1"`, `apiVersion: "1"`,
-`runtime: "wasm32-wasip2"`, and signature/key `schemaVersion: "1"`. The host
-rejects other values rather than guessing.
+`runtime: "wasm32-wasip2"`, and signature/key/signer-pin `schemaVersion: "1"`.
+The host rejects other values rather than guessing.
 
 ## SemVer rules for plugin releases
 
@@ -33,7 +33,10 @@ Installing a version that is already present fails. Installing another version
 requires a signed package. `plugin update` additionally requires the new version
 to be newer than the active version; `plugin install` does not enforce that
 ordering, so prefer `update` for normal upgrades. `plugin rollback` activates an
-older installed version without downloading anything.
+older installed version without downloading anything. Once a signed version is
+installed, the plugin ID is pinned to that local signer; installing or updating
+with a different key requires an explicit `plugin trust-signer <signed-package>`
+replacement. Uninstalling the last installed version clears the pin.
 
 The plugin ID is more stable than the version. Keep the same ID for releases that
 should share grants, rollback history, and audit history. Changing the ID creates
@@ -110,7 +113,9 @@ signing keys. Migrate explicitly:
 3. Replace removed capability calls and update request/response handling.
 4. Update `version` with the appropriate SemVer increment.
 5. Rebuild and pack, then validate the `.dap` before signing.
-6. Sign with a key you control and validate the signed package.
+6. Sign with a key you control and validate the signed package. If this plugin
+   ID is already pinned to a different key, run `plugin trust-signer` only after
+   confirming the replacement key is intended.
 7. Install or update into an isolated plugin store and run the plugin against
    real local project data.
 8. Review the new grant prompt. An update preserves grants only for capabilities
@@ -119,15 +124,18 @@ signing keys. Migrate explicitly:
 9. Test rollback to the previous installed version before relying on the update.
 
 For a new plugin ID, install as a new plugin and review grants from scratch.
-Uninstalling the old ID removes its versions, grants, and active marker, but it
-does not delete your source project or signing key.
+Uninstalling the old ID removes its versions, grants, active marker, and local
+signer pin, but it does not delete your source project or signing key.
 
 ## Signature and key format changes
 
 A signature record with a different `schemaVersion` is rejected by this host.
-Key files with a different `schemaVersion` are rejected by `plugin sign`. Future
-key rotation or publisher-key support must define a new schema and migration
-path; neither mechanism exists in v1.
+Key files with a different `schemaVersion` are rejected by `plugin sign`.
+Local signer replacement uses `plugin trust-signer` and keeps
+`schemaVersion: "1"` in the local pin record; it is not publisher-key
+verification or revocation. Trusted publisher-key rotation, revocation, and
+migration policy do not exist in v1 and would need their own schema and
+migration path.
 
 Re-sign after every manifest or payload change. If a package is modified after
 signing, validation fails with a manifest digest or file-hash error. Do not

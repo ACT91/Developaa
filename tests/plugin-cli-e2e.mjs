@@ -52,7 +52,10 @@ try {
   assert.ok(run(["plugin", "validate", scaffoldPackage]).includes("dev.example.scaffold-test"));
 
   const key = path.join(temporary, "developer.key");
-  assert.ok(run(["plugin", "keygen", key]).includes("Key ID:"));
+  const keygen = run(["plugin", "keygen", key]);
+  assert.ok(keygen.includes("Key ID:"), keygen);
+  const keyId = keygen.match(/Key ID: (\S+)/)?.[1];
+  assert.ok(keyId, keygen);
   const signedPackage = path.join(scaffold, "dist", "dev-example-scaffold-test-0.1.0-signed.dap");
   assert.ok(
     run(["plugin", "sign", scaffoldPackage, "--key", key, "--output", signedPackage])
@@ -84,6 +87,10 @@ try {
   );
   assert.throws(
     () => run(["plugin", "install", updatePackage, "--yes"]),
+    (error) => String(error.stderr).includes("requires a signed package"),
+  );
+  assert.throws(
+    () => run(["plugin", "trust-signer", updatePackage]),
     (error) => String(error.stderr).includes("requires a signed package"),
   );
   const signedUpdate = path.join(scaffold, "dist", "dev-example-scaffold-test-0.2.0-signed.dap");
@@ -125,7 +132,7 @@ try {
     `${JSON.stringify({ grantedCapabilities: ["workspace.projects.read"] }, null, 2)}\n`,
   );
 
-  async function buildSignedUpdate(version, capabilities) {
+  async function buildSignedUpdate(version, capabilities, signingKey = key) {
     const manifest = JSON.parse(await readFile(sourceManifestPath, "utf8"));
     manifest.version = version;
     manifest.capabilities = capabilities.map((id) => ({
@@ -137,7 +144,7 @@ try {
     const unsigned = path.join(scaffold, "dist", `dev-example-scaffold-test-${version}.dap`);
     run(["plugin", "pack", path.join(scaffold, "package"), unsigned]);
     const signed = path.join(scaffold, "dist", `dev-example-scaffold-test-${version}-signed.dap`);
-    run(["plugin", "sign", unsigned, "--key", key, "--output", signed]);
+    run(["plugin", "sign", unsigned, "--key", signingKey, "--output", signed]);
     return signed;
   }
 
@@ -168,12 +175,44 @@ try {
   assert.ok(widenedLine.includes("notifications.create"), widenedLine);
   assert.ok(!widenedLine.includes("diagnostics.read"), widenedLine);
 
-  const audit = run(["plugin", "audit", "--limit", "40"]);
+  const replacementKey = path.join(temporary, "replacement.key");
+  const replacementKeygen = run(["plugin", "keygen", replacementKey]);
+  const replacementKeyId = replacementKeygen.match(/Key ID: (\S+)/)?.[1];
+  assert.ok(replacementKeyId, replacementKeygen);
+  const rotatedUpdate = await buildSignedUpdate(
+    "0.5.0",
+    ["workspace.projects.read", "notifications.create"],
+    replacementKey,
+  );
+  assert.throws(
+    () => run(["plugin", "update", rotatedUpdate, "--yes"]),
+    (error) => {
+      const stderr = String(error.stderr);
+      return (
+        stderr.includes("pinned to signer") &&
+        stderr.includes(keyId) &&
+        stderr.includes(replacementKeyId)
+      );
+    },
+  );
+  assert.ok(!run(["plugin", "list"]).includes("0.5.0"));
+  assert.ok(
+    run(["plugin", "trust-signer", rotatedUpdate]).includes(
+      `Pinned signer ${replacementKeyId}`,
+    ),
+  );
+  run(["plugin", "update", rotatedUpdate, "--yes"]);
+  const rotatedLine = pluginLine("0.5.0");
+  assert.ok(rotatedLine.includes("active"), rotatedLine);
+  assert.ok(rotatedLine.includes("signed: yes"), rotatedLine);
+
+  const audit = run(["plugin", "audit", "--limit", "60"]);
   assert.ok(audit.includes("install"));
   assert.ok(audit.includes("dev.example.scaffold-test"));
   assert.ok(audit.includes("run"));
   assert.ok(audit.includes("update"));
   assert.ok(audit.includes("rollback"));
+  assert.ok(audit.includes("trust-signer"));
   const auditExport = path.join(temporary, "plugin-audit.jsonl");
   assert.ok(run(["plugin", "audit", "--export", auditExport]).includes("Exported"));
   const exported = await readFile(auditExport, "utf8");
@@ -183,6 +222,7 @@ try {
   run(["plugin", "uninstall", "dev.example.scaffold-test", "0.2.0", "--yes"]);
   run(["plugin", "uninstall", "dev.example.scaffold-test", "0.3.0", "--yes"]);
   run(["plugin", "uninstall", "dev.example.scaffold-test", "0.4.0", "--yes"]);
+  run(["plugin", "uninstall", "dev.example.scaffold-test", "0.5.0", "--yes"]);
   run(["plugin", "uninstall", "dev.developaa.workspace-overview", "0.1.0", "--yes"]);
   run(["plugin", "uninstall", "dev.developaa.git-hygiene", "0.1.0", "--yes"]);
   assert.match(run(["plugin", "list"]), /No plugins installed\./);

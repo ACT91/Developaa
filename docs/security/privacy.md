@@ -606,9 +606,12 @@ This is a development sandbox boundary, not a security certification. Plugins
 execute in the application process; resource limits and WASM isolation do not
 protect against Wasmtime vulnerabilities or bugs in host capability handlers.
 Local Ed25519 signatures verify package integrity, and updates and rollbacks are
-recorded in a local audit log. A local signature does not establish publisher
-identity, and a first side-loaded version may be unsigned. Trusted publisher
-verification, process-level isolation, cancellation or containment for timed-out
+recorded in a local audit log. The first signed install pins the local developer
+key for the plugin ID; a different key requires explicit `plugin trust-signer`
+replacement before install or update. Local signatures and pins do not establish
+publisher identity or revocation, and a first side-loaded version may be
+unsigned. Trusted publisher verification, verified rotation or revocation,
+process-level isolation, cancellation or containment for timed-out
 host-handler workers, and an independent external security review remain
 outstanding. The [reviewer packet](external-review/README.md) is prepared, but no
 reviewer has completed a report. Treat third-party `.dap` files as untrusted and
@@ -712,6 +715,10 @@ below.
   outcome, timestamp, and a bounded error detail. It does not record capability
   payloads, source contents, or credentials. It is local, mutable, rotates at
   1 MiB, and can be exported by the developer.
+- The plugin store keeps a local signer pin per plugin ID with the key ID,
+  public key, and pin timestamp. It is mutable local state, is not signed or
+  tamper-resistant, and is removed when the last installed version is
+  uninstalled.
 - Developer signing keys created by `plugin keygen` are unencrypted files at the
   path the developer chose. Private key bytes are never copied into `.dap`
   packages or the plugin store.

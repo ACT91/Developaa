@@ -22,9 +22,9 @@ use developaa_plugins::{
     installed_plugin_versions, is_plugin_active, is_plugin_enabled, list_installed,
     notification_content, pack_directory, plan_update_grants, project_metadata_payload,
     read_active_version, read_audit_log, read_permissions, set_active_version, set_plugin_enabled,
-    sign_package, uninstall_package, valid_plugin_id, validate_installed_package, validate_package,
-    AuditEvent, CapabilityRouter, PluginManifest, PluginPermissions, ValidatedPackage,
-    WasmPluginHost,
+    sign_package, trust_plugin_signer, uninstall_package, valid_plugin_id,
+    validate_installed_package, validate_package, AuditEvent, CapabilityRouter, PluginManifest,
+    PluginPermissions, ValidatedPackage, WasmPluginHost,
 };
 use developaa_protocol::error_codes;
 use developaa_protocol::methods::{method, ClientInfo, InitializeResult, Pong};
@@ -187,6 +187,8 @@ enum PluginCommand {
         #[arg(long, value_name = "FILE")]
         output: Option<PathBuf>,
     },
+    /// Pin or replace the trusted signing key for a plugin from a signed package.
+    TrustSigner { package: PathBuf },
     /// Install a local package after reviewing and approving its requested capabilities.
     Install {
         package: PathBuf,
@@ -1728,6 +1730,43 @@ async fn run_plugin_command(
             println!(
                 "Signature verifies the manifest and declared file hashes, not publisher identity."
             );
+        }
+        PluginCommand::TrustSigner { package } => {
+            let validated = validate_package(&package)
+                .with_context(|| format!("could not validate {}", package.display()))?;
+            if validated.signature.is_none() {
+                bail!("trusting a signer requires a signed package; run `plugin sign` first");
+            }
+            match trust_plugin_signer(&package, store) {
+                Ok(pinned) => {
+                    record_audit(
+                        store,
+                        "trust-signer",
+                        &validated.manifest,
+                        "success",
+                        Some(format!("pinned signer {}", pinned.key_id)),
+                    )?;
+                    println!("Pinned signer {} for {}", pinned.key_id, pinned.plugin_id);
+                    println!(
+                        "Future installs and updates for this plugin must be signed by {}. Re-run `plugin trust-signer` only to trust a replacement key you intend to use.",
+                        pinned.key_id
+                    );
+                    println!("This is a local key pin, not publisher identity verification.");
+                }
+                Err(error) => {
+                    record_audit(
+                        store,
+                        "trust-signer",
+                        &validated.manifest,
+                        "failed",
+                        Some(error.to_string()),
+                    )?;
+                    return Err(anyhow::anyhow!(error.to_string()).context(format!(
+                        "could not pin signer for plugin {}",
+                        validated.manifest.id
+                    )));
+                }
+            }
         }
         PluginCommand::Install { package, yes } => {
             let validated = validate_package(&package)
