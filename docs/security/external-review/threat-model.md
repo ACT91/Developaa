@@ -241,7 +241,12 @@ memory, instance, table, payload, output, and wall-clock limits. The WASI contex
 has no filesystem preopens, inherited standard streams, environment variables,
 arguments, TCP, or UDP. Host callbacks expose only registered capability
 handlers. Each capability dispatch waits at most a configurable two-second
-handler deadline and turns timeouts or panics into audited capability failures.
+handler deadline and turns invalid request payload shapes, timeouts, or panics
+into audited capability failures. The router enforces the per-capability v1
+request payload schemas: read capabilities require an empty JSON object,
+`notifications.create` accepts only bounded `title` and `message` strings with no
+unexpected fields, and manifest-only `ui.panel`/`ui.command` contributions cannot
+be host-called or registered as handlers.
 
 Plugins share the desktop process. A Wasmtime bug, a host-handler bug, or a slow
 host handler could escape or block the intended boundary. A timed-out handler

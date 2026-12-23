@@ -75,14 +75,15 @@ needs the records.
 | `must be newer than active version` | Same or older SemVer, or only build metadata changed | Bump the patch/minor version or use `plugin rollback` for an installed version |
 | `plugin is disabled` | Version was disabled | `plugin enable <id> <version>` |
 | capability error containing `permission` | Capability was not granted for this installed version | Reinstall with the grant, or update with approval |
-| `no host handler is registered` | Capability is declared but this host build does not implement it | Use a shipped v1 capability |
+| capability error saying the payload is invalid | Read capabilities require `{}`; `notifications.create` requires only non-blank `title` and `message` strings | Use the documented request shape in the [capability reference](capability-reference.md) |
+| `no host handler is registered` | Capability is declared but this host build does not implement it | Use a shipped host-callable v1 capability; `ui.panel` and `ui.command` are manifest-only |
 | `host handler ... timed out` | A host capability handler exceeded the per-call deadline (two seconds by default) | Avoid blocking host work or report the handler bug; the failure is audited and a timed-out handler may continue detached |
 | `host handler ... failed` | A host capability handler panicked or could not start | Treat as a host bug; the failure is audited |
 | missing or malformed export `run` | Component does not match `wit/plugin.wit` | Regenerate bindings and export the `run` function |
 | guest ran out of fuel or timed out | Infinite loop, excessive computation, or blocking guest code | Bound loops and work per invocation |
 | memory limit failure | Guest allocates or grows beyond 32 MiB | Reduce allocation; stream summaries instead of copying data |
 | payload or output exceeds 1 MiB | Capability JSON or `run` return is too large | Return counts or summaries, not full datasets |
-| notification rejected | Title empty or over 80 bytes, message over 500 bytes, or payload not an object | Fix the JSON and sizes |
+| notification rejected | Title contains only whitespace or exceeds 80 UTF-8 bytes, message exceeds 500 UTF-8 bytes, either has the wrong type or is missing, or the payload has an unexpected field | Use only string `title` and `message` within the byte limits |
 | UI button or panel does not appear | Matching `ui.command` or `ui.panel` grant was not approved | Reinstall/update with the UI capability granted |
 
 A plugin cannot read project source files, environment variables, arbitrary

@@ -13,6 +13,34 @@
         "reason": { "type": "string", "maxLength": 240 }
       }
     },
+    "emptyHostCallPayload": {
+      "description": "Request payload for parameterless host-callable capabilities. The host requires an empty JSON object and rejects unexpected fields.",
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 0
+    },
+    "notificationCreatePayload": {
+      "description": "Request payload for notifications.create. The host enforces UTF-8 byte lengths: title must contain non-whitespace text and be at most 80 bytes; message must be at most 500 bytes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "message"],
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "\\S" },
+        "message": { "type": "string", "maxLength": 500 }
+      }
+    },
+    "hostCallPayloads": {
+      "description": "Request payload schemas keyed by host-callable capability ID. ui.panel and ui.command are manifest UI contributions and are not host-callable.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workspace.projects.read", "diagnostics.read", "git.status.read", "notifications.create"],
+      "properties": {
+        "workspace.projects.read": { "$ref": "#/$defs/emptyHostCallPayload" },
+        "diagnostics.read": { "$ref": "#/$defs/emptyHostCallPayload" },
+        "git.status.read": { "$ref": "#/$defs/emptyHostCallPayload" },
+        "notifications.create": { "$ref": "#/$defs/notificationCreatePayload" }
+      }
+    },
     "uiContribution": {
       "type": "object",
       "additionalProperties": false,

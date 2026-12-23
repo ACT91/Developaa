@@ -44,7 +44,8 @@ key, not publisher identity or signer continuity across updates.
 
 The manifest is defined by
 [`manifest-v1.schema.json`](../../schemas/plugins/manifest-v1.schema.json);
-capability requests and UI contributions are defined by
+capability requests, host-call request payloads, and UI contributions are
+defined by
 [`capability-v1.schema.json`](../../schemas/plugins/capability-v1.schema.json).
 `apiVersion` is the Developaa capability API major version. Plugin IDs use a
 reverse-DNS form and versions use SemVer. Unknown fields and unsupported
@@ -55,22 +56,26 @@ of v1 capabilities, based on registered host handlers.
 
 Plugins call `developaa:plugin/host@1.0.0.call` with a capability ID and JSON
 payload. The router checks the installed grant, enforces 1 MiB request/response
-limits, validates documented request shapes, and dispatches to a registered host
-handler on a worker thread with a two-second default deadline
-(`CapabilityRouter::with_handler_timeout` accepts a non-zero custom duration).
-Timeouts and panics return structured errors and are audited. Plugins receive no
-Rust references or direct application-state access. Denied and unknown
-capabilities return errors.
+limits, validates the documented per-capability request payload schema, and
+dispatches to a registered host handler on a worker thread with a two-second
+default deadline (`CapabilityRouter::with_handler_timeout` accepts a non-zero
+custom duration). Timeouts and panics return structured errors and are audited.
+Plugins receive no Rust references or direct application-state access. Denied
+and unknown capabilities return errors.
 
-Operation-specific payload-schema validation remains incomplete, and a
-timed-out worker cannot be cancelled and may keep running detached; the guest
-wall-clock timeout does not interrupt a running handler. The router appends
-denied and failed capability calls to the local plugin audit log when an audit
-context is configured by the CLI or desktop host. Project reads expose metadata
-only; Git details, diagnostics, and other scoped data stay behind their own
-capabilities. Process isolation and handler cancellation remain required before
-external distribution. The implemented v1 capability IDs are listed in the
-capability schema.
+Read capabilities accept only an empty JSON object, and `notifications.create`
+accepts only a bounded `title` and `message` with no unexpected fields.
+Manifest-only `ui.panel` and `ui.command` contributions cannot be called or
+registered as handlers. Response shapes remain documented host-handler
+contracts rather than centrally validated payloads. A timed-out worker cannot
+be cancelled and may keep running detached; the guest wall-clock timeout does
+not interrupt a running handler. The router appends denied and failed
+capability calls to the local plugin audit log when an audit context is
+configured by the CLI or desktop host. Project reads expose metadata only; Git
+details, diagnostics, and other scoped data stay behind their own capabilities.
+Process isolation and handler cancellation remain required before external
+distribution. The implemented v1 capability IDs are listed in the capability
+schema.
 
 ## ADR-005: Permissions and local lifecycle
 
@@ -134,10 +139,9 @@ writes, active-version rollback, fuel exhaustion, rejection of components that
 reserve or grow past the memory cap, the guest wall-clock timeout, oversized
 output, guest traps, missing and malformed exports, empty filesystem preopens,
 blocked TCP socket creation, denied, failed, timed-out, and panicking capability
-handlers, malformed capability payloads, and an end-to-end signed
-install/run/update/rollback/uninstall path. The runtime fixtures are in-process
-WAT components, not compiled third-party guests or an external review. Before an
-external preview, add per-capability payload-schema validation, process-level
-isolation or equivalent containment, cancellation/containment for timed-out
-handler workers, trusted publisher-key distribution, and an external security
-review.
+handlers, malformed capability payloads, invalid request payload shapes, and an
+end-to-end signed install/run/update/rollback/uninstall path. The runtime
+fixtures are in-process WAT components, not compiled third-party guests or an
+external review. Before an external preview, add process-level isolation or
+equivalent containment, cancellation/containment for timed-out handler workers,
+trusted publisher-key distribution, and an external security review.
