@@ -15,7 +15,9 @@ distribution channel.
 Implemented locally:
 
 - Rust guest SDK source, project template, and `developaa plugin` CLI;
-- `.dap` package validation, SHA-256 file integrity, and local Ed25519 signing;
+- `.dap` package validation, SHA-256 file integrity, local Ed25519 signing, and
+  local per-plugin signer pinning with explicit `plugin trust-signer`
+  replacement;
 - per-capability grants, update/rollback, enable/disable, uninstall, and a local
   audit log;
 - a Wasmtime/WASI Preview 2 host with fuel, memory, payload, guest
@@ -26,8 +28,8 @@ Implemented locally:
 Not implemented:
 
 - a public crate or npm package for the SDK;
-- trusted publisher keys, publisher identity verification, key rotation, or
-  revocation;
+- trusted publisher keys, publisher identity verification, verified publisher
+  key rotation or revocation, and marketplace signer policy;
 - a registry, marketplace, install links, update checks, or ratings;
 - process-level isolation, cancellation or containment of a timed-out
   host-handler worker, or an external security review;
@@ -36,8 +38,11 @@ Not implemented:
 
 A local signature proves that the package manifest and declared file hashes were
 signed by a key in the package. It does not prove who the publisher is, and any
-key can sign any publisher string. Treat packages as untrusted local code and
-grant only capabilities you understand.
+key can sign any publisher string. After the first signed install, the plugin ID
+is pinned locally to that key; installs and updates from another key fail until
+you explicitly run `plugin trust-signer` with a signed package. The pin is local
+mutable state, not a trusted publisher identity or revocation list. Treat
+packages as untrusted local code and grant only capabilities you understand.
 
 ## Quick start
 
@@ -62,6 +67,10 @@ developaa plugin sign \
 developaa plugin install ../hello-plugin/dist/dev-example-hello-0.1.0-signed.dap
 developaa plugin run dev.example.hello
 ```
+
+The first signed install pins that developer key for the plugin ID. Updating
+with a different key fails until you deliberately replace the pin with
+`developaa plugin trust-signer <signed-package>`.
 
 On Windows, use `.\target\debug\developaa.exe` for `developaa`, or add the
 binary to `PATH`. The exact output name follows the plugin ID and version.
@@ -111,7 +120,8 @@ dispatch, and only the first excess call is audited.
 
 The plugin platform is not ready for third-party distribution until it has:
 
-- trusted publisher-key distribution and signer policy;
+- trusted publisher-key distribution, verified rotation/revocation, and signer
+  policy;
 - an external security review;
 - process-level isolation or equivalent containment, plus cancellation or
   containment for timed-out host-handler workers;

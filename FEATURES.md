@@ -229,32 +229,39 @@ only registered host capabilities. WASI runs without filesystem preopens,
 inherited streams, environment variables, arguments, or TCP/UDP access.
 
 The desktop Extensions view and CLI can install, list, run, enable, disable,
-update, roll back, and uninstall local plugins. Updates preserve grants for
-capabilities that remain requested, report new permission requests for approval,
-and keep previously declined capabilities declined. Two first-party plugins
-exercise workspace/diagnostic reads and Git status/notification/UI contributions.
-A Rust guest SDK crate and a plugin template are included in the repository. The
-host validates v1 request payload schemas before dispatch: read capabilities
-accept only an empty JSON object, `notifications.create` accepts only bounded
-`title` and `message` strings, and manifest UI contributions cannot be
-host-called. The
+update, roll back, and uninstall local plugins. Signed installs pin the plugin
+ID's local Ed25519 signer; later installs and updates require the same key
+unless `plugin trust-signer` explicitly replaces the pin, and removing the last
+installed version clears it. Updates preserve grants for capabilities that
+remain requested, report new permission requests for approval, and keep
+previously declined capabilities declined. Two first-party plugins exercise
+workspace/diagnostic reads and Git status/notification/UI contributions. A Rust
+guest SDK crate and a plugin template are included in the repository. The host
+validates v1 request payload schemas before dispatch: read capabilities accept
+only an empty JSON object, `notifications.create` accepts only bounded `title`
+and `message` strings, and manifest UI contributions cannot be host-called. The
 [plugin developer guide](docs/plugins/README.md) covers scaffolding, packaging,
-signing, installation, testing, and the v1 manifest and capability reference.
+signing, signer pinning, installation, testing, and the v1 manifest and
+capability reference.
 
 ```sh
 cargo run -p developaa-daemon --bin developaa -- plugin --help
 cargo run -p developaa-daemon --bin developaa -- plugin keygen developer.key
 cargo run -p developaa-daemon --bin developaa -- plugin sign \
   plugin.dap --key developer.key --output plugin-signed.dap
+cargo run -p developaa-daemon --bin developaa -- plugin trust-signer plugin-signed.dap
 cargo run -p developaa-daemon --bin developaa -- plugin audit --limit 50
 node scripts/build-internal-plugins.mjs
 node tests/plugin-cli-e2e.mjs
 ```
 
-Local Ed25519 signatures are verified when present. The first version of a
+Local Ed25519 signatures are verified when present and the first signed install
+pins that developer key for the plugin ID; a different signer requires an
+explicit `plugin trust-signer` replacement. The first version of a
 plugin can be side-loaded unsigned; installing another version requires a
-signature. A package signature checks the manifest and declared file hashes, not
-the publisher's identity. The host also records installs, updates, rollbacks,
+signature. A package signature and local pin check the manifest, declared file
+hashes, and local signer continuity, not the publisher's identity or revocation.
+The host also records installs, updates, rollbacks, signer pin changes,
 enable/disable, uninstalls, run outcomes, and capability denials in a local JSONL
 audit log that can be inspected or exported. The SDK and schemas are present in
 the repository but are not published to a public registry. There is no plugin
@@ -346,13 +353,15 @@ Suspected vulnerabilities go through the private process in
 [external review packet](docs/security/external-review/README.md) is prepared,
 but no independent review has been completed.
 
-Local package signatures, plugin update/rollback, lifecycle audit logs, a guest
+Local package signatures, per-plugin local signer pinning with explicit
+replacement, plugin update/rollback, lifecycle audit logs, a guest
 wall-clock timeout, a two-second per-call host-handler deadline with worker-thread
 dispatch, a 64-call per-invocation host capability quota, and in-process
 adversarial runtime fixtures for denied host calls, timed-out or panicking
 handlers, malformed payloads, excess calls, resource limits, traps, and
 blocked filesystem/network access are implemented. Trusted plugin publisher
-identity, process-level isolation, cancellation or containment for timed-out
-handler workers, an independent security review (packet prepared, no reviewer
-engaged), and the external Developer Preview remain before a public plugin
-ecosystem. Marketplace work is gated on that preview.
+identity, verified publisher rotation or revocation, process-level isolation,
+cancellation or containment for timed-out handler workers, an independent
+security review (packet prepared, no reviewer engaged), and the external
+Developer Preview remain before a public plugin ecosystem. Marketplace work is
+gated on that preview.

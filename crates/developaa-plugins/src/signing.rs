@@ -332,6 +332,22 @@ fn key_id_for(public_key: &[u8; 32]) -> String {
     format!("ed25519:{}", hex::encode(&digest[..8]))
 }
 
+/// Validate that a stored key ID is derived from the stored public key.
+pub(crate) fn verify_key_identity(key_id: &str, public_key: &str) -> Result<()> {
+    if key_id.len() > 64 || public_key.len() > 128 {
+        return Err(PluginError::InvalidPackage(
+            "plugin key identity is invalid".into(),
+        ));
+    }
+    let public_bytes = decode_fixed::<32>(public_key, "plugin public key")?;
+    if key_id != key_id_for(&public_bytes) {
+        return Err(PluginError::InvalidPackage(
+            "plugin key ID does not match its public key".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn decode_fixed<const N: usize>(value: &str, label: &str) -> Result<[u8; N]> {
     let bytes = hex::decode(value)
         .map_err(|_| PluginError::InvalidPackage(format!("{label} is not valid hex")))?;

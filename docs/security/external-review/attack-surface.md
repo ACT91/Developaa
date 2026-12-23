@@ -64,7 +64,7 @@ model.
 | `get_runtime_status` | none | Returns endpoint, versions, data directory, connection counts. The IPC token is not included. | desktop tests |
 | `inspect_plugin_package` | package path | Validates manifest, hashes, and signature status; does not install. | plugin validation tests |
 | `list_installed_plugins` | none | Lists local plugin versions and grants. | plugin tests |
-| `install_plugin_package` | package path, granted capabilities | Validates the package and writes an installed version; grants are explicit. | plugin install tests |
+| `install_plugin_package` | package path, granted capabilities | Validates the package, checks or creates the plugin ID's local pinned signer, and writes an installed version; grants are explicit. | plugin install and signer-pin tests |
 | `uninstall_plugin` | id, version | Finds the installed version; removes files and grants. A corrupt package can still be removed. | plugin tests |
 | `set_installed_plugin_enabled` | id, version, enabled | Validates the installed package before toggling. | plugin tests |
 | `rollback_plugin` | id, version | Activates an installed older version; validates the target. | plugin update/rollback tests |

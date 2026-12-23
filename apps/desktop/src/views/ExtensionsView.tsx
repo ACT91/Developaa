@@ -164,7 +164,7 @@ const PLATFORM_STAGES = [
   "Validate each local package archive, manifest, and declared SHA-256 hash.",
   "Approve requested capabilities individually before installing.",
   "Run WASM components with fuel and memory limits and no ambient OS access.",
-  "Verify local Ed25519 signatures when present; publisher identity and marketplace discovery are not available yet.",
+  "Verify local Ed25519 signatures and pin each plugin ID's first signed key; publisher identity and marketplace discovery are not available yet.",
 ];
 
 function grantedUiContributions(plugin: InstalledPlugin) {
@@ -585,7 +585,7 @@ export function ExtensionsView({
         flush
       >
         <div className="border-b border-line px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
-          Plugins run as WASM components with fuel and memory limits. Signed local packages are verified before install; the first version of a plugin may be side-loaded unsigned. Installing another version requires a signature and makes it active, keeping older versions for rollback. Neither signature proves publisher identity, so review the source and approve only capabilities you understand.
+          Plugins run as WASM components with fuel and memory limits. Signed local packages are verified before install; the first version of a plugin may be side-loaded unsigned. Installing another version requires a signature and makes it active, keeping older versions for rollback. A signed install pins the plugin's local key; a package signed by a different key is rejected until you explicitly run `developaa plugin trust-signer` from the CLI. Neither signatures nor local pins prove publisher identity, so review the source and approve only capabilities you understand.
         </div>
         {pluginError ? (
           <Alert
@@ -756,9 +756,10 @@ export function ExtensionsView({
             <p className="max-w-[760px] text-[11px] leading-relaxed text-muted-foreground">
               Local plugins use the versioned manifest and capability contract.
               The installer verifies package contents and local Ed25519
-              signatures when present, persists per-plugin grants, and runs
-              components only after you press Run. Public discovery, publisher
-              identity, and marketplace trust are not shipped.
+              signatures when present, pins the first signed key per plugin ID,
+              persists per-plugin grants, and runs components only after you
+              press Run. Public discovery, publisher identity, and marketplace
+              trust are not shipped.
             </p>
           </div>
           <div className="grid grid-cols-3 gap-px border-t border-line bg-line max-[800px]:grid-cols-1">
@@ -822,7 +823,7 @@ export function ExtensionsView({
               />
               <Row
                 label="Local signatures"
-                value="Verified when signed"
+                value="Verified; signer pinned"
                 good
               />
               <Row

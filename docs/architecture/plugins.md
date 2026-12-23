@@ -25,10 +25,14 @@ hash mismatches.
 Hashes verify file integrity. A local Ed25519 signature binds the manifest and
 declared hashes to a developer key, and the host verifies it before install.
 This proves integrity of the manifest and declared files plus possession of the
-self-asserted local key. It does not prove publisher identity or signer
-continuity across versions. The first version of a plugin may be
-side-loaded unsigned with a distinct warning; installing another version
-requires a local signature. Marketplace publisher verification does not exist.
+self-asserted local key. It does not prove publisher identity. The first version
+of a plugin may be side-loaded unsigned with a distinct warning; installing
+another version requires a local signature. After the first signed install, the
+plugin ID is pinned to that developer key: installs and updates with another key
+(or unsigned) fail until an explicit `plugin trust-signer` replacement. The pin
+is local mutable state, cannot revoke previously installed versions, and does
+not establish a trusted publisher. Marketplace publisher verification does not
+exist.
 
 ## Runtime and host boundary
 
@@ -113,9 +117,10 @@ selected audit records as JSON Lines.
 
 The desktop Extensions view and the `developaa plugin` CLI support local
 install, list, run, enable, disable, update, rollback, audit inspection/export,
-and uninstall. The CLI also creates developer keys, signs packages, scaffolds,
-builds, packs, and validates a Rust plugin. The scaffold bundles the small Rust
-guest SDK source so it builds without a public registry release. Developer
+and uninstall. The CLI also creates developer keys, signs packages, explicitly
+pins or replaces a plugin ID's local signer, scaffolds, builds, packs, and
+validates a Rust plugin. The scaffold bundles the small Rust guest
+SDK source so it builds without a public registry release. Developer
 documentation is in the [plugin developer guide](../plugins/README.md).
 
 ```sh
@@ -123,6 +128,7 @@ cargo run -p developaa-daemon --bin developaa -- plugin --help
 cargo run -p developaa-daemon --bin developaa -- plugin keygen developer.key
 cargo run -p developaa-daemon --bin developaa -- plugin sign \
   example.dap --key developer.key --output example-signed.dap
+cargo run -p developaa-daemon --bin developaa -- plugin trust-signer example-signed.dap
 cargo run -p developaa-daemon --bin developaa -- plugin install example-signed.dap --yes
 cargo run -p developaa-daemon --bin developaa -- plugin audit --limit 50
 node scripts/build-internal-plugins.mjs
@@ -133,15 +139,17 @@ The internal plugins exercise project and diagnostic reads, Git status,
 notifications, and host-rendered panel/command contributions. The local
 end-to-end check covers package validation, key generation, signing, verified
 signed install, execution, enable/disable, update, grant preservation across
-updates, rollback, audit export, uninstall, and building, installing, running,
-and removing a newly scaffolded plugin.
+updates, local signer pinning, mismatch rejection, explicit signer replacement,
+rollback, audit export, uninstall, and building, installing, running, and
+removing a newly scaffolded plugin.
 
 ## External preview gates
 
 Before third-party preview, Developaa still needs:
 
 - a trusted publisher-key flow separate from self-asserted local developer
-  keys, including rotation, revocation, and signer display policy;
+  keys and the local plugin-ID signer pin, including verified publisher
+  rotation, revocation, and signer display policy;
 - tamper-resistant or externally retained audit history beyond the local
   rotating JSONL file;
 - process-level isolation or equivalent containment, cancellation/containment

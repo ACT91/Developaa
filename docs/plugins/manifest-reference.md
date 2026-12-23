@@ -1,8 +1,8 @@
 # Plugin manifest and package reference
 
 This page describes the shipped v1 manifest, `.dap` package layout, UI
-contributions, signature record, and validation limits. JSON Schemas are the
-machine-readable source of truth:
+contributions, signature record, local signer pin, and validation limits. JSON
+Schemas are the machine-readable source of truth:
 
 - [manifest-v1.schema.json](../../schemas/plugins/manifest-v1.schema.json)
 - [capability-v1.schema.json](../../schemas/plugins/capability-v1.schema.json)
@@ -167,6 +167,34 @@ The developer key file produced by `plugin keygen` is a separate JSON file with
 it local and out of source control. A key ID is derived from the public key; the
 same key can sign packages for any plugin ID and any publisher label.
 
+## Local signer pin
+
+After the first signed install, the host records the plugin ID's signer in
+`<plugin store>/.state/<plugin-id>/trusted-signer.json`:
+
+```json
+{
+  "schemaVersion": "1",
+  "pluginId": "dev.example.git-report",
+  "keyId": "ed25519:0123456789abcdef",
+  "publicKey": "64 lower-case hex characters",
+  "trustedAt": "2026-01-01T00:00:00.000Z"
+}
+```
+
+The pin is written atomically when a signed install completes and no pin exists
+for the plugin ID; `plugin trust-signer <signed-package>` can also set or
+replace it explicitly, including before the first install. A different key is
+never accepted implicitly. While a pin exists,
+install and update reject unsigned packages and packages signed by another key
+with a `SignerMismatch` error. The record is validated on read (schema version,
+plugin ID, key ID derivation from the public key, regular file, and size limit)
+and fails closed when corrupt. Uninstalling the last installed version removes
+the pin. The record is local mutable state, not part of a `.dap`, is unsigned,
+and is not tamper-resistant. An unsigned first install creates no pin, and the
+pin does not re-check rollback or run of versions that were already installed;
+publisher revocation policy is not implemented.
+
 ## Validation order and failure behavior
 
 `plugin validate`, install, update, and run all revalidate the package or
@@ -180,7 +208,10 @@ installed directory. Validation checks:
 6. absence of undeclared files;
 7. signature format and signature verification when present.
 
-A failed validation is reported before installation. A package that becomes
+Install and update additionally check the plugin ID's local signer pin after
+package validation: an existing pin requires the package to be signed by the
+pinned key, and an unsigned first install creates no pin. A failed validation is
+reported before installation. A package that becomes
 corrupt after installation is rejected when listed, run, updated, or used for
 rollback. Uninstall still works for a corrupt installed package so the user can
 remove it.

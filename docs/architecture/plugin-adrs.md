@@ -39,7 +39,8 @@ installation requires no registry.
 its declared file hashes, and writes a new archive. The host verifies the
 signature before install and when reading an installed package. The signature
 key is self-asserted; it provides integrity and proves possession of the local
-key, not publisher identity or signer continuity across updates.
+key, not publisher identity. Local signer pinning and explicit replacement are
+described in ADR-006.
 
 ## ADR-003: Manifest and capability versions
 
@@ -93,7 +94,9 @@ uninstall are implemented. A store-level `active` marker selects the version
 used by the desktop and by `plugin run` when no version is supplied. Installing
 a newer version changes the marker; rollback selects an older installed version
 and re-enables it. Uninstall removes the package and its grants, then selects a
-remaining version if the active one was removed.
+remaining version if the active one was removed. The first signed install pins
+the signer for the plugin ID; removing the last installed version clears the pin
+and active marker.
 
 Updates inherit grants for capabilities that remain requested. Capabilities
 newly requested by the next manifest are reported separately and require
@@ -125,10 +128,22 @@ local signature, and the CLI update command also requires the new version to be
 newer than the active one. A signed package may be installed locally even when
 the key is not published anywhere.
 
+The first signed install records the package's `keyId` and public key as the
+local pinned signer for the plugin ID in
+`<plugin store>/.state/<plugin-id>/trusted-signer.json`. While a pin exists,
+install and update reject unsigned packages and packages signed by a different
+key with `SignerMismatch`. `plugin trust-signer <signed-package>` explicitly
+pins or replaces the signer from a validated signed package; it does not alter
+grants or installed versions. Removing the last installed version clears the
+pin. The record is local mutable state: an attacker who can write the plugin
+store can replace it, and the pin does not re-check rollback or run of versions
+that were already installed.
+
 The public key travels inside the signature record, so any key can sign any
-publisher string. This is not publisher authentication. Trusted publisher-key
-distribution, key rotation, revocation, and marketplace signer policy remain
-unimplemented and are required before external distribution.
+publisher string. Local pinning is not publisher authentication. Trusted
+publisher-key distribution, verified publisher rotation, revocation, and
+marketplace signer policy remain unimplemented and are required before external
+distribution.
 
 ## ADR-007: UI contributions
 
@@ -142,7 +157,8 @@ usability review.
 ## External preview security gate
 
 Current coverage includes package path/hash validation, local signature
-verification, grant checks, payload limits, schema smoke checks, audit-log
+verification, local signer pinning and explicit replacement, grant checks,
+payload limits, schema smoke checks, audit-log
 writes, active-version rollback, fuel exhaustion, rejection of components that
 reserve or grow past the memory cap, the guest wall-clock timeout, oversized
 output, guest traps, missing and malformed exports, empty filesystem preopens,
@@ -153,4 +169,5 @@ install/run/update/rollback/uninstall path. The runtime
 fixtures are in-process WAT components, not compiled third-party guests or an
 external review. Before an external preview, add process-level isolation or
 equivalent containment, cancellation/containment for timed-out handler workers,
-trusted publisher-key distribution, and an external security review.
+trusted publisher-key distribution and revocation, and an external security
+review.

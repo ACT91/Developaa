@@ -40,8 +40,9 @@ valid and returns empty arrays; it does not create demo projects. To test agains
 real project data, register projects through the desktop app or VS Code
 connector, or point `--data-dir` at a copy of a local data directory.
 
-Delete the temporary directories to reset grants, versions, and audit history.
-Do not point `--plugin-store` at a directory that contains unrelated files.
+Delete the temporary directories to reset grants, versions, signer pins, and
+audit history. Do not point `--plugin-store` at a directory that contains
+unrelated files.
 
 ## Inspect audit events
 
@@ -53,10 +54,10 @@ developaa --plugin-store .tmp/plugins plugin audit --limit 1000 \
 
 Events are JSON Lines with `timestamp`, `action`, `pluginId`, `version`,
 `publisher`, `outcome`, and an optional `detail`. Actions include `install`,
-`update`, `rollback`, `enable`, `disable`, `uninstall`, `run`, and `capability`.
-Outcomes are `success`, `denied`, or `failed`. Capability denials and failures
-include the capability ID and error text in `detail`; payloads and project data
-are never written to the audit log.
+`update`, `rollback`, `enable`, `disable`, `uninstall`, `run`, `capability`, and
+`trust-signer`. Outcomes are `success`, `denied`, or `failed`. Capability
+denials and failures include the capability ID and error text in `detail`;
+payloads and project data are never written to the audit log.
 
 The log rotates at 1 MiB to `audit.log.1`; older rotated content is discarded.
 It is local and mutable, not tamper-resistant evidence. Export it if another tool
@@ -70,6 +71,7 @@ needs the records.
 | `plugin requests an unsupported capability` | Capability ID is not in v1 or version is not `"1"` | Use an ID from the [capability reference](capability-reference.md) |
 | `plugin file hash does not match manifest` | File changed after packing or package was edited | Rebuild, pack, and validate again |
 | `plugin signature verification failed` | Manifest or payload changed after signing, wrong key file, or corrupted signature | Sign a freshly validated package |
+| `is pinned to signer ...` | Package is signed by a different key than the plugin ID's local pin, or is unsigned while a pin exists | Confirm the new key is intended, then run `plugin trust-signer <signed-package>` to replace the pin before installing or updating |
 | `installing another version ... requires a signed package` | First version was unsigned and a second version is unsigned | Sign the new package |
 | `updates require a signed package` | `plugin update` received an unsigned package | Sign it, then update |
 | `must be newer than active version` | Same or older SemVer, or only build metadata changed | Bump the patch/minor version or use `plugin rollback` for an installed version |
@@ -107,7 +109,9 @@ The Extensions view reads the same local store as the CLI. To test manually:
 
 The desktop only renders a declared panel or command when its matching UI
 capability was granted. Notification announcements are prefixed with the plugin
-ID.
+ID. Installing an update signed by a different key fails with a signer-mismatch
+error; deliberately replace the local pin with `plugin trust-signer` in the CLI
+before retrying.
 
 ## Repository checks
 
@@ -125,7 +129,8 @@ cargo clippy -j 1 -p developaa-plugins -p developaa-daemon --all-targets -- -D w
 `build-internal-plugins.mjs` builds the two real internal plugins used to
 exercise the public boundary. The CLI E2E covers validation, key generation,
 signing, signed install, execution, enable/disable, update with grant
-preservation, rollback, audit export, uninstall, and a freshly scaffolded
+preservation, signer pinning and mismatch rejection, explicit signer
+replacement, rollback, audit export, uninstall, and a freshly scaffolded
 package. These are local checks, not an external security review.
 
 For the full workspace, use the commands in

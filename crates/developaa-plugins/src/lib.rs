@@ -11,9 +11,11 @@ use sha2::{Digest, Sha256};
 
 mod audit;
 mod signing;
+mod trust;
 
 pub use audit::{append_audit_event, audit_log_path, read_audit_log, AuditEvent};
 pub use signing::{create_developer_key, sign_package, DeveloperKeyInfo, PluginSignature};
+pub use trust::{read_trusted_signer, trust_plugin_signer, TrustedSigner};
 
 pub use signing::verify_signature as verify_plugin_signature;
 
@@ -55,6 +57,14 @@ pub enum PluginError {
     HandlerFailed { capability: String, detail: String },
     #[error("capability call limit of {limit} reached before {capability}")]
     CallLimitExceeded { capability: String, limit: usize },
+    #[error(
+        "plugin {plugin_id} is pinned to signer {expected}, but this package's signer is {actual}"
+    )]
+    SignerMismatch {
+        plugin_id: String,
+        expected: String,
+        actual: String,
+    },
 }
 
 pub type Result<T> = std::result::Result<T, PluginError>;
@@ -769,6 +779,7 @@ pub fn install_package(
     let store = store_path.canonicalize().map_err(|error| {
         PluginError::InvalidPackage(format!("cannot resolve plugin store: {error}"))
     })?;
+    trust::verify_trusted_signer(&store, &validated.manifest, validated.signature.as_ref())?;
     let plugin_root = store.join(&validated.manifest.id);
     match fs::symlink_metadata(&plugin_root) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
@@ -815,6 +826,12 @@ pub fn install_package(
         let _ = fs::remove_dir_all(&staging);
         PluginError::InvalidPackage(format!("could not commit plugin install: {error}"))
     })?;
+    if let Err(error) =
+        trust::remember_trusted_signer(&store, &validated.manifest, validated.signature.as_ref())
+    {
+        let _ = fs::remove_dir_all(&version);
+        return Err(error);
+    }
     Ok(version)
 }
 
@@ -825,6 +842,7 @@ pub fn install_package_with_grants(
 ) -> Result<PathBuf> {
     let store_path = store_path.as_ref().to_path_buf();
     let validated = validate_package(package_path.as_ref())?;
+    let previous_trusted_signer = trust::read_trusted_signer(&store_path, &validated.manifest.id)?;
     let requested: BTreeSet<_> = validated
         .manifest
         .capabilities
@@ -860,6 +878,9 @@ pub fn install_package_with_grants(
     })();
     if let Err(error) = write_result {
         let _ = fs::remove_dir_all(&installed);
+        if previous_trusted_signer.is_none() {
+            let _ = trust::clear_trusted_signer(&store_path, &validated.manifest.id);
+        }
         return Err(PluginError::InvalidPackage(format!(
             "could not save plugin permissions: {error}"
         )));
@@ -870,6 +891,9 @@ pub fn install_package_with_grants(
         &validated.manifest.version,
     ) {
         let _ = fs::remove_dir_all(&installed);
+        if previous_trusted_signer.is_none() {
+            let _ = trust::clear_trusted_signer(&store_path, &validated.manifest.id);
+        }
         return Err(error);
     }
     Ok(installed)
@@ -1484,6 +1508,9 @@ pub fn uninstall_package(
         } else {
             clear_active_version(&store, plugin_id)?;
         }
+    }
+    if installed_versions_in(&plugin_root)?.is_empty() {
+        trust::clear_trusted_signer(&store, plugin_id)?;
     }
     Ok(())
 }
@@ -2410,6 +2437,163 @@ mod tests {
             Some("2.0.0")
         );
         assert!(is_plugin_active(&second_path, &store).unwrap());
+    }
+
+    #[test]
+    fn signed_versions_pin_the_first_signer_and_reject_other_keys() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path().join("plugins");
+        let first = directory.path().join("first.dap");
+        let second = directory.path().join("second.dap");
+        let second_signed = directory.path().join("second-signed.dap");
+        let key_a = directory.path().join("a.key");
+        let key_b = directory.path().join("b.key");
+        write_package_version(&first, "1.0.0", true);
+        write_package_version(&second, "2.0.0", true);
+        let key_a_info = create_developer_key(&key_a).unwrap();
+        let key_b_info = create_developer_key(&key_b).unwrap();
+        let first_signed = directory.path().join("first-signed.dap");
+        sign_package(&first, &key_a, &first_signed).unwrap();
+        sign_package(&second, &key_b, &second_signed).unwrap();
+        let grants = BTreeSet::from(["workspace.projects.read".into()]);
+
+        let first_path =
+            install_package_with_grants(&first_signed, &store, grants.clone()).unwrap();
+        let pinned = read_trusted_signer(&store, "example.test")
+            .unwrap()
+            .expect("signed install pins the signer");
+        assert_eq!(pinned.key_id, key_a_info.key_id);
+        assert_eq!(pinned.public_key, key_a_info.public_key);
+
+        let mismatch =
+            install_package_with_grants(&second_signed, &store, grants.clone()).unwrap_err();
+        assert!(
+            matches!(
+                &mismatch,
+                PluginError::SignerMismatch {
+                    plugin_id,
+                    expected,
+                    actual,
+                } if plugin_id == "example.test"
+                    && expected == &key_a_info.key_id
+                    && actual == &key_b_info.key_id
+            ),
+            "{mismatch}"
+        );
+        assert_eq!(
+            installed_plugin_versions(&store, "example.test").unwrap(),
+            vec!["1.0.0".to_string()]
+        );
+        assert_eq!(
+            read_trusted_signer(&store, "example.test")
+                .unwrap()
+                .unwrap()
+                .key_id,
+            key_a_info.key_id
+        );
+
+        let trusted = trust_plugin_signer(&second_signed, &store).unwrap();
+        assert_eq!(trusted.key_id, key_b_info.key_id);
+        let second_path = install_package_with_grants(&second_signed, &store, grants).unwrap();
+        assert_eq!(
+            installed_plugin_versions(&store, "example.test").unwrap(),
+            vec!["1.0.0".to_string(), "2.0.0".to_string()]
+        );
+
+        uninstall_package(&first_path, &store).unwrap();
+        assert!(read_trusted_signer(&store, "example.test")
+            .unwrap()
+            .is_some());
+        uninstall_package(&second_path, &store).unwrap();
+        assert!(read_trusted_signer(&store, "example.test")
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn unsigned_first_install_pins_nothing_unless_a_signer_was_explicitly_trusted() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path().join("plugins");
+        let first = directory.path().join("first.dap");
+        let second = directory.path().join("second.dap");
+        write_package_version(&first, "1.0.0", true);
+        write_package_version(&second, "2.0.0", true);
+        let grants = BTreeSet::from(["workspace.projects.read".into()]);
+
+        let first_path = install_package_with_grants(&first, &store, grants.clone()).unwrap();
+        assert!(read_trusted_signer(&store, "example.test")
+            .unwrap()
+            .is_none());
+        assert!(trust_plugin_signer(&first, &store).is_err());
+
+        let key = directory.path().join("developer.key");
+        let key_info = create_developer_key(&key).unwrap();
+        let signed_second = directory.path().join("second-signed.dap");
+        sign_package(&second, &key, &signed_second).unwrap();
+        let trusted = trust_plugin_signer(&signed_second, &store).unwrap();
+        assert_eq!(trusted.key_id, key_info.key_id);
+        let second_path = install_package_with_grants(&signed_second, &store, grants).unwrap();
+        assert_eq!(
+            read_trusted_signer(&store, "example.test")
+                .unwrap()
+                .unwrap()
+                .key_id,
+            key_info.key_id
+        );
+
+        uninstall_package(&second_path, &store).unwrap();
+        assert!(read_trusted_signer(&store, "example.test")
+            .unwrap()
+            .is_some());
+        uninstall_package(&first_path, &store).unwrap();
+        assert!(read_trusted_signer(&store, "example.test")
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn trusted_signer_pins_fail_closed_on_invalid_records_and_unsigned_packages() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path().join("plugins");
+        let package = directory.path().join("plugin.dap");
+        let key = directory.path().join("developer.key");
+        let signed = directory.path().join("plugin-signed.dap");
+        write_package(&package, true);
+        create_developer_key(&key).unwrap();
+        sign_package(&package, &key, &signed).unwrap();
+
+        let pinned = trust_plugin_signer(&signed, &store).unwrap();
+        let mismatch = install_package(&package, &store).unwrap_err();
+        assert!(
+            matches!(
+                &mismatch,
+                PluginError::SignerMismatch { actual, .. } if actual == "unsigned"
+            ),
+            "{mismatch}"
+        );
+
+        let pin_path = store
+            .join(".state")
+            .join("example.test")
+            .join("trusted-signer.json");
+        fs::write(
+            &pin_path,
+            serde_json::to_vec(&serde_json::json!({
+                "schemaVersion": "1",
+                "pluginId": "example.test",
+                "keyId": "ed25519:0000000000000000",
+                "publicKey": pinned.public_key,
+                "trustedAt": pinned.trusted_at
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(read_trusted_signer(&store, "example.test").is_err());
+        assert!(install_package(&signed, &store).is_err());
+
+        let repaired = trust_plugin_signer(&signed, &store).unwrap();
+        assert_eq!(repaired.key_id, pinned.key_id);
+        assert!(install_package(&signed, &store).is_ok());
     }
 
     #[test]

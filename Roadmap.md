@@ -636,7 +636,7 @@ open.
 
 ### Milestone 5 — Plugin contracts and threat model
 
-**Status:** ADRs, v1 schemas, and per-capability host request payload validation implemented; external threat-model review remains
+**Status:** ADRs, v1 schemas, per-capability host request payload validation, and local plugin-ID signer pinning implemented; external threat-model review remains
 **Relative size:** M, mostly design and specification
 **Depends on:** nothing technically, but M1 storage decisions should be
 understood
@@ -655,7 +655,9 @@ The decisions constrain the implemented local host and identify controls still r
    - permission taxonomy, risk classes, and consent requirements;
    - UI contribution model;
    - plugin storage isolation and quotas;
-   - signing, trust, key rotation, and revocation;
+   - signing, trust, key rotation, and revocation (local developer-key signing,
+     per-plugin signer pinning, and explicit local signer replacement are
+     implemented; trusted publisher rotation and revocation remain);
    - lifecycle states and audit events;
    - side-loading policy and update channels.
 
@@ -707,7 +709,7 @@ The decisions constrain the implemented local host and identify controls still r
 
 ### Milestone 6 — Plugin host and sandbox
 
-**Status:** Core host, local lifecycle, local signatures, audit log, update/rollback, guest wall-clock timeout, host-handler deadlines, per-invocation host-call quota, and in-process adversarial runtime fixtures implemented; trusted publisher keys, process isolation, handler cancellation or containment, and external review remain
+**Status:** Core host, local lifecycle, local signatures with per-plugin signer pinning and explicit replacement, audit log, update/rollback, guest wall-clock timeout, host-handler deadlines, per-invocation host-call quota, and in-process adversarial runtime fixtures implemented; trusted publisher keys, verified revocation, process isolation, handler cancellation or containment, and external review remain
 **Relative size:** XL
 **Depends on:** M5
 **Why it matters:** This is the security boundary. A plugin host that only works
@@ -761,7 +763,10 @@ for cooperative plugins is not a host; it is a suggestion.
 8. **Implement the lifecycle state machine.**
    Install, enable, disable, update, roll back, and uninstall. Keep the previous
    version for rollback. Save state atomically. A failed update leaves the prior
-   version usable.
+   version usable. Signed installs pin the local signer for the plugin ID, later
+   installs and updates require the same key unless `plugin trust-signer`
+   explicitly replaces the pin, and removing the last installed version clears
+   the pin.
 
 9. **Add the local audit log.**
    Record installs, permission grants, capability denials, failures, updates,
@@ -783,7 +788,7 @@ for cooperative plugins is not a host; it is a suggestion.
 
 #### Definition of done
 
-- Internal unsigned test packages install, run, disable, enable, and uninstall. A signed scaffolded package exercises install, update, rollback, and audit; local Ed25519 signing and verification pass end-to-end tests.
+- Internal unsigned test packages install, run, disable, enable, and uninstall. A signed scaffolded package exercises install, update, rollback, and audit; local Ed25519 signing, per-plugin signer pinning, mismatch rejection, explicit signer replacement, and verification pass end-to-end tests.
 - Undeclared or ungranted capability calls are denied and written to the local audit log.
 - Fuel exhaustion and guest traps are surfaced as invocation failures. Tests cover fuel exhaustion, instantiation and growing past the 32 MiB memory cap, oversized output, missing or malformed exports, denied, failed, timed-out, and panicking capability calls with audit events, per-invocation host-call quota rejection with single-excess auditing, empty filesystem preopens, blocked TCP creation, and a guest wall-clock timeout; Wasmtime, disconnected handler threads, and in-process isolation risks remain.
 - Resource limits are enforced and tested. The guest wall-clock timeout covers guest execution and not package compilation; each host capability call has a separate two-second dispatch deadline, the router caps host calls at 64 per invocation by default, but a timed-out handler worker may continue detached until process-level isolation or cancellation exists.
