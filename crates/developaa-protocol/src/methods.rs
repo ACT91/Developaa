@@ -23,6 +23,9 @@ pub mod method {
     pub const PORTS_LIST: &str = "ports/list";
     pub const ENVIRONMENT_INSPECT: &str = "environment/inspect";
     pub const ENVIRONMENT_TOOLS: &str = "environment/tools";
+    pub const API_GET: &str = "api/get";
+    pub const DATABASE_GET: &str = "database/get";
+    pub const SERVICES_LIST: &str = "services/list";
 
     pub const PROJECT_UPDATED: &str = "project/updated";
     pub const PROJECTS_CHANGED: &str = "projects/changed";
@@ -43,6 +46,9 @@ pub mod method {
         PORTS_LIST,
         ENVIRONMENT_INSPECT,
         ENVIRONMENT_TOOLS,
+        API_GET,
+        DATABASE_GET,
+        SERVICES_LIST,
     ];
 }
 

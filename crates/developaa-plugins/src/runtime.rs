@@ -586,6 +586,39 @@ mod tests {
     }
 
     #[test]
+    fn a_guest_call_to_a_slow_handler_is_timed_out_and_audited() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path().join("store");
+        let wasm = host_call_component("diagnostics.read", "{}");
+        let package = package_with_component(directory.path(), &wasm);
+        let mut router = CapabilityRouter::with_handler_timeout(Duration::from_millis(40)).unwrap();
+        router
+            .grant("example.runtime-test", "diagnostics.read")
+            .unwrap();
+        router
+            .register_handler("diagnostics.read", |_| {
+                std::thread::sleep(Duration::from_millis(500));
+                Ok(serde_json::json!([]))
+            })
+            .unwrap();
+        router.enable_audit(&store, "example.runtime-test", "1.0.0", "Developaa");
+
+        let output = WasmPluginHost::new()
+            .unwrap()
+            .invoke(&package, router, "run")
+            .unwrap();
+        assert_eq!(output, "failed");
+
+        let events = crate::read_audit_log(&store, 10).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action, "capability");
+        assert_eq!(events[0].outcome, "failed");
+        let detail = events[0].detail.as_deref().unwrap();
+        assert!(detail.contains("diagnostics.read"));
+        assert!(detail.contains("timed out"));
+    }
+
+    #[test]
     fn a_guest_call_to_a_failing_handler_is_reported_and_audited() {
         let directory = tempfile::tempdir().unwrap();
         let store = directory.path().join("store");

@@ -13,8 +13,10 @@ name = "developaa"
 path = "src/bin/developaa.rs"
 
 [dependencies]
+developaa-api = { path = "../developaa-api" }
 developaa-common = { path = "../developaa-common" }
 developaa-core = { path = "../developaa-core" }
+developaa-database = { path = "../developaa-database" }
 developaa-environment = { path = "../developaa-environment" }
 developaa-ipc = { path = "../developaa-ipc" }
 developaa-protocol = { path = "../developaa-protocol" }
@@ -30,3 +32,6 @@ uuid = { version = "1.6", features = ["v4"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 semver = "1.0"
+
+[dev-dependencies]
+tempfile = "3.10"

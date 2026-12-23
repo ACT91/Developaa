@@ -123,12 +123,17 @@ failure, socket close, or an oversized frame.
 The IPC surface exposes project registration, diagnostics, Git, activity,
 dashboard reads, and read-only metadata methods: dependency inventory, the local
 npm installed-state metadata check, environment inspection and fixed version
-probes, and local listening ports. It does not expose arbitrary file reads,
-source-file reads, command execution, mutations beyond registration and
+probes, local listening ports, saved API collections/environment
+metadata/redacted history, saved database profile metadata/query history, and
+the desktop host's in-memory managed-service snapshot. It does not expose
+arbitrary file reads, source-file reads, command execution, secrets, API or
+database mutations/queries, service controls, mutations beyond registration and
 publication, or the Tauri command surface. A same-user process can still read
 the token and use the documented IPC methods. The task-oriented CLI is a client
 of this surface: it sends only read-only requests, never prints the token, and
-makes no network requests or engine writes.
+makes no network requests or engine writes; its `open` command resolves a
+workspace over read-only IPC and then launches the local OS file manager for the
+validated directory without a shell.
 
 ### Project content
 
@@ -235,11 +240,14 @@ per-plugin capability grants, and runs the guest as WebAssembly with fuel,
 memory, instance, table, payload, output, and wall-clock limits. The WASI context
 has no filesystem preopens, inherited standard streams, environment variables,
 arguments, TCP, or UDP. Host callbacks expose only registered capability
-handlers.
+handlers. Each capability dispatch waits at most a configurable two-second
+handler deadline and turns timeouts or panics into audited capability failures.
 
 Plugins share the desktop process. A Wasmtime bug, a host-handler bug, or a slow
-host handler could escape or block the intended boundary. Process-level
-isolation and host-handler deadlines are not implemented.
+host handler could escape or block the intended boundary. A timed-out handler
+cannot be forcibly stopped and may continue detached on its worker thread.
+Process-level isolation, handler cancellation/containment, and an external
+security review remain open.
 
 ### Network peers
 
@@ -414,8 +422,11 @@ commit SHA, which is a supply-chain hardening opportunity.
 16. The task-oriented CLI connects only to the authenticated local IPC endpoint,
     calls only documented read-only methods, bounds handshake and request waits,
     never prints the runtime token, makes no network request, and does not write
-    engine data; plugin subcommands keep their local lifecycle behavior and
-    reject `--json`.
+    engine data; `api`/`database` clear API secret values and re-redact history
+    errors/URLs, `services` exposes only the desktop's recorded process metadata,
+    and `open` only launches the platform file manager for an existing directory
+    after IPC resolution without a shell. Plugin subcommands keep their local
+    lifecycle behavior and reject `--json`.
 17. Connector clients negotiate protocol versions and capabilities, check the
     engine's advertised methods before sending, preserve structured error data,
     retry only structured `rate_limited` errors within a bounded budget, enforce
@@ -491,8 +502,9 @@ unless the reviewer can show a higher-impact consequence:
   declared-range compatibility, advisories, and fixes are not covered, and
   results may be missing or unverified;
 - `style-src 'unsafe-inline'` remains in the CSP;
-- plugin guests share the desktop process and a slow host handler can block the
-  guest timeout;
+- plugin guests share the desktop process; the per-call host-handler deadline
+  bounds guest waiting, but a timed-out handler may continue detached on its
+  worker thread;
 - no signed Windows or macOS release exists yet.
 
 ## Questions for the reviewer

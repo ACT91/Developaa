@@ -24,15 +24,19 @@ no background upload of workspace data. Its implemented data paths are:
    probes, container inspection and confirmed start/stop/restart controls, HTTP
    requests, PostgreSQL, MySQL, and SQLite schema inspection and queries, and the
    pattern-based security scan run only when the developer explicitly invokes
-   them. The task-oriented CLI can invoke only the read-only
-   subset through the local engine (dependency inventory, local npm
-   installed-state metadata, environment inspection/tool probes, and listening
-   ports); it makes no network request and writes no engine data. Results are
-   session-scoped except for the saved profile, history, and workspace records
-   described below. Managed-service output is also session-scoped unless the
-   developer explicitly enables opt-in local service log persistence; persisted
-   service logs stay in local app data, are sanitized before writing, bounded,
-   and clearable.
+   them. The task-oriented CLI can invoke only the read-only subset through the
+   local engine (dependency inventory, local npm installed-state metadata,
+   environment inspection/tool probes, raw listening ports, saved API
+   collections/environment metadata/redacted history, saved database profile
+   metadata/query history, and the desktop's in-memory managed-service
+   snapshot); it makes no network request and writes no engine data. The CLI
+   `open` command is a local OS action that resolves a registered workspace
+   over read-only IPC and then opens that validated folder in the local file
+   manager without a shell. Results are session-scoped except for the saved
+   profile, history, and workspace records described below. Managed-service
+   output is also session-scoped unless the developer explicitly enables opt-in
+   local service log persistence; persisted service logs stay in local app data,
+   are sanitized before writing, bounded, and clearable.
 5. **Explicit registry latest-release check.** After a confirmation step in the
    desktop, package names of direct registry-identified lockfile entries are
    requested from fixed `registry.npmjs.org`, `crates.io`, `pypi.org`, and
@@ -55,9 +59,17 @@ The distinction matters. The connectors are not source collectors, and the
 desktop source viewer is not a protocol feature available to IDE connectors.
 The read-only task-oriented CLI and other authenticated local IPC clients can
 request dependency inventory, the local npm installed-state metadata check,
-environment inspection/tool probes, and the raw listening-port snapshot through
-the documented read-only methods; they do not receive source contents, the
-desktop command surface, or the desktop-only managed-service port annotations.
+environment inspection/tool probes, the raw listening-port snapshot, saved API
+collections/environment metadata/redacted history, saved database profile
+metadata/query history, and the desktop's in-memory managed-service snapshot
+through the documented read-only methods. API secret variable values are never
+returned (secret entries keep only their name and flag, and the CLI defensively
+clears values and re-redacts history URLs/errors); database passwords and
+credential-store values are never returned, and database history errors are
+redacted. They do not receive source contents, the desktop command surface, or
+the desktop-only managed-service port annotations. `services/list` reports an
+empty list from a headless daemon because only the desktop tracks managed
+services.
 
 ## What IDE connectors collect
 
@@ -343,6 +355,14 @@ separate explicit action described below. Container start, stop, and restart are
 separate confirmed actions described under Container inspection and controls.
 Arbitrary shell commands are outside this boundary.
 
+The read-only CLI `services` command (IPC `services/list`) returns the desktop
+host's currently recorded managed-service metadata: PID, workspace ID, script,
+start time, and running/orphaned state. It does not return captured
+stdout/stderr, exit history, or session logs, and it does not stop, restart, or
+reap processes. A headless daemon has no managed-service map and reports an
+empty list. The snapshot reflects the desktop's recorded state until existing
+service operations refresh it.
+
 ### HTTP health probes
 
 An explicit HTTP health probe uses the URL entered in the service view and runs
@@ -453,6 +473,13 @@ merge atomically without overwriting existing items and reject duplicate IDs;
 exports exclude secret values and history and use the same new-file-only writer
 as other exports. Neither operation uploads anything.
 
+The read-only CLI `api` command (IPC `api/get`) returns the saved collections,
+environment metadata, and redacted history for one registered workspace. It
+never returns secret values: secret variables carry only their name and flag,
+and the CLI defensively clears any value and re-redacts history URLs and
+errors before display. It cannot send requests, edit collections/environments,
+or read or write credential-store values.
+
 ### Database inspector
 
 Connection profiles (name, driver, and URL without a password) and a bounded
@@ -477,6 +504,15 @@ Query history is local, capped at 50 entries, and clearable; it records the
 profile ID and name, driver, SQL text, status, duration, row count, timestamp,
 and a redacted error, but never result rows or connection URLs. The SQL text is
 the statement the developer typed and can contain literal values.
+
+The read-only CLI `database` command (IPC `database/get`) returns saved profile
+metadata (name, driver, and password-free URL) and bounded query history for one
+registered workspace, with history errors defensively re-redacted. It cannot
+execute queries or schema inspection, cancel queries, export results, or edit
+profiles, and it never returns database passwords, resolved connection URLs, or
+result rows. Because query history stores the developer-typed SQL text, CLI
+output can include literal values the developer previously typed into a query
+until that history is cleared.
 
 Schema inspection reads `information_schema` metadata for PostgreSQL and MySQL
 and `sqlite_schema`/`pragma_table_info` for SQLite, capped at 300 tables and
@@ -555,6 +591,10 @@ The configured WASI context has no filesystem preopens, inherited standard
 streams, environment variables, arguments, TCP, or UDP access. Host callbacks
 expose only registered versioned capabilities. Plugins do not receive raw
 Tauri commands, arbitrary filesystem paths, credentials, or the local IPC token.
+Each capability dispatch waits up to a two-second default handler deadline;
+timeouts and panics become failed capability calls recorded in the local plugin
+audit log without payloads. A timed-out handler cannot be forcibly cancelled and
+may continue detached on its worker thread.
 
 This is a development sandbox boundary, not a security certification. Plugins
 execute in the application process; resource limits and WASM isolation do not
@@ -562,11 +602,11 @@ protect against Wasmtime vulnerabilities or bugs in host capability handlers.
 Local Ed25519 signatures verify package integrity, and updates and rollbacks are
 recorded in a local audit log. A local signature does not establish publisher
 identity, and a first side-loaded version may be unsigned. Trusted publisher
-verification, process-level isolation, host-handler deadlines, and an
-independent external security review remain outstanding. The
-[reviewer packet](external-review/README.md) is prepared, but no reviewer has
-completed a report. Treat third-party `.dap` files as untrusted and install only
-packages whose code you trust.
+verification, process-level isolation, cancellation or containment for timed-out
+host-handler workers, and an independent external security review remain
+outstanding. The [reviewer packet](external-review/README.md) is prepared, but no
+reviewer has completed a report. Treat third-party `.dap` files as untrusted and
+install only packages whose code you trust.
 
 See [the extension platform architecture](../architecture/plugins.md) for the
 host design, API, and remaining security gates.
@@ -593,9 +633,11 @@ The JSON-RPC surface serves IDE connectors, the read-only task-oriented CLI, and
 other authenticated local clients. It does not expose source-file reads,
 arbitrary file reads, command execution, or arbitrary methods. It includes
 read-only metadata methods for dependency inventory, local npm installed-state
-metadata, environment probes, and local listening ports. The method table and
-structured-error, negotiation, rate-limit, and backpressure behavior are
-documented in [docs/protocol/ipc.md](../protocol/ipc.md). The VS Code,
+metadata, environment probes, local listening ports, saved API
+collections/environment metadata/redacted history, saved database profile
+metadata/query history, and the desktop host's in-memory managed-service
+snapshot. The method table and structured-error, negotiation, rate-limit, and
+backpressure behavior are documented in [docs/protocol/ipc.md](../protocol/ipc.md). The VS Code,
 JetBrains, and Neovim connectors use only this metadata surface, validate
 negotiated capabilities, log no runtime token, bound outgoing buffering, and
 reconnect with bounded backoff. The desktop's `read_project_source` command is a
@@ -621,11 +663,13 @@ OSV.dev advisory check) as well as local SQLite file reads. Their containment,
 read-only, script allowlist, credential-store, and storage rules are the
 relevant controls. The read-only task-oriented CLI reaches only the documented
 local IPC subset (dependency inventory, local npm installed-state metadata,
-environment inspection/tool probes, and raw listening ports) and cannot invoke
-these desktop-only surfaces. A compromised desktop webview could invoke the
-registered Tauri commands, so validation must be enforced in Rust rather than
-relying on the React UI. The CSP limits remote content but is not a substitute
-for command-level validation.
+environment inspection/tool probes, raw listening ports, saved API/database
+state metadata and redacted history, and the desktop's managed-service snapshot)
+and cannot invoke these desktop-only surfaces; its `open` command is a local OS
+file-manager launch after read-only IPC workspace resolution. A compromised
+desktop webview could invoke the registered Tauri commands, so validation must
+be enforced in Rust rather than relying on the React UI. The CSP limits remote
+content but is not a substitute for command-level validation.
 
 Starting a project script is equivalent to running that project's code. The
 developer should treat the project as trusted before launching a service. The

@@ -256,10 +256,14 @@ add a native sidecar or a second IPC channel to work around the host.
 
 Every invocation is subject to the host limits: 10 million fuel units, a
 five-second guest wall-clock timeout including instantiation, 32 MiB of guest
-memory, 16 MiB component size, and 1 MiB payload/output limits. Exceeding a limit
-or trapping produces an invocation failure and a `failed` audit event.
+memory, 16 MiB component size, and 1 MiB payload/output limits. Each host
+capability call also has a two-second handler deadline by default. Exceeding a
+guest limit, trapping, or a host-handler timeout or panic produces a capability
+or invocation failure and a `failed` audit event.
 
-The timeout stops runaway guest code. It does not interrupt a blocked host
-handler, and it does not cover package validation or component compilation.
-Plugins run in-process with the host, so a Wasmtime or host-handler
+The guest timeout stops runaway guest code. It does not interrupt a running host
+handler, and it does not cover package validation or component compilation. The
+handler deadline bounds how long the guest waits for a result; a timed-out
+handler cannot be forcibly cancelled and may continue detached on its worker
+thread. Plugins run in-process with the host, so a Wasmtime or host-handler
 vulnerability is outside what these limits can contain.

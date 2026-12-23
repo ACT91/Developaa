@@ -70,7 +70,7 @@ model.
 | `rollback_plugin` | id, version | Activates an installed older version; validates the target. | plugin update/rollback tests |
 | `list_plugin_audit` | limit | Clamps to 1–1000 events; reads the local audit log. | `developaa-plugins` audit tests |
 | `export_plugin_audit` | destination | Writes JSONL only to a new file outside application data; never overwrites; syncs and removes partial output on failure. | `plugin_audit_export_refuses_existing_files_and_app_data` |
-| `run_plugin` | id, version | Validates the installed package and grants; builds a capability router; runs the guest with fuel, memory, output, and wall-clock limits; records audit events. | plugin runtime tests |
+| `run_plugin` | id, version | Validates the installed package and grants; builds a capability router; runs the guest with fuel, memory, output, and wall-clock limits; runs host handlers on worker threads with a two-second default deadline and returns audited failures for timeouts or panics; records audit events. | plugin runtime and router tests |
 | `read_project_source` | `workspace_id`, relative path | Rejects absolute paths, traversal, symlink/reparse escapes, sensitive names/suffixes, non-regular files, files over 1 MB, binary/non-UTF-8 data, and dependency/build directories. | `source_tests` |
 
 ### Command surface risks to trace
@@ -174,6 +174,9 @@ named pipe or a Unix domain socket; there is no TCP listener.
 | `ports/list` | none | Runs the shared listener collector (`netstat`/`tasklist` or `lsof`/`ss`) in a blocking task and returns raw sorted `ListeningPort[]`; no desktop managed-service annotations. |
 | `environment/inspect` | workspace ID | Reads root-level manifests/version files and runs fixed version probes on the engine host's ambient PATH; advisory only, no install or switch. |
 | `environment/tools` | none | Runs the default fixed version probes only. |
+| `api/get` | workspace ID | Reads the workspace's saved API collections, environment metadata, and bounded redacted request history; secret variables carry no value and credential-store entries are never read; unknown workspace returns `NOT_FOUND`; read-only, no request execution or mutations. |
+| `database/get` | workspace ID | Reads the workspace's saved profile metadata (name, driver, password-free URL) and bounded query history with redacted errors and stored SQL text; never returns passwords, resolved URLs, or result rows; unknown workspace returns `NOT_FOUND`; no query execution, cancellation, export, or mutations. |
+| `services/list` | none | Returns the desktop host's recorded in-memory managed-service metadata sorted by PID (PID, workspace ID, script, start time, running/orphaned state); empty list on the headless daemon; no output/exit history, no process reaping, no state refresh, no events. |
 
 Relevant code:
 
@@ -185,13 +188,15 @@ Relevant code:
 - `crates/developaa-protocol/src/methods.rs` and `message.rs` — method/capability schemas, negotiated `initialize` shape, and structured error kinds/codes.
 - `crates/developaa-core/src/server.rs` — method handlers.
 - `crates/developaa-environment/src/environment.rs` and `ports.rs` — shared read-only environment and port inspection used by the desktop and IPC.
-- `crates/developaa-daemon/src/bin/developaa.rs` — plugin lifecycle CLI and read-only engine commands.
+- `crates/developaa-api` and `crates/developaa-database` — shared saved-state models, validation, and redaction used by desktop, Core, and IPC `api/get` / `database/get`.
+- `crates/developaa-protocol/src/types.rs` — shared managed-service snapshot types used by the desktop provider and `services/list`.
+- `crates/developaa-daemon/src/bin/developaa.rs` — plugin lifecycle CLI and read-only engine commands, including API/database redaction, services rendering, and local file-manager `open`.
 - `extensions/vscode/src/client.ts`, `runtime.ts`, and `runtime-info.ts` — connector side (protocol negotiation/capabilities, structured errors, rate-limit retry, bounded outbound buffer, reconnect/backoff).
 
 Tests: `crates/developaa-ipc` transport/server/client tests,
 `crates/developaa-common` protocol-version tests, `tests/ipc-smoke.mjs`,
-`tests/cli-e2e.mjs`, `tests/connector-kit.mjs`,
-`tests/connector-conformance.mjs`.
+`tests/cli-e2e.mjs`, `crates/developaa-daemon/tests/cli_populated_views.rs`,
+`tests/connector-kit.mjs`, `tests/connector-conformance.mjs`.
 
 Once initialized, each connection is additionally bounded by a per-connection
 token bucket (default burst 80 requests, 40 per second): over-budget requests
@@ -212,13 +217,21 @@ failure, socket close, or an oversized frame.
 
 `developaa` has two command groups. Engine commands (`status`, `projects`,
 `project`, `diagnostics`, `dependencies [--installed]`, `ports`, `environment`,
-`doctor`) read the runtime handshake file, connect only to the local IPC
-endpoint, negotiate a supported protocol version, preserve structured error
-data, and call only the read-only methods listed above. They never print the
-runtime token, write engine data, or make network requests. Workspace selectors
-resolve read-only against `project/list` by exact ID, canonicalized path, or
-case-insensitive unique name; missing or ambiguous selectors exit with code 3,
-and engine/unreachable/handshake failures exit with code 4. `ports` reports raw
+`api`, `database`, `services`, `open`, `doctor`) read the runtime handshake file,
+connect only to the local IPC endpoint, negotiate a supported protocol version,
+preserve structured error data, and call only the read-only methods listed above.
+`api` and `database` resolve the workspace then call `api/get` / `database/get`;
+the CLI defensively clears API secret variable values and re-redacts API history
+URLs/errors and database history errors before output. `services` calls
+`services/list` and is empty on a headless daemon. `open` is not an IPC action:
+it resolves the workspace read-only, checks that the registered root is an
+existing directory, and launches the platform file manager (`explorer.exe`,
+`open`, or `xdg-open`) with one path argument, no shell, and null stdio. Engine
+commands never print the runtime token, write engine data, or make network
+requests. Workspace selectors resolve read-only against `project/list` by exact
+ID, canonicalized path, or case-insensitive unique name; missing or ambiguous
+selectors exit with code 3, unavailable `open` folders exit with code 1, and
+engine/unreachable/handshake failures exit with code 4. `ports` reports raw
 listeners without desktop managed-service annotations. Plugin subcommands remain
 local plugin-store lifecycle operations and reject `--json`. `--runtime-file` or
 `DEVELOPAA_RUNTIME_FILE` selects a non-default handshake path supplied by the
@@ -234,10 +247,12 @@ local caller.
 - Port inspection: the desktop `list_listening_ports` and IPC `ports/list` use
   the shared `developaa-environment` collector, which runs `netstat`/`tasklist`
   on Windows and `lsof`/`ss` on Unix-like systems.
-- Task-oriented CLI: engine commands run no local commands themselves; they ask
-  the authenticated engine to run only the documented read-only metadata,
-  version probe, installed-state, or port methods. Plugin subcommands keep their
-  existing local lifecycle behavior.
+- Task-oriented CLI: engine commands run no local commands themselves except
+  `open`, which spawns the platform file manager with one validated directory
+  path and no shell after read-only IPC resolution; other engine commands ask the
+  authenticated engine to run only the documented read-only metadata, version
+  probe, installed-state, port, API/database state, or service-snapshot methods.
+  Plugin subcommands keep their existing local lifecycle behavior.
 - Git: registration and refresh run the developer's `git` executable with fixed
   status arguments in the project root.
 - Project scripts: `start_project_script` and `restart_project_script` run
@@ -273,8 +288,9 @@ Relevant code: `apps/desktop/src-tauri/src/lib.rs`,
 - CLI: `crates/developaa-daemon/src/bin/developaa.rs`.
 - Internal plugins: `plugins/`.
 
-Tests: `crates/developaa-plugins` unit tests, `tests/plugin-schema-smoke.mjs`,
-`tests/plugin-cli-e2e.mjs`, `scripts/build-internal-plugins.mjs`.
+Tests: `crates/developaa-plugins` unit tests (including host-handler timeout and
+panic cases), `tests/plugin-schema-smoke.mjs`, `tests/plugin-cli-e2e.mjs`,
+`scripts/build-internal-plugins.mjs`.
 
 ## Storage
 
@@ -337,7 +353,7 @@ Tests: `crates/developaa-storage` migration and preservation tests.
   IPC `dependencies/installed`) reads bounded `node_modules` metadata only and
   is not a network action.
 - Task-oriented CLI: no network access; engine commands use only the read-only
-  local IPC methods above.
+  local IPC methods above, and `open` only launches the local file manager.
 - No telemetry endpoint, account system, or upload path.
 - The desktop loads local bundled assets only; the development server is
   confined to `devCsp`.

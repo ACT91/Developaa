@@ -262,16 +262,21 @@ cargo run -p developaa-daemon --bin developaa -- --runtime-file D:\tmp\runtime.j
 
 Available engine commands are `status`, `projects`, `project <workspace>`,
 `diagnostics [workspace] [--severity]`, `dependencies <workspace> [--installed]`,
-`ports`, `environment <workspace>`, and `doctor`. Workspace selectors accept an
-exact workspace ID, a path, or a unique case-insensitive name. `--json` prints
+`ports`, `environment <workspace>`, `api <workspace>`, `database <workspace>`,
+`services`, `open <workspace>`, and `doctor`. Workspace selectors accept an exact
+workspace ID, a path, or a unique case-insensitive name. `--json` prints
 machine-readable output, `--runtime-file` or `DEVELOPAA_RUNTIME_FILE` selects a
 non-default handshake file, and exit codes are stable: 0 success, 1 command or
 doctor failure, 2 usage or unsupported option combination, 3 workspace selector
-not found or ambiguous, 4 engine unavailable or handshake failure. The CLI
-never prints the runtime token, writes no engine data, and makes no network
-requests. `ports` returns raw listener metadata without the desktop's
-managed-service annotations. Plugin lifecycle commands are unchanged, stay
-local, and reject `--json`:
+not found or ambiguous, 4 engine unavailable or handshake failure. The CLI never
+prints the runtime token, writes no engine data, and makes no network requests.
+`ports` returns raw listener metadata without the desktop's managed-service
+annotations. `api` and `database` report saved collections/profiles and redacted
+history without secret values, passwords, or query/request execution; `services`
+lists desktop-tracked managed process metadata (empty on a headless engine).
+`open` resolves a registered workspace over read-only IPC and opens the
+validated folder in the local OS file manager without a shell. Plugin lifecycle
+commands are unchanged, stay local, and reject `--json`:
 
 ```bash
 cargo run -p developaa-daemon --bin developaa -- plugin --help

@@ -45,10 +45,15 @@ cargo run -p developaa-daemon --bin developaa -- projects --json
 
 Engine commands cover `status`, `projects`, `project`, `diagnostics`,
 `dependencies` (with `--installed` for the local npm metadata check), `ports`,
-`environment`, and `doctor`. They support JSON output, `--runtime-file` or
-`DEVELOPAA_RUNTIME_FILE`, and stable exit codes, and never write engine data or
-contact the network. A running engine is required. Local `developaa plugin`
-commands remain unchanged and reject `--json`.
+`environment`, `api`, `database`, `services`, and `doctor`, plus local
+file-manager `open` after read-only workspace resolution. They support JSON
+output, `--runtime-file` or `DEVELOPAA_RUNTIME_FILE`, and stable exit codes, and
+never write engine data or contact the network. `api` and `database` omit secret
+values/passwords and re-redact history errors; `services` reports the desktop's
+tracked process metadata and is empty on a headless engine. A running engine is
+required. Local `developaa plugin` commands remain unchanged and reject
+`--json`; API/database mutations, request/query execution, service controls,
+source viewing, and network dependency checks remain desktop-only.
 
 ## Plugin development
 

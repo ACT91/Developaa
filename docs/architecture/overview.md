@@ -174,9 +174,11 @@ until the next explicit refresh.
 - Forwards core events to connected clients as JSON-RPC notifications.
 - Exposes read-only metadata methods for the task-oriented CLI: dependency
   inventory, the local npm installed-state metadata check, environment
-  inspection and default fixed tool probes, and local listening ports. The
-  environment and port provider lives in the shared read-only
-  `developaa-environment` crate.
+  inspection and default fixed tool probes, local listening ports, saved API
+  collections/environment metadata/redacted history, saved database profiles
+  and query history, and the desktop host's in-memory managed-service snapshot.
+  Environment, port, API, and database read models live in shared crates used by
+  the desktop and IPC.
 - Includes a reusable authenticated client (`crates/developaa-ipc/src/client.rs`)
   that sends `supportedProtocolVersions`, validates the negotiated version,
   skips live-update notifications while awaiting a matching response ID,
@@ -187,6 +189,9 @@ until the next explicit refresh.
 `ports/list` returns the raw listener snapshot without the desktop's
 managed-service `workspaceId`/`script` annotations; those annotations remain in
 the desktop host and are applied only for exact tracked managed PIDs.
+`api/get` and `database/get` never return API secret values or database
+passwords; `services/list` reports only the desktop host's recorded managed
+processes (empty from the headless daemon) and does not reap or emit events.
 
 See [docs/protocol/ipc.md](../protocol/ipc.md).
 
@@ -194,25 +199,32 @@ See [docs/protocol/ipc.md](../protocol/ipc.md).
 
 The `developaa` binary provides two command groups:
 
-- **Read-only engine commands:** `status`, `projects`, `project`,
-  `diagnostics`, `dependencies` (with `--installed` for the local npm metadata
-  check), `ports`, `environment`, and `doctor`. They locate the running desktop
-  or headless engine through the runtime handshake file (default, `--runtime-file`,
-  or `DEVELOPAA_RUNTIME_FILE`), complete the authenticated `initialize`
-  handshake with `kind: "cli"`, and call only documented read-only IPC methods.
-  `--json` prints machine-readable JSON; exit codes are stable: 0 success, 1
-  command/doctor failure, 2 usage or unsupported option combination, 3 workspace
-  selector not found or ambiguous, 4 engine unavailable or handshake failure.
-  Workspace selectors resolve read-only by exact ID, canonicalized path, or
-  unique case-insensitive name. The CLI never prints the runtime token, writes
-  no engine data, and makes no network requests.
+- **Engine commands:** `status`, `projects`, `project`, `diagnostics`,
+  `dependencies` (with `--installed` for the local npm metadata check),
+  `ports`, `environment`, `api`, `database`, `services`, `open`, and `doctor`.
+  They locate the running desktop or headless engine through the runtime
+  handshake file (default, `--runtime-file`, or `DEVELOPAA_RUNTIME_FILE`),
+  complete the authenticated `initialize` handshake with `kind: "cli"`, and
+  call only documented read-only IPC methods. `--json` prints machine-readable
+  JSON; exit codes are stable: 0 success, 1 command/doctor failure, 2 usage or
+  unsupported option combination, 3 workspace selector not found or ambiguous,
+  4 engine unavailable or handshake failure. Workspace selectors resolve
+  read-only by exact ID, canonicalized path, or unique case-insensitive name.
+  The CLI never prints the runtime token, writes no engine data, and makes no
+  network requests. `api` and `database` clear API secret values and re-redact
+  history URLs/errors before output; `services` lists tracked desktop-managed
+  npm script processes (empty on a headless engine). `open` is a local OS action
+  after read-only IPC workspace resolution: it launches the platform file
+  manager for the validated registered folder without a shell and fails with
+  exit 3 for a missing workspace or exit 1 when the folder is unavailable.
 - **Local plugin commands:** the existing `developaa plugin` lifecycle commands
   operate on the local plugin store and reject `--json`.
 
 The CLI does not implement the Tauri command surface, source viewing, network
-latest-release or advisory checks, service/API/database operations, or an `open`
-command. It requires a running engine for engine commands; there is no second
-engine implementation.
+latest-release or advisory checks, API/database mutations or requests/queries,
+service start/stop/restart controls, or direct desktop GUI launch over IPC. It
+requires a running engine for engine commands; there is no second engine
+implementation.
 
 ### Connectors (`extensions/vscode`, `extensions/jetbrains`, `extensions/neovim`)
 
@@ -277,12 +289,14 @@ collection:
 - project removal, which stops managed processes for that project before
   unregistering its metadata.
 
-These adapters are invoked only by explicit user action. The read-only
-environment, dependency inventory, local npm installed-state, and raw port
-subset is also exposed through the documented local IPC methods to the task-
-oriented CLI and other authenticated local clients; the desktop command surface,
-source viewing, network checks, services, HTTP, database tools, and desktop-only
-managed-service port annotations are not available to IDE connectors.
+These adapters are invoked only by explicit user action. A read-only subset — the
+environment, dependency inventory, local npm installed-state, raw ports, saved
+API/database metadata with redacted history, and the desktop managed-service
+snapshot — is exposed through the documented local IPC methods to the
+task-oriented CLI and other authenticated local clients. The desktop command
+surface, source viewing, network checks, service lifecycle controls, HTTP
+requests, database queries, and desktop-only managed-service port annotations
+are not available to IDE connectors.
 
 ### Local plugin platform
 
@@ -294,14 +308,18 @@ plugins exercise project/diagnostic reads and Git status/notification/UI
 contributions.
 
 The WASI context has no filesystem preopens, inherited streams, environment,
-arguments, TCP, or UDP access. Runtime fuel, memory, instance/table, and payload
-limits are enforced. Local packages may be side-loaded unsigned for a first
+arguments, TCP, or UDP access. Runtime fuel, memory, instance/table, payload,
+and guest wall-clock limits are enforced, and capability handlers run on worker
+threads with a two-second per-call deadline that returns audited failures for
+timeouts or panics; a timed-out handler cannot be forcibly cancelled and may
+continue detached. Local packages may be side-loaded unsigned for a first
 version or signed with local Ed25519 keys; signatures prove package integrity,
 not publisher identity. Local lifecycle audit logs and update/rollback exist,
-while trusted publisher verification, process-level isolation, host-handler
-deadlines, external security review, and marketplace services are not
-implemented. See [plugins.md](plugins.md) and [plugin-adrs.md](plugin-adrs.md)
-for the v1 contract and security gates.
+while trusted publisher verification, process-level isolation, handler
+cancellation or containment, external security review, and marketplace services
+are not implemented. See [plugins.md](plugins.md) and
+[plugin-adrs.md](plugin-adrs.md) for the v1 contract and security gates.
+
 ## Data flow
 
 1. The core starts and binds the endpoint.
@@ -459,7 +477,7 @@ password. Schema snapshots and query result rows are not persisted.
 | Security inspection | Current | Local pattern scan only; advisory lookup is a separate dependency action |
 | Headless daemon | Current | Same core and IPC server as the desktop |
 | Shared environment and ports | Current | `developaa-environment`: read-only requirement evaluation, fixed tool probes, and local TCP listener collection used by desktop and IPC; no writes, installs, or network |
-| Task-oriented CLI | Current | Read-only `status`, `projects`, `project`, `diagnostics`, `dependencies [--installed]`, `ports`, `environment`, and `doctor` over authenticated local IPC with JSON output and stable exit codes; requires a running engine; no service/API/database mutations, `open`, or network checks; `ports` omits desktop managed-service annotations |
+| Task-oriented CLI | Current | Read-only `status`, `projects`, `project`, `diagnostics`, `dependencies [--installed]`, `ports`, `environment`, `api`, `database`, `services`, and `doctor` over authenticated local IPC with JSON output and stable exit codes, plus local OS file-manager `open` after read-only workspace resolution; requires a running engine; no API/database mutations or requests/queries, service controls, network checks, or source viewing; `ports` omits desktop managed-service annotations and `services` is empty on a headless engine |
 | Plugin development CLI | Current | Scaffold, build, pack, validate, keygen, sign, install, update, rollback, list, run, enable, disable, uninstall, audit; rejects `--json` and remains local |
 | Plugin host and Rust SDK | Current | Local Wasmtime host and minimal workspace SDK; unsigned packages and public SDK release remain |
 | Extension marketplace | Planned | No registry, publisher verification, reviews, downloads, or update service |
@@ -476,10 +494,11 @@ password. Schema snapshots and query result rows are not persisted.
   application is launched again.
 - **Headless mode:** `developaa-daemon` runs the same core and IPC server
   without a UI.
-- **CLI mode:** `developaa` is a short-lived client. Its read-only engine commands
+- **CLI mode:** `developaa` is a short-lived client. Its engine commands
   connect to whichever desktop or headless engine owns the runtime handshake
-  (exit code 4 when none is reachable) and never open Sled directly. Its plugin
-  subcommands work locally against the plugin store.
+  (exit code 4 when none is reachable) and never open Sled directly. `open`
+  resolves a registered workspace over read-only IPC and then launches the local
+  file manager. Its plugin subcommands work locally against the plugin store.
 - Both engine hosts open the same Sled database, so they are mutually exclusive.
   A second engine process fails to acquire the database lock rather than
   corrupting state.

@@ -1,16 +1,19 @@
 use std::collections::BTreeSet;
 use std::fmt;
+use std::fmt::Write as _;
 use std::io::{self, IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, ExitCode};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
+use developaa_api::{redact_error as redact_api_error, redact_url, ApiWorkspaceState};
 use developaa_common::paths;
 use developaa_common::version::{PROTOCOL_VERSION, SERVER_VERSION};
 use developaa_core::installed::InstalledReport;
 use developaa_core::{Core, DependencyInventory};
+use developaa_database::{redact_database_error, DatabaseHistoryStatus, DatabaseWorkspaceState};
 use developaa_environment::environment::{EnvironmentSnapshot, EnvironmentTool};
 use developaa_environment::ports::ListeningPort;
 use developaa_ipc::{Error as IpcError, IpcClient};
@@ -26,7 +29,10 @@ use developaa_plugins::{
 use developaa_protocol::error_codes;
 use developaa_protocol::methods::{method, ClientInfo, InitializeResult, Pong};
 use developaa_protocol::runtime::RuntimeInfo;
-use developaa_protocol::types::{DashboardSnapshot, ProjectSnapshot, ProjectSummary, Severity};
+use developaa_protocol::types::{
+    DashboardSnapshot, ManagedServiceInfo, ManagedServiceState, ProjectSnapshot, ProjectSummary,
+    Severity,
+};
 use serde::Serialize;
 use serde_json::json;
 
@@ -35,8 +41,10 @@ use serde_json::json;
     name = "developaa",
     version,
     about = "Developaa developer tools",
-    after_help = "Read-only engine commands connect to the running Developaa desktop app or headless engine\n\
-through the local runtime handshake file. They never mutate project data or contact the network.\n\
+    after_help = "Engine commands connect to the running Developaa desktop app or headless engine\n\
+through the local runtime handshake file. They never mutate engine data or contact the network.\n\
+`open` resolves a registered project over IPC and then launches the local system file manager\n\
+for its folder without a shell.\n\
 \n\
 Exit codes:\n\
   0  success\n\
@@ -100,6 +108,23 @@ enum Command {
     Ports,
     /// Inspect local tool versions and declared project tool requirements.
     Environment {
+        /// Workspace ID, unique name, or path.
+        workspace: String,
+    },
+    /// Inspect saved API collections, environments, and redacted request history.
+    Api {
+        /// Workspace ID, unique name, or path.
+        workspace: String,
+    },
+    /// Inspect saved database connection profiles and query history.
+    Database {
+        /// Workspace ID, unique name, or path.
+        workspace: String,
+    },
+    /// List desktop-managed project scripts (empty when connected to a headless engine).
+    Services,
+    /// Open a registered project folder in the local system file manager.
+    Open {
         /// Workspace ID, unique name, or path.
         workspace: String,
     },
@@ -301,7 +326,14 @@ impl Engine {
         self.client
             .request(method_name, params)
             .await
-            .map_err(map_request_error)
+            .map_err(|error| match error {
+                IpcError::Rpc { code, .. } if code == error_codes::METHOD_NOT_FOUND => {
+                    CliFailure::Failed(anyhow!(
+                        "the running engine does not support '{method_name}'; restart or update the engine"
+                    ))
+                }
+                other => map_request_error(other),
+            })
     }
 }
 
@@ -433,6 +465,26 @@ async fn run_engine_command(
         Command::Environment { workspace } => {
             let mut engine = connect_engine(runtime_file).await?;
             environment_command(&mut engine, &workspace, json_output).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Api { workspace } => {
+            let mut engine = connect_engine(runtime_file).await?;
+            api_command(&mut engine, &workspace, json_output).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Database { workspace } => {
+            let mut engine = connect_engine(runtime_file).await?;
+            database_command(&mut engine, &workspace, json_output).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Services => {
+            let mut engine = connect_engine(runtime_file).await?;
+            services_command(&mut engine, json_output).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Open { workspace } => {
+            let mut engine = connect_engine(runtime_file).await?;
+            open_command(&mut engine, &workspace, json_output).await?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Doctor => doctor_command(runtime_file, json_output).await,
@@ -1065,6 +1117,373 @@ fn requirement_status_label(
         RequirementStatus::Missing => "missing",
         RequirementStatus::Mismatch => "mismatch",
         RequirementStatus::Unknown => "unknown",
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiReport {
+    workspace_id: String,
+    project_name: String,
+    #[serde(flatten)]
+    state: ApiWorkspaceState,
+}
+
+fn sanitized_api_state(mut state: ApiWorkspaceState) -> ApiWorkspaceState {
+    for environment in &mut state.environments {
+        for variable in &mut environment.variables {
+            if variable.secret {
+                variable.value = None;
+            }
+        }
+    }
+    for entry in &mut state.history {
+        entry.url = redact_url(&entry.url, &[]);
+        if let Some(error) = &entry.error {
+            entry.error = Some(redact_api_error(error, &[]));
+        }
+    }
+    state
+}
+
+async fn api_command(
+    engine: &mut Engine,
+    selector: &str,
+    json_output: bool,
+) -> std::result::Result<(), CliFailure> {
+    let summary = resolve_workspace(engine, selector).await?;
+    let state: ApiWorkspaceState = engine
+        .request(
+            method::API_GET,
+            json!({ "workspaceId": summary.id.as_str() }),
+        )
+        .await?;
+    let report = ApiReport {
+        workspace_id: summary.id.to_string(),
+        project_name: summary.name,
+        state: sanitized_api_state(state),
+    };
+    if json_output {
+        return print_json(&report);
+    }
+    print!("{}", render_api_report(&report));
+    Ok(())
+}
+
+fn render_api_report(report: &ApiReport) -> String {
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "Project: {} ({})",
+        report.project_name, report.workspace_id
+    );
+    if report.state.collections.is_empty() {
+        let _ = writeln!(out, "Collections: none");
+    } else {
+        let _ = writeln!(out, "Collections: {}", report.state.collections.len());
+        for collection in &report.state.collections {
+            let requests: usize = collection.folders.iter().map(|f| f.requests.len()).sum();
+            let _ = writeln!(
+                out,
+                "  {} ({}) - {} folder(s), {} request(s)",
+                collection.name,
+                collection.id,
+                collection.folders.len(),
+                requests
+            );
+            for folder in &collection.folders {
+                let _ = writeln!(
+                    out,
+                    "    {} ({}) - {} request(s)",
+                    folder.name,
+                    folder.id,
+                    folder.requests.len()
+                );
+                for request in &folder.requests {
+                    let _ = writeln!(
+                        out,
+                        "      {} {} - {}",
+                        request.request.method, request.request.url, request.name
+                    );
+                }
+            }
+        }
+    }
+    if report.state.environments.is_empty() {
+        let _ = writeln!(out, "Environments: none");
+    } else {
+        let _ = writeln!(out, "Environments: {}", report.state.environments.len());
+        for environment in &report.state.environments {
+            let _ = writeln!(out, "  {} ({})", environment.name, environment.id);
+            if environment.variables.is_empty() {
+                let _ = writeln!(out, "    (no variables)");
+            }
+            for variable in &environment.variables {
+                if variable.secret {
+                    let _ = writeln!(
+                        out,
+                        "    {} (secret; value in OS credential store)",
+                        variable.name
+                    );
+                } else if let Some(value) = &variable.value {
+                    let _ = writeln!(out, "    {}={value}", variable.name);
+                } else {
+                    let _ = writeln!(out, "    {} (empty)", variable.name);
+                }
+            }
+        }
+    }
+    if report.state.history.is_empty() {
+        let _ = writeln!(out, "Request history: none");
+    } else {
+        let _ = writeln!(out, "Request history: {}", report.state.history.len());
+        for entry in &report.state.history {
+            let mut context = Vec::new();
+            if let Some(name) = &entry.request_name {
+                context.push(name.clone());
+            }
+            if let Some(name) = &entry.environment_name {
+                context.push(name.clone());
+            }
+            let context = if context.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", context.join("; "))
+            };
+            let timing = entry
+                .duration_ms
+                .map(|duration| format!(" in {duration}ms"))
+                .unwrap_or_default();
+            let outcome = if let Some(error) = &entry.error {
+                format!("error: {error}")
+            } else if let Some(status) = entry.status {
+                match entry
+                    .status_text
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                {
+                    Some(text) => format!("{status} {text}"),
+                    None => status.to_string(),
+                }
+            } else {
+                "no response".to_string()
+            };
+            let _ = writeln!(
+                out,
+                "  {} {}{timing} - {outcome}{context}",
+                entry.method, entry.url
+            );
+        }
+    }
+    out
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DatabaseReport {
+    workspace_id: String,
+    project_name: String,
+    #[serde(flatten)]
+    state: DatabaseWorkspaceState,
+}
+
+fn sanitized_database_state(mut state: DatabaseWorkspaceState) -> DatabaseWorkspaceState {
+    for entry in &mut state.history {
+        if let Some(error) = &entry.error {
+            entry.error = Some(redact_database_error(error, &[]));
+        }
+    }
+    state
+}
+
+async fn database_command(
+    engine: &mut Engine,
+    selector: &str,
+    json_output: bool,
+) -> std::result::Result<(), CliFailure> {
+    let summary = resolve_workspace(engine, selector).await?;
+    let state: DatabaseWorkspaceState = engine
+        .request(
+            method::DATABASE_GET,
+            json!({ "workspaceId": summary.id.as_str() }),
+        )
+        .await?;
+    let report = DatabaseReport {
+        workspace_id: summary.id.to_string(),
+        project_name: summary.name,
+        state: sanitized_database_state(state),
+    };
+    if json_output {
+        return print_json(&report);
+    }
+    print!("{}", render_database_report(&report));
+    Ok(())
+}
+
+fn render_database_report(report: &DatabaseReport) -> String {
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "Project: {} ({})",
+        report.project_name, report.workspace_id
+    );
+    if report.state.profiles.is_empty() {
+        let _ = writeln!(out, "Profiles: none");
+    } else {
+        let _ = writeln!(out, "Profiles: {}", report.state.profiles.len());
+        for profile in &report.state.profiles {
+            let _ = writeln!(
+                out,
+                "  {} ({}) - {} - {}",
+                profile.name,
+                profile.id,
+                profile.driver.as_str(),
+                profile.url
+            );
+        }
+    }
+    if report.state.history.is_empty() {
+        let _ = writeln!(out, "Query history: none");
+    } else {
+        let _ = writeln!(out, "Query history: {}", report.state.history.len());
+        for entry in &report.state.history {
+            let status = match entry.status {
+                DatabaseHistoryStatus::Succeeded => "succeeded",
+                DatabaseHistoryStatus::Failed => "failed",
+                DatabaseHistoryStatus::Cancelled => "cancelled",
+            };
+            let mut details = vec![entry.driver.as_str().to_string()];
+            if let Some(duration) = entry.duration_ms {
+                details.push(format!("{duration}ms"));
+            }
+            if let Some(rows) = entry.row_count {
+                details.push(format!("{rows} row(s)"));
+            }
+            let _ = writeln!(
+                out,
+                "  [{status}] {} - {} ({})",
+                entry.profile_name,
+                entry.recorded_at,
+                details.join(", ")
+            );
+            for line in entry.query.lines() {
+                let _ = writeln!(out, "    {line}");
+            }
+            if let Some(error) = &entry.error {
+                let _ = writeln!(out, "    error: {error}");
+            }
+        }
+    }
+    out
+}
+
+async fn services_command(
+    engine: &mut Engine,
+    json_output: bool,
+) -> std::result::Result<(), CliFailure> {
+    let services: Vec<ManagedServiceInfo> =
+        engine.request(method::SERVICES_LIST, json!({})).await?;
+    if json_output {
+        return print_json(&services);
+    }
+    print!("{}", render_services(&services));
+    Ok(())
+}
+
+fn render_services(services: &[ManagedServiceInfo]) -> String {
+    if services.is_empty() {
+        return "No managed services reported.\n".to_string();
+    }
+    let mut out = String::new();
+    for service in services {
+        let state = match service.state {
+            ManagedServiceState::Running => "running",
+            ManagedServiceState::Orphaned => "orphaned",
+        };
+        let _ = writeln!(
+            out,
+            "{}\t{}\t{}\t{}\t{}",
+            service.pid, state, service.workspace_id, service.script, service.started_at
+        );
+    }
+    out
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenReport {
+    workspace_id: String,
+    project_name: String,
+    path: String,
+}
+
+async fn open_command(
+    engine: &mut Engine,
+    selector: &str,
+    json_output: bool,
+) -> std::result::Result<(), CliFailure> {
+    let summary = resolve_workspace(engine, selector).await?;
+    let path = Path::new(&summary.root_path);
+    if !path.is_dir() {
+        return Err(CliFailure::Failed(anyhow!(
+            "project path {} is unavailable; restore the folder before opening it",
+            summary.root_path
+        )));
+    }
+    launch_file_manager(path).map_err(|error| {
+        CliFailure::Failed(anyhow!(
+            "could not open {} in the local file manager: {error}",
+            summary.root_path
+        ))
+    })?;
+    let report = OpenReport {
+        workspace_id: summary.id.to_string(),
+        project_name: summary.name,
+        path: summary.root_path,
+    };
+    if json_output {
+        return print_json(&report);
+    }
+    println!("Opened {} in the local system file manager.", report.path);
+    Ok(())
+}
+
+fn launch_file_manager(path: &Path) -> io::Result<()> {
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = ProcessCommand::new("explorer.exe");
+        command.arg(path);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = ProcessCommand::new("open");
+        command.arg(path);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = ProcessCommand::new("xdg-open");
+        command.arg(path);
+        command
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "macos", unix)))]
+    {
+        let _ = path;
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "opening a file manager is not supported on this platform",
+        ));
+    }
+    #[cfg(any(target_os = "windows", target_os = "macos", unix))]
+    {
+        command
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(|_| ())
     }
 }
 
@@ -1996,4 +2415,152 @@ fn find_installed(store: &std::path::Path, id: &str, version: &str) -> Result<Pa
         }
     }
     bail!("plugin {id} {version} is not installed")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use developaa_api::{
+        ApiAuth, ApiCollection, ApiEnvironment, ApiEnvironmentVariable, ApiFolder, ApiHistoryEntry,
+        ApiRequestSpec, SavedApiRequest,
+    };
+    use developaa_database::{
+        DatabaseConnectionProfile, DatabaseDriver, DatabaseHistoryEntry, DatabaseHistoryStatus,
+    };
+
+    #[test]
+    fn api_report_sanitizes_secrets_and_renders_metadata() {
+        let raw = ApiWorkspaceState {
+            collections: vec![ApiCollection {
+                id: "col_1".to_string(),
+                name: "Users".to_string(),
+                folders: vec![ApiFolder {
+                    id: "folder_1".to_string(),
+                    name: "Read".to_string(),
+                    requests: vec![SavedApiRequest {
+                        id: "req_1".to_string(),
+                        name: "List users".to_string(),
+                        request: ApiRequestSpec {
+                            method: "GET".to_string(),
+                            url: "https://api.example.com/users/{{USER_ID}}".to_string(),
+                            headers: vec![],
+                            body: None,
+                            auth: ApiAuth::None,
+                        },
+                    }],
+                }],
+            }],
+            environments: vec![ApiEnvironment {
+                id: "env_1".to_string(),
+                name: "Development".to_string(),
+                variables: vec![
+                    ApiEnvironmentVariable {
+                        name: "USER_ID".to_string(),
+                        value: Some("42".to_string()),
+                        secret: false,
+                    },
+                    ApiEnvironmentVariable {
+                        name: "TOKEN".to_string(),
+                        value: Some("super-secret-token".to_string()),
+                        secret: true,
+                    },
+                ],
+            }],
+            history: vec![ApiHistoryEntry {
+                id: "hist_1".to_string(),
+                method: "GET".to_string(),
+                url: "https://user:pass@api.example.com/users?token=topsecret&ok=1".to_string(),
+                request_name: Some("List users".to_string()),
+                environment_name: Some("Development".to_string()),
+                status: Some(200),
+                status_text: Some("OK".to_string()),
+                duration_ms: Some(12),
+                error: None,
+                recorded_at: "2026-12-17T00:00:00Z".to_string(),
+            }],
+        };
+        let state = sanitized_api_state(raw);
+        assert_eq!(state.environments[0].variables[1].value, None);
+        assert_eq!(
+            state.history[0].url,
+            "https://[REDACTED]@api.example.com/users?token=[REDACTED]&ok=1"
+        );
+        let report = ApiReport {
+            workspace_id: "ws-test".to_string(),
+            project_name: "demo-app".to_string(),
+            state,
+        };
+        let rendered = render_api_report(&report);
+        assert!(rendered.contains("Collections: 1"));
+        assert!(rendered.contains("GET https://api.example.com/users/{{USER_ID}} - List users"));
+        assert!(rendered.contains("USER_ID=42"));
+        assert!(rendered.contains("TOKEN (secret; value in OS credential store)"));
+        assert!(rendered.contains(
+            "GET https://[REDACTED]@api.example.com/users?token=[REDACTED]&ok=1 in 12ms - 200 OK (List users; Development)"
+        ));
+        assert!(!rendered.contains("super-secret-token"));
+        assert!(!rendered.contains("topsecret"));
+        assert!(!rendered.contains("user:pass"));
+        let encoded = serde_json::to_string(&report).expect("serialize report");
+        assert!(!encoded.contains("super-secret-token"));
+        assert!(!encoded.contains("topsecret"));
+        assert!(encoded.contains("\"secret\":true"));
+    }
+
+    #[test]
+    fn database_report_renders_profiles_and_redacted_history() {
+        let raw = DatabaseWorkspaceState {
+            profiles: vec![DatabaseConnectionProfile {
+                id: "profile_1".to_string(),
+                name: "Local development".to_string(),
+                driver: DatabaseDriver::PostgreSql,
+                url: "postgresql://dev@localhost:5432/app".to_string(),
+            }],
+            history: vec![DatabaseHistoryEntry {
+                id: "hist_1".to_string(),
+                profile_id: Some("profile_1".to_string()),
+                profile_name: "Local development".to_string(),
+                driver: DatabaseDriver::PostgreSql,
+                query: "SELECT 1".to_string(),
+                status: DatabaseHistoryStatus::Failed,
+                duration_ms: Some(4),
+                row_count: None,
+                error: Some(
+                    "could not connect to postgresql://dev:inline@localhost:5432/app".to_string(),
+                ),
+                recorded_at: "2026-12-17T00:00:00Z".to_string(),
+            }],
+        };
+        let state = sanitized_database_state(raw);
+        let report = DatabaseReport {
+            workspace_id: "ws-test".to_string(),
+            project_name: "demo-app".to_string(),
+            state,
+        };
+        let rendered = render_database_report(&report);
+        assert!(rendered.contains("Profiles: 1"));
+        assert!(rendered.contains(
+            "Local development (profile_1) - postgresql - postgresql://dev@localhost:5432/app"
+        ));
+        assert!(rendered
+            .contains("[failed] Local development - 2026-12-17T00:00:00Z (postgresql, 4ms)"));
+        assert!(rendered.contains("    SELECT 1"));
+        assert!(rendered
+            .contains("error: could not connect to postgresql://[REDACTED]@localhost:5432/app"));
+        assert!(!rendered.contains("dev:inline"));
+    }
+
+    #[test]
+    fn services_report_lists_process_state() {
+        let services = vec![ManagedServiceInfo {
+            pid: 4242,
+            workspace_id: "ws-test".to_string(),
+            script: "dev".to_string(),
+            started_at: "2026-12-17T00:00:00Z".to_string(),
+            state: ManagedServiceState::Running,
+        }];
+        let rendered = render_services(&services);
+        assert!(rendered.contains("4242\trunning\tws-test\tdev\t2026-12-17T00:00:00Z"));
+        assert_eq!(render_services(&[]), "No managed services reported.\n");
+    }
 }

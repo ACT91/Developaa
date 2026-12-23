@@ -7,8 +7,10 @@
  *    the authenticated local IPC socket.
  * 3. Runs `developaa` commands against the runtime handshake file and checks
  *    human and JSON output plus stable exit codes.
- * 4. Verifies failures for a missing runtime file, a stale token, an unknown
- *    workspace selector, and unsupported `--json` usage with plugin commands.
+ * 4. Verifies API/database/services views (empty headless state), failures for
+ *    a missing runtime file, a stale token, unknown workspace selectors,
+ *    `open` on an unavailable project folder, and unsupported `--json` usage
+ *    with plugin commands.
  *
  * Run with: node tests/cli-e2e.mjs
  */
@@ -693,6 +695,53 @@ version = "3.1.1"
   assert.match(environmentText.stdout, /Scripts:/);
   assert.match(environmentText.stdout, /dev: vite/);
 
+  log("Checking API, database, and services views");
+  const apiView = runJsonCli([
+    "api",
+    "demo-app",
+    "--runtime-file",
+    runtimeFile,
+  ]);
+  assert.equal(apiView.workspaceId, workspaceId);
+  assert.equal(apiView.projectName, "demo-app");
+  assert.deepEqual(apiView.collections, []);
+  assert.deepEqual(apiView.environments, []);
+  assert.deepEqual(apiView.history, []);
+  const apiText = runCli(["api", "demo-app", "--runtime-file", runtimeFile]);
+  assert.equal(apiText.status, 0, apiText.stderr);
+  assert.match(apiText.stdout, /Collections: none/);
+  assert.match(apiText.stdout, /Environments: none/);
+  assert.match(apiText.stdout, /Request history: none/);
+  assert.ok(!apiText.stdout.includes(runtime.token));
+
+  const databaseView = runJsonCli([
+    "database",
+    "demo-app",
+    "--runtime-file",
+    runtimeFile,
+  ]);
+  assert.equal(databaseView.workspaceId, workspaceId);
+  assert.equal(databaseView.projectName, "demo-app");
+  assert.deepEqual(databaseView.profiles, []);
+  assert.deepEqual(databaseView.history, []);
+  const databaseText = runCli([
+    "database",
+    "demo-app",
+    "--runtime-file",
+    runtimeFile,
+  ]);
+  assert.equal(databaseText.status, 0, databaseText.stderr);
+  assert.match(databaseText.stdout, /Profiles: none/);
+  assert.match(databaseText.stdout, /Query history: none/);
+  assert.ok(!databaseText.stdout.includes(runtime.token));
+
+  const servicesView = runJsonCli(["services", "--runtime-file", runtimeFile]);
+  assert.deepEqual(servicesView, []);
+  const servicesText = runCli(["services", "--runtime-file", runtimeFile]);
+  assert.equal(servicesText.status, 0, servicesText.stderr);
+  assert.match(servicesText.stdout, /No managed services reported\./);
+  assert.ok(!servicesText.stdout.includes(runtime.token));
+
   log("Checking doctor");
   const doctor = runJsonCli(["doctor", "--runtime-file", runtimeFile]);
   const checkNames = doctor.checks.map((check) => check.name);
@@ -742,15 +791,51 @@ version = "3.1.1"
   assert.ok(!staleToken.stderr.includes("wrong-token"));
 
   log("Checking workspace selector and usage exit codes");
-  const missingProject = runCli([
-    "project",
-    "does-not-exist",
+  for (const command of ["project", "api", "database", "open"]) {
+    const missingProject = runCli([
+      command,
+      "does-not-exist",
+      "--runtime-file",
+      runtimeFile,
+      "--json",
+    ]);
+    assert.equal(
+      missingProject.status,
+      3,
+      `developaa ${command} missing selector exited ${missingProject.status}`
+    );
+    assert.match(missingProject.stderr, /no registered project matches/);
+  }
+
+  log("Checking open failure when the registered folder is unavailable");
+  const vanishedDir = path.join(tempDir, "vanished-app");
+  await mkdir(vanishedDir, { recursive: true });
+  const lateSocket = await connectWithRetry(endpoint, 10_000);
+  const lateClient = createRequestClient(lateSocket);
+  try {
+    await lateClient.request("initialize", {
+      token: runtime.token,
+      protocolVersion: "1.0",
+      client: { name: "developaa-cli-e2e", version: "0.1.0", kind: "cli" },
+    });
+    const vanished = await lateClient.request("workspace/register", {
+      workspaceId: "vanished-cli-id",
+      path: vanishedDir,
+    });
+    assert.equal(vanished.name, "vanished-app");
+  } finally {
+    lateClient.close();
+  }
+  await rm(vanishedDir, { recursive: true, force: true });
+  const openUnavailable = runCli([
+    "open",
+    "vanished-app",
     "--runtime-file",
     runtimeFile,
-    "--json",
   ]);
-  assert.equal(missingProject.status, 3);
-  assert.match(missingProject.stderr, /no registered project matches/);
+  assert.equal(openUnavailable.status, 1);
+  assert.match(openUnavailable.stderr, /is unavailable; restore the folder/);
+  assert.ok(!openUnavailable.stderr.includes(runtime.token));
 
   const pluginJson = runCli([
     "--json",

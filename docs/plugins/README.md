@@ -18,8 +18,8 @@ Implemented locally:
 - `.dap` package validation, SHA-256 file integrity, and local Ed25519 signing;
 - per-capability grants, update/rollback, enable/disable, uninstall, and a local
   audit log;
-- a Wasmtime/WASI Preview 2 host with fuel, memory, payload, and guest
-  wall-clock limits;
+- a Wasmtime/WASI Preview 2 host with fuel, memory, payload, guest
+  wall-clock limits, and a two-second per-call host-handler deadline;
 - CLI and desktop Extensions views over the same local plugin store.
 
 Not implemented:
@@ -28,8 +28,8 @@ Not implemented:
 - trusted publisher keys, publisher identity verification, key rotation, or
   revocation;
 - a registry, marketplace, install links, update checks, or ratings;
-- process-level isolation, host-handler deadlines, or an external security
-  review;
+- process-level isolation, cancellation or containment of a timed-out
+  host-handler worker, or an external security review;
 - scoped plugin storage, host-mediated HTTP, process execution, or a plugin
   logging API.
 
@@ -106,8 +106,8 @@ The plugin platform is not ready for third-party distribution until it has:
 
 - trusted publisher-key distribution and signer policy;
 - an external security review;
-- process-level isolation or equivalent containment, plus host-handler
-  deadlines;
+- process-level isolation or equivalent containment, plus cancellation or
+  containment for timed-out host-handler workers;
 - per-capability payload-schema validation;
 - hosted cross-platform CI and signed installers;
 - an external Developer Preview with developers who are not contributors.

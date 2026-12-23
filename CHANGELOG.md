@@ -181,42 +181,62 @@ stable release exists yet.
 - Added the `developaa` read-only engine commands over authenticated local IPC:
   `status`, `projects`, `project`, `diagnostics` (with severity filtering),
   `dependencies` (with `--installed` for the local npm metadata check), `ports`,
-  `environment`, and `doctor`. Workspace selectors accept an exact workspace ID,
-  a path, or a unique name. `--json` prints JSON for engine commands and is
-  rejected for plugin commands; `--runtime-file`/`DEVELOPAA_RUNTIME_FILE`
-  selects a non-default handshake file. Exit codes are stable: 0 success, 1
-  command or failed doctor check, 2 usage/unsupported option combination, 3
-  workspace selector not found or ambiguous, 4 engine unavailable or handshake
-  failure.
+  `environment`, `api` (saved API collections, environment metadata, and
+  redacted history without secret values), `database` (password-free profiles
+  and query history with redacted errors), `services`, `open`, and `doctor`.
+  Workspace selectors accept an exact workspace ID, a path, or a unique name.
+  `--json` prints JSON for engine commands and is rejected for plugin commands;
+  `--runtime-file`/`DEVELOPAA_RUNTIME_FILE` selects a non-default handshake
+  file. Exit codes are stable: 0 success, 1 command or failed doctor check, 2
+  usage/unsupported option combination, 3 workspace selector not found or
+  ambiguous, 4 engine unavailable or handshake failure.
 - Added the reusable authenticated `developaa-ipc` client with a 15-second
   handshake timeout, 30-second request timeout, notification skipping while
   awaiting a matching response ID, and CLI connect/handshake bound of 25 seconds.
   The runtime token is never printed or logged.
 - Added read-only IPC methods `dependencies/get`, `dependencies/installed`,
-  `ports/list`, `environment/inspect`, and `environment/tools`. The CLI and raw
-  IPC results make no network requests and no writes; `ports` omits the
-  desktop's managed-service annotations, and network latest-release/advisory
-  checks, service/API/database mutations, source viewing, and `open` remain
-  desktop-only or unimplemented.
-- Moved read-only environment requirement evaluation/probing and listening-port
-  collection into the shared `developaa-environment` crate used by both the
-  desktop and IPC server.
-- Added `crates/developaa-ipc` client tests and `tests/cli-e2e.mjs` (run in CI)
-  covering real engine commands, JSON output, token non-disclosure, and exit
-  codes.
+  `ports/list`, `environment/inspect`, `environment/tools`, `api/get`,
+  `database/get`, and `services/list`. `api/get` never returns API secret
+  values, and CLI output defensively clears secret variables and re-redacts API
+  history URLs/errors and database history errors. `database/get` returns no
+  passwords, resolved connection URLs, or rows; displayed query history includes
+  the developer-typed SQL text. `services/list` returns the desktop host's
+  in-memory managed-service metadata sorted by PID (empty on the headless daemon)
+  without reaping processes, streaming output, or emitting events. `open` is a
+  local OS action rather than an IPC method: it resolves a registered workspace
+  read-only, requires the folder to exist, and launches the platform file
+  manager with one path argument and no shell.
+- Moved environment requirement evaluation/probing and listening-port collection
+  into the shared `developaa-environment` crate used by both the desktop and IPC
+  server, and shared managed-service snapshot types through the protocol crate.
+- Added `crates/developaa-ipc` client tests, `tests/cli-e2e.mjs` (run in CI)
+  covering real engine commands, empty API/database/service views, JSON output,
+  token non-disclosure, missing-workspace exit 3, `open` failure paths, and exit
+  codes, plus `crates/developaa-daemon/tests/cli_populated_views.rs` covering
+  populated API/database/services output, defensive redaction, and no
+  secret/token leakage.
+- The read-only CLI/raw IPC results still make no network requests and no
+  writes; `ports` omits the desktop's managed-service annotations. API/database
+  mutations and request/query execution, service lifecycle controls, source
+  viewing, network latest-release/advisory checks, and direct IPC desktop GUI
+  launch remain desktop-only or unimplemented.
 
 ### Plugin platform (local preview)
 
 - Wasmtime host with manifest validation, explicit capabilities, fuel, memory,
   output, instance, and guest wall-clock limits.
+- Per-call host-handler deadlines (two seconds by default, configurable by the
+  router) with worker-thread dispatch and audited timeout and panic failures;
+  timed-out handler threads remain detached because they cannot be forcibly
+  cancelled.
 - Local Ed25519 package signing, install, update, rollback, enable/disable, and
   uninstall.
 - Local lifecycle audit log and host-rendered panels and commands.
 - Rust guest SDK, plugin CLI, template, schemas, and developer documentation.
-- Trusted publisher identity, process-level isolation, host-handler deadlines,
-  marketplace distribution, and an independent external security review remain
-  outstanding. The reviewer packet is prepared, but no reviewer has completed a
-  report.
+- Trusted publisher identity, process-level isolation, cancellation or
+  containment for timed-out handler workers, marketplace distribution, and an
+  independent external security review remain outstanding. The reviewer packet
+  is prepared, but no reviewer has completed a report.
 
 ### Release engineering
 
