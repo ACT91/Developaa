@@ -240,11 +240,14 @@ per-plugin capability grants, and runs the guest as WebAssembly with fuel,
 memory, instance, table, payload, output, and wall-clock limits. The WASI context
 has no filesystem preopens, inherited standard streams, environment variables,
 arguments, TCP, or UDP. Host callbacks expose only registered capability
-handlers.
+handlers. Each capability dispatch waits at most a configurable two-second
+handler deadline and turns timeouts or panics into audited capability failures.
 
 Plugins share the desktop process. A Wasmtime bug, a host-handler bug, or a slow
-host handler could escape or block the intended boundary. Process-level
-isolation and host-handler deadlines are not implemented.
+host handler could escape or block the intended boundary. A timed-out handler
+cannot be forcibly stopped and may continue detached on its worker thread.
+Process-level isolation, handler cancellation/containment, and an external
+security review remain open.
 
 ### Network peers
 
@@ -499,8 +502,9 @@ unless the reviewer can show a higher-impact consequence:
   declared-range compatibility, advisories, and fixes are not covered, and
   results may be missing or unverified;
 - `style-src 'unsafe-inline'` remains in the CSP;
-- plugin guests share the desktop process and a slow host handler can block the
-  guest timeout;
+- plugin guests share the desktop process; the per-call host-handler deadline
+  bounds guest waiting, but a timed-out handler may continue detached on its
+  worker thread;
 - no signed Windows or macOS release exists yet.
 
 ## Questions for the reviewer

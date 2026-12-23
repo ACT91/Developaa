@@ -11,16 +11,20 @@ Plugins execute as WebAssembly components using WASI Preview 2 and Wasmtime.
 Native plugin binaries and arbitrary host-process execution are out of scope.
 The host applies a default 10-million fuel budget, a five-second guest
 wall-clock timeout via epoch interruption, a 32 MiB memory cap, bounded
-instance/table counts, and bounded input/output.
+instance/table counts, bounded input/output, and a two-second per-call
+host-handler deadline.
 
 The WASI context has no filesystem preopens, inherited standard streams,
 environment variables, arguments, TCP, or UDP access. Developaa data is exposed
 only through registered host capabilities. Components run in the application
 process, so this is not process-level isolation. Fuel and memory limits do not
 protect against Wasmtime vulnerabilities or bugs in host handlers. The
-wall-clock timeout stops runaway guest code but does not interrupt a blocked
-host handler or cover package validation and compilation. External security
-review remains an open gate.
+wall-clock timeout stops runaway guest code but does not interrupt a running
+host handler or cover package validation and compilation. Each host dispatch
+waits up to the configured handler deadline and returns a structured failure for
+timeouts or panics; a timed-out handler cannot be forcibly stopped and may
+finish detached on its worker thread. External security review remains an open
+gate.
 
 ## ADR-002: Local package format
 
@@ -50,19 +54,23 @@ of v1 capabilities, based on registered host handlers.
 ## ADR-004: Capability router
 
 Plugins call `developaa:plugin/host@1.0.0.call` with a capability ID and JSON
-payload. The router checks the installed grant, parses JSON, enforces 1 MiB
-request/response limits, and dispatches to a registered host handler. Plugins
-receive no Rust references or direct application-state access. Denied and
-unknown capabilities return errors.
+payload. The router checks the installed grant, enforces 1 MiB request/response
+limits, validates documented request shapes, and dispatches to a registered host
+handler on a worker thread with a two-second default deadline
+(`CapabilityRouter::with_handler_timeout` accepts a non-zero custom duration).
+Timeouts and panics return structured errors and are audited. Plugins receive no
+Rust references or direct application-state access. Denied and unknown
+capabilities return errors.
 
-The router does not validate operation-specific payload schemas or impose a
-deadline on host handlers; the guest wall-clock timeout does not interrupt a
-running handler. It does append denied and failed capability calls to the local
-plugin audit log when an audit context is configured by the CLI or desktop host.
-Project reads expose metadata only; Git details, diagnostics, and other scoped
-data stay behind their own capabilities. Those remaining controls are required
-before external distribution. The implemented v1 capability IDs are listed in
-the capability schema.
+Operation-specific payload-schema validation remains incomplete, and a
+timed-out worker cannot be cancelled and may keep running detached; the guest
+wall-clock timeout does not interrupt a running handler. The router appends
+denied and failed capability calls to the local plugin audit log when an audit
+context is configured by the CLI or desktop host. Project reads expose metadata
+only; Git details, diagnostics, and other scoped data stay behind their own
+capabilities. Process isolation and handler cancellation remain required before
+external distribution. The implemented v1 capability IDs are listed in the
+capability schema.
 
 ## ADR-005: Permissions and local lifecycle
 
@@ -125,10 +133,11 @@ verification, grant checks, payload limits, schema smoke checks, audit-log
 writes, active-version rollback, fuel exhaustion, rejection of components that
 reserve or grow past the memory cap, the guest wall-clock timeout, oversized
 output, guest traps, missing and malformed exports, empty filesystem preopens,
-blocked TCP socket creation, denied and failed capability calls, malformed
-capability payloads, and an end-to-end signed install/run/update/rollback/
-uninstall path. The runtime fixtures are in-process WAT components, not compiled
-third-party guests or an external review. Before an external preview, add
-per-capability payload-schema validation, process-level isolation or equivalent
-containment, host-handler deadlines, trusted publisher-key distribution, and an
-external security review.
+blocked TCP socket creation, denied, failed, timed-out, and panicking capability
+handlers, malformed capability payloads, and an end-to-end signed
+install/run/update/rollback/uninstall path. The runtime fixtures are in-process
+WAT components, not compiled third-party guests or an external review. Before an
+external preview, add per-capability payload-schema validation, process-level
+isolation or equivalent containment, cancellation/containment for timed-out
+handler workers, trusted publisher-key distribution, and an external security
+review.

@@ -225,14 +225,18 @@ stable release exists yet.
 
 - Wasmtime host with manifest validation, explicit capabilities, fuel, memory,
   output, instance, and guest wall-clock limits.
+- Per-call host-handler deadlines (two seconds by default, configurable by the
+  router) with worker-thread dispatch and audited timeout and panic failures;
+  timed-out handler threads remain detached because they cannot be forcibly
+  cancelled.
 - Local Ed25519 package signing, install, update, rollback, enable/disable, and
   uninstall.
 - Local lifecycle audit log and host-rendered panels and commands.
 - Rust guest SDK, plugin CLI, template, schemas, and developer documentation.
-- Trusted publisher identity, process-level isolation, host-handler deadlines,
-  marketplace distribution, and an independent external security review remain
-  outstanding. The reviewer packet is prepared, but no reviewer has completed a
-  report.
+- Trusted publisher identity, process-level isolation, cancellation or
+  containment for timed-out handler workers, marketplace distribution, and an
+  independent external security review remain outstanding. The reviewer packet
+  is prepared, but no reviewer has completed a report.
 
 ### Release engineering
 

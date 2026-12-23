@@ -591,6 +591,10 @@ The configured WASI context has no filesystem preopens, inherited standard
 streams, environment variables, arguments, TCP, or UDP access. Host callbacks
 expose only registered versioned capabilities. Plugins do not receive raw
 Tauri commands, arbitrary filesystem paths, credentials, or the local IPC token.
+Each capability dispatch waits up to a two-second default handler deadline;
+timeouts and panics become failed capability calls recorded in the local plugin
+audit log without payloads. A timed-out handler cannot be forcibly cancelled and
+may continue detached on its worker thread.
 
 This is a development sandbox boundary, not a security certification. Plugins
 execute in the application process; resource limits and WASM isolation do not
@@ -598,11 +602,11 @@ protect against Wasmtime vulnerabilities or bugs in host capability handlers.
 Local Ed25519 signatures verify package integrity, and updates and rollbacks are
 recorded in a local audit log. A local signature does not establish publisher
 identity, and a first side-loaded version may be unsigned. Trusted publisher
-verification, process-level isolation, host-handler deadlines, and an
-independent external security review remain outstanding. The
-[reviewer packet](external-review/README.md) is prepared, but no reviewer has
-completed a report. Treat third-party `.dap` files as untrusted and install only
-packages whose code you trust.
+verification, process-level isolation, cancellation or containment for timed-out
+host-handler workers, and an independent external security review remain
+outstanding. The [reviewer packet](external-review/README.md) is prepared, but no
+reviewer has completed a report. Treat third-party `.dap` files as untrusted and
+install only packages whose code you trust.
 
 See [the extension platform architecture](../architecture/plugins.md) for the
 host design, API, and remaining security gates.

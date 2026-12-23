@@ -308,14 +308,18 @@ plugins exercise project/diagnostic reads and Git status/notification/UI
 contributions.
 
 The WASI context has no filesystem preopens, inherited streams, environment,
-arguments, TCP, or UDP access. Runtime fuel, memory, instance/table, and payload
-limits are enforced. Local packages may be side-loaded unsigned for a first
+arguments, TCP, or UDP access. Runtime fuel, memory, instance/table, payload,
+and guest wall-clock limits are enforced, and capability handlers run on worker
+threads with a two-second per-call deadline that returns audited failures for
+timeouts or panics; a timed-out handler cannot be forcibly cancelled and may
+continue detached. Local packages may be side-loaded unsigned for a first
 version or signed with local Ed25519 keys; signatures prove package integrity,
 not publisher identity. Local lifecycle audit logs and update/rollback exist,
-while trusted publisher verification, process-level isolation, host-handler
-deadlines, external security review, and marketplace services are not
-implemented. See [plugins.md](plugins.md) and [plugin-adrs.md](plugin-adrs.md)
-for the v1 contract and security gates.
+while trusted publisher verification, process-level isolation, handler
+cancellation or containment, external security review, and marketplace services
+are not implemented. See [plugins.md](plugins.md) and
+[plugin-adrs.md](plugin-adrs.md) for the v1 contract and security gates.
+
 ## Data flow
 
 1. The core starts and binds the endpoint.

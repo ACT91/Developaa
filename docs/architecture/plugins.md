@@ -36,6 +36,8 @@ Components run with Wasmtime and WASI Preview 2. The host configures:
 
 - default fuel budget of 10 million instructions;
 - five-second guest wall-clock timeout via Wasmtime epoch interruption;
+- two-second per-call host-handler deadline by default, configurable through
+  `CapabilityRouter::with_handler_timeout`;
 - 32 MiB guest memory limit, with bounded component instances and tables;
 - 1 MiB maximum capability request and response;
 - no filesystem preopens, inherited standard streams, environment variables,
@@ -44,8 +46,9 @@ Components run with Wasmtime and WASI Preview 2. The host configures:
 
 Plugins call `developaa:plugin/host@1.0.0.call` with a capability ID and JSON
 payload. The router checks the persisted grant on each call and invokes only a
-registered host handler. Denied calls and handler failures are appended to the
-local audit log. Current capability IDs are:
+registered host handler on a worker thread while waiting up to the handler
+deadline. Denied calls and handler failures, timeouts, and panics are appended
+to the local audit log. Current capability IDs are:
 
 - `workspace.projects.read`
 - `diagnostics.read`
@@ -55,9 +58,13 @@ local audit log. Current capability IDs are:
 - `ui.command`
 
 Components execute inside the app process. Fuel and memory limits constrain the
-guest, and the epoch-based timeout stops runaway guest code. The timeout does
-not interrupt a blocked host handler or cover package validation and
-compilation. None of these controls provides process-level isolation or protects
+guest, and the epoch-based timeout stops runaway guest code. The guest timeout
+does not cover package validation or compilation and does not interrupt a
+running host handler. The per-call handler deadline bounds how long the guest
+waits for a handler result, returning a structured failure and audit event when
+the deadline expires or the handler panics. A timed-out handler cannot be
+forcibly stopped and may continue detached on its worker thread. None of these
+controls provides process-level isolation, handler cancellation, or protection
 against Wasmtime or host-handler vulnerabilities. The platform has not received
 an external security review.
 
@@ -68,11 +75,12 @@ not exposed through a v1 capability.
 
 Runtime tests use in-process WAT components that cross the real host import and
 WASI linking boundary. They cover denied and failed capability calls with audit
-events, malformed capability payloads, fuel exhaustion, memory reservation and
-growth beyond 32 MiB, oversized output, guest traps, missing and malformed
-exports, empty filesystem preopens, blocked TCP socket creation, and the guest
-wall-clock timeout. These fixtures demonstrate the configured controls; they are
-not an external security review or a substitute for one.
+events, timed-out and panicking host handlers, malformed capability payloads,
+fuel exhaustion, memory reservation and growth beyond 32 MiB, oversized output,
+guest traps, missing and malformed exports, empty filesystem preopens, blocked
+TCP socket creation, and the guest wall-clock timeout. These fixtures
+demonstrate the configured controls; they are not an external security review or
+a substitute for one.
 
 ## Permissions and UI
 
@@ -124,10 +132,11 @@ Before third-party preview, Developaa still needs:
   keys, including rotation, revocation, and signer display policy;
 - tamper-resistant or externally retained audit history beyond the local
   rotating JSONL file;
-- process-level isolation or equivalent containment, deadlines for blocking
-  host handlers, and broader coverage of WASI interfaces and host handlers;
+- process-level isolation or equivalent containment, cancellation/containment
+  for timed-out handler workers, and broader coverage of WASI interfaces and
+  host handlers;
 - per-capability payload-schema validation and broader host-handler failure
-  coverage; one failing-handler path is tested and audited;
+  coverage; handler error, panic, and timeout paths are tested and audited;
 - cross-platform hosted CI, a published SDK/schema reference, and an external
   security review;
 - a preview with developers who are not contributors to this repository.

@@ -76,6 +76,8 @@ needs the records.
 | `plugin is disabled` | Version was disabled | `plugin enable <id> <version>` |
 | capability error containing `permission` | Capability was not granted for this installed version | Reinstall with the grant, or update with approval |
 | `no host handler is registered` | Capability is declared but this host build does not implement it | Use a shipped v1 capability |
+| `host handler ... timed out` | A host capability handler exceeded the per-call deadline (two seconds by default) | Avoid blocking host work or report the handler bug; the failure is audited and a timed-out handler may continue detached |
+| `host handler ... failed` | A host capability handler panicked or could not start | Treat as a host bug; the failure is audited |
 | missing or malformed export `run` | Component does not match `wit/plugin.wit` | Regenerate bindings and export the `run` function |
 | guest ran out of fuel or timed out | Infinite loop, excessive computation, or blocking guest code | Bound loops and work per invocation |
 | memory limit failure | Guest allocates or grows beyond 32 MiB | Reduce allocation; stream summaries instead of copying data |
@@ -134,6 +136,8 @@ environments; use `-j 1` when needed.
 There is no way to attach a debugger to a guest, set a guest breakpoint, or
 inspect guest memory from the CLI. There is no hot reload. The host runs one
 `run` invocation at a time from the CLI, and the desktop uses a bounded
-background task. The wall-clock timeout covers guest execution but not a blocked
-host handler. These limitations are part of the remaining Developer Preview
+background task. The guest wall-clock timeout does not interrupt a running host
+handler; each capability call has a two-second dispatch deadline that returns an
+audited failure, but a timed-out handler may continue detached on its worker
+thread. Process isolation and handler cancellation remain Developer Preview
 gates, not features hidden behind a flag.

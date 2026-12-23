@@ -286,8 +286,9 @@ treated as new findings unless the reviewer can show a boundary crossing:
   start/stop/restart action, and Docker's own authorization is the real
   boundary;
 - `style-src 'unsafe-inline'` remains in the CSP;
-- plugin guests share the desktop process and a slow host handler can block the
-  guest timeout;
+- plugin guests share the desktop process; the per-call host-handler deadline
+  bounds guest waiting, but a timed-out handler may continue detached on its
+  worker thread;
 - no signed Windows or macOS release exists yet.
 
 Accepted risks are still useful review targets: if one can be turned into a

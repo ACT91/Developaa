@@ -546,11 +546,12 @@ file-manager `open`, and doctor with JSON output and stable exit codes;
 API/database mutations and query execution, service controls, source viewing,
 and network dependency checks remain desktop-only. The host supports local
 package installation, execution, local signing, update/rollback, a lifecycle
-audit log, a guest wall-clock timeout, and in-process adversarial runtime tests.
-The external Developer Preview is not ready: trusted publisher verification,
-process-level isolation, host-handler deadlines, external security review, and a
-preview with non-contributor developers remain. Marketplace work is gated on that
-preview.
+audit log, a guest wall-clock timeout, a two-second per-call host-handler
+deadline with audited timeout and panic failures, and in-process adversarial
+runtime tests. The external Developer Preview is not ready: trusted publisher
+verification, process-level isolation, cancellation or containment for timed-out
+host-handler workers, external security review, and a preview with
+non-contributor developers remain. Marketplace work is gated on that preview.
 
 There is no demo mode, sample workspace, or fabricated project data. A first-run
 guide explains the local boundary, registers a real folder, and points to the

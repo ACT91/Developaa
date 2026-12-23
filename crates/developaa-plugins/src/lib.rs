@@ -3,6 +3,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -19,6 +21,7 @@ pub const MAX_PACKAGE_BYTES: u64 = 20 * 1024 * 1024;
 pub const MAX_PACKAGE_FILES: usize = 256;
 pub const MAX_UNPACKED_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_CAPABILITY_PAYLOAD_BYTES: usize = 1024 * 1024;
+pub const DEFAULT_HANDLER_TIMEOUT: Duration = Duration::from_secs(2);
 const SIGNATURE_FILE: &str = "signature.json";
 pub(crate) static INSTALL_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -42,6 +45,13 @@ pub enum PluginError {
     InvalidCapabilityPayload(String),
     #[error("no host handler is registered for capability: {0}")]
     NoHandler(String),
+    #[error("host handler for {capability} timed out after {timeout:?}")]
+    HandlerTimeout {
+        capability: String,
+        timeout: Duration,
+    },
+    #[error("host handler for {capability} failed: {detail}")]
+    HandlerFailed { capability: String, detail: String },
 }
 
 pub type Result<T> = std::result::Result<T, PluginError>;
@@ -1483,7 +1493,8 @@ fn installed_versions_in(plugin_root: &Path) -> Result<Vec<String>> {
     Ok(versions)
 }
 
-type CapabilityHandler = dyn Fn(&serde_json::Value) -> Result<serde_json::Value> + Send + Sync;
+type CapabilityHandler =
+    dyn Fn(&serde_json::Value) -> Result<serde_json::Value> + Send + Sync + 'static;
 
 #[derive(Clone)]
 struct AuditContext {
@@ -1495,17 +1506,41 @@ struct AuditContext {
 
 pub struct CapabilityRouter {
     grants: HashMap<String, BTreeSet<String>>,
-    handlers: HashMap<String, Box<CapabilityHandler>>,
+    handlers: HashMap<String, Arc<CapabilityHandler>>,
+    handler_timeout: Duration,
     audit: Option<AuditContext>,
 }
 
 impl CapabilityRouter {
     pub fn new() -> Self {
+        Self::with_handler_timeout_inner(DEFAULT_HANDLER_TIMEOUT)
+    }
+
+    /// Create a router with a bounded wait for each registered host handler.
+    ///
+    /// The timeout bounds how long the guest waits for a handler result; it
+    /// cannot forcibly stop a handler that is still running on its worker
+    /// thread once the deadline passes.
+    pub fn with_handler_timeout(timeout: Duration) -> Result<Self> {
+        if timeout.is_zero() {
+            return Err(PluginError::InvalidPackage(
+                "host handler timeout must be non-zero".into(),
+            ));
+        }
+        Ok(Self::with_handler_timeout_inner(timeout))
+    }
+
+    fn with_handler_timeout_inner(timeout: Duration) -> Self {
         Self {
             grants: HashMap::new(),
             handlers: HashMap::new(),
+            handler_timeout: timeout,
             audit: None,
         }
+    }
+
+    pub fn handler_timeout(&self) -> Duration {
+        self.handler_timeout
     }
 
     /// Record denied or failed capability calls in the local plugin audit log.
@@ -1548,7 +1583,7 @@ impl CapabilityRouter {
         if !supported_capability(&capability) {
             return Err(PluginError::UnsupportedCapability(capability));
         }
-        self.handlers.insert(capability, Box::new(handler));
+        self.handlers.insert(capability, Arc::new(handler));
         Ok(())
     }
 
@@ -1590,12 +1625,13 @@ impl CapabilityRouter {
         {
             return Err(PluginError::PermissionDenied(capability.to_string()));
         }
-        let handler = self
-            .handlers
-            .get(capability)
-            .ok_or_else(|| PluginError::NoHandler(capability.to_string()))?;
+        let handler = Arc::clone(
+            self.handlers
+                .get(capability)
+                .ok_or_else(|| PluginError::NoHandler(capability.to_string()))?,
+        );
         validate_capability_request(capability, payload)?;
-        let result = handler(payload)?;
+        let result = invoke_handler(capability, handler, payload.clone(), self.handler_timeout)?;
         if serde_json::to_vec(&result)
             .map_err(|error| PluginError::InvalidPackage(error.to_string()))?
             .len()
@@ -1604,6 +1640,42 @@ impl CapabilityRouter {
             return Err(PluginError::PayloadTooLarge);
         }
         Ok(result)
+    }
+}
+
+fn invoke_handler(
+    capability: &str,
+    handler: Arc<CapabilityHandler>,
+    payload: serde_json::Value,
+    timeout: Duration,
+) -> Result<serde_json::Value> {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let started = Instant::now();
+    let thread = std::thread::Builder::new()
+        .name("developaa-plugin-handler".into())
+        .spawn(move || {
+            let _ = sender.send(handler(&payload));
+        })
+        .map_err(|error| PluginError::HandlerFailed {
+            capability: capability.to_string(),
+            detail: format!("could not start handler thread: {error}"),
+        })?;
+    match receiver.recv_timeout(timeout.saturating_sub(started.elapsed())) {
+        Ok(result) => {
+            let _ = thread.join();
+            result
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(PluginError::HandlerTimeout {
+            capability: capability.to_string(),
+            timeout,
+        }),
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            let _ = thread.join();
+            Err(PluginError::HandlerFailed {
+                capability: capability.to_string(),
+                detail: "handler panicked".into(),
+            })
+        }
     }
 }
 
@@ -1740,6 +1812,112 @@ mod tests {
             router.dispatch("sample.plugin", "diagnostics.read", &serde_json::json!({})),
             Err(PluginError::PayloadTooLarge)
         ));
+    }
+
+    #[test]
+    fn router_handler_timeout_must_be_non_zero_and_defaults_to_two_seconds() {
+        assert_eq!(
+            CapabilityRouter::new().handler_timeout(),
+            DEFAULT_HANDLER_TIMEOUT
+        );
+        assert_eq!(DEFAULT_HANDLER_TIMEOUT, Duration::from_secs(2));
+        assert!(matches!(
+            CapabilityRouter::with_handler_timeout(Duration::ZERO),
+            Err(PluginError::InvalidPackage(_))
+        ));
+        assert_eq!(
+            CapabilityRouter::with_handler_timeout(Duration::from_millis(75))
+                .unwrap()
+                .handler_timeout(),
+            Duration::from_millis(75)
+        );
+    }
+
+    #[test]
+    fn slow_handler_is_timed_out_and_audited() {
+        use std::sync::{Condvar, Mutex};
+
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path().join("plugins");
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let handler_gate = Arc::clone(&gate);
+        let mut router = CapabilityRouter::with_handler_timeout(Duration::from_millis(50)).unwrap();
+        router
+            .register_handler("diagnostics.read", move |_| {
+                let (lock, changed) = &*handler_gate;
+                let mut released = lock.lock().unwrap();
+                while !*released {
+                    released = changed.wait(released).unwrap();
+                }
+                Ok(serde_json::json!([]))
+            })
+            .unwrap();
+        router.grant("sample.plugin", "diagnostics.read").unwrap();
+        router.enable_audit(&store, "sample.plugin", "1.0.0", "Developaa");
+
+        let started = Instant::now();
+        let error = router
+            .dispatch("sample.plugin", "diagnostics.read", &serde_json::json!({}))
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                PluginError::HandlerTimeout {
+                    ref capability,
+                    timeout,
+                } if capability == "diagnostics.read" && timeout == Duration::from_millis(50)
+            ),
+            "unexpected error: {error:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(1));
+
+        let (lock, changed) = &*gate;
+        *lock.lock().unwrap() = true;
+        changed.notify_all();
+
+        let events = read_audit_log(&store, 10).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action, "capability");
+        assert_eq!(events[0].outcome, "failed");
+        let detail = events[0].detail.as_deref().unwrap();
+        assert!(detail.contains("diagnostics.read"));
+        assert!(detail.contains("timed out"));
+    }
+
+    #[test]
+    fn panicking_handler_fails_promptly_and_is_audited() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path().join("plugins");
+        let mut router =
+            CapabilityRouter::with_handler_timeout(Duration::from_millis(500)).unwrap();
+        router
+            .register_handler("diagnostics.read", |_| panic!("handler exploded"))
+            .unwrap();
+        router.grant("sample.plugin", "diagnostics.read").unwrap();
+        router.enable_audit(&store, "sample.plugin", "1.0.0", "Developaa");
+
+        let started = Instant::now();
+        let error = router
+            .dispatch("sample.plugin", "diagnostics.read", &serde_json::json!({}))
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                PluginError::HandlerFailed {
+                    ref capability,
+                    ref detail,
+                } if capability == "diagnostics.read" && detail.contains("panicked")
+            ),
+            "unexpected error: {error:?}"
+        );
+        assert!(started.elapsed() < Duration::from_millis(500));
+
+        let events = read_audit_log(&store, 10).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].outcome, "failed");
+        let detail = events[0].detail.as_deref().unwrap();
+        assert!(detail.contains("diagnostics.read"));
+        assert!(detail.contains("panicked"));
     }
 
     #[test]

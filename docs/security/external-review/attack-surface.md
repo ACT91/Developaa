@@ -70,7 +70,7 @@ model.
 | `rollback_plugin` | id, version | Activates an installed older version; validates the target. | plugin update/rollback tests |
 | `list_plugin_audit` | limit | Clamps to 1–1000 events; reads the local audit log. | `developaa-plugins` audit tests |
 | `export_plugin_audit` | destination | Writes JSONL only to a new file outside application data; never overwrites; syncs and removes partial output on failure. | `plugin_audit_export_refuses_existing_files_and_app_data` |
-| `run_plugin` | id, version | Validates the installed package and grants; builds a capability router; runs the guest with fuel, memory, output, and wall-clock limits; records audit events. | plugin runtime tests |
+| `run_plugin` | id, version | Validates the installed package and grants; builds a capability router; runs the guest with fuel, memory, output, and wall-clock limits; runs host handlers on worker threads with a two-second default deadline and returns audited failures for timeouts or panics; records audit events. | plugin runtime and router tests |
 | `read_project_source` | `workspace_id`, relative path | Rejects absolute paths, traversal, symlink/reparse escapes, sensitive names/suffixes, non-regular files, files over 1 MB, binary/non-UTF-8 data, and dependency/build directories. | `source_tests` |
 
 ### Command surface risks to trace
@@ -288,8 +288,9 @@ Relevant code: `apps/desktop/src-tauri/src/lib.rs`,
 - CLI: `crates/developaa-daemon/src/bin/developaa.rs`.
 - Internal plugins: `plugins/`.
 
-Tests: `crates/developaa-plugins` unit tests, `tests/plugin-schema-smoke.mjs`,
-`tests/plugin-cli-e2e.mjs`, `scripts/build-internal-plugins.mjs`.
+Tests: `crates/developaa-plugins` unit tests (including host-handler timeout and
+panic cases), `tests/plugin-schema-smoke.mjs`, `tests/plugin-cli-e2e.mjs`,
+`scripts/build-internal-plugins.mjs`.
 
 ## Storage
 
