@@ -50,15 +50,20 @@ authentic.
 `apiVersion: "1"` may call only the capability IDs and payload shapes documented
 for v1. The host does not provide a compatibility shim for another API version.
 
-Within API v1, request payloads are validated against the per-capability
-definitions in
-[`capability-v1.schema.json`](../../schemas/plugins/capability-v1.schema.json):
-read capabilities accept only an empty JSON object, and `notifications.create`
-accepts only bounded `title` and `message` strings with no unexpected fields.
-Adding, removing, or changing request or response payload shapes requires the
-compatibility review described below. Host resource limits such as the 64-call
-per-invocation host-call quota are enforced independently of payload shapes;
-plugins should not assume unlimited host calls within one invocation.
+Within API v1, request payloads and successful handler responses are validated
+against the per-capability definitions in
+[`capability-v1.schema.json`](../../schemas/plugins/capability-v1.schema.json)
+(`$defs.hostCallPayloads` and `$defs.hostCallResponses`): read capabilities
+accept only an empty JSON object request, and `notifications.create` accepts only
+bounded `title` and `message` strings with no unexpected fields. Response
+validation rejects missing required fields, unexpected fields, and wrong types;
+invalid responses are audited as failed capability calls. `git.status.read`
+returns a sanitized response with documented Git fields, zero-defaulted counts,
+and no `changedFileDetails` or `recentCommits`. Adding, removing, or changing
+request or response payload shapes requires the compatibility review described
+below. Host resource limits such as the 64-call per-invocation host-call quota
+are enforced independently of payload shapes; plugins should not assume
+unlimited host calls within one invocation.
 
 - capability IDs and their version string are exact matches;
 - adding a capability requires a host change, documentation, and permission
@@ -66,9 +71,9 @@ plugins should not assume unlimited host calls within one invocation.
 - removing a capability requires a new API major version and a deprecation
   window;
 - changing a response shape incompatibly requires a new API major version;
-- additive response fields should be tolerated by guests, but the current host
-  contracts are documented narrowly and plugins should not depend on undocumented
-  fields.
+- additive response fields require a matching schema and host update and should
+  be tolerated as optional by guests; the current host rejects unexpected
+  fields in handler responses and plugins must not depend on undocumented fields.
 
 The manifest schema currently rejects unknown fields. Adding an optional
 manifest field is therefore not automatically backward-compatible: an older host

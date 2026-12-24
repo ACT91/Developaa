@@ -244,10 +244,14 @@ memory, instance, table, payload, output, and wall-clock limits. The WASI contex
 has no filesystem preopens, inherited standard streams, environment variables,
 arguments, TCP, or UDP. Host callbacks expose only registered capability
 handlers. Each capability dispatch waits at most a configurable two-second
-handler deadline and turns invalid request payload shapes, timeouts, or panics
-into audited capability failures. Each invocation also has a 64-call host
-capability quota by default; excess calls fail before handler dispatch and only
-the first excess call is audited. The router enforces the per-capability v1
+handler deadline and turns invalid request or response payload shapes, timeouts,
+or panics into audited capability failures. Successful handler responses are
+validated against `$defs.hostCallResponses`; missing required fields, unexpected
+fields, and wrong types fail the call, and `git.status.read` responses are
+sanitized to documented Git fields without `changedFileDetails`,
+`recentCommits`, or other project fields. Each invocation also has a 64-call
+host capability quota by default; excess calls fail before handler dispatch and
+only the first excess call is audited. The router enforces the per-capability v1
 request payload schemas: read capabilities require an empty JSON object,
 `notifications.create` accepts only bounded `title` and `message` strings with no
 unexpected fields, and manifest-only `ui.panel`/`ui.command` contributions cannot

@@ -18,13 +18,13 @@ use developaa_environment::environment::{EnvironmentSnapshot, EnvironmentTool};
 use developaa_environment::ports::ListeningPort;
 use developaa_ipc::{Error as IpcError, IpcClient};
 use developaa_plugins::{
-    append_audit_event, audit_log_path, create_developer_key, install_package_with_grants,
-    installed_plugin_versions, is_plugin_active, is_plugin_enabled, list_installed,
-    notification_content, pack_directory, plan_update_grants, project_metadata_payload,
-    read_active_version, read_audit_log, read_permissions, set_active_version, set_plugin_enabled,
-    sign_package, trust_plugin_signer, uninstall_package, valid_plugin_id,
-    validate_installed_package, validate_package, AuditEvent, CapabilityRouter, PluginManifest,
-    PluginPermissions, ValidatedPackage, WasmPluginHost,
+    append_audit_event, audit_log_path, create_developer_key, git_status_payload,
+    install_package_with_grants, installed_plugin_versions, is_plugin_active, is_plugin_enabled,
+    list_installed, notification_content, pack_directory, plan_update_grants,
+    project_metadata_payload, read_active_version, read_audit_log, read_permissions,
+    set_active_version, set_plugin_enabled, sign_package, trust_plugin_signer, uninstall_package,
+    valid_plugin_id, validate_installed_package, validate_package, AuditEvent, CapabilityRouter,
+    PluginManifest, PluginPermissions, ValidatedPackage, WasmPluginHost,
 };
 use developaa_protocol::error_codes;
 use developaa_protocol::methods::{method, ClientInfo, InitializeResult, Pong};
@@ -2343,22 +2343,9 @@ async fn create_router(
     permissions: &PluginPermissions,
 ) -> Result<CapabilityRouter> {
     let dashboard = core.dashboard().await;
-    let projects = project_metadata_payload(&serde_json::to_value(&dashboard.projects)?);
-    let git_status = serde_json::Value::Array(
-        dashboard
-            .projects
-            .iter()
-            .filter_map(|project| {
-                project.git.as_ref().map(|git| {
-                    serde_json::json!({
-                        "workspaceId": project.id,
-                        "projectName": project.name,
-                        "git": git,
-                    })
-                })
-            })
-            .collect(),
-    );
+    let dashboard_projects = serde_json::to_value(&dashboard.projects)?;
+    let projects = project_metadata_payload(&dashboard_projects);
+    let git_status = git_status_payload(&dashboard_projects);
     let mut diagnostics = Vec::new();
     for project in &dashboard.projects {
         let snapshot = core.snapshot(&project.id).await?;

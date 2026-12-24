@@ -584,19 +584,23 @@ depth, so a developer should still review the preview before sharing it.
 
 Developaa runs local `.dap` packages as WebAssembly components through Wasmtime.
 The host validates manifests and file hashes, checks each capability call
-against persisted per-plugin grants and the v1 request payload schema, and
-applies fuel, memory, instance, table, and payload limits. Read capabilities
-accept only an empty JSON object, `notifications.create` accepts only bounded
-`title` and `message` strings with no unexpected fields, and manifest-only
-`ui.panel`/`ui.command` contributions cannot be host-called.
+against persisted per-plugin grants, validates v1 request and successful
+response payload schemas, and applies fuel, memory, instance, table, and payload
+limits. Read capabilities accept only an empty JSON object, `notifications.create`
+accepts only bounded `title` and `message` strings with no unexpected fields,
+and manifest-only `ui.panel`/`ui.command` contributions cannot be host-called.
+Handler responses with missing required or unexpected fields fail and are
+audited; `git.status.read` responses exclude `changedFileDetails`,
+`recentCommits`, and other undocumented fields.
 
 The configured WASI context has no filesystem preopens, inherited standard
 streams, environment variables, arguments, TCP, or UDP access. Host callbacks
 expose only registered versioned capabilities. Plugins do not receive raw
 Tauri commands, arbitrary filesystem paths, credentials, or the local IPC token.
 Each capability dispatch waits up to a two-second default handler deadline;
-invalid request payload shapes, over-quota calls, timeouts, and panics become
-failed capability calls recorded in the local plugin audit log without payloads.
+invalid request or response payload shapes, over-quota calls, timeouts, and
+panics become failed capability calls recorded in the local plugin audit log
+without payloads.
 Each router allows 64 capability calls by invocation by default; later attempts
 return an error before handler dispatch, and only the first over-quota call is
 audited. A timed-out handler cannot be forcibly cancelled and may continue

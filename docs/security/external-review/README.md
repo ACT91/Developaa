@@ -53,7 +53,7 @@ In scope:
 - application-log, plugin-audit, dependency-SBOM, API metadata, and database
   result export;
 - local plugin package validation, signing, local signer pinning, capability
-  grants, and the Wasmtime host;
+  grants, request/response schema validation, and the Wasmtime host;
 - the release workflows, checksum generation, artifact flattening, and build
   provenance;
 - dependency and supply-chain risks in shipped components.
@@ -229,7 +229,8 @@ Ranked by expected risk:
    `--json`.
 6. **Plugin host.** Check package/manifest validation, hash coverage, signature
    verification, local signer pinning and explicit replacement, capability
-   routing, fuel/memory/time/output limits, host
+   routing and request/response schema validation, Git response sanitization,
+   fuel/memory/time/output limits, host
    handler behavior, and whether a guest can reach ambient capabilities.
 7. **Log and audit redaction.** Check whether source contents, credentials,
    database rows, HTTP bodies, or unredacted service output can reach

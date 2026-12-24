@@ -85,11 +85,11 @@ needs the records.
 | `must be newer than active version` | Same or older SemVer, or only build metadata changed | Bump the patch/minor version or use `plugin rollback` for an installed version |
 | `plugin is disabled` | Version was disabled | `plugin enable <id> <version>` |
 | capability error containing `permission` | Capability was not granted for this installed version | Reinstall with the grant, or update with approval |
-| capability error saying the payload is invalid | Read capabilities require `{}`; `notifications.create` requires only non-blank `title` and `message` strings | Use the documented request shape in the [capability reference](capability-reference.md) |
+| capability error saying the payload or response is invalid | Read requests require `{}`; `notifications.create` requires only non-blank `title` and `message` strings; handler responses must match the documented response shape | Use the documented request shape in the [capability reference](capability-reference.md); if a response is invalid, report a host bug with the capability ID |
 | `no host handler is registered` | Capability is declared but this host build does not implement it | Use a shipped host-callable v1 capability; `ui.panel` and `ui.command` are manifest-only |
 | capability error saying `call limit` | The plugin made more than 64 host capability calls in one invocation (or a lower host-configured limit) | Batch reads instead of looping per item; every capability dispatch, including denied calls and invalid request shapes, counts against the quota |
 | `host handler ... timed out` | A host capability handler exceeded the per-call deadline (two seconds by default) | Avoid blocking host work or report the handler bug; the failure is audited and a timed-out handler may continue detached |
-| `host handler ... failed` | A host capability handler panicked or could not start | Treat as a host bug; the failure is audited |
+| `host handler ... failed` | A host capability handler panicked, could not start, or returned a response that failed the v1 response schema | Treat as a host bug; the failure is audited and includes the validation detail |
 | missing or malformed export `run` | Component does not match `wit/plugin.wit` | Regenerate bindings and export the `run` function |
 | guest ran out of fuel or timed out | Infinite loop, excessive computation, or blocking guest code | Bound loops and work per invocation |
 | memory limit failure | Guest allocates or grows beyond 32 MiB | Reduce allocation; stream summaries instead of copying data |
@@ -151,7 +151,9 @@ environments; use `-j 1` when needed.
 There is no way to attach a debugger to a guest, set a guest breakpoint, or
 inspect guest memory from the CLI. There is no hot reload. The host runs one
 `run` invocation at a time from the CLI, and the desktop uses a bounded
-background task. The guest wall-clock timeout does not interrupt a running host
+background task. Request and successful handler response shapes are validated
+against the v1 capability schemas; invalid responses fail and are audited. The
+guest wall-clock timeout does not interrupt a running host
 handler; each capability call has a two-second dispatch deadline that returns an
 audited failure, but a timed-out handler may continue detached on its worker
 thread. Every invocation also allows at most 64 host capability calls by default;

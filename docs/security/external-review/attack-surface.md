@@ -70,7 +70,7 @@ model.
 | `rollback_plugin` | id, version | Activates an installed older version; validates the target. | plugin update/rollback tests |
 | `list_plugin_audit` | limit | Clamps to 1–1000 events; reads the local audit log. | `developaa-plugins` audit tests |
 | `export_plugin_audit` | destination | Writes JSONL only to a new file outside application data; never overwrites; syncs and removes partial output on failure. | `plugin_audit_export_refuses_existing_files_and_app_data` |
-| `run_plugin` | id, version | Validates the installed package and grants; builds a capability router with a 64-call default host capability quota; validates per-capability request payload schemas before dispatch (empty object for reads, exact bounded `title`/`message` for notifications, no host calls to manifest-only `ui.panel`/`ui.command`); runs the guest with fuel, memory, output, and wall-clock limits; runs host handlers on worker threads with a two-second default deadline and returns audited failures for invalid payloads, timeouts, or panics; rejects over-quota calls before handler dispatch and audits only the first excess call; records audit events. | plugin runtime and router tests (including host call quota) |
+| `run_plugin` | id, version | Validates the installed package and grants; builds a capability router with a 64-call default host capability quota; validates per-capability request payload schemas before dispatch and successful handler responses before returning them (empty object for reads, exact bounded `title`/`message` for notifications, strict documented response shapes, no host calls to manifest-only `ui.panel`/`ui.command`); sanitizes `git.status.read` to documented Git fields without `changedFileDetails` or `recentCommits`; runs the guest with fuel, memory, output, and wall-clock limits; runs host handlers on worker threads with a two-second default deadline and returns audited failures for invalid request/response shapes, timeouts, or panics; rejects over-quota calls before handler dispatch and audits only the first excess call; records audit events. | plugin runtime and router tests (including host call quota and response validation) |
 | `read_project_source` | `workspace_id`, relative path | Rejects absolute paths, traversal, symlink/reparse escapes, sensitive names/suffixes, non-regular files, files over 1 MB, binary/non-UTF-8 data, and dependency/build directories. | `source_tests` |
 
 ### Command surface risks to trace
@@ -288,13 +288,19 @@ Relevant code: `apps/desktop/src-tauri/src/lib.rs`,
 - CLI: `crates/developaa-daemon/src/bin/developaa.rs`.
 - Internal plugins: `plugins/`.
 
-Tests: `crates/developaa-plugins` unit tests (including invalid request payload
-shapes, host-call quota, and host-handler timeout and panic cases), `tests/plugin-schema-smoke.mjs`,
+Tests: `crates/developaa-plugins` unit tests (including invalid request and
+response shapes, Git response sanitization, host-call quota, and host-handler
+timeout and panic cases), `tests/plugin-schema-smoke.mjs`,
 `tests/plugin-cli-e2e.mjs`, `scripts/build-internal-plugins.mjs`.
 
-Capability request payload schemas are defined in
+Capability request and response schemas are defined in
 `schemas/plugins/capability-v1.schema.json` under `$defs.hostCallPayloads` and
-validated in `crates/developaa-plugins/src/lib.rs` before host handler dispatch.
+`$defs.hostCallResponses`. Requests are validated before host-handler dispatch,
+and successful handler responses are size-checked and schema-validated before
+returning to the guest. `git_status_payload` in
+`crates/developaa-plugins/src/lib.rs` constructs documented `git.status.read`
+responses directly from project summaries and excludes `changedFileDetails`,
+`recentCommits`, and other project fields.
 
 ## Storage
 

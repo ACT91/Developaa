@@ -55,11 +55,11 @@ interface host {
 }
 ```
 
-The payload and successful response are JSON strings. Every request payload
-must match the schema for its capability: read capabilities accept only an empty
-JSON object, and `notifications.create` accepts only `title` and `message`.
-Unexpected fields are rejected. The guest SDK helper wraps encoding and
-decoding:
+The request payload and successful handler response are JSON strings. Every
+request payload and successful handler response must match the schema for its
+capability: read capabilities accept only an empty JSON object request, and
+`notifications.create` accepts only `title` and `message`. Unexpected fields
+are rejected. The guest SDK helper wraps encoding and decoding:
 
 ```rust
 let projects = call_json(
@@ -82,12 +82,14 @@ Limits:
 - A denied call returns an error string to the guest and is audited as `denied`.
   A handler failure returns an error string and is audited as `failed`.
 - An unsupported capability, malformed JSON, oversized payload, missing host
-  handler, or payload that does not match the documented request shape returns
-  an error. It is not silently ignored.
+  handler, or payload that does not match the documented request or response
+  shape returns an error. It is not silently ignored.
 
-The host validates request payloads against the capability schemas below.
-Response shapes are host-handler contracts; the guest must still handle missing
-or unexpected fields defensively.
+The host validates request payloads against `$defs.hostCallPayloads` and
+successful handler responses against `$defs.hostCallResponses` in
+`capability-v1.schema.json`. A handler response with a missing required field,
+an unexpected field, or a wrong type becomes an audited `failed` capability
+call. The guest must still handle errors and optional fields defensively.
 
 ## Read capabilities
 
@@ -117,9 +119,11 @@ Response: an array of project metadata objects:
 ]
 ```
 
-Fields `framework`, `ide`, or others may be absent. An unavailable project keeps
-its stored record and has `"available": false`; its root path may no longer
-exist. No demo projects are synthesized. An empty registry returns `[]`.
+`id` and `name` are required; `framework`, `ide`, and other response fields may
+be absent. When `ide` is present it contains string `name` and `version` fields.
+An unavailable project keeps its stored record and has `"available": false`; its
+root path may no longer exist. No demo projects are synthesized. An empty
+registry returns `[]`. Unexpected response fields are rejected.
 
 Git status, editor activity, and diagnostic counts require their own
 capabilities. Do not assume a field exists just because the desktop displays it.
@@ -151,9 +155,11 @@ Response: an array with one entry per diagnostic across all registered projects:
 ]
 ```
 
-`severity` is `error`, `warning`, `information`, or `hint`. `code` and `source`
-are optional. An empty result returns `[]`. Projects with no current diagnostics
-contribute no entries.
+`file`, `severity`, `message`, `line`, and `column` are required. `severity` is
+`error`, `warning`, `information`, or `hint`; `line` and `column` are
+non-negative integers. `code` and `source` are optional. An empty result returns
+`[]`. Projects with no current diagnostics contribute no entries. Unexpected
+response fields are rejected.
 
 ### `git.status.read`
 
@@ -187,8 +193,12 @@ Response: an array with Git state for each registered repository:
 ]
 ```
 
-Projects without Git state are omitted. `branch` and `upstream` are optional.
-Counts default to zero. An empty result returns `[]`.
+Projects without Git state are omitted. `isRepository`, the change counts,
+`changedFiles`, and `collectedAt` are always present; counts default to zero and
+`changedFiles` defaults to `[]`. `branch` and `upstream` are optional. The host
+strips `changedFileDetails`, `recentCommits`, and any other fields from
+`git.status.read` responses, and the response schema rejects them. An empty
+result returns `[]`.
 
 ## Action and UI capabilities
 
@@ -270,10 +280,10 @@ five-second guest wall-clock timeout including instantiation, 32 MiB of guest
 memory, 16 MiB component size, 1 MiB payload/output limits, and 64 host
 capability calls by default. Each host capability call also has a two-second
 handler deadline by default. A granted capability call with an invalid request
-shape, a denied or over-quota call, an exceeded guest limit, a trap, or a
-host-handler timeout or panic produces a capability or invocation failure and a
-`failed` audit event. Only the first over-quota call is audited; further excess
-calls return the error without appending more audit entries.
+or response shape, a denied or over-quota call, an exceeded guest limit, a trap,
+or a host-handler timeout or panic produces a capability or invocation failure
+and a `failed` audit event. Only the first over-quota call is audited; further
+excess calls return the error without appending more audit entries.
 
 The guest timeout stops runaway guest code. It does not interrupt a running host
 handler, and it does not cover package validation or component compilation. The

@@ -41,6 +41,127 @@
         "notifications.create": { "$ref": "#/$defs/notificationCreatePayload" }
       }
     },
+    "projectMetadata": {
+      "description": "Project metadata returned by workspace.projects.read. Optional fields may be omitted; unexpected fields are rejected.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "rootPath": { "type": "string" },
+        "language": { "type": "string" },
+        "framework": { "type": "string" },
+        "ide": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "version"],
+          "properties": {
+            "name": { "type": "string" },
+            "version": { "type": "string" }
+          }
+        },
+        "available": { "type": "boolean" },
+        "lastSeenAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      }
+    },
+    "workspaceProjectsReadResponse": {
+      "description": "Success response for workspace.projects.read: an array of project metadata objects.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/projectMetadata" }
+    },
+    "diagnosticsReadResponse": {
+      "description": "Success response for diagnostics.read: an array of diagnostics across registered projects.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["workspaceId", "projectName", "diagnostic"],
+        "properties": {
+          "workspaceId": { "type": "string" },
+          "projectName": { "type": "string" },
+          "diagnostic": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "severity", "message", "line", "column"],
+            "properties": {
+              "file": { "type": "string" },
+              "severity": { "enum": ["error", "warning", "information", "hint"] },
+              "code": { "type": "string" },
+              "source": { "type": "string" },
+              "message": { "type": "string" },
+              "line": { "type": "integer", "minimum": 0 },
+              "column": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "gitStatusReadResponse": {
+      "description": "Success response for git.status.read: bounded Git state only. changedFileDetails and recentCommits are not returned.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["workspaceId", "projectName", "git"],
+        "properties": {
+          "workspaceId": { "type": "string" },
+          "projectName": { "type": "string" },
+          "git": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "isRepository",
+              "ahead",
+              "behind",
+              "staged",
+              "modified",
+              "untracked",
+              "deleted",
+              "renamed",
+              "changedFiles",
+              "collectedAt"
+            ],
+            "properties": {
+              "isRepository": { "type": "boolean" },
+              "branch": { "type": "string" },
+              "upstream": { "type": "string" },
+              "ahead": { "type": "integer", "minimum": 0 },
+              "behind": { "type": "integer", "minimum": 0 },
+              "staged": { "type": "integer", "minimum": 0 },
+              "modified": { "type": "integer", "minimum": 0 },
+              "untracked": { "type": "integer", "minimum": 0 },
+              "deleted": { "type": "integer", "minimum": 0 },
+              "renamed": { "type": "integer", "minimum": 0 },
+              "changedFiles": { "type": "array", "items": { "type": "string" } },
+              "collectedAt": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "notificationCreateResponse": {
+      "description": "Success response for notifications.create.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["delivered"],
+      "properties": {
+        "delivered": { "const": true }
+      }
+    },
+    "hostCallResponses": {
+      "description": "Success response schemas keyed by host-callable capability ID. The host validates handler responses before returning them to the guest; ui.panel and ui.command are manifest UI contributions and are not host-callable.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workspace.projects.read", "diagnostics.read", "git.status.read", "notifications.create"],
+      "properties": {
+        "workspace.projects.read": { "$ref": "#/$defs/workspaceProjectsReadResponse" },
+        "diagnostics.read": { "$ref": "#/$defs/diagnosticsReadResponse" },
+        "git.status.read": { "$ref": "#/$defs/gitStatusReadResponse" },
+        "notifications.create": { "$ref": "#/$defs/notificationCreateResponse" }
+      }
+    },
     "uiContribution": {
       "type": "object",
       "additionalProperties": false,

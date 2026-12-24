@@ -267,7 +267,10 @@ The wall-clock timeout stops runaway guest code. It does not cover package
 compilation and does not interrupt a running host handler. Each capability call
 has a separate two-second handler deadline by default; after a timeout or
 handler panic the guest receives a failure and the host records a failed audit
-event, while a timed-out handler thread may continue detached. Calls beyond the
-64-call per-invocation quota (or a lower host-configured limit) fail before
-handler dispatch, and only the first excess call is audited. Plugins run inside
-the desktop or CLI process, so this is not process-level isolation.
+event, while a timed-out handler thread may continue detached. Requests and
+successful handler responses are validated against the capability schema;
+missing required fields, unexpected fields, and wrong types fail the call and
+are audited, and `git.status.read` returns only documented Git fields. Calls
+beyond the 64-call per-invocation quota (or a lower host-configured limit) fail
+before handler dispatch, and only the first excess call is audited. Plugins run
+inside the desktop or CLI process, so this is not process-level isolation.

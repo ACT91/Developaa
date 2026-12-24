@@ -58,18 +58,20 @@ Components run with Wasmtime and WASI Preview 2. The host configures:
 - no direct core, storage, Tauri, source-viewer, or IPC-token access.
 
 Plugins call `developaa:plugin/host@1.0.0.call` with a capability ID and JSON
-payload. The router checks the persisted grant and the v1 request payload schema
-on each call, then invokes only a registered host handler on a worker thread
-while waiting up to the handler deadline. Every capability dispatch through
+payload. The router checks the persisted grant and validates the v1 request
+payload schema on each call, invokes only a registered host handler on a worker
+thread, checks the 1 MiB response limit, and validates the successful response
+against the v1 response schema before returning it. Invalid response fields
+become `HandlerFailed` errors and are audited. Every capability dispatch through
 the router counts against a 64-call per-invocation quota, including denied
 calls and calls with invalid request payload shapes; calls beyond it return
 `CallLimitExceeded` without dispatching a handler, and only the first excess
 call is audited. Read capabilities accept only an empty
 JSON object, `notifications.create` accepts only bounded `title` and `message`
 strings, and manifest-only `ui.panel` and `ui.command` contributions cannot be
-host-called or registered as handlers. Denied calls, invalid payload shapes,
-call-limit rejections, and handler failures, timeouts, and panics are appended
-to the local audit log.
+host-called or registered as handlers. Denied calls, invalid request or response
+shapes, call-limit rejections, and handler failures, timeouts, and panics are
+appended to the local audit log.
 Current capability IDs are:
 
 - `workspace.projects.read`
@@ -93,12 +95,16 @@ an external security review.
 Capability payloads are scoped to the requested permission. In particular,
 `workspace.projects.read` returns project metadata only; Git details require
 `git.status.read`, diagnostics require `diagnostics.read`, and editor activity is
-not exposed through a v1 capability.
+not exposed through a v1 capability. `git.status.read` returns only documented
+Git fields, defaulting counts to zero and `changedFiles` to `[]`; it omits
+`changedFileDetails`, `recentCommits`, and other project fields. The schema
+definitions for requests and responses are in `$defs.hostCallPayloads` and
+`$defs.hostCallResponses`.
 
 Runtime tests use in-process WAT components that cross the real host import and
 WASI linking boundary. They cover denied and failed capability calls with audit
 events, timed-out and panicking host handlers, malformed capability payloads and
-invalid request payload shapes, fuel exhaustion, memory reservation and growth
+invalid request and response shapes, fuel exhaustion, memory reservation and growth
 beyond 32 MiB, oversized output, guest traps, missing and malformed exports,
 empty filesystem preopens, blocked TCP socket creation, the 64-call quota with
 a non-default router limit, and the guest wall-clock timeout. These fixtures
@@ -162,7 +168,7 @@ Before third-party preview, Developaa still needs:
 - process-level isolation or equivalent containment, cancellation/containment
   for timed-out handler workers, and broader coverage of WASI interfaces and
   host handler failures beyond the tested error, panic, timeout, and
-  per-invocation call-quota paths (capability request payload shapes are
+  per-invocation call-quota paths (capability request and response shapes are
   validated against the v1 schemas);
 - cross-platform hosted CI, a published SDK/schema reference, and an external
   security review;

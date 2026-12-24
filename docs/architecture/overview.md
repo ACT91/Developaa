@@ -309,21 +309,23 @@ project/diagnostic reads and Git status/notification/UI contributions.
 
 The WASI context has no filesystem preopens, inherited streams, environment,
 arguments, TCP, or UDP access. Runtime fuel, memory, instance/table, payload,
-guest wall-clock, and 64-call per-invocation host-call quota limits are enforced,
-and capability handlers run on worker threads with a two-second per-call
-deadline that returns audited failures for timeouts or panics; a timed-out
-handler cannot be forcibly cancelled and may continue detached. Calls beyond
-the host-call quota fail before handler dispatch and only the first excess call
-is audited. Local packages may be side-loaded unsigned for a first version or
-signed with local Ed25519 keys; signed installs pin the developer key for the
-plugin ID and require explicit `plugin trust-signer` replacement for a different
-key. Signatures and pins prove package integrity and local signer continuity,
-not publisher identity or revocation. Local lifecycle audit logs and
-update/rollback exist, while trusted publisher verification, verified rotation
-or revocation, process-level isolation, handler cancellation or containment,
-external security review, and marketplace services are not implemented. See
-[plugins.md](plugins.md) and [plugin-adrs.md](plugin-adrs.md) for the v1
-contract and security gates.
+guest wall-clock, and 64-call per-invocation host-call quota limits are enforced;
+capability requests and successful handler responses are validated against the
+v1 schemas (invalid responses fail and are audited, and Git status responses
+exclude file-status details and commit history), and capability handlers run on
+worker threads with a two-second per-call deadline that returns audited failures
+for timeouts or panics; a timed-out handler cannot be forcibly cancelled and may
+continue detached. Calls beyond the host-call quota fail before handler dispatch
+and only the first excess call is audited. Local packages may be side-loaded
+unsigned for a first version or signed with local Ed25519 keys; signed installs
+pin the developer key for the plugin ID and require explicit `plugin trust-signer`
+replacement for a different key. Signatures and pins prove package integrity and
+local signer continuity, not publisher identity or revocation. Local lifecycle
+audit logs and update/rollback exist, while trusted publisher verification,
+verified rotation or revocation, process-level isolation, handler cancellation
+or containment, external security review, and marketplace services are not
+implemented. See [plugins.md](plugins.md) and [plugin-adrs.md](plugin-adrs.md)
+for the v1 contract and security gates.
 
 ## Data flow
 

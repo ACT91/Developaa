@@ -23,6 +23,9 @@ Implemented locally:
 - a Wasmtime/WASI Preview 2 host with fuel, memory, payload, guest
   wall-clock limits, a 64-call per-invocation host-call quota, and a
   two-second per-call host-handler deadline;
+- v1 request and response schema validation: invalid response shapes become
+  audited failures, and `git.status.read` responses exclude
+  `changedFileDetails` and `recentCommits`;
 - CLI and desktop Extensions views over the same local plugin store.
 
 Not implemented:
@@ -108,13 +111,16 @@ A plugin exports one `run` function. It may request these capabilities:
 A plugin cannot receive arguments, keep background timers, open a network
 connection, read an arbitrary file, execute a process, or write to the Developaa
 database. Every capability call is checked against the manifest and the saved
-grant at call time. The host validates v1 request payloads against
-[`capability-v1.schema.json`](../../schemas/plugins/capability-v1.schema.json):
-read capabilities require `{}`, `notifications.create` requires only bounded
-`title` and `message` strings, and `ui.panel`/`ui.command` are manifest
-contributions that cannot be host-called. Each plugin invocation can make at
-most 64 host capability calls by default; extra attempts fail before handler
-dispatch, and only the first excess call is audited.
+grant at call time. The host validates v1 requests and successful handler
+responses against
+[`capability-v1.schema.json`](../../schemas/plugins/capability-v1.schema.json)
+(`hostCallPayloads` and `hostCallResponses`): read capabilities require `{}`,
+`notifications.create` requires only bounded `title` and `message` strings, and
+`ui.panel`/`ui.command` are manifest contributions that cannot be host-called.
+Responses with missing required or unexpected fields fail and are audited;
+`git.status.read` omits changed-file status details and commit history. Each
+plugin invocation can make at most 64 host capability calls by default; extra
+attempts fail before handler dispatch, and only the first excess call is audited.
 
 ## Release gates
 

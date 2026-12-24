@@ -16,7 +16,9 @@ capability quota, and a two-second per-call host-handler deadline.
 
 The WASI context has no filesystem preopens, inherited standard streams,
 environment variables, arguments, TCP, or UDP access. Developaa data is exposed
-only through registered host capabilities. Components run in the application
+only through registered host capabilities. Successful handler responses are
+validated against the v1 response schemas before returning; invalid responses
+fail and are audited. Components run in the application
 process, so this is not process-level isolation. Fuel and memory limits do not
 protect against Wasmtime vulnerabilities or bugs in host handlers. The
 wall-clock timeout stops runaway guest code but does not interrupt a running
@@ -59,9 +61,11 @@ described in ADR-006.
 
 The manifest is defined by
 [`manifest-v1.schema.json`](../../schemas/plugins/manifest-v1.schema.json);
-capability requests, host-call request payloads, and UI contributions are
-defined by
-[`capability-v1.schema.json`](../../schemas/plugins/capability-v1.schema.json).
+capability requests, host-call request and response payloads, and UI
+contributions are defined by
+[`capability-v1.schema.json`](../../schemas/plugins/capability-v1.schema.json)
+(`$defs.hostCallPayloads`, `$defs.hostCallResponses`, and
+`$defs.uiContribution`).
 `apiVersion` is the Developaa capability API major version. Plugin IDs use a
 reverse-DNS form and versions use SemVer. Unknown fields and unsupported
 capabilities fail validation. The runtime currently accepts a defined subset
@@ -71,7 +75,8 @@ of v1 capabilities, based on registered host handlers.
 
 Plugins call `developaa:plugin/host@1.0.0.call` with a capability ID and JSON
 payload. The router checks the installed grant, enforces 1 MiB request/response
-limits, validates the documented per-capability request payload schema, and
+limits, validates the documented per-capability request payload schema, checks
+the successful response against the documented v1 response schema, and
 dispatches to a registered host handler on a worker thread with a two-second
 default deadline (`CapabilityRouter::with_handler_timeout` accepts a non-zero
 custom duration). Every capability dispatch counts toward a 64-call
@@ -87,8 +92,12 @@ and unknown capabilities return errors.
 Read capabilities accept only an empty JSON object, and `notifications.create`
 accepts only a bounded `title` and `message` with no unexpected fields.
 Manifest-only `ui.panel` and `ui.command` contributions cannot be called or
-registered as handlers. Response shapes remain documented host-handler
-contracts rather than centrally validated payloads. A timed-out worker cannot
+registered as handlers. Handler responses are validated against
+`$defs.hostCallResponses`; missing required fields, unexpected fields, and wrong
+types return `HandlerFailed` and are audited as failed capability calls.
+`git.status.read` responses are sanitized to documented Git fields (with
+defaulted counts and changed-file paths), excluding `changedFileDetails`,
+`recentCommits`, and other project fields. A timed-out worker cannot
 be cancelled and may keep running detached; the guest wall-clock timeout does
 not interrupt a running handler. The router appends denied and failed
 capability calls to the local plugin audit log when an audit context is
@@ -176,8 +185,8 @@ writes, active-version rollback, fuel exhaustion, rejection of components that
 reserve or grow past the memory cap, the guest wall-clock timeout, oversized
 output, guest traps, missing and malformed exports, empty filesystem preopens,
 blocked TCP socket creation, denied, failed, timed-out, and panicking capability
-handlers, malformed capability payloads, invalid request payload shapes, the
-per-invocation host-call quota, and an end-to-end signed
+handlers, malformed capability payloads, invalid request and response shapes,
+the per-invocation host-call quota, and an end-to-end signed
 install/run/update/rollback/uninstall path. The runtime
 fixtures are in-process WAT components, not compiled third-party guests or an
 external review. Before an external preview, add process-level isolation or

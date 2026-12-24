@@ -787,6 +787,328 @@ pub fn project_metadata_payload(projects: &serde_json::Value) -> serde_json::Val
     serde_json::Value::Array(items)
 }
 
+/// Reduce serialized project summaries to the fields exposed by
+/// `git.status.read`. Commit history, changed-file status details, and any
+/// other project fields are excluded. Counts default to zero and
+/// `changedFiles` defaults to an empty array to keep the response shape
+/// stable; `branch` and `upstream` remain optional.
+pub fn git_status_payload(projects: &serde_json::Value) -> serde_json::Value {
+    const COUNT_FIELDS: [&str; 7] = [
+        "ahead",
+        "behind",
+        "staged",
+        "modified",
+        "untracked",
+        "deleted",
+        "renamed",
+    ];
+    let items = projects
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|project| {
+            let git = project.get("git")?.as_object()?;
+            let workspace_id = project.get("id")?.clone();
+            let project_name = project.get("name")?.clone();
+            let mut status = serde_json::Map::new();
+            status.insert("isRepository".into(), git.get("isRepository")?.clone());
+            for field in ["branch", "upstream"] {
+                if let Some(value) = git.get(field) {
+                    status.insert(field.into(), value.clone());
+                }
+            }
+            for field in COUNT_FIELDS {
+                status.insert(
+                    field.into(),
+                    git.get(field)
+                        .cloned()
+                        .unwrap_or_else(|| serde_json::json!(0)),
+                );
+            }
+            status.insert(
+                "changedFiles".into(),
+                git.get("changedFiles")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!([])),
+            );
+            status.insert("collectedAt".into(), git.get("collectedAt")?.clone());
+            Some(serde_json::json!({
+                "workspaceId": workspace_id,
+                "projectName": project_name,
+                "git": serde_json::Value::Object(status),
+            }))
+        })
+        .collect();
+    serde_json::Value::Array(items)
+}
+
+fn response_object<'a>(
+    value: &'a serde_json::Value,
+    label: &str,
+) -> std::result::Result<&'a serde_json::Map<String, serde_json::Value>, String> {
+    value
+        .as_object()
+        .ok_or_else(|| format!("{label} must be a JSON object"))
+}
+
+fn response_allows_only(
+    object: &serde_json::Map<String, serde_json::Value>,
+    allowed: &[&str],
+    label: &str,
+) -> std::result::Result<(), String> {
+    if let Some(field) = object
+        .keys()
+        .find(|field| !allowed.contains(&field.as_str()))
+    {
+        return Err(format!("{label} has unexpected field: {field}"));
+    }
+    Ok(())
+}
+
+fn response_require_string(
+    object: &serde_json::Map<String, serde_json::Value>,
+    field: &str,
+    label: &str,
+) -> std::result::Result<(), String> {
+    match object.get(field) {
+        Some(serde_json::Value::String(_)) => Ok(()),
+        Some(_) => Err(format!("{label}.{field} must be a string")),
+        None => Err(format!("{label}.{field} is required")),
+    }
+}
+
+fn response_optional_string(
+    object: &serde_json::Map<String, serde_json::Value>,
+    field: &str,
+    label: &str,
+) -> std::result::Result<(), String> {
+    match object.get(field) {
+        None | Some(serde_json::Value::String(_)) => Ok(()),
+        Some(_) => Err(format!("{label}.{field} must be a string")),
+    }
+}
+
+fn response_optional_bool(
+    object: &serde_json::Map<String, serde_json::Value>,
+    field: &str,
+    label: &str,
+) -> std::result::Result<(), String> {
+    match object.get(field) {
+        None | Some(serde_json::Value::Bool(_)) => Ok(()),
+        Some(_) => Err(format!("{label}.{field} must be a boolean")),
+    }
+}
+
+fn response_require_string_array(
+    object: &serde_json::Map<String, serde_json::Value>,
+    field: &str,
+    label: &str,
+) -> std::result::Result<(), String> {
+    match object.get(field) {
+        Some(serde_json::Value::Array(items)) if items.iter().all(|item| item.is_string()) => {
+            Ok(())
+        }
+        Some(_) => Err(format!("{label}.{field} must be an array of strings")),
+        None => Err(format!("{label}.{field} is required")),
+    }
+}
+
+fn response_require_count(
+    object: &serde_json::Map<String, serde_json::Value>,
+    field: &str,
+    label: &str,
+) -> std::result::Result<(), String> {
+    match object.get(field) {
+        Some(value) if value.as_u64().is_some() => Ok(()),
+        Some(_) => Err(format!("{label}.{field} must be a non-negative integer")),
+        None => Err(format!("{label}.{field} is required")),
+    }
+}
+
+fn validate_project_metadata_response(
+    response: &serde_json::Value,
+) -> std::result::Result<(), String> {
+    let items = response
+        .as_array()
+        .ok_or("workspace.projects.read response must be a JSON array")?;
+    for (index, item) in items.iter().enumerate() {
+        let label = format!("workspace.projects.read response[{index}]");
+        let project = response_object(item, &label)?;
+        response_allows_only(
+            project,
+            &[
+                "id",
+                "name",
+                "rootPath",
+                "language",
+                "framework",
+                "ide",
+                "available",
+                "lastSeenAt",
+                "updatedAt",
+            ],
+            &label,
+        )?;
+        response_require_string(project, "id", &label)?;
+        response_require_string(project, "name", &label)?;
+        for field in [
+            "rootPath",
+            "language",
+            "framework",
+            "lastSeenAt",
+            "updatedAt",
+        ] {
+            response_optional_string(project, field, &label)?;
+        }
+        response_optional_bool(project, "available", &label)?;
+        if let Some(ide) = project.get("ide") {
+            let ide_label = format!("{label}.ide");
+            let ide = response_object(ide, &ide_label)?;
+            response_allows_only(ide, &["name", "version"], &ide_label)?;
+            response_require_string(ide, "name", &ide_label)?;
+            response_require_string(ide, "version", &ide_label)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_diagnostics_response(response: &serde_json::Value) -> std::result::Result<(), String> {
+    const SEVERITIES: [&str; 4] = ["error", "warning", "information", "hint"];
+    let items = response
+        .as_array()
+        .ok_or("diagnostics.read response must be a JSON array")?;
+    for (index, item) in items.iter().enumerate() {
+        let label = format!("diagnostics.read response[{index}]");
+        let entry = response_object(item, &label)?;
+        response_allows_only(entry, &["workspaceId", "projectName", "diagnostic"], &label)?;
+        response_require_string(entry, "workspaceId", &label)?;
+        response_require_string(entry, "projectName", &label)?;
+        let diagnostic_label = format!("{label}.diagnostic");
+        let diagnostic = response_object(
+            entry
+                .get("diagnostic")
+                .ok_or_else(|| format!("{diagnostic_label} is required"))?,
+            &diagnostic_label,
+        )?;
+        response_allows_only(
+            diagnostic,
+            &[
+                "file", "severity", "code", "source", "message", "line", "column",
+            ],
+            &diagnostic_label,
+        )?;
+        response_require_string(diagnostic, "file", &diagnostic_label)?;
+        response_require_string(diagnostic, "message", &diagnostic_label)?;
+        match diagnostic.get("severity") {
+            Some(serde_json::Value::String(severity))
+                if SEVERITIES.contains(&severity.as_str()) => {}
+            Some(_) => {
+                return Err(format!(
+                    "{diagnostic_label}.severity must be error, warning, information, or hint"
+                ));
+            }
+            None => return Err(format!("{diagnostic_label}.severity is required")),
+        }
+        response_optional_string(diagnostic, "code", &diagnostic_label)?;
+        response_optional_string(diagnostic, "source", &diagnostic_label)?;
+        response_require_count(diagnostic, "line", &diagnostic_label)?;
+        response_require_count(diagnostic, "column", &diagnostic_label)?;
+    }
+    Ok(())
+}
+
+fn validate_git_status_response(response: &serde_json::Value) -> std::result::Result<(), String> {
+    let items = response
+        .as_array()
+        .ok_or("git.status.read response must be a JSON array")?;
+    for (index, item) in items.iter().enumerate() {
+        let label = format!("git.status.read response[{index}]");
+        let entry = response_object(item, &label)?;
+        response_allows_only(entry, &["workspaceId", "projectName", "git"], &label)?;
+        response_require_string(entry, "workspaceId", &label)?;
+        response_require_string(entry, "projectName", &label)?;
+        let git_label = format!("{label}.git");
+        let git = response_object(
+            entry
+                .get("git")
+                .ok_or_else(|| format!("{git_label} is required"))?,
+            &git_label,
+        )?;
+        response_allows_only(
+            git,
+            &[
+                "isRepository",
+                "branch",
+                "upstream",
+                "ahead",
+                "behind",
+                "staged",
+                "modified",
+                "untracked",
+                "deleted",
+                "renamed",
+                "changedFiles",
+                "collectedAt",
+            ],
+            &git_label,
+        )?;
+        match git.get("isRepository") {
+            Some(serde_json::Value::Bool(_)) => {}
+            Some(_) => return Err(format!("{git_label}.isRepository must be a boolean")),
+            None => return Err(format!("{git_label}.isRepository is required")),
+        }
+        response_require_string(git, "collectedAt", &git_label)?;
+        response_optional_string(git, "branch", &git_label)?;
+        response_optional_string(git, "upstream", &git_label)?;
+        for field in [
+            "ahead",
+            "behind",
+            "staged",
+            "modified",
+            "untracked",
+            "deleted",
+            "renamed",
+        ] {
+            response_require_count(git, field, &git_label)?;
+        }
+        response_require_string_array(git, "changedFiles", &git_label)?;
+    }
+    Ok(())
+}
+
+fn validate_notification_response(response: &serde_json::Value) -> std::result::Result<(), String> {
+    let label = "notifications.create response";
+    let object = response_object(response, label)?;
+    response_allows_only(object, &["delivered"], label)?;
+    match object.get("delivered") {
+        Some(serde_json::Value::Bool(true)) => Ok(()),
+        Some(_) => Err(format!("{label}.delivered must be true")),
+        None => Err(format!("{label}.delivered is required")),
+    }
+}
+
+/// Validate a successful host-handler response for a callable v1 capability.
+///
+/// Invalid handler responses become `HandlerFailed` errors and are audited as
+/// failed capability calls. Manifest-only `ui.*` contributions have no
+/// host-call response schema.
+pub fn validate_capability_response(capability: &str, response: &serde_json::Value) -> Result<()> {
+    let validation = match capability {
+        "workspace.projects.read" => validate_project_metadata_response(response),
+        "diagnostics.read" => validate_diagnostics_response(response),
+        "git.status.read" => validate_git_status_response(response),
+        "notifications.create" => validate_notification_response(response),
+        "ui.panel" | "ui.command" => Err(format!(
+            "{capability} is a manifest UI contribution with no host-call response"
+        )),
+        _ => return Err(PluginError::UnsupportedCapability(capability.to_string())),
+    };
+    validation.map_err(|detail| PluginError::HandlerFailed {
+        capability: capability.to_string(),
+        detail: format!("handler returned an invalid response: {detail}"),
+    })
+}
+
 /// Validate and atomically install a `.dap` package into the local plugin store.
 /// The caller is responsible for obtaining user consent before invoking this.
 pub fn install_package(
@@ -1751,6 +2073,7 @@ impl CapabilityRouter {
         {
             return Err(PluginError::PayloadTooLarge);
         }
+        validate_capability_response(capability, &result)?;
         Ok(result)
     }
 }
@@ -1828,10 +2151,21 @@ mod tests {
 
     #[test]
     fn router_requires_a_grant_and_registered_handler() {
+        let project_response = serde_json::json!([{
+            "id": "ws-1",
+            "name": "Example",
+            "rootPath": "/projects/example",
+            "language": "Rust",
+            "ide": {"name": "VS Code", "version": "1.0"},
+            "available": true,
+            "lastSeenAt": "2026-01-01T00:00:00Z",
+            "updatedAt": "2026-01-01T00:00:00Z"
+        }]);
         let mut router = CapabilityRouter::new();
+        let handler_response = project_response.clone();
         router
-            .register_handler("workspace.projects.read", |_| {
-                Ok(serde_json::json!(["project"]))
+            .register_handler("workspace.projects.read", move |_| {
+                Ok(handler_response.clone())
             })
             .unwrap();
         let payload = serde_json::json!({});
@@ -1846,8 +2180,408 @@ mod tests {
             router
                 .dispatch("sample.plugin", "workspace.projects.read", &payload)
                 .unwrap(),
-            serde_json::json!(["project"])
+            project_response
         );
+    }
+
+    #[test]
+    fn capability_responses_enforce_the_documented_shapes() {
+        let valid_projects = serde_json::json!([{
+            "id": "ws-1",
+            "name": "Example",
+            "rootPath": "/projects/example",
+            "language": "Rust",
+            "framework": "Tauri",
+            "ide": {"name": "VS Code", "version": "1.0"},
+            "available": true,
+            "lastSeenAt": "2026-01-01T00:00:00Z",
+            "updatedAt": "2026-01-01T00:00:00Z"
+        }]);
+        let valid_diagnostics = serde_json::json!([{
+            "workspaceId": "ws-1",
+            "projectName": "Example",
+            "diagnostic": {
+                "file": "src/lib.rs",
+                "severity": "error",
+                "code": "E0308",
+                "source": "rustc",
+                "message": "mismatched types",
+                "line": 12,
+                "column": 7
+            }
+        }]);
+        let valid_git = serde_json::json!([{
+            "workspaceId": "ws-1",
+            "projectName": "Example",
+            "git": {
+                "isRepository": true,
+                "branch": "main",
+                "upstream": "origin/main",
+                "ahead": 1,
+                "behind": 0,
+                "staged": 2,
+                "modified": 3,
+                "untracked": 4,
+                "deleted": 0,
+                "renamed": 0,
+                "changedFiles": ["src/lib.rs"],
+                "collectedAt": "2026-01-01T00:00:00Z"
+            }
+        }]);
+        let valid_notification = serde_json::json!({ "delivered": true });
+
+        assert!(validate_capability_response("workspace.projects.read", &valid_projects).is_ok());
+        assert!(
+            validate_capability_response("workspace.projects.read", &serde_json::json!([])).is_ok()
+        );
+        assert!(validate_capability_response("diagnostics.read", &valid_diagnostics).is_ok());
+        assert!(validate_capability_response("diagnostics.read", &serde_json::json!([])).is_ok());
+        assert!(validate_capability_response("git.status.read", &valid_git).is_ok());
+        assert!(validate_capability_response("git.status.read", &serde_json::json!([])).is_ok());
+        assert!(validate_capability_response("notifications.create", &valid_notification).is_ok());
+
+        let invalid_cases = [
+            (
+                "workspace.projects.read",
+                serde_json::json!({}),
+                "must be a JSON array",
+            ),
+            (
+                "workspace.projects.read",
+                serde_json::json!(["project"]),
+                "must be a JSON object",
+            ),
+            (
+                "workspace.projects.read",
+                serde_json::json!([{"id": "ws-1"}]),
+                "name is required",
+            ),
+            (
+                "workspace.projects.read",
+                serde_json::json!([{"id": "ws-1", "name": "Example", "git": {}}]),
+                "unexpected field: git",
+            ),
+            (
+                "workspace.projects.read",
+                serde_json::json!([{"id": "ws-1", "name": "Example", "ide": {"name": "VS Code"}}]),
+                "ide.version is required",
+            ),
+            (
+                "diagnostics.read",
+                serde_json::json!({}),
+                "must be a JSON array",
+            ),
+            (
+                "diagnostics.read",
+                serde_json::json!([{"workspaceId": "ws-1", "projectName": "Example"}]),
+                "diagnostic is required",
+            ),
+            (
+                "diagnostics.read",
+                serde_json::json!([{
+                    "workspaceId": "ws-1",
+                    "projectName": "Example",
+                    "diagnostic": {
+                        "file": "src/lib.rs",
+                        "severity": "fatal",
+                        "message": "bad severity"
+                    }
+                }]),
+                "severity must be error, warning, information, or hint",
+            ),
+            (
+                "diagnostics.read",
+                serde_json::json!([{
+                    "workspaceId": "ws-1",
+                    "projectName": "Example",
+                    "diagnostic": {
+                        "file": "src/lib.rs",
+                        "severity": "error",
+                        "message": "missing location"
+                    }
+                }]),
+                "diagnostic.line is required",
+            ),
+            (
+                "diagnostics.read",
+                serde_json::json!([{
+                    "workspaceId": "ws-1",
+                    "projectName": "Example",
+                    "diagnostic": {
+                        "file": "src/lib.rs",
+                        "severity": "error",
+                        "message": "oops",
+                        "secret": "leak"
+                    }
+                }]),
+                "unexpected field: secret",
+            ),
+            (
+                "git.status.read",
+                serde_json::json!({}),
+                "must be a JSON array",
+            ),
+            (
+                "git.status.read",
+                serde_json::json!([{"workspaceId": "ws-1", "projectName": "Example"}]),
+                "git is required",
+            ),
+            (
+                "git.status.read",
+                serde_json::json!([{
+                    "workspaceId": "ws-1",
+                    "projectName": "Example",
+                    "git": {
+                        "isRepository": true,
+                        "collectedAt": "2026-01-01T00:00:00Z",
+                        "changedFileDetails": []
+                    }
+                }]),
+                "unexpected field: changedFileDetails",
+            ),
+            (
+                "git.status.read",
+                serde_json::json!([{
+                    "workspaceId": "ws-1",
+                    "projectName": "Example",
+                    "git": {
+                        "isRepository": true,
+                        "collectedAt": "2026-01-01T00:00:00Z",
+                        "recentCommits": []
+                    }
+                }]),
+                "unexpected field: recentCommits",
+            ),
+            (
+                "git.status.read",
+                serde_json::json!([{
+                    "workspaceId": "ws-1",
+                    "projectName": "Example",
+                    "git": {
+                        "isRepository": true,
+                        "ahead": 0,
+                        "behind": 0,
+                        "staged": 0,
+                        "modified": -1,
+                        "untracked": 0,
+                        "deleted": 0,
+                        "renamed": 0,
+                        "changedFiles": [],
+                        "collectedAt": "2026-01-01T00:00:00Z"
+                    }
+                }]),
+                "modified must be a non-negative integer",
+            ),
+            (
+                "git.status.read",
+                serde_json::json!([{
+                    "workspaceId": "ws-1",
+                    "projectName": "Example",
+                    "git": {
+                        "isRepository": true,
+                        "collectedAt": "2026-01-01T00:00:00Z"
+                    }
+                }]),
+                "git.ahead is required",
+            ),
+            (
+                "git.status.read",
+                serde_json::json!([{
+                    "workspaceId": "ws-1",
+                    "projectName": "Example",
+                    "git": {
+                        "isRepository": true,
+                        "ahead": 0,
+                        "behind": 0,
+                        "staged": 0,
+                        "modified": 0,
+                        "untracked": 0,
+                        "deleted": 0,
+                        "renamed": 0,
+                        "changedFiles": ["ok", 2],
+                        "collectedAt": "2026-01-01T00:00:00Z"
+                    }
+                }]),
+                "changedFiles must be an array of strings",
+            ),
+            (
+                "notifications.create",
+                serde_json::json!({ "delivered": false }),
+                "delivered must be true",
+            ),
+            (
+                "notifications.create",
+                serde_json::json!({ "delivered": true, "extra": true }),
+                "unexpected field: extra",
+            ),
+        ];
+        for (capability, response, expected) in invalid_cases {
+            let error = validate_capability_response(capability, &response).unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    PluginError::HandlerFailed {
+                        capability: ref failed_capability,
+                        detail: ref failed_detail,
+                    } if failed_capability.as_str() == capability
+                        && failed_detail.contains(expected)
+                ),
+                "unexpected error for {capability}: {error:?}"
+            );
+        }
+
+        for capability in ["ui.panel", "ui.command"] {
+            assert!(matches!(
+                validate_capability_response(capability, &serde_json::json!({})),
+                Err(PluginError::HandlerFailed { .. })
+            ));
+        }
+        assert!(matches!(
+            validate_capability_response("process.exec", &serde_json::json!({})),
+            Err(PluginError::UnsupportedCapability(_))
+        ));
+    }
+
+    #[test]
+    fn router_rejects_invalid_handler_responses_and_audits_failed_calls() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = directory.path().join("plugins");
+        let mut router = CapabilityRouter::new();
+        router
+            .register_handler("diagnostics.read", |_| {
+                Ok(serde_json::json!([{
+                    "workspaceId": "ws-1",
+                    "projectName": "Example",
+                    "diagnostic": {
+                        "file": "src/lib.rs",
+                        "severity": "error",
+                        "message": "oops"
+                    },
+                    "unexpected": true
+                }]))
+            })
+            .unwrap();
+        router.grant("sample.plugin", "diagnostics.read").unwrap();
+        router.enable_audit(&store, "sample.plugin", "1.0.0", "Developaa");
+
+        let error = router
+            .dispatch("sample.plugin", "diagnostics.read", &serde_json::json!({}))
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                PluginError::HandlerFailed {
+                    ref capability,
+                    ref detail,
+                } if capability == "diagnostics.read"
+                    && detail.contains("invalid response")
+                    && detail.contains("unexpected field: unexpected")
+            ),
+            "unexpected error: {error:?}"
+        );
+
+        let events = read_audit_log(&store, 10).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].action, "capability");
+        assert_eq!(events[0].outcome, "failed");
+        let detail = events[0].detail.as_deref().unwrap();
+        assert!(detail.contains("diagnostics.read"));
+        assert!(detail.contains("invalid response"));
+    }
+
+    #[test]
+    fn git_status_payload_excludes_details_commits_and_unknown_fields() {
+        let projects = serde_json::json!([
+            {
+                "id": "ws-1",
+                "name": "Example",
+                "rootPath": "/projects/example",
+                "git": {
+                    "isRepository": true,
+                    "branch": "main",
+                    "upstream": "origin/main",
+                    "ahead": 1,
+                    "behind": 2,
+                    "staged": 3,
+                    "modified": 4,
+                    "untracked": 5,
+                    "deleted": 6,
+                    "renamed": 7,
+                    "changedFiles": ["src/lib.rs"],
+                    "changedFileDetails": [{
+                        "path": "src/lib.rs",
+                        "indexStatus": "M",
+                        "worktreeStatus": ".",
+                        "untracked": false,
+                        "conflicted": false
+                    }],
+                    "recentCommits": [{
+                        "hash": "abc",
+                        "shortHash": "abc",
+                        "author": "Someone",
+                        "authoredAt": "2026-01-01T00:00:00Z",
+                        "summary": "private commit"
+                    }],
+                    "collectedAt": "2026-01-01T00:00:00Z",
+                    "unexpected": "secret"
+                }
+            },
+            {
+                "id": "ws-2",
+                "name": "No Git"
+            },
+            {
+                "id": "ws-3",
+                "name": "Minimal Git",
+                "git": {
+                    "isRepository": false,
+                    "collectedAt": "2026-01-02T00:00:00Z",
+                    "changedFileDetails": [],
+                    "recentCommits": []
+                }
+            }
+        ]);
+        let payload = git_status_payload(&projects);
+        assert_eq!(
+            payload,
+            serde_json::json!([
+                {
+                    "workspaceId": "ws-1",
+                    "projectName": "Example",
+                    "git": {
+                        "isRepository": true,
+                        "branch": "main",
+                        "upstream": "origin/main",
+                        "ahead": 1,
+                        "behind": 2,
+                        "staged": 3,
+                        "modified": 4,
+                        "untracked": 5,
+                        "deleted": 6,
+                        "renamed": 7,
+                        "changedFiles": ["src/lib.rs"],
+                        "collectedAt": "2026-01-01T00:00:00Z"
+                    }
+                },
+                {
+                    "workspaceId": "ws-3",
+                    "projectName": "Minimal Git",
+                    "git": {
+                        "isRepository": false,
+                        "ahead": 0,
+                        "behind": 0,
+                        "staged": 0,
+                        "modified": 0,
+                        "untracked": 0,
+                        "deleted": 0,
+                        "renamed": 0,
+                        "changedFiles": [],
+                        "collectedAt": "2026-01-02T00:00:00Z"
+                    }
+                }
+            ])
+        );
+        assert!(validate_capability_response("git.status.read", &payload).is_ok());
     }
 
     #[test]
