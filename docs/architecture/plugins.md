@@ -4,10 +4,10 @@ Developaa includes a local plugin host for Rust WebAssembly components. The
 host, local package installer, capability permission checks, CLI, desktop
 lifecycle UI, local Ed25519 package signatures, explicit local publisher trust
 roots with signed key rotation and revocation records, active-version rollback,
-local audit log, in-process adversarial runtime fixtures, and two internal
-plugins are implemented. External distribution is not ready: public publisher
-identity and registry verification, an external security review, and an external
-Developer Preview remain open.
+local audit log, adversarial runtime fixtures, worker-process containment, and
+two internal plugins are implemented. External distribution is not ready:
+public publisher identity and registry verification, an external security
+review, and an external Developer Preview remain open.
 
 The binding decisions are in [plugin ADRs](plugin-adrs.md). The public contracts
 for this implementation are the [manifest schema](../../schemas/plugins/manifest-v1.schema.json),
@@ -101,6 +101,34 @@ Components run with Wasmtime and WASI Preview 2. The host configures:
   arguments, TCP, or UDP;
 - no direct core, storage, Tauri, source-viewer, or IPC-token access.
 
+The CLI and desktop do not execute a plugin inside the host process. Each
+invocation re-executes the current executable in an internal worker mode with a
+`DEVELOPAA_INTERNAL_PLUGIN_WORKER` marker and exchanges bounded protocol v1 JSON
+over stdin/stdout. The parent verifies publisher trust, grants, and enabled
+state, builds sanitized snapshot payloads, and sends one request (up to 8 MiB)
+containing the store/install paths, manifest, signature, permissions, enabled
+state, and payloads. The worker independently revalidates the installed package
+and signature, checks the saved grants are still requested and equal the
+request, and confirms the enabled state. It reconstructs the router with only
+the supplied payloads, writes capability audit failures, and emits bounded
+NDJSON: at most 64 notification events, one final result (1 MiB) or error
+(64 KiB), 7 MiB per line, and 8 MiB total stdout; stderr is drained with a
+64 KiB retained prefix. The parent validates every event and forwards
+notifications to CLI stderr or the desktop `pluginNotification` event.
+
+The parent enforces a 30-second hard deadline by default
+(`DEFAULT_WORKER_TIMEOUT`, configurable through
+`invoke_installed_isolated_with_options`). On timeout, malformed, oversized, or
+extra output, callback failure, or abnormal exit it kills and waits for the
+worker before returning. A normal worker emits its final event and exits, which
+terminates any capability-handler thread still detached from a timed-out call;
+the parent waits for the worker to exit before appending the final `run` audit
+outcome. This is process containment, not an OS sandbox: the worker runs under
+the same OS user with the same filesystem and network reachability, and the
+internal environment marker is only a mode selector, not an authentication or
+security boundary. No `plugin run` command takes a custom timeout yet; the
+configurable options are the public Rust API.
+
 Plugins call `developaa:plugin/host@1.0.0.call` with a capability ID and JSON
 payload. The router checks the persisted grant and validates the v1 request
 payload schema on each call, invokes only a registered host handler on a worker
@@ -125,16 +153,19 @@ Current capability IDs are:
 - `ui.panel`
 - `ui.command`
 
-Components execute inside the app process. Fuel and memory limits constrain the
-guest, and the epoch-based timeout stops runaway guest code. The guest timeout
-does not cover package validation or compilation and does not interrupt a
-running host handler. The per-call handler deadline bounds how long the guest
-waits for a handler result, returning a structured failure and audit event when
-the deadline expires or the handler panics. A timed-out handler cannot be
-forcibly stopped and may continue detached on its worker thread. None of these
-controls provides process-level isolation, handler cancellation, or protection
-against Wasmtime or host-handler vulnerabilities. The platform has not received
-an external security review.
+Fuel and memory limits constrain the guest, and the epoch-based timeout stops
+runaway guest code. The guest timeout does not cover package validation or
+compilation and does not interrupt a running host handler. The per-call handler
+deadline bounds how long the guest waits for a handler result inside the worker,
+returning a structured failure and audit event when the deadline expires or the
+handler panics. A timed-out handler cannot be cancelled inside the worker and
+may continue detached there until the invocation exits; the CLI/desktop worker
+process exits after its final event, and the parent kills and waits for it at
+the hard deadline, terminating detached handler threads. The in-process
+`WasmPluginHost` API remains available for runtime tests and embedding and does
+not gain process containment, handler cancellation, or protection against
+Wasmtime or host-handler vulnerabilities. The process boundary is not an OS
+sandbox and the platform has not received an external security review.
 
 Capability payloads are scoped to the requested permission. In particular,
 `workspace.projects.read` returns project metadata only; Git details require
@@ -151,9 +182,13 @@ events, timed-out and panicking host handlers, malformed capability payloads and
 invalid request and response shapes, fuel exhaustion, memory reservation and growth
 beyond 32 MiB, oversized output, guest traps, missing and malformed exports,
 empty filesystem preopens, blocked TCP socket creation, the 64-call quota with
-a non-default router limit, and the guest wall-clock timeout. These fixtures
-demonstrate the configured controls; they are not an external security review or
-a substitute for one.
+a non-default router limit, and the guest wall-clock timeout. A separate
+re-executed scripted-worker test covers parent kill and reap on timeout,
+malformed, oversized, and extra output, callback failure, abnormal exit,
+notification forwarding, and request serialization. The CLI end-to-end test
+runs real compiled guests through the worker process, including notification
+forwarding and worker-mode dispatch. These fixtures demonstrate the configured
+controls; they are not an external security review or a substitute for one.
 
 ## Permissions and UI
 
@@ -218,11 +253,12 @@ Before third-party preview, Developaa still needs:
   the explicit local publisher trust store and local per-plugin signer pin;
 - tamper-resistant or externally retained audit history beyond the local
   rotating JSONL file;
-- process-level isolation or equivalent containment, cancellation/containment
-  for timed-out handler workers, and broader coverage of WASI interfaces and
-  host handler failures beyond the tested error, panic, timeout, and
-  per-invocation call-quota paths (capability request and response shapes are
-  validated against the v1 schemas);
+- broader coverage of WASI interfaces and host handler failures beyond the
+  tested error, panic, timeout, and per-invocation call-quota paths (capability
+  request and response shapes are validated against the v1 schemas);
+- an OS-level sandbox if isolation from the host user's filesystem and network
+  reachability is required beyond the current same-user worker process
+  containment;
 - cross-platform hosted CI, a published SDK/schema reference, and an external
   security review;
 - a preview with developers who are not contributors to this repository.

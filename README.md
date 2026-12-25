@@ -69,7 +69,11 @@ node tests/plugin-cli-e2e.mjs
 Packages can be installed locally and granted specific host capabilities. The
 host validates capability requests and successful handler responses against the
 v1 schemas; invalid response shapes are audited, and `git.status.read` excludes
-`changedFileDetails` and `recentCommits`. `plugin pack` and `plugin build` write deterministic `.dap` archives with
+`changedFileDetails` and `recentCommits`. CLI and desktop plugin invocations run
+the runtime and handlers in a re-executed same-user worker process with bounded
+JSON/NDJSON protocol events and a 30-second default hard parent deadline that
+kills and waits for the worker; this is process containment, not an OS sandbox.
+`plugin pack` and `plugin build` write deterministic `.dap` archives with
 canonical manifest ordering and fixed ZIP metadata. `plugin keygen` creates an
 Ed25519 developer key, `plugin sign` produces a
 signed package that the host verifies before install, and a signed install pins

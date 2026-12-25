@@ -301,11 +301,12 @@ are not available to IDE connectors.
 ### Local plugin platform
 
 The desktop can install local `.dap` packages, display requested capabilities,
-persist user grants, run plugins through the Wasmtime host, and enable, disable,
-and uninstall installed versions. The `developaa plugin` CLI provides the same
-local developer lifecycle plus deterministic package building, key generation,
-signing, and explicit local signer pinning. Two internal WASM plugins exercise
-project/diagnostic reads and Git status/notification/UI contributions.
+persist user grants, run plugins through a re-executed worker process hosting
+Wasmtime, and enable, disable, and uninstall installed versions. The `developaa
+plugin` CLI provides the same local developer lifecycle plus deterministic
+package building, key generation, signing, and explicit local signer pinning.
+Two internal WASM plugins exercise project/diagnostic reads and Git
+status/notification/UI contributions.
 
 The WASI context has no filesystem preopens, inherited streams, environment,
 arguments, TCP, or UDP access. Runtime fuel, memory, instance/table, payload,
@@ -314,9 +315,18 @@ capability requests and successful handler responses are validated against the
 v1 schemas (invalid responses fail and are audited, and Git status responses
 exclude file-status details and commit history), and capability handlers run on
 worker threads with a two-second per-call deadline that returns audited failures
-for timeouts or panics; a timed-out handler cannot be forcibly cancelled and may
-continue detached. Calls beyond the host-call quota fail before handler dispatch
-and only the first excess call is audited. Local packages may be side-loaded
+for timeouts or panics. Calls beyond the host-call quota fail before handler
+dispatch and only the first excess call is audited. Each CLI/desktop invocation
+re-executes the host executable in hidden worker mode over a bounded JSON/NDJSON
+stdin/stdout protocol; the worker independently revalidates the installed
+package, grants, and enabled state, and the parent validates events, forwards
+notifications, and enforces a 30-second hard deadline by killing and waiting
+for the worker on timeout, protocol violation, callback failure, or abnormal
+exit. A timed-out handler cannot be cancelled inside the live worker and may
+run detached until the worker emits its final event and exits, or the parent
+kills the worker at the hard deadline. This is same-user process containment,
+not an OS sandbox, and pending handler threads inside the public in-process
+`WasmPluginHost` API remain detached. Local packages may be side-loaded
 unsigned for a first version or signed with local Ed25519 keys; signed installs
 pin the developer key for the plugin ID and require explicit `plugin trust-signer`
 replacement for a different key. Signatures and pins prove package integrity and
@@ -326,8 +336,8 @@ values, verify imported offline key-rotation and signed revocation records, and
 fail closed on invalid state; it is local mutable trust, not public publisher
 verification or registry key distribution. Local lifecycle audit logs and
 update/rollback exist, while public publisher identity, registry key
-distribution, process-level isolation, handler cancellation or containment,
-external security review, and marketplace services are not implemented. See
+distribution, an OS-level sandbox beyond worker-process containment, external
+security review, and marketplace services are not implemented. See
 [plugins.md](plugins.md) and [plugin-adrs.md](plugin-adrs.md) for the v1 contract
 and security gates.
 

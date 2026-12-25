@@ -300,20 +300,26 @@ The manifest cannot raise these host limits:
 | Guest fuel | 10,000,000 instructions |
 | Guest wall-clock time | 5 seconds per invocation, including instantiation |
 | Host handler dispatch | 2 seconds per capability call by default (host-configurable) |
+| Worker process deadline | 30 seconds per CLI/desktop invocation by default (host API configurable); parent kills and waits for the worker |
 | Host capability calls | 64 per invocation by default (host-configurable non-zero limit; every capability dispatch counts, including denied calls and invalid request payload shapes) |
 | Guest memory | 32 MiB |
 | Component size | 16 MiB |
 | Capability request, response, or `run` output | 1 MiB |
+| Worker protocol request / output | 8 MiB request, 7 MiB line, 8 MiB total stdout, 64 notification events, 64 KiB error, 64 KiB retained stderr |
 | Capability request or response count | one call at a time through the host import |
 
 The wall-clock timeout stops runaway guest code. It does not cover package
 compilation and does not interrupt a running host handler. Each capability call
 has a separate two-second handler deadline by default; after a timeout or
 handler panic the guest receives a failure and the host records a failed audit
-event, while a timed-out handler thread may continue detached. Requests and
-successful handler responses are validated against the capability schema;
-missing required fields, unexpected fields, and wrong types fail the call and
-are audited, and `git.status.read` returns only documented Git fields. Calls
-beyond the 64-call per-invocation quota (or a lower host-configured limit) fail
-before handler dispatch, and only the first excess call is audited. Plugins run
-inside the desktop or CLI process, so this is not process-level isolation.
+event, while a timed-out handler thread may continue detached until the worker
+process exits. Requests and successful handler responses are validated against
+the capability schema; missing required fields, unexpected fields, and wrong
+types fail the call and are audited, and `git.status.read` returns only
+documented Git fields. Calls beyond the 64-call per-invocation quota (or a lower
+host-configured limit) fail before handler dispatch, and only the first excess
+call is audited. CLI/desktop runs use a re-executed same-user worker process,
+not an OS sandbox; the worker independently revalidates the installed package,
+signature, saved grants, and enabled state, and the parent waits for it to exit
+before appending the final `run` audit outcome. The public in-process
+`WasmPluginHost` API remains available without the parent worker deadline.

@@ -262,11 +262,18 @@ request payload schemas: read capabilities require an empty JSON object,
 unexpected fields, and manifest-only `ui.panel`/`ui.command` contributions cannot
 be host-called or registered as handlers.
 
-Plugins share the desktop process. A Wasmtime bug, a host-handler bug, or a slow
-host handler could escape or block the intended boundary. A timed-out handler
-cannot be forcibly stopped and may continue detached on its worker thread.
-Process-level isolation, handler cancellation/containment, and an external
-security review remain open.
+CLI and desktop plugin invocations run the runtime and handlers in a
+re-executed same-user worker process with bounded JSON/NDJSON protocol events
+and a 30-second default parent hard deadline. The parent validates every event,
+forwards notifications, and kills and waits for the worker on timeout,
+malformed/oversized/extra output, callback failure, or abnormal exit. A normal
+worker exits after its final event, terminating any handler thread still
+detached from a timed-out call; the parent waits for the worker to exit before
+appending the final `run` audit outcome. This is process containment, not an OS
+sandbox: a Wasmtime bug, a host-handler bug, or a slow host handler still shares
+the host user's privileges and filesystem/network reachability. An OS-level
+sandbox, individual live-process handler cancellation, and an external security
+review remain open.
 
 ### Network peers
 
@@ -521,10 +528,13 @@ unless the reviewer can show a higher-impact consequence:
   declared-range compatibility, advisories, and fixes are not covered, and
   results may be missing or unverified;
 - `style-src 'unsafe-inline'` remains in the CSP;
-- plugin guests share the desktop process; the per-call host-handler deadline
-  bounds guest waiting and the host caps capability calls at 64 per invocation
-  by default, but a timed-out handler may continue detached on its worker
-  thread;
+- plugin invocations run in a re-executed same-user worker process, not an OS
+  sandbox; the per-call host-handler deadline bounds guest waiting, the host
+  caps capability calls at 64 per invocation by default, and the parent kills
+  and waits for the worker at a 30-second default hard deadline, but a
+  timed-out handler may continue detached on its worker thread until the worker
+  exits or is killed, and the worker has the same filesystem and network
+  reachability as the host;
 - no signed Windows or macOS release exists yet.
 
 ## Questions for the reviewer

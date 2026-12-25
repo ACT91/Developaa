@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +13,14 @@ const data = path.join(temporary, "data");
 
 function run(args) {
   return execFileSync(binary, ["--plugin-store", store, "--data-dir", data, ...args], {
+    cwd: root,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+function runCaptured(args) {
+  return spawnSync(binary, ["--plugin-store", store, "--data-dir", data, ...args], {
     cwd: root,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -633,6 +641,108 @@ try {
   assert.ok(trustAudit.includes("publisher trust check failed"));
   assert.ok(trustAudit.includes("is revoked"));
 
+  const notificationManifest = JSON.parse(await readFile(sourceManifestPath, "utf8"));
+  notificationManifest.id = "dev.example.scaffold-test";
+  notificationManifest.name = "Scaffold Test";
+  notificationManifest.publisher = "CI";
+  notificationManifest.publisherId = "dev.example.scaffold";
+  notificationManifest.version = "0.6.0";
+  notificationManifest.capabilities = [
+    { id: "workspace.projects.read", version: "1", reason: "Summarize registered projects." },
+    {
+      id: "notifications.create",
+      version: "1",
+      reason: "Announce the isolated worker result.",
+    },
+  ];
+  await writeFile(sourceManifestPath, `${JSON.stringify(notificationManifest, null, 2)}\n`);
+  const scaffoldSourcePath = path.join(scaffold, "src", "lib.rs");
+  const scaffoldSource = await readFile(scaffoldSourcePath, "utf8");
+  const notificationSource = scaffoldSource.replace(
+    `        match call_json(
+            developaa::plugin::host::call,
+            "workspace.projects.read",
+            &json!({}),
+        ) {`,
+    `        let _ = call_json(
+            developaa::plugin::host::call,
+            "notifications.create",
+            &json!({
+                "title": "Isolated worker",
+                "message": "Notification from worker process"
+            }),
+        );
+        match call_json(
+            developaa::plugin::host::call,
+            "workspace.projects.read",
+            &json!({}),
+        ) {`,
+  );
+  assert.notEqual(notificationSource, scaffoldSource);
+  await writeFile(scaffoldSourcePath, notificationSource);
+  const notificationBuild = run(["plugin", "build", scaffold]);
+  assert.ok(notificationBuild.includes("Built"), notificationBuild);
+  const notificationPackage = path.join(scaffold, "dist", "dev-example-scaffold-test-0.6.0.dap");
+  const notificationSigned = path.join(
+    scaffold,
+    "dist",
+    "dev-example-scaffold-test-0.6.0-signed.dap",
+  );
+  assert.ok(
+    run([
+      "plugin",
+      "sign",
+      notificationPackage,
+      "--key",
+      replacementKey,
+      "--output",
+      notificationSigned,
+    ]).includes("Signature verifies"),
+  );
+  run(["plugin", "update", notificationSigned, "--yes"]);
+  const notificationPermissions = path.join(
+    store,
+    "dev.example.scaffold-test",
+    "0.6.0",
+    "permissions.json",
+  );
+  await writeFile(
+    notificationPermissions,
+    `${JSON.stringify(
+      {
+        grantedCapabilities: ["workspace.projects.read", "notifications.create"],
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  const isolatedRun = runCaptured(["plugin", "run", "dev.example.scaffold-test"]);
+  assert.equal(isolatedRun.status, 0, isolatedRun.stderr);
+  assert.ok(
+    isolatedRun.stderr.includes(
+      "[dev.example.scaffold-test] Isolated worker: Notification from worker process",
+    ),
+    isolatedRun.stderr,
+  );
+  const isolatedOutput = JSON.parse(isolatedRun.stdout.trim());
+  assert.equal(isolatedOutput.plugin, "dev.example.scaffold-test");
+  assert.equal(isolatedOutput.projectCount, 0);
+  assert.ok(pluginLine("0.6.0").includes("active"), pluginLine("0.6.0"));
+
+  const workerProbe = spawnSync(binary, [], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...process.env, DEVELOPAA_INTERNAL_PLUGIN_WORKER: "1" },
+    input: "",
+  });
+  assert.equal(workerProbe.status, 0, workerProbe.stderr);
+  const workerEvents = workerProbe.stdout.trim().split(/\r?\n/);
+  assert.equal(workerEvents.length, 1, workerProbe.stdout);
+  const workerEvent = JSON.parse(workerEvents[0]);
+  assert.equal(workerEvent.protocolVersion, "1");
+  assert.equal(workerEvent.event, "error");
+  assert.match(workerEvent.message, /request is empty/i);
+
   run(["plugin", "uninstall", "dev.example.trust-test", "0.1.0", "--yes"]);
   run(["plugin", "uninstall", "dev.example.trust-test", "0.2.0", "--yes"]);
   run(["plugin", "uninstall", "dev.example.scaffold-test", "0.1.0", "--yes"]);
@@ -640,6 +750,7 @@ try {
   run(["plugin", "uninstall", "dev.example.scaffold-test", "0.3.0", "--yes"]);
   run(["plugin", "uninstall", "dev.example.scaffold-test", "0.4.0", "--yes"]);
   run(["plugin", "uninstall", "dev.example.scaffold-test", "0.5.0", "--yes"]);
+  run(["plugin", "uninstall", "dev.example.scaffold-test", "0.6.0", "--yes"]);
   run(["plugin", "uninstall", "dev.developaa.workspace-overview", "0.1.0", "--yes"]);
   run(["plugin", "uninstall", "dev.developaa.git-hygiene", "0.1.0", "--yes"]);
   assert.match(run(["plugin", "list"]), /No plugins installed\./);

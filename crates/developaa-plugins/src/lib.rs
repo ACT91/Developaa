@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 mod audit;
 mod signing;
 mod trust;
+mod worker;
 
 pub use audit::{append_audit_event, audit_log_path, read_audit_log, AuditEvent};
 pub use signing::{create_developer_key, sign_package, DeveloperKeyInfo, PluginSignature};
@@ -96,6 +97,12 @@ pub enum PluginError {
     },
     #[error("publisher trust check failed: {0}")]
     PublisherTrustRejected(String),
+    #[error("plugin worker failed: {detail}")]
+    WorkerFailed { detail: String },
+    #[error("plugin worker timed out after {timeout:?}")]
+    WorkerTimeout { timeout: Duration },
+    #[error("plugin invocation failed in plugin worker: {0}")]
+    WorkerInvocationFailed(String),
 }
 
 pub type Result<T> = std::result::Result<T, PluginError>;
@@ -3918,3 +3925,7 @@ mod tests {
 }
 pub mod runtime;
 pub use runtime::WasmPluginHost;
+pub use worker::{
+    invoke_installed_isolated, invoke_installed_isolated_with_options, is_plugin_worker_process,
+    run_plugin_worker, IsolatedWorkerOptions, PluginPayloads, DEFAULT_WORKER_TIMEOUT,
+};

@@ -56,7 +56,8 @@ In scope:
   path-containment and size limits;
 - project-script launch and managed-service lifecycle;
 - application-log and plugin-audit export;
-- plugin package validation, capability grants, and WASM host limits;
+- plugin package validation, capability grants, WASM host limits, and
+  same-user worker-process containment;
 - release workflow, checksums, and build provenance;
 - dependency and supply-chain issues that affect shipped components.
 

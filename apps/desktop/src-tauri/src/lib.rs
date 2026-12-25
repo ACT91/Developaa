@@ -23,13 +23,13 @@ use developaa_environment::ports::{collect_listening_ports, ListeningPort};
 use developaa_ipc::{IpcListener, IpcServer, IpcServerConfig};
 use developaa_plugins::{
     append_audit_event, default_publisher_trust_store_path, git_status_payload,
-    install_package_with_grants_and_trust, is_plugin_active, is_plugin_enabled, list_installed,
-    notification_content, project_metadata_payload, publisher_trust_status,
-    publisher_trust_summaries, read_audit_log, read_permissions, set_active_version,
-    set_plugin_enabled, uninstall_package, validate_installed_package, validate_package,
-    verify_publisher_for_execution, AuditEvent, CapabilityRouter, PluginManifest,
-    PluginPermissions, PluginSignature, PublisherTrustStatus, PublisherTrustSummary,
-    WasmPluginHost,
+    install_package_with_grants_and_trust, invoke_installed_isolated, is_plugin_active,
+    is_plugin_enabled, is_plugin_worker_process, list_installed, project_metadata_payload,
+    publisher_trust_status, publisher_trust_summaries, read_audit_log, read_permissions,
+    run_plugin_worker, set_active_version, set_plugin_enabled, uninstall_package,
+    validate_installed_package, validate_package, verify_publisher_for_execution, AuditEvent,
+    PluginManifest, PluginPayloads, PluginPermissions, PluginSignature, PublisherTrustStatus,
+    PublisherTrustSummary,
 };
 use developaa_protocol::runtime::RuntimeInfo;
 use developaa_protocol::types::{
@@ -60,7 +60,6 @@ struct DesktopState {
     token: String,
     services: Arc<Mutex<HashMap<u32, ManagedService>>>,
     service_logs: Arc<ServiceLogStore>,
-    plugin_host: Arc<WasmPluginHost>,
     plugin_store: PathBuf,
     publisher_trust_store: PathBuf,
     api_secrets: Arc<dyn api::SecretStore>,
@@ -2504,57 +2503,45 @@ async fn run_plugin(
             })
         }));
     }
-    let projects_for_router = projects.clone();
-    let diagnostics_for_router = serde_json::Value::Array(diagnostics);
-    let git_for_router = git_status_payload(&dashboard_projects);
-
-    let mut router = CapabilityRouter::new();
-    for capability in &permissions.granted_capabilities {
-        router
-            .grant(&package.manifest.id, capability)
-            .map_err(|error| error.to_string())?;
-    }
-    router
-        .register_handler("workspace.projects.read", move |_| Ok(projects_for_router.clone()))
-        .map_err(|error| error.to_string())?;
-    router
-        .register_handler("diagnostics.read", move |_| {
-            Ok(diagnostics_for_router.clone())
-        })
-        .map_err(|error| error.to_string())?;
-    router
-        .register_handler("git.status.read", move |_| Ok(git_for_router.clone()))
-        .map_err(|error| error.to_string())?;
+    let payloads = PluginPayloads {
+        projects,
+        diagnostics: serde_json::Value::Array(diagnostics),
+        git_status: git_status_payload(&dashboard_projects),
+    };
     let plugin_id = package.manifest.id.clone();
-    router
-        .register_handler("notifications.create", move |payload| {
-            let (title, message) = notification_content(payload)?;
-            app.emit(
-                "developaa://event",
-                serde_json::json!({
-                    "type": "pluginNotification",
-                    "payload": { "pluginId": plugin_id, "title": title, "message": message }
-                }),
-            )
-            .map_err(|error| developaa_plugins::PluginError::InvalidPackage(error.to_string()))?;
-            Ok(serde_json::json!({ "delivered": true }))
-        })
-        .map_err(|error| error.to_string())?;
-
-    router.enable_audit(
-        &state.plugin_store,
-        &package.manifest.id,
-        &package.manifest.version,
-        &package.manifest.publisher,
-    );
-    let host = state.plugin_host.clone();
+    let plugin_store = state.plugin_store.clone();
+    let notification_app = app.clone();
     let audit_manifest = package.manifest.clone();
-    let audit_store = state.plugin_store.clone();
+    let audit_store = plugin_store.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        host.invoke_installed(&package, router, "run")
+        invoke_installed_isolated(
+            &plugin_store,
+            &package,
+            &permissions,
+            true,
+            payloads,
+            move |title, message| {
+                notification_app
+                    .emit(
+                        "developaa://event",
+                        serde_json::json!({
+                            "type": "pluginNotification",
+                            "payload": {
+                                "pluginId": plugin_id,
+                                "title": title,
+                                "message": message
+                            }
+                        }),
+                    )
+                    .map_err(|error| {
+                        developaa_plugins::PluginError::InvalidPackage(error.to_string())
+                    })?;
+                Ok(())
+            },
+        )
     })
     .await
-    .map_err(|error| format!("plugin host task failed: {error}"))?
+    .map_err(|error| format!("plugin worker task failed: {error}"))?
     .map_err(|error| error.to_string());
     match &result {
         Ok(_) => {
@@ -2670,6 +2657,13 @@ fn remove_own_runtime_file(state: &DesktopState) {
 }
 
 pub fn run() {
+    // A plugin worker is this same executable re-launched with the internal
+    // worker marker. Dispatch before Tauri, single-instance registration,
+    // logging, database, or IPC setup. The worker exits after writing its
+    // final event, terminating any detached capability-handler thread.
+    if is_plugin_worker_process() {
+        std::process::exit(i32::from(run_plugin_worker()));
+    }
     tauri::Builder::default()
         // Register this first: a second launch must focus the existing window
         // instead of competing for the same Sled database.
@@ -2764,10 +2758,6 @@ pub fn run() {
             std::fs::create_dir_all(&plugin_store)?;
             let publisher_trust_store = default_publisher_trust_store_path(&plugin_store)
                 .map_err(|error| std::io::Error::other(error.to_string()))?;
-            let plugin_host = Arc::new(
-                WasmPluginHost::new()
-                    .map_err(|error| std::io::Error::other(error.to_string()))?,
-            );
             let endpoint = paths::default_endpoint();
             let runtime_file = paths::runtime_info_path();
             let token = format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
@@ -2835,7 +2825,6 @@ pub fn run() {
                 token,
                 services,
                 service_logs,
-                plugin_host,
                 plugin_store,
                 publisher_trust_store,
                 api_secrets: Arc::new(api::KeyringSecretStore::new()),
