@@ -2290,21 +2290,21 @@ fn run_publisher_trust_command(
             replace,
         } => {
             match trust_publisher_root(trust_store, &publisher_id, &key_id, &public_key, replace) {
-                Ok(trusted) => {
+                Ok(record) => {
                     record_publisher_audit(
                         store,
                         "trust-publisher-root",
-                        &trusted.publisher_id,
+                        &record.publisher_id,
                         "success",
                         Some(format!(
                             "trusted root key {} in {}",
-                            trusted.root_key_id,
+                            record.root_key_id,
                             trust_store.display()
                         )),
                     )?;
                     println!(
                         "Trusted publisher {} root key {}",
-                        trusted.publisher_id, trusted.root_key_id
+                        record.publisher_id, record.root_key_id
                     );
                     println!("Publisher trust store: {}", trust_store.display());
                     println!(
