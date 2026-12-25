@@ -200,23 +200,23 @@ pub(crate) fn verify_trusted_signer(
     manifest: &PluginManifest,
     signature: Option<&PluginSignature>,
 ) -> Result<()> {
-    let Some(trusted) = read_trusted_signer(store, &manifest.id)? else {
+    let Some(pinned) = read_trusted_signer(store, &manifest.id)? else {
         return Ok(());
     };
     match signature {
         Some(signature)
-            if signature.key_id == trusted.key_id && signature.public_key == trusted.public_key =>
+            if signature.key_id == pinned.key_id && signature.public_key == pinned.public_key =>
         {
             Ok(())
         }
         Some(signature) => Err(PluginError::SignerMismatch {
             plugin_id: manifest.id.clone(),
-            expected: trusted.key_id,
+            expected: pinned.key_id,
             actual: signature.key_id.clone(),
         }),
         None => Err(PluginError::SignerMismatch {
             plugin_id: manifest.id.clone(),
-            expected: trusted.key_id,
+            expected: pinned.key_id,
             actual: "unsigned".into(),
         }),
     }
@@ -1043,17 +1043,17 @@ pub fn trust_publisher_root(
         }
         store.publishers.remove(index);
     }
-    let trusted = TrustedPublisher {
+    let record = TrustedPublisher {
         publisher_id: publisher_id.into(),
         root_key_id: root_key_id.into(),
         root_public_key: root_public_key.into(),
         trusted_at: now_rfc3339_string(),
         records: Vec::new(),
     };
-    store.publishers.push(trusted.clone());
+    store.publishers.push(record.clone());
     validate_trust_store(&store)?;
     write_publisher_trust_store(path, &store)?;
-    Ok(trusted)
+    Ok(record)
 }
 
 /// Remove a locally trusted publisher, including its imported records.
