@@ -191,7 +191,7 @@ These are not hidden defects; they are the remaining scope.
   test. The M4 gate for two additional connectors is met by
   the JetBrains and Neovim connectors (validated locally and configured in hosted
   CI); M2 release distribution gates remain open.
-- The WASM plugin host, manifest validator, deterministic `.dap` packaging, capability router, Rust SDK crate, plugin CLI, local install flow, local Ed25519 signatures, update/rollback, lifecycle audit log, and two internal plugins exist. In-process adversarial fixtures cover denied host calls, failed, timed-out, and panicking handlers, malformed payloads, per-invocation host-call quotas, fuel and memory limits, oversized output, traps, missing or malformed exports, empty filesystem preopens, blocked TCP creation, and the guest wall-clock timeout. Trusted publisher verification, process-level isolation, cancellation or containment for timed-out handler workers, external security review, and marketplace are not implemented.
+- The WASM plugin host, manifest validator, deterministic `.dap` packaging, capability router, Rust SDK crate, plugin CLI, local install flow, local Ed25519 signatures with per-plugin signer pinning, explicit local publisher trust roots with offline rotation/revocation records, update/rollback, lifecycle audit log, and two internal plugins exist. In-process adversarial fixtures cover denied host calls, failed, timed-out, and panicking handlers, malformed payloads, per-invocation host-call quotas, fuel and memory limits, oversized output, traps, missing or malformed exports, empty filesystem preopens, blocked TCP creation, and the guest wall-clock timeout. Public publisher identity verification, public/registry publisher-key distribution, process-level isolation, cancellation or containment for timed-out handler workers, external security review, and marketplace are not implemented.
 - There is no AI integration.
 - Sled data and persisted service logs are not encrypted at rest.
 
@@ -207,9 +207,9 @@ These are not hidden defects; they are the remaining scope.
 | Daily workflows | Remaining dependency intelligence; runtime profiles, database drivers/profiles/schema/history/export/cancellation, first-run onboarding, API persistence, service restart/lifecycle/listener reliability, persisted service logs, explicit HTTP health probes, container inspection and confirmed lifecycle controls, and cross-project search are complete | M3 |
 | Reach | Read-only task-oriented CLI, connector protocol hardening, conformance kit, connector guide, and JetBrains and Neovim connectors implemented; M4 release distribution remains tied to M2 gates | M4 |
 | Plugin contracts | ADRs, v1 manifest/capability schemas, per-capability host request/response payload validation, and a sanitized `git.status.read` response exist; external threat-model review remains | M5 |
-| Plugin runtime | WASM host, capability router with request/response schema validation, package validation, resource limits (including the per-invocation host-call quota), guest wall-clock timeout, host-handler deadlines, local lifecycle, permission UI, local signatures, audit log, update/rollback, and in-process adversarial runtime fixtures; trusted publisher keys, process-level isolation, handler cancellation or containment, and external review remain | M6 |
+| Plugin runtime | WASM host, capability router with request/response schema validation, package validation, resource limits (including the per-invocation host-call quota), guest wall-clock timeout, host-handler deadlines, local lifecycle, permission UI, local signatures, distinct local publisher trust roots/rotation/revocation, audit log, update/rollback, and in-process adversarial runtime fixtures; public publisher identity, process-level isolation, handler cancellation or containment, and external review remain | M6 |
 | Internal proof | Two internal plugins run through the host; broaden capability and failure coverage | M7 |
-| Developer kit | Rust SDK crate, plugin CLI, template, validation, local install, local signing, update/rollback, audit, docs; public SDK release, trusted publisher keys, external preview remain | M8 |
+| Developer kit | Rust SDK crate, plugin CLI, template, validation, local install, local signing, local publisher trust, update/rollback, audit, docs; public SDK release, public publisher identity, external preview remain | M8 |
 | Marketplace | Registry service, publisher identity, review pipeline, discovery, updates, suspension, policy | M9 |
 | Depth | Advisory intelligence, trend history, opt-in AI, more integrations | M10 |
 
@@ -636,7 +636,7 @@ open.
 
 ### Milestone 5 — Plugin contracts and threat model
 
-**Status:** ADRs, v1 schemas, deterministic package archive rules, per-capability host request/response payload validation, sanitized `git.status.read` responses, and local plugin-ID signer pinning implemented; external threat-model review remains
+**Status:** ADRs, v1 schemas, deterministic package archive rules, per-capability host request/response payload validation, sanitized `git.status.read` responses, local plugin-ID signer pinning, and the separate explicit local publisher trust contract with offline rotation/revocation records implemented; public publisher identity and external threat-model review remain
 **Relative size:** M, mostly design and specification
 **Depends on:** nothing technically, but M1 storage decisions should be
 understood
@@ -656,8 +656,10 @@ The decisions constrain the implemented local host and identify controls still r
    - UI contribution model;
    - plugin storage isolation and quotas;
    - signing, trust, key rotation, and revocation (local developer-key signing,
-     per-plugin signer pinning, and explicit local signer replacement are
-     implemented; trusted publisher rotation and revocation remain);
+     per-plugin signer pinning, explicit signer replacement, and separate
+     explicit local publisher roots with offline rotation/revocation records
+     are implemented; public publisher identity and trusted key distribution
+     remain);
    - lifecycle states and audit events;
    - side-loading policy and update channels.
 
@@ -696,6 +698,11 @@ The decisions constrain the implemented local host and identify controls still r
    Decide whether local side-loading is allowed with a distinct warning, whether
    the marketplace is the only trust channel, how developer keys differ from
    publisher keys, and how incompatible or revoked plugins are handled offline.
+   Local side-loading, explicit local developer keys, the separate local
+   publisher trust store with offline rotation/revocation records, and
+   fail-closed handling of untrusted, mismatched, and revoked packages are
+   implemented; public publisher identity and marketplace distribution policy
+   remain future decisions.
 
 #### Definition of done
 
@@ -711,7 +718,7 @@ The decisions constrain the implemented local host and identify controls still r
 
 ### Milestone 6 — Plugin host and sandbox
 
-**Status:** Core host, deterministic local package archives, local lifecycle, local signatures with per-plugin signer pinning and explicit replacement, audit log, update/rollback, guest wall-clock timeout, host-handler deadlines, per-invocation host-call quota, request/response schema validation with Git response sanitization, and in-process adversarial runtime fixtures implemented; trusted publisher keys, verified revocation, process isolation, handler cancellation or containment, and external review remain
+**Status:** Core host, deterministic local package archives, local lifecycle, local signatures with per-plugin signer pinning and explicit replacement, separate explicit local publisher trust roots with offline verified rotation/revocation records, audit log, update/rollback, guest wall-clock timeout, host-handler deadlines, per-invocation host-call quota, request/response schema validation with Git response sanitization, and in-process adversarial runtime fixtures implemented; public publisher identity and trusted key distribution, process isolation, handler cancellation or containment, and external review remain
 **Relative size:** XL
 **Depends on:** M5
 **Why it matters:** This is the security boundary. A plugin host that only works
@@ -768,7 +775,10 @@ for cooperative plugins is not a host; it is a suggestion.
    version usable. Signed installs pin the local signer for the plugin ID, later
    installs and updates require the same key unless `plugin trust-signer`
    explicitly replaces the pin, and removing the last installed version clears
-   the pin.
+   the pin. A separate local publisher trust store can require an optional
+   manifest `publisherId` from a locally trusted root's current key, reject
+   revoked or mismatched keys, and apply offline-imported rotation/revocation
+   records without changing the local signer pin.
 
 9. **Add the local audit log.**
    Record installs, permission grants, capability denials, failures, updates,
@@ -851,7 +861,7 @@ every design flaw before the SDK is frozen.
 
 ### Milestone 8 — SDK, CLI, and plugin Developer Preview
 
-**Status:** Local SDK, CLI, template, signing, install, update/rollback, audit, developer documentation, and clean SDK package dry run implemented; public release and external preview remain
+**Status:** Local SDK, CLI, template, signing, local publisher trust, install, update/rollback, audit, developer documentation, and clean SDK package dry run implemented; public SDK release, public publisher identity/key distribution, and external preview remain
 **Relative size:** XL
 **Depends on:** M7
 **Why it matters:** This is the milestone that answers "when can developers
@@ -1077,7 +1087,10 @@ Record each decision as an ADR and link it from the plugin architecture document
 - [x] Permission names, risk levels, and approval rules.
 - [x] Declarative UI contribution model.
 - [ ] Plugin storage namespaces, quotas, and uninstall behavior.
-- [ ] Signing format, developer keys, publisher keys, rotation, and revocation.
+- [x] Signing format, developer keys, and separate local publisher trust
+  (explicit root keys, offline rotation/revocation records, and fail-closed
+  evaluation). Public publisher identity and trusted registry key distribution
+  remain M9.
 - [ ] Side-loading policy and update channels.
 - [x] Native plugin policy. The recommended first answer is "deferred".
 - [x] Audit log retention and export format.
@@ -1164,7 +1177,7 @@ Start with these, in order:
    permissions, UI contributions, signing, and lifecycle. **M5 — design recorded; implementation limits documented**
 4. Publish manifest v1 JSON Schema and capability v1 definitions. **M5 — operation-specific host-call request/response payload definitions and host validation implemented; schemas available in-repository, public publication pending**
 5. Complete the plugin threat model, including adversarial fixtures. **M5/M6 — local threat-model limits documented; in-process adversarial runtime fixtures implemented; external review pending**
-6. Build the `developaa-plugins` host boundary and WASM capability router. **M6 — core host, local signatures, audit, fuel/memory/output limits, guest wall-clock timeout, per-call host-handler deadlines, per-invocation host-call quota, request/response schema validation, Git response sanitization, rollback, and adversarial runtime fixtures implemented; trusted publisher keys, process isolation, handler cancellation or containment, and external review remain**
+6. Build the `developaa-plugins` host boundary and WASM capability router. **M6 — core host, local signatures, separate local publisher trust roots with offline rotation/revocation, audit, fuel/memory/output limits, guest wall-clock timeout, per-call host-handler deadlines, per-invocation host-call quota, request/response schema validation, Git response sanitization, rollback, and adversarial runtime fixtures implemented; public publisher identity, process isolation, handler cancellation or containment, and external review remain**
 7. Ship one read-only internal plugin and one action internal plugin. **M7 — both implemented; lifecycle execution verification in CI**
 8. Publish the SDK, CLI, templates, docs, signing, and local install flow. **M8 — local tooling and signed packages exist; public SDK release and external preview remain**
 9. Complete the external Developer Preview and fix every blocker. **M8 gate — not started**

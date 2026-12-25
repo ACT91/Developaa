@@ -12,6 +12,12 @@
     "description": { "type": "string", "maxLength": 500 },
     "version": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$", "maxLength": 100 },
     "publisher": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "publisherId": {
+      "description": "Optional stable reverse-DNS publisher identifier. It is matched only against an explicitly configured local publisher trust store and does not by itself verify identity.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)+$",
+      "maxLength": 160
+    },
     "apiVersion": { "const": "1" },
     "runtime": { "const": "wasm32-wasip2" },
     "entrypoint": { "type": "string", "pattern": "^(?!.*//)(?!/)(?!.*(?:^|/)\\.\\.?/)[A-Za-z0-9._/-]+\\.wasm$", "maxLength": 240 },

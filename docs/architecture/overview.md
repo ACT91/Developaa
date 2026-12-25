@@ -320,12 +320,16 @@ and only the first excess call is audited. Local packages may be side-loaded
 unsigned for a first version or signed with local Ed25519 keys; signed installs
 pin the developer key for the plugin ID and require explicit `plugin trust-signer`
 replacement for a different key. Signatures and pins prove package integrity and
-local signer continuity, not publisher identity or revocation. Local lifecycle
-audit logs and update/rollback exist, while trusted publisher verification,
-verified rotation or revocation, process-level isolation, handler cancellation
-or containment, external security review, and marketplace services are not
-implemented. See [plugins.md](plugins.md) and [plugin-adrs.md](plugin-adrs.md)
-for the v1 contract and security gates.
+local signer continuity, not publisher identity or revocation. A separate local
+publisher trust store can explicitly trust optional manifest `publisherId`
+values, verify imported offline key-rotation and signed revocation records, and
+fail closed on invalid state; it is local mutable trust, not public publisher
+verification or registry key distribution. Local lifecycle audit logs and
+update/rollback exist, while public publisher identity, registry key
+distribution, process-level isolation, handler cancellation or containment,
+external security review, and marketplace services are not implemented. See
+[plugins.md](plugins.md) and [plugin-adrs.md](plugin-adrs.md) for the v1 contract
+and security gates.
 
 ## Data flow
 
@@ -485,7 +489,7 @@ password. Schema snapshots and query result rows are not persisted.
 | Headless daemon | Current | Same core and IPC server as the desktop |
 | Shared environment and ports | Current | `developaa-environment`: read-only requirement evaluation, fixed tool probes, and local TCP listener collection used by desktop and IPC; no writes, installs, or network |
 | Task-oriented CLI | Current | Read-only `status`, `projects`, `project`, `diagnostics`, `dependencies [--installed]`, `ports`, `environment`, `api`, `database`, `services`, and `doctor` over authenticated local IPC with JSON output and stable exit codes, plus local OS file-manager `open` after read-only workspace resolution; requires a running engine; no API/database mutations or requests/queries, service controls, network checks, or source viewing; `ports` omits desktop managed-service annotations and `services` is empty on a headless engine |
-| Plugin development CLI | Current | Scaffold, build, pack, validate, keygen, sign, install, update, rollback, list, run, enable, disable, uninstall, audit; rejects `--json` and remains local |
+| Plugin development CLI | Current | Scaffold, build, pack, validate, keygen, sign, install, update, rollback, list, run, enable, disable, uninstall, audit, trust-signer, and separate local publisher-trust roots/rotation/revocation/import; rejects `--json` and remains local |
 | Plugin host and Rust SDK | Current | Local Wasmtime host and minimal workspace SDK; unsigned packages and public SDK release remain |
 | Extension marketplace | Planned | No registry, publisher verification, reviews, downloads, or update service |
 | Runtime switching and environment installation | Planned | Profiles compare declarations with installed versions; no install or switch workflow |

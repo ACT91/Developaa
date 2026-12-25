@@ -62,15 +62,16 @@ model.
 | `export_database_result` | destination, format, result snapshot | Accepts only `csv` or `json`; validates result row/column bounds and serializes CSV or versioned `developaa.database.result` v1 JSON capped at 32 MB. Excludes connection details and query text, and writes only to a new file outside application data using the shared exclusive create/sync/remove-partial writer. | desktop `prepares_bounded_result_exports_without_connection_metadata`; export writer tests |
 | `build_workspace_index` | none | Assembles a bounded in-memory index from existing project summaries and diagnostics, the existing dependency inventory (supported root manifests and `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`, `poetry.lock`, `Pipfile.lock`, and `composer.lock`) for at most 50 available projects, and the local TCP listener snapshot. Caps: 200 projects, 2,000 diagnostics, 1,500 declared and 2,500 resolved dependency entries, 500 ports; dependency scans run at concurrency 4 and fields are clipped to 512 characters. Truncation, unavailable projects, snapshot failures, dependency failures, skipped projects, and port errors are reported. Reads no source files, persists nothing, and contacts no network. | `search` tests (`compiles_metadata_diagnostics_dependencies_and_ports_honestly`, `reports_port_collection_failures_without_failing_the_index`, `enforces_index_limits_and_clips_oversized_fields`) |
 | `get_runtime_status` | none | Returns endpoint, versions, data directory, connection counts. The IPC token is not included. | desktop tests |
-| `inspect_plugin_package` | package path | Validates manifest, hashes, and signature status; does not install. | plugin validation tests |
-| `list_installed_plugins` | none | Lists local plugin versions and grants. | plugin tests |
-| `install_plugin_package` | package path, granted capabilities | Validates the package, checks or creates the plugin ID's local pinned signer, and writes an installed version; grants are explicit. | plugin install and signer-pin tests |
+| `inspect_plugin_package` | package path | Validates manifest, hashes, signature status, and local publisher trust state; does not install. | plugin validation and publisher-trust tests |
+| `list_installed_plugins` | none | Lists local plugin versions, grants, and evaluated local publisher trust state. | plugin tests; publisher-trust validation |
+| `install_plugin_package` | package path, granted capabilities | Validates the package, evaluates local publisher trust, checks or creates the plugin ID's local pinned signer, and writes an installed version; grants are explicit. | plugin install, signer-pin, and publisher-trust tests |
 | `uninstall_plugin` | id, version | Finds the installed version; removes files and grants. A corrupt package can still be removed. | plugin tests |
 | `set_installed_plugin_enabled` | id, version, enabled | Validates the installed package before toggling. | plugin tests |
-| `rollback_plugin` | id, version | Activates an installed older version; validates the target. | plugin update/rollback tests |
+| `rollback_plugin` | id, version | Activates an installed older version; validates the target and re-applies execution publisher trust policy. | plugin update/rollback and publisher-trust tests |
 | `list_plugin_audit` | limit | Clamps to 1–1000 events; reads the local audit log. | `developaa-plugins` audit tests |
 | `export_plugin_audit` | destination | Writes JSONL only to a new file outside application data; never overwrites; syncs and removes partial output on failure. | `plugin_audit_export_refuses_existing_files_and_app_data` |
-| `run_plugin` | id, version | Validates the installed package and grants; builds a capability router with a 64-call default host capability quota; validates per-capability request payload schemas before dispatch and successful handler responses before returning them (empty object for reads, exact bounded `title`/`message` for notifications, strict documented response shapes, no host calls to manifest-only `ui.panel`/`ui.command`); sanitizes `git.status.read` to documented Git fields without `changedFileDetails` or `recentCommits`; runs the guest with fuel, memory, output, and wall-clock limits; runs host handlers on worker threads with a two-second default deadline and returns audited failures for invalid request/response shapes, timeouts, or panics; rejects over-quota calls before handler dispatch and audits only the first excess call; records audit events. | plugin runtime and router tests (including host call quota and response validation) |
+| `list_publisher_trust` | none | Reads local publisher trust entries and key-chain summaries; no private keys, no network, no writes. | publisher-trust tests |
+| `run_plugin` | id, version | Validates the installed package, applies execution publisher trust policy (rejecting untrusted, mismatched, and revoked keys while allowing rotated predecessors for already-installed packages), and checks grants; builds a capability router with a 64-call default host capability quota; validates per-capability request payload schemas before dispatch and successful handler responses before returning them (empty object for reads, exact bounded `title`/`message` for notifications, strict documented response shapes, no host calls to manifest-only `ui.panel`/`ui.command`); sanitizes `git.status.read` to documented Git fields without `changedFileDetails` or `recentCommits`; runs the guest with fuel, memory, output, and wall-clock limits; runs host handlers on worker threads with a two-second default deadline and returns audited failures for invalid request/response shapes, timeouts, or panics; rejects over-quota calls before handler dispatch and audits only the first excess call; records audit events. | plugin runtime, router, and publisher-trust tests |
 | `read_project_source` | `workspace_id`, relative path | Rejects absolute paths, traversal, symlink/reparse escapes, sensitive names/suffixes, non-regular files, files over 1 MB, binary/non-UTF-8 data, and dependency/build directories. | `source_tests` |
 
 ### Command surface risks to trace
@@ -284,13 +285,15 @@ Relevant code: `apps/desktop/src-tauri/src/lib.rs`,
 - Package validation: `crates/developaa-plugins/src/lib.rs`.
 - Runtime and limits: `crates/developaa-plugins/src/runtime.rs`.
 - Signing: `crates/developaa-plugins/src/signing.rs`.
+- Local publisher trust: `crates/developaa-plugins/src/trust.rs`.
 - Audit log: `crates/developaa-plugins/src/audit.rs`.
 - CLI: `crates/developaa-daemon/src/bin/developaa.rs`.
 - Internal plugins: `plugins/`.
 
 Tests: `crates/developaa-plugins` unit tests (including invalid request and
-response shapes, Git response sanitization, host-call quota, and host-handler
-timeout and panic cases), `tests/plugin-schema-smoke.mjs`,
+response shapes, Git response sanitization, host-call quota, host-handler
+timeout and panic cases, and publisher trust root/rotation/revocation
+validation), `tests/plugin-schema-smoke.mjs`,
 `tests/plugin-cli-e2e.mjs`, `scripts/build-internal-plugins.mjs`.
 
 Capability request and response schemas are defined in
@@ -320,7 +323,9 @@ responses directly from project summaries and excludes `changedFileDetails`,
   persisted service logs under `service-logs/` (default off, hex-named
   per-workspace JSONL files, redacted before writing, compacted at twice the
   500-line / 256 KiB retention limit, excluded from application log export),
-  plugins under `plugins/`.
+  plugins under `plugins/`, and the separate local publisher trust store at
+  `publisher-trust.json` next to the default plugin store (no private keys; not
+  signed as a whole).
 - The database and persisted service logs are not encrypted at rest (accepted
   risk). API exports contain collections and environment metadata only, and
   database result exports contain only columns, rows, and the truncation flag;

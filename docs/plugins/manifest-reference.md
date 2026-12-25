@@ -1,12 +1,13 @@
 # Plugin manifest and package reference
 
 This page describes the shipped v1 manifest, `.dap` package layout, UI
-contributions, signature record, local signer pin, and validation limits. JSON
-Schemas are the machine-readable source of truth:
+contributions, signature record, local signer pin, local publisher trust store,
+and validation limits. JSON Schemas are the machine-readable source of truth:
 
 - [manifest-v1.schema.json](../../schemas/plugins/manifest-v1.schema.json)
 - [capability-v1.schema.json](../../schemas/plugins/capability-v1.schema.json)
 - [signature-v1.schema.json](../../schemas/plugins/signature-v1.schema.json)
+- [publisher-trust-v1.schema.json](../../schemas/plugins/publisher-trust-v1.schema.json)
 
 The host rejects unknown fields. A manifest that validates against the JSON
 Schema can still fail host validation if it names an unsupported capability, an
@@ -118,6 +119,7 @@ directly. Always validate the resulting `.dap`.
 | `description` | no | At most 500 characters |
 | `version` | yes | SemVer, at most 100 characters; see [versioning](versioning-and-compatibility.md) |
 | `publisher` | yes | 1 to 120 characters; a self-asserted display label, not a verified identity |
+| `publisherId` | no | Optional reverse-DNS identifier using the same syntax as `id`, at most 160 characters; matched only against an explicitly configured local publisher trust store and not proof of identity by itself |
 | `apiVersion` | yes | Exactly `"1"` |
 | `runtime` | yes | Exactly `"wasm32-wasip2"` |
 | `entrypoint` | yes | Safe relative path ending in `.wasm`; must be listed in `files` |
@@ -127,8 +129,11 @@ directly. Always validate the resulting `.dap`.
 
 The plugin ID is the stable identity used by grants, the active-version marker,
 rollback, uninstall, and audit events. Changing it creates a different plugin
-and does not inherit the previous plugin's grants. Changing `publisher` does not
-change the plugin ID.
+and does not inherit the previous plugin's grants. Changing `publisher` or
+`publisherId` does not change the plugin ID. `plugin new --publisher-id <id>`
+writes the optional field into the scaffolded manifest. Older packages without
+`publisherId` remain valid; they cannot match a trusted publisher's current key
+and are `mismatch` if their signing key belongs to a locally trusted publisher.
 
 ### Capability requests
 
@@ -183,10 +188,10 @@ A signed package adds `signature.json`:
 ```
 
 The signature covers the parsed manifest, including the ID, version, publisher,
-capability requests, UI entries, and declared file hashes. It does not cover
-arbitrary ZIP metadata. Verification checks the algorithm, key ID derivation,
-manifest digest, and Ed25519 signature. `signedAt` is recorded but is not a
-trusted timestamp.
+optional publisherId, capability requests, UI entries, and declared file hashes.
+It does not cover arbitrary ZIP metadata. Verification checks the algorithm, key
+ID derivation, manifest digest, and Ed25519 signature. `signedAt` is recorded but
+is not a trusted timestamp.
 
 `plugin sign` rewrites a validated package in the same canonical order and fixed
 ZIP metadata used by packaging: `manifest.json` (re-serialized), declared files
@@ -224,8 +229,44 @@ plugin ID, key ID derivation from the public key, regular file, and size limit)
 and fails closed when corrupt. Uninstalling the last installed version removes
 the pin. The record is local mutable state, not part of a `.dap`, is unsigned,
 and is not tamper-resistant. An unsigned first install creates no pin, and the
-pin does not re-check rollback or run of versions that were already installed;
-publisher revocation policy is not implemented.
+pin does not re-check rollback or run of versions that were already installed.
+
+## Local publisher trust
+
+The optional manifest `publisherId` is evaluated against a separate trust store
+whose JSON schema is
+[`publisher-trust-v1.schema.json`](../../schemas/plugins/publisher-trust-v1.schema.json).
+The store is not inside a package and is not the same file as
+`trusted-signer.json`. The desktop reads `publisher-trust.json` next to its
+default plugin store; the CLI defaults to `<data-dir>/publisher-trust.json` and
+accepts the global `--publisher-trust-store <FILE>` option.
+
+Trust entries are created and changed only explicitly with
+`plugin publisher-trust`:
+
+- `trust-root <publisher-id> --key-id <id> --public-key <hex>` records a root
+  key; the key ID must derive from the public key, and an existing entry needs
+  `--replace`;
+- `rotate <publisher-id> --previous-key <FILE> --next-key <FILE> --output <FILE>`
+  writes an offline dual-signed rotation record;
+- `revoke <publisher-id> --signer-key <FILE> --revoked-key-id <id>
+  --revoked-public-key <hex> --reason <TEXT> --output <FILE>` writes a signed
+  revocation record;
+- `import <FILE>` verifies a rotation or revocation record offline and appends
+  it only to an already trusted publisher's valid chain;
+- `list` and `remove <publisher-id>` inspect and remove local entries.
+
+The store is local mutable state. It contains no private keys, makes no network
+requests, is not signed as a whole, and is not public publisher identity or
+marketplace verification. Malformed, oversized, symlinked, or inconsistent
+store contents fail closed. A missing store means no local publisher policy.
+Trust states are `verified`, `unverified`, `untrusted`, `rotated`, `revoked`,
+and `mismatch`: install/update accept `verified` and `unverified`, run/rollback
+also accept `rotated` for already-installed packages, and `untrusted`,
+`mismatch`, and `revoked` are rejected. Rotated predecessor keys are rejected
+for new installs and updates. Publisher rotation/revocation never modifies the
+local signer pin or installed versions; updating to a new key when a pin exists
+still requires an explicit `plugin trust-signer` replacement.
 
 ## Validation order and failure behavior
 
@@ -240,10 +281,12 @@ installed directory. Validation checks:
 6. absence of undeclared files;
 7. signature format and signature verification when present.
 
-Install and update additionally check the plugin ID's local signer pin after
-package validation: an existing pin requires the package to be signed by the
-pinned key, and an unsigned first install creates no pin. A failed validation is
-reported before installation. A package that becomes
+Install and update additionally check local publisher trust after package
+validation, then check the plugin ID's local signer pin: a package value
+rejected by local publisher trust (including a malformed trust store) fails,
+an existing pin requires the package to be signed by the pinned key, and an
+unsigned first install creates no pin. A failed validation is reported before
+installation. A package that becomes
 corrupt after installation is rejected when listed, run, updated, or used for
 rollback. Uninstall still works for a corrupt installed package so the user can
 remove it.

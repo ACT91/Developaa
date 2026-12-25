@@ -1,0 +1,185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://developaa.dev/schemas/plugins/publisher-trust-v1.schema.json",
+  "title": "Developaa local publisher trust v1",
+  "description": "Separate local publisher trust state. A trusted publisher entry records an explicitly trusted local root key plus verified offline key-rotation and key-revocation records. It does not represent public publisher identity, independent review, or marketplace verification. Signed trust records use the publisherTrustRecord definition.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "publishers"],
+  "properties": {
+    "schemaVersion": { "const": "1" },
+    "publishers": {
+      "type": "array",
+      "maxItems": 128,
+      "items": { "$ref": "#/$defs/trustedPublisher" }
+    }
+  },
+  "$defs": {
+    "publisherId": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)+$",
+      "maxLength": 160
+    },
+    "keyId": {
+      "type": "string",
+      "pattern": "^ed25519:[0-9a-f]{16}$"
+    },
+    "publicKey": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{128}$"
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "maxLength": 64
+    },
+    "trustedPublisher": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "publisherId",
+        "rootKeyId",
+        "rootPublicKey",
+        "trustedAt",
+        "records"
+      ],
+      "properties": {
+        "publisherId": { "$ref": "#/$defs/publisherId" },
+        "rootKeyId": { "$ref": "#/$defs/keyId" },
+        "rootPublicKey": { "$ref": "#/$defs/publicKey" },
+        "trustedAt": { "$ref": "#/$defs/timestamp" },
+        "records": {
+          "type": "array",
+          "maxItems": 128,
+          "items": { "$ref": "#/$defs/publisherTrustRecord" }
+        }
+      }
+    },
+    "publisherTrustRecord": {
+      "oneOf": [
+        { "$ref": "#/$defs/keyRotationRecord" },
+        { "$ref": "#/$defs/keyRevocationRecord" }
+      ]
+    },
+    "keyRotationRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "recordType",
+        "schemaVersion",
+        "publisherId",
+        "previousKeyId",
+        "previousPublicKey",
+        "nextKeyId",
+        "nextPublicKey",
+        "issuedAt",
+        "previousSignature",
+        "nextSignature"
+      ],
+      "properties": {
+        "recordType": { "const": "keyRotation" },
+        "schemaVersion": { "const": "1" },
+        "publisherId": { "$ref": "#/$defs/publisherId" },
+        "previousKeyId": { "$ref": "#/$defs/keyId" },
+        "previousPublicKey": { "$ref": "#/$defs/publicKey" },
+        "nextKeyId": { "$ref": "#/$defs/keyId" },
+        "nextPublicKey": { "$ref": "#/$defs/publicKey" },
+        "issuedAt": { "$ref": "#/$defs/timestamp" },
+        "previousSignature": { "$ref": "#/$defs/signature" },
+        "nextSignature": { "$ref": "#/$defs/signature" }
+      }
+    },
+    "keyRevocationRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "recordType",
+        "schemaVersion",
+        "publisherId",
+        "revokedKeyId",
+        "revokedPublicKey",
+        "reason",
+        "issuedAt",
+        "signerKeyId",
+        "signerPublicKey",
+        "signature"
+      ],
+      "properties": {
+        "recordType": { "const": "keyRevocation" },
+        "schemaVersion": { "const": "1" },
+        "publisherId": { "$ref": "#/$defs/publisherId" },
+        "revokedKeyId": { "$ref": "#/$defs/keyId" },
+        "revokedPublicKey": { "$ref": "#/$defs/publicKey" },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240,
+          "pattern": "^(?=.*\\S)[^\\u0000-\\u001F\\u007F]+$"
+        },
+        "issuedAt": { "$ref": "#/$defs/timestamp" },
+        "signerKeyId": { "$ref": "#/$defs/keyId" },
+        "signerPublicKey": { "$ref": "#/$defs/publicKey" },
+        "signature": { "$ref": "#/$defs/signature" }
+      }
+    },
+    "publisherTrustState": {
+      "type": "string",
+      "enum": [
+        "verified",
+        "unverified",
+        "untrusted",
+        "rotated",
+        "revoked",
+        "mismatch"
+      ]
+    },
+    "publisherTrustStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state"],
+      "properties": {
+        "state": { "$ref": "#/$defs/publisherTrustState" },
+        "publisherId": { "$ref": "#/$defs/publisherId" },
+        "keyId": { "$ref": "#/$defs/keyId" },
+        "detail": { "type": "string", "maxLength": 500 }
+      }
+    },
+    "publisherTrustSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "publisherId",
+        "rootKeyId",
+        "trustedAt",
+        "activeKeyId",
+        "recordCount",
+        "rotatedKeyIds",
+        "revokedKeyIds"
+      ],
+      "properties": {
+        "publisherId": { "$ref": "#/$defs/publisherId" },
+        "rootKeyId": { "$ref": "#/$defs/keyId" },
+        "trustedAt": { "$ref": "#/$defs/timestamp" },
+        "activeKeyId": {
+          "oneOf": [
+            { "$ref": "#/$defs/keyId" },
+            { "type": "null" }
+          ]
+        },
+        "recordCount": { "type": "integer", "minimum": 0, "maximum": 128 },
+        "rotatedKeyIds": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/keyId" }
+        },
+        "revokedKeyIds": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/keyId" }
+        }
+      }
+    }
+  }
+}

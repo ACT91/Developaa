@@ -2,15 +2,18 @@
 
 Developaa includes a local plugin host for Rust WebAssembly components. The
 host, local package installer, capability permission checks, CLI, desktop
-lifecycle UI, local Ed25519 package signatures, active-version rollback, local
-audit log, in-process adversarial runtime fixtures, and two internal plugins are
-implemented. External distribution is not ready: trusted publisher identity, an
-external security review, and an external Developer Preview remain open.
+lifecycle UI, local Ed25519 package signatures, explicit local publisher trust
+roots with signed key rotation and revocation records, active-version rollback,
+local audit log, in-process adversarial runtime fixtures, and two internal
+plugins are implemented. External distribution is not ready: public publisher
+identity and registry verification, an external security review, and an external
+Developer Preview remain open.
 
 The binding decisions are in [plugin ADRs](plugin-adrs.md). The public contracts
 for this implementation are the [manifest schema](../../schemas/plugins/manifest-v1.schema.json),
-[capability schema](../../schemas/plugins/capability-v1.schema.json), and
-[local signature schema](../../schemas/plugins/signature-v1.schema.json).
+[capability schema](../../schemas/plugins/capability-v1.schema.json),
+[local signature schema](../../schemas/plugins/signature-v1.schema.json), and
+[local publisher trust schema](../../schemas/plugins/publisher-trust-v1.schema.json).
 
 ## Package and validation
 
@@ -38,8 +41,49 @@ another version requires a local signature. After the first signed install, the
 plugin ID is pinned to that developer key: installs and updates with another key
 (or unsigned) fail until an explicit `plugin trust-signer` replacement. The pin
 is local mutable state, cannot revoke previously installed versions, and does
-not establish a trusted publisher. Marketplace publisher verification does not
-exist.
+not establish a trusted publisher. Public marketplace publisher verification
+does not exist; the separate local publisher trust store is described below.
+
+### Local publisher trust
+
+A manifest may declare an optional reverse-DNS `publisherId`. It is matched
+only against an explicitly configured local publisher trust store and does not
+by itself authenticate identity or require a network service.
+
+The trust store is a separate JSON file (schema
+[`publisher-trust-v1.schema.json`](../../schemas/plugins/publisher-trust-v1.schema.json)).
+The desktop uses `publisher-trust.json` next to its default plugin store; the CLI
+defaults to `<data-dir>/publisher-trust.json` and accepts the global
+`--publisher-trust-store <FILE>` override. `plugin publisher-trust trust-root`
+records an explicit local root key for a publisher ID after checking that the
+key ID derives from the public key; replacing an existing root requires
+`--replace`. `plugin publisher-trust rotate` creates an offline dual-signed
+key-rotation record, `plugin publisher-trust revoke` creates a signed
+key-revocation record, and `plugin publisher-trust import` verifies signed
+records offline before appending them to an already trusted publisher chain.
+Rotations must continue from the active key without reusing keys, and
+revocations must be signed by the trusted root or current active key; revoking
+the root revokes the chain. `plugin publisher-trust list` and `remove` inspect
+and remove local entries. Creating records does not alter trust or installed
+versions, and importing records never changes the local signer pin or package
+grants.
+
+Trust evaluation is offline and local. `PublisherTrustStatus` reports one of
+`verified`, `unverified`, `untrusted`, `rotated`, `revoked`, or `mismatch`.
+Install and update accept `verified` and `unverified`, preserving local
+side-loading when no local publisher policy matches. They reject `untrusted`
+(including unsigned packages declaring a locally trusted publisher or a
+non-current trusted key), `mismatch` (a key belonging to a trusted publisher
+whose package declares a different or absent `publisherId`), `rotated`
+predecessor keys on new installs/updates, and `revoked` keys. Run and rollback
+also accept `rotated` for packages already installed, but reject `revoked`,
+`untrusted`, and `mismatch`. A missing trust store means no local publisher
+policy; a malformed, oversized, symlinked, or inconsistent store fails closed.
+Local publisher trust is explicit local mutable state: it is not public
+publisher verification, independent review, or marketplace policy, and it stays
+separate from the local per-plugin signer pin (rotation or revocation does not
+replace the pin, so a new signer still requires an explicit `plugin trust-signer`
+decision when the plugin ID already has a pin).
 
 ## Runtime and host boundary
 
@@ -123,8 +167,11 @@ matching UI capability is granted; plugins cannot inject code into the desktop
 webview. The host displays plugin output as data.
 
 The Extensions view also shows the active version, installed versions available
-for rollback, local signature status, and recent audit events. Export writes the
-selected audit records as JSON Lines.
+for rollback, local signature status, local publisher trust state, trusted
+publisher roots with active/rotated/revoked key summaries, and recent audit
+events. Publisher trust is managed through the CLI commands above; the desktop
+reads the same local trust store. Export writes the selected audit records as
+JSON Lines.
 
 ## Local workflow
 
@@ -142,6 +189,9 @@ cargo run -p developaa-daemon --bin developaa -- plugin keygen developer.key
 cargo run -p developaa-daemon --bin developaa -- plugin sign \
   example.dap --key developer.key --output example-signed.dap
 cargo run -p developaa-daemon --bin developaa -- plugin trust-signer example-signed.dap
+cargo run -p developaa-daemon --bin developaa -- plugin publisher-trust trust-root \
+  dev.example.publisher --key-id ed25519:<16-hex-key-id> --public-key <64-hex-public-key>
+cargo run -p developaa-daemon --bin developaa -- plugin publisher-trust list
 cargo run -p developaa-daemon --bin developaa -- plugin install example-signed.dap --yes
 cargo run -p developaa-daemon --bin developaa -- plugin audit --limit 50
 node scripts/build-internal-plugins.mjs
@@ -153,16 +203,19 @@ notifications, and host-rendered panel/command contributions. The local
 end-to-end check covers package validation, key generation, signing, verified
 signed install, execution, enable/disable, update, grant preservation across
 updates, local signer pinning, mismatch rejection, explicit signer replacement,
-rollback, audit export, uninstall, and building, installing, running, and
-removing a newly scaffolded plugin.
+rollback, audit export, uninstall, building, installing, running, and removing
+a newly scaffolded plugin, explicit local publisher root trust, publisher
+mismatch and untrusted-package rejection, dual-signed rotation and signed
+revocation record creation and import, revoked-key rejection for run and update,
+malformed trust-store fail-closed behavior, and trust audit events.
 
 ## External preview gates
 
 Before third-party preview, Developaa still needs:
 
-- a trusted publisher-key flow separate from self-asserted local developer
-  keys and the local plugin-ID signer pin, including verified publisher
-  rotation, revocation, and signer display policy;
+- a public publisher identity and registry verification service, trusted
+  distribution of publisher roots, and marketplace signer policy separate from
+  the explicit local publisher trust store and local per-plugin signer pin;
 - tamper-resistant or externally retained audit history beyond the local
   rotating JSONL file;
 - process-level isolation or equivalent containment, cancellation/containment

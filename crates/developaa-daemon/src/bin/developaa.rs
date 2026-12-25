@@ -18,13 +18,18 @@ use developaa_environment::environment::{EnvironmentSnapshot, EnvironmentTool};
 use developaa_environment::ports::ListeningPort;
 use developaa_ipc::{Error as IpcError, IpcClient};
 use developaa_plugins::{
-    append_audit_event, audit_log_path, create_developer_key, git_status_payload,
-    install_package_with_grants, installed_plugin_versions, is_plugin_active, is_plugin_enabled,
-    list_installed, notification_content, pack_directory, plan_update_grants,
-    project_metadata_payload, read_active_version, read_audit_log, read_permissions,
-    set_active_version, set_plugin_enabled, sign_package, trust_plugin_signer, uninstall_package,
-    valid_plugin_id, validate_installed_package, validate_package, AuditEvent, CapabilityRouter,
-    PluginManifest, PluginPermissions, ValidatedPackage, WasmPluginHost,
+    append_audit_event, audit_log_path, create_developer_key, create_key_revocation_record,
+    create_key_rotation_record, git_status_payload, import_publisher_trust_record,
+    install_package_with_grants_and_trust, installed_plugin_versions, is_plugin_active,
+    is_plugin_enabled, list_installed, notification_content, pack_directory, plan_update_grants,
+    project_metadata_payload, publisher_trust_status, publisher_trust_summaries,
+    read_active_version, read_audit_log, read_permissions, read_publisher_trust_record,
+    remove_trusted_publisher, set_active_version, set_plugin_enabled, sign_package,
+    trust_plugin_signer, trust_publisher_root, uninstall_package, valid_plugin_id,
+    valid_publisher_id, validate_installed_package, validate_package,
+    verify_publisher_for_execution, verify_publisher_for_install, write_publisher_trust_record,
+    AuditEvent, CapabilityRouter, PluginManifest, PluginPermissions, PublisherTrustRecord,
+    PublisherTrustState, PublisherTrustStatus, ValidatedPackage, WasmPluginHost,
 };
 use developaa_protocol::error_codes;
 use developaa_protocol::methods::{method, ClientInfo, InitializeResult, Pong};
@@ -57,6 +62,9 @@ struct Args {
     /// Override the local plugin store directory.
     #[arg(long, global = true, value_name = "DIRECTORY")]
     plugin_store: Option<PathBuf>,
+    /// Override the local publisher trust store file.
+    #[arg(long, global = true, value_name = "FILE")]
+    publisher_trust_store: Option<PathBuf>,
     /// Override the local application data directory.
     #[arg(long, global = true, value_name = "DIRECTORY")]
     data_dir: Option<PathBuf>,
@@ -153,6 +161,53 @@ impl SeverityFilter {
 }
 
 #[derive(Debug, Subcommand)]
+enum PublisherTrustCommand {
+    /// Explicitly trust a publisher root key in the separate local trust store.
+    TrustRoot {
+        publisher_id: String,
+        /// Key ID derived from the publisher root public key.
+        #[arg(long)]
+        key_id: String,
+        /// Hex-encoded Ed25519 publisher root public key.
+        #[arg(long)]
+        public_key: String,
+        /// Replace an existing local trust entry for this publisher.
+        #[arg(long)]
+        replace: bool,
+    },
+    /// List locally trusted publishers, active keys, and recorded key states.
+    List,
+    /// Remove a locally trusted publisher and its imported records.
+    Remove { publisher_id: String },
+    /// Create an offline dual-signed key rotation record between two keys.
+    Rotate {
+        publisher_id: String,
+        #[arg(long, value_name = "FILE")]
+        previous_key: PathBuf,
+        #[arg(long, value_name = "FILE")]
+        next_key: PathBuf,
+        #[arg(long, value_name = "FILE")]
+        output: PathBuf,
+    },
+    /// Create an offline signed revocation record for a publisher key.
+    Revoke {
+        publisher_id: String,
+        #[arg(long, value_name = "FILE")]
+        signer_key: PathBuf,
+        #[arg(long)]
+        revoked_key_id: String,
+        #[arg(long)]
+        revoked_public_key: String,
+        #[arg(long)]
+        reason: String,
+        #[arg(long, value_name = "FILE")]
+        output: PathBuf,
+    },
+    /// Verify and import a signed rotation or revocation record.
+    Import { record: PathBuf },
+}
+
+#[derive(Debug, Subcommand)]
 enum PluginCommand {
     /// Create a Rust WASM plugin project from the SDK template.
     New {
@@ -161,6 +216,9 @@ enum PluginCommand {
         destination: PathBuf,
         #[arg(long, default_value = "Your Name")]
         publisher: String,
+        /// Optional stable reverse-DNS publisher identity recorded as publisherId.
+        #[arg(long, value_name = "ID")]
+        publisher_id: Option<String>,
     },
     /// Build a plugin for wasm32-wasip2 and package it as a .dap file.
     Build {
@@ -189,6 +247,11 @@ enum PluginCommand {
     },
     /// Pin or replace the trusted signing key for a plugin from a signed package.
     TrustSigner { package: PathBuf },
+    /// Manage explicit local publisher roots, key rotations, and revocations.
+    PublisherTrust {
+        #[command(subcommand)]
+        command: PublisherTrustCommand,
+    },
     /// Install a local package after reviewing and approving its requested capabilities.
     Install {
         package: PathBuf,
@@ -260,6 +323,9 @@ async fn run(args: Args) -> std::result::Result<ExitCode, CliFailure> {
     let store = args
         .plugin_store
         .unwrap_or_else(|| data_dir.join("plugins"));
+    let publisher_trust_store = args
+        .publisher_trust_store
+        .unwrap_or_else(|| data_dir.join("publisher-trust.json"));
     match args.command {
         Command::Plugin { command } => {
             if json {
@@ -267,7 +333,7 @@ async fn run(args: Args) -> std::result::Result<ExitCode, CliFailure> {
                     "--json is not supported for plugin commands".to_string(),
                 ));
             }
-            run_plugin_command(command, &store, &data_dir)
+            run_plugin_command(command, &store, &publisher_trust_store, &data_dir)
                 .await
                 .map_err(CliFailure::Failed)?;
             Ok(ExitCode::SUCCESS)
@@ -1662,6 +1728,7 @@ async fn doctor_command(
 async fn run_plugin_command(
     command: PluginCommand,
     store: &std::path::Path,
+    publisher_trust_store: &std::path::Path,
     data_dir: &std::path::Path,
 ) -> Result<()> {
     match command {
@@ -1670,7 +1737,14 @@ async fn run_plugin_command(
             name,
             destination,
             publisher,
-        } => scaffold_plugin(&id, &name, &publisher, &destination)?,
+            publisher_id,
+        } => scaffold_plugin(
+            &id,
+            &name,
+            &publisher,
+            publisher_id.as_deref(),
+            &destination,
+        )?,
         PluginCommand::Build { directory, output } => {
             let package = build_plugin(&directory, output.as_deref())?;
             println!("Built {}", package.display());
@@ -1697,7 +1771,7 @@ async fn run_plugin_command(
             let validated = validate_package(&package)
                 .with_context(|| format!("could not validate {}", package.display()))?;
             println!("{}", serde_json::to_string_pretty(&validated.manifest)?);
-            print_signature_status(&validated);
+            print_signature_status(&validated, publisher_trust_store)?;
         }
         PluginCommand::Keygen { output } => {
             let key = create_developer_key(&output)
@@ -1768,15 +1842,32 @@ async fn run_plugin_command(
                 }
             }
         }
+        PluginCommand::PublisherTrust { command } => {
+            run_publisher_trust_command(command, store, publisher_trust_store)?
+        }
         PluginCommand::Install { package, yes } => {
             let validated = validate_package(&package)
                 .with_context(|| format!("could not validate {}", package.display()))?;
-            print_install_review(&validated);
+            if let Err(error) = print_install_review(&validated, publisher_trust_store) {
+                record_audit(
+                    store,
+                    "install",
+                    &validated.manifest,
+                    "failed",
+                    Some(error.to_string()),
+                )?;
+                return Err(error);
+            }
             if !yes && !confirm("Install this local plugin?")? {
                 bail!("installation cancelled");
             }
             let grants = all_requested_grants(&validated.manifest);
-            match install_package_with_grants(&package, store, grants) {
+            match install_package_with_grants_and_trust(
+                &package,
+                store,
+                publisher_trust_store,
+                grants,
+            ) {
                 Ok(installed) => {
                     record_audit(store, "install", &validated.manifest, "success", None)?;
                     println!(
@@ -1824,7 +1915,16 @@ async fn run_plugin_command(
                     validated.manifest.version
                 );
             }
-            print_install_review(&validated);
+            if let Err(error) = print_install_review(&validated, publisher_trust_store) {
+                record_audit(
+                    store,
+                    "update",
+                    &validated.manifest,
+                    "failed",
+                    Some(error.to_string()),
+                )?;
+                return Err(error);
+            }
             let active_path = find_installed(store, plugin_id, &active)?;
             let previous_package = validate_installed_package(&active_path)
                 .with_context(|| format!("active plugin {plugin_id} {active} is invalid"))?;
@@ -1866,7 +1966,12 @@ async fn run_plugin_command(
             }
             let mut grants = plan.grants;
             grants.extend(plan.new_capabilities);
-            match install_package_with_grants(&package, store, grants) {
+            match install_package_with_grants_and_trust(
+                &package,
+                store,
+                publisher_trust_store,
+                grants,
+            ) {
                 Ok(installed) => {
                     record_audit(store, "update", &validated.manifest, "success", None)?;
                     println!(
@@ -1910,6 +2015,22 @@ async fn run_plugin_command(
             let installed = find_installed(store, &id, &target)?;
             let package = validate_installed_package(&installed)
                 .with_context(|| format!("installed plugin {id} {target} is invalid"))?;
+            if let Err(error) = verify_publisher_for_execution(
+                publisher_trust_store,
+                &package.manifest,
+                package.signature.as_ref(),
+            ) {
+                record_audit(
+                    store,
+                    "rollback",
+                    &package.manifest,
+                    "failed",
+                    Some(error.to_string()),
+                )?;
+                return Err(anyhow::anyhow!(error.to_string()).context(format!(
+                    "publisher trust rejected rollback of plugin {id} to {target}"
+                )));
+            }
             set_active_version(store, &id, &target)?;
             set_plugin_enabled(&installed, store, true)?;
             record_audit(
@@ -1936,8 +2057,17 @@ async fn run_plugin_command(
                 let grants = read_permissions(&path)
                     .with_context(|| format!("invalid permission record at {}", path.display()))?
                     .granted_capabilities;
+                let package = validate_installed_package(&path).with_context(|| {
+                    format!("installed plugin at {} is invalid", path.display())
+                })?;
+                let publisher_trust = publisher_trust_status(
+                    publisher_trust_store,
+                    &package.manifest,
+                    package.signature.as_ref(),
+                )
+                .context("could not evaluate local publisher trust")?;
                 println!(
-                    "{} {}  {}  {}  signed: {}  grants: {}",
+                    "{} {}  {}  {}  signed: {}  publisher trust: {}  grants: {}",
                     manifest.id,
                     manifest.version,
                     if is_plugin_active(&path, store)? {
@@ -1950,11 +2080,12 @@ async fn run_plugin_command(
                     } else {
                         "disabled"
                     },
-                    if validate_installed_package(&path)?.signature.is_some() {
+                    if package.signature.is_some() {
                         "yes"
                     } else {
                         "no"
                     },
+                    publisher_trust_state_label(publisher_trust.state),
                     if grants.is_empty() {
                         "none".to_string()
                     } else {
@@ -1973,6 +2104,22 @@ async fn run_plugin_command(
             let installed_path = find_installed(store, &id, &version)?;
             let package = validate_installed_package(&installed_path)
                 .with_context(|| format!("installed plugin {id} {version} is invalid"))?;
+            if let Err(error) = verify_publisher_for_execution(
+                publisher_trust_store,
+                &package.manifest,
+                package.signature.as_ref(),
+            ) {
+                record_audit(
+                    store,
+                    "run",
+                    &package.manifest,
+                    "failed",
+                    Some(error.to_string()),
+                )?;
+                return Err(anyhow::anyhow!(error.to_string()).context(format!(
+                    "publisher trust rejected running plugin {id} {version}"
+                )));
+            }
             let permissions = read_permissions(&installed_path)
                 .context("could not read saved plugin permission grants")?;
             verify_grants(&package.manifest, &permissions)?;
@@ -2105,6 +2252,329 @@ async fn run_plugin_command(
     Ok(())
 }
 
+fn publisher_trust_state_label(state: PublisherTrustState) -> &'static str {
+    match state {
+        PublisherTrustState::Verified => "verified",
+        PublisherTrustState::Unverified => "unverified",
+        PublisherTrustState::Untrusted => "untrusted",
+        PublisherTrustState::Rotated => "rotated",
+        PublisherTrustState::Revoked => "revoked",
+        PublisherTrustState::Mismatch => "mismatch",
+    }
+}
+
+fn record_publisher_audit(
+    store: &std::path::Path,
+    action: &str,
+    publisher_id: &str,
+    outcome: &str,
+    detail: Option<String>,
+) -> Result<()> {
+    append_audit_event(
+        store,
+        &AuditEvent::new(action, publisher_id, "-", publisher_id, outcome, detail),
+    )
+    .with_context(|| format!("could not append plugin audit event for {action}"))
+}
+
+fn run_publisher_trust_command(
+    command: PublisherTrustCommand,
+    store: &std::path::Path,
+    trust_store: &std::path::Path,
+) -> Result<()> {
+    match command {
+        PublisherTrustCommand::TrustRoot {
+            publisher_id,
+            key_id,
+            public_key,
+            replace,
+        } => {
+            match trust_publisher_root(trust_store, &publisher_id, &key_id, &public_key, replace) {
+                Ok(trusted) => {
+                    record_publisher_audit(
+                        store,
+                        "trust-publisher-root",
+                        &trusted.publisher_id,
+                        "success",
+                        Some(format!(
+                            "trusted root key {} in {}",
+                            trusted.root_key_id,
+                            trust_store.display()
+                        )),
+                    )?;
+                    println!(
+                        "Trusted publisher {} root key {}",
+                        trusted.publisher_id, trusted.root_key_id
+                    );
+                    println!("Publisher trust store: {}", trust_store.display());
+                    println!(
+                    "This is an explicit local trust root decision, not public or marketplace publisher verification."
+                );
+                }
+                Err(error) => {
+                    record_publisher_audit(
+                        store,
+                        "trust-publisher-root",
+                        &publisher_id,
+                        "failed",
+                        Some(error.to_string()),
+                    )?;
+                    return Err(anyhow::anyhow!(error.to_string())
+                        .context(format!("could not trust publisher {publisher_id}")));
+                }
+            }
+        }
+        PublisherTrustCommand::List => {
+            let summaries = publisher_trust_summaries(trust_store)
+                .context("could not read publisher trust store")?;
+            println!("Publisher trust store: {}", trust_store.display());
+            if summaries.is_empty() {
+                println!("No publishers are locally trusted.");
+            }
+            for summary in summaries {
+                println!(
+                    "{}  root: {}  active: {}  records: {}",
+                    summary.publisher_id,
+                    summary.root_key_id,
+                    summary.active_key_id.as_deref().unwrap_or("none"),
+                    summary.record_count
+                );
+                if !summary.rotated_key_ids.is_empty() {
+                    println!("  rotated keys: {}", summary.rotated_key_ids.join(", "));
+                }
+                if !summary.revoked_key_ids.is_empty() {
+                    println!("  revoked keys: {}", summary.revoked_key_ids.join(", "));
+                }
+            }
+        }
+        PublisherTrustCommand::Remove { publisher_id } => {
+            match remove_trusted_publisher(trust_store, &publisher_id) {
+                Ok(true) => {
+                    record_publisher_audit(
+                        store,
+                        "remove-trusted-publisher",
+                        &publisher_id,
+                        "success",
+                        Some(format!("removed from {}", trust_store.display())),
+                    )?;
+                    println!(
+                        "Removed local trust for publisher {publisher_id} from {}",
+                        trust_store.display()
+                    );
+                }
+                Ok(false) => {
+                    println!("Publisher {publisher_id} is not locally trusted.");
+                }
+                Err(error) => {
+                    record_publisher_audit(
+                        store,
+                        "remove-trusted-publisher",
+                        &publisher_id,
+                        "failed",
+                        Some(error.to_string()),
+                    )?;
+                    return Err(anyhow::anyhow!(error.to_string()).context(format!(
+                        "could not remove local trust for publisher {publisher_id}"
+                    )));
+                }
+            }
+        }
+        PublisherTrustCommand::Rotate {
+            publisher_id,
+            previous_key,
+            next_key,
+            output,
+        } => match create_key_rotation_record(&publisher_id, &previous_key, &next_key) {
+            Ok(record) => {
+                let destination = match write_publisher_trust_record(&output, &record) {
+                    Ok(destination) => destination,
+                    Err(error) => {
+                        record_publisher_audit(
+                            store,
+                            "create-publisher-rotation",
+                            &publisher_id,
+                            "failed",
+                            Some(error.to_string()),
+                        )?;
+                        return Err(anyhow::anyhow!(error.to_string())
+                            .context("could not write publisher key rotation record"));
+                    }
+                };
+                let PublisherTrustRecord::KeyRotation(rotation) = &record else {
+                    unreachable!("rotation creation returns a key rotation record");
+                };
+                record_publisher_audit(
+                    store,
+                    "create-publisher-rotation",
+                    &publisher_id,
+                    "success",
+                    Some(format!(
+                        "{} -> {} at {}",
+                        rotation.previous_key_id,
+                        rotation.next_key_id,
+                        destination.display()
+                    )),
+                )?;
+                println!(
+                    "Wrote dual-signed key rotation record {} -> {} for publisher {} at {}",
+                    rotation.previous_key_id,
+                    rotation.next_key_id,
+                    publisher_id,
+                    destination.display()
+                );
+                println!(
+                    "Import it with `developaa plugin publisher-trust import {}` after reviewing both keys; creating the record does not change local trust.",
+                    destination.display()
+                );
+            }
+            Err(error) => {
+                record_publisher_audit(
+                    store,
+                    "create-publisher-rotation",
+                    &publisher_id,
+                    "failed",
+                    Some(error.to_string()),
+                )?;
+                return Err(anyhow::anyhow!(error.to_string()).context(format!(
+                    "could not create rotation record for {publisher_id}"
+                )));
+            }
+        },
+        PublisherTrustCommand::Revoke {
+            publisher_id,
+            signer_key,
+            revoked_key_id,
+            revoked_public_key,
+            reason,
+            output,
+        } => match create_key_revocation_record(
+            &publisher_id,
+            &signer_key,
+            &revoked_key_id,
+            &revoked_public_key,
+            &reason,
+        ) {
+            Ok(record) => {
+                let destination = match write_publisher_trust_record(&output, &record) {
+                    Ok(destination) => destination,
+                    Err(error) => {
+                        record_publisher_audit(
+                            store,
+                            "create-publisher-revocation",
+                            &publisher_id,
+                            "failed",
+                            Some(error.to_string()),
+                        )?;
+                        return Err(anyhow::anyhow!(error.to_string())
+                            .context("could not write publisher key revocation record"));
+                    }
+                };
+                let PublisherTrustRecord::KeyRevocation(revocation) = &record else {
+                    unreachable!("revocation creation returns a key revocation record");
+                };
+                record_publisher_audit(
+                    store,
+                    "create-publisher-revocation",
+                    &publisher_id,
+                    "success",
+                    Some(format!(
+                        "revoked key {} signed by {} at {}",
+                        revocation.revoked_key_id,
+                        revocation.signer_key_id,
+                        destination.display()
+                    )),
+                )?;
+                println!(
+                    "Wrote signed revocation record for key {} (signed by {}) for publisher {} at {}",
+                    revocation.revoked_key_id,
+                    revocation.signer_key_id,
+                    publisher_id,
+                    destination.display()
+                );
+                println!(
+                    "Import it with `developaa plugin publisher-trust import {}` to apply the revocation; creating the record does not change local trust.",
+                    destination.display()
+                );
+            }
+            Err(error) => {
+                record_publisher_audit(
+                    store,
+                    "create-publisher-revocation",
+                    &publisher_id,
+                    "failed",
+                    Some(error.to_string()),
+                )?;
+                return Err(anyhow::anyhow!(error.to_string()).context(format!(
+                    "could not create revocation record for {publisher_id}"
+                )));
+            }
+        },
+        PublisherTrustCommand::Import { record } => {
+            let parsed = match read_publisher_trust_record(&record) {
+                Ok(record) => record,
+                Err(error) => {
+                    record_publisher_audit(
+                        store,
+                        "import-publisher-record",
+                        "-",
+                        "failed",
+                        Some(error.to_string()),
+                    )?;
+                    return Err(anyhow::anyhow!(error.to_string())
+                        .context("could not read publisher trust record"));
+                }
+            };
+            let publisher_id = parsed.publisher_id().to_string();
+            match import_publisher_trust_record(trust_store, &record) {
+                Ok((record, publisher)) => {
+                    record_publisher_audit(
+                        store,
+                        "import-publisher-record",
+                        &publisher_id,
+                        "success",
+                        Some(format!(
+                            "imported {} record into {}",
+                            record.record_type(),
+                            trust_store.display()
+                        )),
+                    )?;
+                    let active_key = publisher_trust_summaries(trust_store)
+                        .ok()
+                        .and_then(|summaries| {
+                            summaries
+                                .into_iter()
+                                .find(|summary| summary.publisher_id == publisher_id)
+                        })
+                        .and_then(|summary| summary.active_key_id)
+                        .unwrap_or_else(|| "none".into());
+                    println!(
+                        "Imported {} record for publisher {}; active key: {}; stored records: {}",
+                        record.record_type(),
+                        publisher_id,
+                        active_key,
+                        publisher.records.len()
+                    );
+                    println!("Publisher trust store: {}", trust_store.display());
+                }
+                Err(error) => {
+                    record_publisher_audit(
+                        store,
+                        "import-publisher-record",
+                        &publisher_id,
+                        "failed",
+                        Some(error.to_string()),
+                    )?;
+                    return Err(anyhow::anyhow!(error.to_string()).context(format!(
+                        "could not import {} record for publisher {publisher_id}",
+                        parsed.record_type()
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn all_requested_grants(manifest: &PluginManifest) -> BTreeSet<String> {
     manifest
         .capabilities
@@ -2147,6 +2617,7 @@ fn scaffold_plugin(
     id: &str,
     name: &str,
     publisher: &str,
+    publisher_id: Option<&str>,
     destination: &std::path::Path,
 ) -> Result<()> {
     if !valid_plugin_id(id)
@@ -2154,8 +2625,9 @@ fn scaffold_plugin(
         || name.len() > 80
         || publisher.trim().is_empty()
         || publisher.len() > 120
+        || publisher_id.is_some_and(|value| !valid_publisher_id(value))
     {
-        bail!("plugin ID must be reverse-DNS style, name 1 to 80 characters, and publisher 1 to 120 characters");
+        bail!("plugin ID must be reverse-DNS style, name 1 to 80 characters, publisher 1 to 120 characters, and publisher ID (if supplied) reverse-DNS style");
     }
     if destination.exists() {
         bail!("destination already exists: {}", destination.display());
@@ -2232,6 +2704,9 @@ fn scaffold_plugin(
         manifest["id"] = serde_json::Value::String(id.to_string());
         manifest["name"] = serde_json::Value::String(name.to_string());
         manifest["publisher"] = serde_json::Value::String(publisher.to_string());
+        if let Some(publisher_id) = publisher_id {
+            manifest["publisherId"] = serde_json::Value::String(publisher_id.to_string());
+        }
         write_template_file(
             &staging,
             "package/manifest.json",
@@ -2374,15 +2849,22 @@ async fn create_router(
     Ok(router)
 }
 
-fn print_install_review(package: &ValidatedPackage) {
+fn print_install_review(package: &ValidatedPackage, trust_store: &std::path::Path) -> Result<()> {
     let manifest = &package.manifest;
     println!("Plugin: {} ({})", manifest.name, manifest.id);
     println!(
         "Version: {}  Publisher: {}",
         manifest.version, manifest.publisher
     );
+    if let Some(publisher_id) = &manifest.publisher_id {
+        println!("Publisher ID: {publisher_id}");
+    } else {
+        println!("Publisher ID: not declared");
+    }
     println!("Runtime: {}", manifest.runtime);
-    print_signature_status(package);
+    print_signature_status(package, trust_store)?;
+    verify_publisher_for_install(trust_store, manifest, package.signature.as_ref())
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     println!("Requested capabilities:");
     if manifest.capabilities.is_empty() {
         println!("  none");
@@ -2394,9 +2876,13 @@ fn print_install_review(package: &ValidatedPackage) {
             capability.reason.as_deref().unwrap_or("no reason supplied")
         );
     }
+    Ok(())
 }
 
-fn print_signature_status(package: &ValidatedPackage) {
+fn print_signature_status(
+    package: &ValidatedPackage,
+    trust_store: &std::path::Path,
+) -> Result<PublisherTrustStatus> {
     match &package.signature {
         Some(signature) => {
             println!(
@@ -2404,13 +2890,29 @@ fn print_signature_status(package: &ValidatedPackage) {
                 signature.key_id(),
                 signature.signed_at
             );
-            println!("Trust: integrity only; this is not a marketplace publisher-identity check.");
+            println!("Public key: {}", signature.public_key);
+            println!(
+                "Trust: signature integrity only; local publisher trust is evaluated separately below."
+            );
         }
         None => {
             println!("Signature: unsigned local package");
             println!("Trust: side-loaded code; review its source before granting capabilities.");
         }
     }
+    let publisher_trust =
+        publisher_trust_status(trust_store, &package.manifest, package.signature.as_ref())
+            .context("could not evaluate local publisher trust")?;
+    println!(
+        "Publisher trust (local store {}): {} — {}",
+        trust_store.display(),
+        publisher_trust_state_label(publisher_trust.state),
+        publisher_trust
+            .detail
+            .as_deref()
+            .unwrap_or("no publisher trust detail")
+    );
+    Ok(publisher_trust)
 }
 
 fn confirm(prompt: &str) -> Result<bool> {

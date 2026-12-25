@@ -420,8 +420,10 @@ plugin CLI and template, local installation UI, and two internal WASM plugins.
 The runtime applies fuel and memory limits, validates v1 request and response
 schemas (sanitizing `git.status.read` responses to documented Git fields), and
 routes only individually granted capabilities. Local signing, per-plugin signer
-pinning, update/rollback, and an audit log exist; trusted publisher verification,
-process-level isolation, handler cancellation or containment, and external
+pinning, a separate explicit local publisher trust store with offline
+root/rotation/revocation evaluation, update/rollback, and an audit log exist.
+Public publisher identity verification, registry key distribution,
+process-level isolation, handler cancellation or containment, and an external
 security review remain gates.
 
 The external Developer Preview must pass before marketplace work begins. See
@@ -552,10 +554,13 @@ package installation, execution, local signing, update/rollback, a lifecycle
 audit log, a guest wall-clock timeout, a two-second per-call host-handler
 deadline with audited timeout and panic failures, request/response schema
 validation with Git response sanitization, and in-process adversarial
-runtime tests. The external Developer Preview is not ready: trusted publisher
-verification, process-level isolation, cancellation or containment for timed-out
-host-handler workers, external security review, and a preview with
-non-contributor developers remain. Marketplace work is gated on that preview.
+runtime tests. The host also supports explicit local publisher trust roots and
+offline-verified rotation/revocation records in a separate local store, shown in
+the CLI and desktop. The external Developer Preview is not ready: public
+publisher identity and registry key distribution, process-level isolation,
+cancellation or containment for timed-out host-handler workers, external
+security review, and a preview with non-contributor developers remain.
+Marketplace work is gated on that preview.
 
 There is no demo mode, sample workspace, or fabricated project data. A first-run
 guide explains the local boundary, registers a real folder, and points to the
