@@ -18,16 +18,33 @@ The WASI context has no filesystem preopens, inherited standard streams,
 environment variables, arguments, TCP, or UDP access. Developaa data is exposed
 only through registered host capabilities. Successful handler responses are
 validated against the v1 response schemas before returning; invalid responses
-fail and are audited. Components run in the application
-process, so this is not process-level isolation. Fuel and memory limits do not
-protect against Wasmtime vulnerabilities or bugs in host handlers. The
-wall-clock timeout stops runaway guest code but does not interrupt a running
-host handler or cover package validation and compilation. Each host dispatch
-waits up to the configured handler deadline and returns a structured failure for
-timeouts or panics; a timed-out handler cannot be forcibly stopped and may
-finish detached on its worker thread. Calls beyond the per-invocation quota are
-rejected before handler dispatch, and only the first rejected call is audited.
-External security review remains an open gate.
+fail and are audited. The CLI and desktop run each plugin invocation in a
+separate worker process by re-executing the host executable in an internal
+hidden mode. The parent sends a bounded JSON request over stdin, validates
+bounded NDJSON notification and final events on stdout, and enforces a
+30-second hard deadline (`DEFAULT_WORKER_TIMEOUT`, configurable through the
+public isolated-invocation API). On timeout, malformed, oversized, or extra
+output, callback failure, or abnormal exit the parent kills and waits for the
+worker. The worker independently revalidates the installed package and
+signature, saved grants, and enabled state, reconstructs its router from the
+request payload snapshot, and writes capability audit failures; the parent waits
+for the worker to exit before appending the final `run` audit outcome. The
+worker exits after emitting its final event, which terminates any handler
+thread still detached from a timed-out capability call.
+
+This is process containment, not an operating-system sandbox. The worker runs
+under the same OS user and has the same filesystem and network reachability as
+the host process; the internal environment marker selects a mode and is not a
+security boundary. Fuel and memory limits do not protect against Wasmtime
+vulnerabilities or bugs in host handlers. The guest wall-clock timeout stops
+runaway guest code but does not interrupt a running host handler or cover
+package validation and compilation. Each host dispatch waits up to the
+configured handler deadline and returns a structured failure for timeouts or
+panics; in-process `WasmPluginHost` callers still leave a timed-out handler
+detached on its thread, whereas CLI and desktop invocations terminate detached
+handler threads with the worker process. Calls beyond the per-invocation quota
+are rejected before handler dispatch, and only the first rejected call is
+audited. External security review remains an open gate.
 
 ## ADR-002: Local package format
 
@@ -97,15 +114,20 @@ registered as handlers. Handler responses are validated against
 types return `HandlerFailed` and are audited as failed capability calls.
 `git.status.read` responses are sanitized to documented Git fields (with
 defaulted counts and changed-file paths), excluding `changedFileDetails`,
-`recentCommits`, and other project fields. A timed-out worker cannot
-be cancelled and may keep running detached; the guest wall-clock timeout does
-not interrupt a running handler. The router appends denied and failed
-capability calls to the local plugin audit log when an audit context is
-configured by the CLI or desktop host. Project reads expose metadata only; Git
-details, diagnostics, and other scoped data stay behind their own capabilities.
-Process isolation and handler cancellation remain required before external
-distribution. The implemented v1 capability IDs are listed in the capability
-schema.
+`recentCommits`, and other project fields. A timed-out handler cannot be
+cancelled inside the worker and may keep running detached until the invocation
+finishes; the worker process exits after its final event and the parent kills
+and waits for it at the hard deadline, terminating detached handler threads.
+The guest wall-clock timeout does not interrupt a running handler. The router
+appends denied and failed capability calls to the local plugin audit log when
+an audit context is configured by the CLI or desktop host; the parent appends
+the final `run` outcome only after the worker has exited. Project reads expose
+metadata only; Git details, diagnostics, and other scoped data stay behind
+their own capabilities. Process containment is local and is not an OS sandbox;
+individual handler cancellation inside a live process is not provided, and
+external security review and public publisher identity and key distribution
+remain required before external distribution. The implemented v1 capability
+IDs are listed in the capability schema.
 
 ## ADR-005: Permissions and local lifecycle
 
@@ -129,12 +151,14 @@ permission diff.
 
 The local audit log records installs, updates, rollbacks, enable/disable,
 uninstalls, run outcomes, and capability denials in
-`<plugin store>/.state/audit.log`. It rotates at 1 MiB and can be inspected or
-exported as JSON Lines. It is local and mutable, not tamper-resistant external
-evidence. Plugin-owned data management is not implemented. Host capability
-calls are capped at 64 per invocation by default, configurable by the host.
-Runtime fuel, memory, instance/table, payload, and call-quota limits are
-enforced.
+`<plugin store>/.state/audit.log`. The worker writes capability failures while
+it runs; the parent waits for the worker to exit before appending the final
+`run` outcome so those writes do not overlap. The log rotates at 1 MiB and can
+be inspected or exported as JSON Lines. It is local and mutable, not
+tamper-resistant external evidence. Plugin-owned data management is not
+implemented. Host capability calls are capped at 64 per invocation by default,
+configurable by the host. Runtime fuel, memory, instance/table, payload, and
+call-quota limits are enforced.
 
 ## ADR-006: Signing and publisher trust
 
@@ -215,11 +239,16 @@ components that reserve or grow past the memory cap, the guest wall-clock
 timeout, oversized output, guest traps, missing and malformed exports, empty
 filesystem preopens, blocked TCP socket creation, denied, failed, timed-out, and
 panicking capability handlers, malformed capability payloads, invalid request
-and response shapes, the per-invocation host-call quota, and an end-to-end
-signed install/run/update/rollback/uninstall path plus a scaffolded publisher
-trust workflow. The runtime fixtures are in-process WAT components, not
-compiled third-party guests or an external review. Before an external preview,
-add process-level isolation or equivalent containment,
-cancellation/containment for timed-out handler workers, public/registry
-publisher identity and key distribution beyond the local trust store, and an
-external security review.
+and response shapes, the per-invocation host-call quota, bounded worker-process
+NDJSON requests and events, worker kill/reap on timeout, protocol failure,
+callback failure, and abnormal exit, detached-handler termination through
+worker exit, notification forwarding, and an end-to-end signed
+install/run/update/rollback/uninstall path plus a scaffolded publisher trust
+workflow. The runtime fixtures are in-process WAT components, not compiled
+third-party guests or an external review. The worker process is process
+containment, not an OS sandbox: it shares the user's OS privileges and
+filesystem/network reachability, and the internal mode marker is not a security
+boundary. Before an external preview, add public/registry publisher identity
+and key distribution beyond the local trust store and an external security
+review; add OS-level sandboxing if the threat model requires isolation from the
+host user's resources rather than containment of plugin execution.

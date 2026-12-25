@@ -103,7 +103,10 @@ needs the records.
 | capability error saying the payload or response is invalid | Read requests require `{}`; `notifications.create` requires only non-blank `title` and `message` strings; handler responses must match the documented response shape | Use the documented request shape in the [capability reference](capability-reference.md); if a response is invalid, report a host bug with the capability ID |
 | `no host handler is registered` | Capability is declared but this host build does not implement it | Use a shipped host-callable v1 capability; `ui.panel` and `ui.command` are manifest-only |
 | capability error saying `call limit` | The plugin made more than 64 host capability calls in one invocation (or a lower host-configured limit) | Batch reads instead of looping per item; every capability dispatch, including denied calls and invalid request shapes, counts against the quota |
-| `host handler ... timed out` | A host capability handler exceeded the per-call deadline (two seconds by default) | Avoid blocking host work or report the handler bug; the failure is audited and a timed-out handler may continue detached |
+| `host handler ... timed out` | A host capability handler exceeded the per-call deadline (two seconds by default) | Avoid blocking host work or report the handler bug; the failure is audited, and the timed-out handler cannot be cancelled inside the worker but is terminated when the normal worker exits after its final event or when the parent kills the worker at the 30-second hard deadline |
+| `plugin worker timed out` | The worker process did not complete before the parent hard deadline (30 seconds by default) | Report the plugin or host-handler hang; the parent kills and waits for the worker before returning, so the worker process is reaped |
+| `plugin worker failed` / `plugin worker protocol error` | The worker crashed, produced malformed, oversized, or extra output, or failed request revalidation | Treat as a host or runtime bug if it is not a deliberately terminated worker; the parent kills and waits for the worker and audits the `run` failure |
+| `plugin invocation failed in plugin worker` | The guest invocation failed inside the worker (for example a trap, limit, missing export, or package/hash error) | Check the guest build and the audit detail |
 | `host handler ... failed` | A host capability handler panicked, could not start, or returned a response that failed the v1 response schema | Treat as a host bug; the failure is audited and includes the validation detail |
 | missing or malformed export `run` | Component does not match `wit/plugin.wit` | Regenerate bindings and export the `run` function |
 | guest ran out of fuel or timed out | Infinite loop, excessive computation, or blocking guest code | Bound loops and work per invocation |
@@ -161,10 +164,14 @@ update with grant preservation, signer pinning and mismatch rejection, explicit
 signer replacement, rollback, audit export, uninstall, a freshly scaffolded
 package, explicit local publisher trust, publisher mismatch/untrusted rejection,
 dual-signed rotation and revocation record creation and import, revoked-key
-rejection, malformed trust-store fail-closed behavior, and trust audit events.
-The schema smoke check parses the manifest, capability, signature, and
-publisher-trust JSON Schemas and checks their key constraints. These are local
-checks, not an external security review.
+rejection, malformed trust-store fail-closed behavior, trust audit events, real
+worker-process execution with notification forwarding, and direct hidden
+worker-mode dispatch. The plugin crate's scripted-worker integration test
+covers kill/reap on timeout, protocol failure, callback failure, and abnormal
+exit, bounded event handling, and notification forwarding. The schema smoke
+check parses the manifest, capability, signature, and publisher-trust JSON
+Schemas and checks their key constraints. These are local checks, not an
+external security review.
 
 For the full workspace, use the commands in
 [Getting started](../development/getting-started.md) and the CI workflow. One
@@ -176,14 +183,22 @@ environments; use `-j 1` when needed.
 There is no way to attach a debugger to a guest, set a guest breakpoint, or
 inspect guest memory from the CLI. There is no hot reload. The host runs one
 `run` invocation at a time from the CLI, and the desktop uses a bounded
-background task. Request and successful handler response shapes are validated
-against the v1 capability schemas; invalid responses fail and are audited. The
-guest wall-clock timeout does not interrupt a running host
-handler; each capability call has a two-second dispatch deadline that returns an
-audited failure, but a timed-out handler may continue detached on its worker
-thread. Every invocation also allows at most 64 host capability calls by default;
-extra calls fail before handler dispatch, and only the first over-quota call is
-audited. Local publisher trust state is explicit local mutable state and does not
-verify a public publisher identity; rotation and revocation are offline records
-you choose to import. Process isolation and handler cancellation remain Developer
-Preview gates, not features hidden behind a flag.
+background task. CLI and desktop invocations re-execute the host executable in
+hidden worker mode and exchange bounded JSON/NDJSON protocol events over
+stdin/stdout; the parent kills and waits for the worker on a 30-second default
+hard deadline, protocol failure, callback failure, or abnormal exit. Request
+and successful handler response shapes are validated against the v1 capability
+schemas; invalid responses fail and are audited. The guest wall-clock timeout
+does not interrupt a running host handler; each capability call has a
+two-second dispatch deadline that returns an audited failure, and a timed-out
+handler thread continues detached only until the worker emits its final event
+and exits or the parent kills it. Every invocation also allows at most 64 host
+capability calls by default; extra calls fail before handler dispatch, and only
+the first over-quota call is audited. This is same-user process containment,
+not an OS sandbox: the worker has the user's filesystem and network
+reachability, and the internal worker mode marker is not a security boundary.
+Local publisher trust state is explicit local mutable state and does not verify
+a public publisher identity; rotation and revocation are offline records you
+choose to import. An OS-level sandbox beyond worker process containment,
+individual cancellation inside a live worker, and external security review
+remain Developer Preview gates, not features hidden behind a flag.

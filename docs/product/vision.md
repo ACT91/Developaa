@@ -416,15 +416,20 @@ dependency-aware impact analysis are future work.
 ## 7. Extension platform
 
 The repository now includes a local Wasmtime plugin host, Rust SDK crate,
-plugin CLI and template, local installation UI, and two internal WASM plugins.
-The runtime applies fuel and memory limits, validates v1 request and response
-schemas (sanitizing `git.status.read` responses to documented Git fields), and
-routes only individually granted capabilities. Local signing, per-plugin signer
+plugin CLI and template, local installation UI, worker-process containment for
+CLI/desktop plugin invocations, and two internal WASM plugins. The runtime
+applies fuel and memory limits, validates v1 request and response schemas
+(sanitizing `git.status.read` responses to documented Git fields), and routes
+only individually granted capabilities. Local signing, per-plugin signer
 pinning, a separate explicit local publisher trust store with offline
 root/rotation/revocation evaluation, update/rollback, and an audit log exist.
-Public publisher identity verification, registry key distribution,
-process-level isolation, handler cancellation or containment, and an external
-security review remain gates.
+Each CLI/desktop invocation re-executes the host executable in hidden worker
+mode over a bounded JSON/NDJSON protocol with a 30-second default hard parent
+deadline that kills and waits for the worker; the worker exits after its final
+event, terminating detached handler threads. This is same-user process
+containment, not an OS sandbox. Public publisher identity verification,
+registry key distribution, an OS-level sandbox, individual live-process handler
+cancellation, and an external security review remain gates.
 
 The external Developer Preview must pass before marketplace work begins. See
 [the plugin architecture](../architecture/plugins.md) for the implementation
@@ -541,9 +546,10 @@ No dates or delivery commitments are implied.
 
 The desktop application, Rust engine, read-only task-oriented CLI, VS Code,
 JetBrains, and Neovim connectors, project intelligence, developer tool views,
-plugin host, local Rust
-SDK, plugin CLI, template, in-process adversarial runtime fixtures, and two
-internal plugins are implemented. The read-only CLI covers engine status,
+plugin host, local Rust SDK, plugin CLI, template, worker-process containment
+for CLI/desktop plugin invocations, in-process adversarial runtime fixtures,
+scripted-worker supervision tests, and two internal plugins are implemented.
+The read-only CLI covers engine status,
 projects, project details, diagnostics, dependency inventory plus the local npm
 installed-state check, ports, environment inspection, saved API/database
 metadata with redacted history, desktop managed-service listing, local
@@ -553,14 +559,15 @@ and network dependency checks remain desktop-only. The host supports local
 package installation, execution, local signing, update/rollback, a lifecycle
 audit log, a guest wall-clock timeout, a two-second per-call host-handler
 deadline with audited timeout and panic failures, request/response schema
-validation with Git response sanitization, and in-process adversarial
+validation with Git response sanitization, same-user worker-process containment
+with a 30-second default parent hard deadline, and in-process adversarial
 runtime tests. The host also supports explicit local publisher trust roots and
 offline-verified rotation/revocation records in a separate local store, shown in
 the CLI and desktop. The external Developer Preview is not ready: public
-publisher identity and registry key distribution, process-level isolation,
-cancellation or containment for timed-out host-handler workers, external
-security review, and a preview with non-contributor developers remain.
-Marketplace work is gated on that preview.
+publisher identity and registry key distribution, an OS-level sandbox beyond
+same-user worker process containment, individual live-process handler
+cancellation, external security review, and a preview with non-contributor
+developers remain. Marketplace work is gated on that preview.
 
 There is no demo mode, sample workspace, or fabricated project data. A first-run
 guide explains the local boundary, registers a real folder, and points to the

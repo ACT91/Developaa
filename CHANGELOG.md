@@ -226,9 +226,27 @@ stable release exists yet.
 - Wasmtime host with manifest validation, explicit capabilities, fuel, memory,
   output, instance, and guest wall-clock limits.
 - Per-call host-handler deadlines (two seconds by default, configurable by the
-  router) with worker-thread dispatch and audited timeout and panic failures;
-  timed-out handler threads remain detached because they cannot be forcibly
-  cancelled.
+  router) with worker-thread dispatch and audited timeout and panic failures.
+- Worker-process containment for CLI and desktop plugin invocations: each
+  invocation re-executes the host executable in hidden worker mode with a
+  `DEVELOPAA_INTERNAL_PLUGIN_WORKER` marker and exchanges bounded JSON/NDJSON
+  protocol v1 events over stdin/stdout (8 MiB request, 7 MiB line, 8 MiB total
+  stdout, 64 notification events, 1 MiB result, 64 KiB error, 64 KiB retained
+  stderr). The worker independently revalidates the installed package,
+  signature, saved grants, and enabled state, reconstructs its router from
+  serialized payload snapshots, and writes capability failure audit events;
+  the parent validates every event, forwards notifications to CLI stderr or the
+  desktop `pluginNotification` event, enforces a 30-second default hard
+  deadline (`DEFAULT_WORKER_TIMEOUT`), and kills and waits for the worker on
+  timeout, malformed/oversized/extra output, callback failure, or abnormal
+  exit. On timeout or protocol failure the parent kills and reaps the worker;
+  a normal worker exits after its final event, terminating any handler thread
+  still detached from a timed-out call. The parent appends the final `run`
+  audit outcome only after the worker exits so audit writes do not overlap.
+  This is same-user process containment, not an OS sandbox; the worker has the
+  same filesystem and network reachability as the host, and the environment
+  marker is a mode selector rather than a security boundary. In-process
+  `WasmPluginHost` API callers still leave timed-out handler threads detached.
 - Per-invocation host capability quota (64 calls by default, configurable by
   the router) that counts every capability dispatch, including denied and
   invalid request-shape calls, rejects excess calls before handler dispatch,
@@ -282,10 +300,11 @@ stable release exists yet.
   response schema.
 - Rust guest SDK, plugin CLI, template, schemas, and developer documentation.
 - Public publisher identity and registry verification, trusted public
-  publisher-key distribution, process-level isolation, cancellation or
-  containment for timed-out handler workers, marketplace distribution, and an
-  independent external security review remain outstanding. The reviewer packet
-  is prepared, but no reviewer has completed a report.
+  publisher-key distribution, an OS-level sandbox beyond same-user worker
+  process containment, individual cancellation of a timed-out handler inside a
+  live process, marketplace distribution, and an independent external security
+  review remain outstanding. The reviewer packet is prepared, but no reviewer
+  has completed a report.
 
 ### Release engineering
 

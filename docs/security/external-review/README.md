@@ -291,9 +291,13 @@ treated as new findings unless the reviewer can show a boundary crossing:
   start/stop/restart action, and Docker's own authorization is the real
   boundary;
 - `style-src 'unsafe-inline'` remains in the CSP;
-- plugin guests share the desktop process; the per-call host-handler deadline
-  bounds guest waiting, the host caps capability calls at 64 per invocation by
-  default, but a timed-out handler may continue detached on its worker thread;
+- plugin invocations run in a re-executed same-user worker process, not an OS
+  sandbox; the per-call host-handler deadline bounds guest waiting, the host
+  caps capability calls at 64 per invocation by default, and the parent kills
+  and waits for the worker at a 30-second default hard deadline, but a
+  timed-out handler may continue detached on its worker thread until the worker
+  exits or is killed, and the worker has the same filesystem and network
+  reachability as the host;
 - no signed Windows or macOS release exists yet.
 
 Accepted risks are still useful review targets: if one can be turned into a

@@ -298,6 +298,10 @@ excess calls return the error without appending more audit entries.
 The guest timeout stops runaway guest code. It does not interrupt a running host
 handler, and it does not cover package validation or component compilation. The
 handler deadline bounds how long the guest waits for a result; a timed-out
-handler cannot be forcibly cancelled and may continue detached on its worker
-thread. Plugins run in-process with the host, so a Wasmtime or host-handler
-vulnerability is outside what these limits can contain.
+handler cannot be cancelled inside the live worker and may continue detached on
+its worker thread until the invocation returns. CLI and desktop invocations run
+the runtime and handlers in a re-executed same-user worker process: the worker
+exits after its final event and the parent kills and waits for it at a 30-second
+default hard deadline, terminating detached handler threads. This is process
+containment, not an OS sandbox, and a Wasmtime or host-handler vulnerability
+remains outside what these limits can contain.

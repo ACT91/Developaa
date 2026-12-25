@@ -368,12 +368,19 @@ Local package signatures, per-plugin local signer pinning with explicit
 replacement, plugin update/rollback, lifecycle audit logs, a guest
 wall-clock timeout, a two-second per-call host-handler deadline with worker-thread
 dispatch, a 64-call per-invocation host capability quota, v1 request/response
-schema validation with `git.status.read` sanitization, and in-process
-adversarial runtime fixtures for denied host calls, timed-out or panicking
-handlers, malformed request/response payloads, excess calls, resource limits,
-traps, and blocked filesystem/network access are implemented. Trusted plugin publisher
-identity, verified publisher rotation or revocation, process-level isolation,
-cancellation or containment for timed-out handler workers, an independent
-security review (packet prepared, no reviewer engaged), and the external
-Developer Preview remain before a public plugin ecosystem. Marketplace work is
-gated on that preview.
+schema validation with `git.status.read` sanitization, in-process adversarial
+runtime fixtures for denied host calls, timed-out or panicking handlers,
+malformed request/response payloads, excess calls, resource limits, traps, and
+blocked filesystem/network access, and same-user worker-process containment for
+CLI/desktop plugin invocations are implemented. Each CLI/desktop invocation
+re-executes the host executable in hidden worker mode, validates bounded
+JSON/NDJSON protocol events, and enforces a 30-second default hard parent
+deadline that kills and waits for the worker; a normal worker exits after its
+final event, terminating detached timed-out handler threads. This is process
+containment, not an OS sandbox: the worker has the user's filesystem and
+network reachability. Trusted plugin publisher identity, verified publisher
+rotation or revocation, an OS-level sandbox beyond same-user worker-process
+containment, individual cancellation of a timed-out handler inside a live
+process, an independent security review (packet prepared, no reviewer engaged),
+and the external Developer Preview remain before a public plugin ecosystem.
+Marketplace work is gated on that preview.

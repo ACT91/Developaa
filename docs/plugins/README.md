@@ -1,8 +1,9 @@
 # Developaa plugin developer guide
 
-Developaa plugins are WebAssembly components that run inside the local Developaa
-host. They receive project data only through explicitly granted capabilities.
-They have no ambient filesystem, environment, process, network, or Tauri access.
+Developaa plugins are WebAssembly components that run inside a local Developaa
+host worker process. They receive project data only through explicitly granted
+capabilities. The guest has no ambient filesystem, environment, process,
+network, or Tauri access.
 
 This guide covers the local Developer Preview tooling that ships in this
 repository. The plugin SDK and CLI are not published to a public registry, and
@@ -26,7 +27,9 @@ Implemented locally:
   audit log;
 - a Wasmtime/WASI Preview 2 host with fuel, memory, payload, guest
   wall-clock limits, a 64-call per-invocation host-call quota, and a
-  two-second per-call host-handler deadline;
+  two-second per-call host-handler deadline, run inside a re-executed worker
+  process per CLI/desktop invocation with bounded JSON/NDJSON protocol events
+  and a 30-second parent hard deadline that kills and waits for the worker;
 - v1 request and response schema validation: invalid response shapes become
   audited failures, and `git.status.read` responses exclude
   `changedFileDetails` and `recentCommits`;
@@ -39,8 +42,9 @@ Not implemented:
   distribution, and marketplace signer policy (the local publisher trust store
   is explicit local state, not a registry);
 - a registry, marketplace, install links, update checks, or ratings;
-- process-level isolation, cancellation or containment of a timed-out
-  host-handler worker, or an external security review;
+- an OS-level sandbox beyond same-user worker-process containment, individual
+  cancellation of a timed-out handler inside a live process, or an external
+  security review;
 - scoped plugin storage, host-mediated HTTP, process execution, or a plugin
   logging API.
 
@@ -149,8 +153,8 @@ The plugin platform is not ready for third-party distribution until it has:
   marketplace signer policy (explicit local publisher roots, rotation, and
   revocation exist only as local trust state);
 - an external security review;
-- process-level isolation or equivalent containment, plus cancellation or
-  containment for timed-out host-handler workers;
+- an OS-level sandbox if isolation from the host user's filesystem and network
+  reachability is required beyond same-user worker process containment;
 - hosted cross-platform CI and signed installers;
 - an external Developer Preview with developers who are not contributors.
 

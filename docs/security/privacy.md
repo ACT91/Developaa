@@ -603,27 +603,37 @@ panics become failed capability calls recorded in the local plugin audit log
 without payloads.
 Each router allows 64 capability calls by invocation by default; later attempts
 return an error before handler dispatch, and only the first over-quota call is
-audited. A timed-out handler cannot be forcibly cancelled and may continue
-detached on its worker thread.
+audited. A timed-out handler cannot be forcibly cancelled inside the live
+worker and may continue detached on its worker thread until the invocation
+returns; CLI and desktop invocations run the runtime and handlers in a
+re-executed same-user worker process with a 30-second default parent hard
+deadline. The worker exits after its final event and the parent kills and waits
+for it on timeout, protocol violation, callback failure, or abnormal exit,
+terminating detached handler threads and writing the final `run` audit outcome
+only after the worker has exited.
 
-This is a development sandbox boundary, not a security certification. Plugins
-execute in the application process; resource limits and WASM isolation do not
-protect against Wasmtime vulnerabilities or bugs in host capability handlers.
-Local Ed25519 signatures verify package integrity, and updates and rollbacks are
-recorded in a local audit log. The first signed install pins the local developer
-key for the plugin ID; a different key requires explicit `plugin trust-signer`
-replacement before install or update. Local signatures and pins do not establish
-publisher identity or revocation, and a first side-loaded version may be
-unsigned. A separate explicit local publisher trust store can evaluate an
-optional manifest `publisherId` against locally trusted roots, offline-imported
-dual-signed rotation records, and signed revocation records; it fails closed
-when invalid, does not alter the local signer pin, and remains explicit local
-mutable state rather than public publisher identity verification or trusted
-registry key distribution. Process-level isolation, cancellation or containment
-for timed-out host-handler workers, and an independent external security review
-remain outstanding. The [reviewer packet](external-review/README.md) is prepared,
-but no reviewer has completed a report. Treat third-party `.dap` files as
-untrusted and install only packages whose code you trust.
+This is a development sandbox boundary, not a security certification. Worker
+process containment is not an OS sandbox: the worker shares the user's OS
+privileges and filesystem and network reachability, and the internal worker
+mode marker is a mode selector, not a security boundary. Resource limits,
+WASM isolation, and the process boundary do not protect against Wasmtime
+vulnerabilities or bugs in host capability handlers. Local Ed25519 signatures
+verify package integrity, and updates and rollbacks are recorded in a local
+audit log. The first signed install pins the local developer key for the plugin
+ID; a different key requires explicit `plugin trust-signer` replacement before
+install or update. Local signatures and pins do not establish publisher
+identity or revocation, and a first side-loaded version may be unsigned. A
+separate explicit local publisher trust store can evaluate an optional manifest
+`publisherId` against locally trusted roots, offline-imported dual-signed
+rotation records, and signed revocation records; it fails closed when invalid,
+does not change the local signer pin, and remains explicit local mutable state
+rather than public publisher identity verification or trusted registry key
+distribution. An OS-level sandbox beyond same-user worker process containment,
+individual cancellation of a timed-out handler inside a live process, and an
+independent external security review remain outstanding. The
+[reviewer packet](external-review/README.md) is prepared, but no reviewer has
+completed a report. Treat third-party `.dap` files as untrusted and install
+only packages whose code you trust.
 
 See [the extension platform architecture](../architecture/plugins.md) for the
 host design, API, and remaining security gates.

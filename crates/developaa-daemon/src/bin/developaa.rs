@@ -20,16 +20,16 @@ use developaa_ipc::{Error as IpcError, IpcClient};
 use developaa_plugins::{
     append_audit_event, audit_log_path, create_developer_key, create_key_revocation_record,
     create_key_rotation_record, git_status_payload, import_publisher_trust_record,
-    install_package_with_grants_and_trust, installed_plugin_versions, is_plugin_active,
-    is_plugin_enabled, list_installed, notification_content, pack_directory, plan_update_grants,
-    project_metadata_payload, publisher_trust_status, publisher_trust_summaries,
-    read_active_version, read_audit_log, read_permissions, read_publisher_trust_record,
-    remove_trusted_publisher, set_active_version, set_plugin_enabled, sign_package,
-    trust_plugin_signer, trust_publisher_root, uninstall_package, valid_plugin_id,
-    valid_publisher_id, validate_installed_package, validate_package,
+    install_package_with_grants_and_trust, installed_plugin_versions, invoke_installed_isolated,
+    is_plugin_active, is_plugin_enabled, is_plugin_worker_process, list_installed, pack_directory,
+    plan_update_grants, project_metadata_payload, publisher_trust_status,
+    publisher_trust_summaries, read_active_version, read_audit_log, read_permissions,
+    read_publisher_trust_record, remove_trusted_publisher, run_plugin_worker, set_active_version,
+    set_plugin_enabled, sign_package, trust_plugin_signer, trust_publisher_root, uninstall_package,
+    valid_plugin_id, valid_publisher_id, validate_installed_package, validate_package,
     verify_publisher_for_execution, verify_publisher_for_install, write_publisher_trust_record,
-    AuditEvent, CapabilityRouter, PluginManifest, PluginPermissions, PublisherTrustRecord,
-    PublisherTrustState, PublisherTrustStatus, ValidatedPackage, WasmPluginHost,
+    AuditEvent, PluginManifest, PluginPayloads, PluginPermissions, PublisherTrustRecord,
+    PublisherTrustState, PublisherTrustStatus, ValidatedPackage,
 };
 use developaa_protocol::error_codes;
 use developaa_protocol::methods::{method, ClientInfo, InitializeResult, Pong};
@@ -304,8 +304,22 @@ enum PluginCommand {
     },
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    // The internal worker mode must be dispatched before argument parsing,
+    // app setup, or Tokio runtime construction. The worker protocol owns
+    // stdin/stdout and this process exits as soon as its final event is sent,
+    // terminating any detached capability-handler thread with it.
+    if is_plugin_worker_process() {
+        return ExitCode::from(run_plugin_worker());
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("failed to initialize the Tokio runtime");
+    runtime.block_on(async_main())
+}
+
+async fn async_main() -> ExitCode {
     let args = Args::parse();
     match run(args).await {
         Ok(code) => code,
@@ -2136,16 +2150,20 @@ async fn run_plugin_command(
             let core = Core::open(data_dir).with_context(|| {
                 format!("could not open Developaa data at {}", data_dir.display())
             })?;
-            let mut router = create_router(&core, &package.manifest.id, &permissions).await?;
-            router.enable_audit(
+            let payloads = plugin_payloads(&core).await?;
+            let notification_plugin = package.manifest.id.clone();
+            let result = invoke_installed_isolated(
                 store,
-                &package.manifest.id,
-                &package.manifest.version,
-                &package.manifest.publisher,
-            );
-            let result = WasmPluginHost::new()
-                .and_then(|host| host.invoke_installed(&package, router, "run"))
-                .map_err(|error| anyhow::anyhow!(error.to_string()));
+                &package,
+                &permissions,
+                true,
+                payloads,
+                move |title, message| {
+                    eprintln!("[{notification_plugin}] {title}: {message}");
+                    Ok(())
+                },
+            )
+            .map_err(|error| anyhow::anyhow!(error.to_string()));
             match result {
                 Ok(output) => {
                     record_audit(store, "run", &package.manifest, "success", None)?;
@@ -2812,11 +2830,7 @@ fn verify_grants(manifest: &PluginManifest, permissions: &PluginPermissions) -> 
     Ok(())
 }
 
-async fn create_router(
-    core: &Core,
-    plugin_id: &str,
-    permissions: &PluginPermissions,
-) -> Result<CapabilityRouter> {
+async fn plugin_payloads(core: &Core) -> Result<PluginPayloads> {
     let dashboard = core.dashboard().await;
     let dashboard_projects = serde_json::to_value(&dashboard.projects)?;
     let projects = project_metadata_payload(&dashboard_projects);
@@ -2832,21 +2846,11 @@ async fn create_router(
             })
         }));
     }
-    let diagnostics = serde_json::Value::Array(diagnostics);
-    let mut router = CapabilityRouter::new();
-    for capability in &permissions.granted_capabilities {
-        router.grant(plugin_id, capability)?;
-    }
-    router.register_handler("workspace.projects.read", move |_| Ok(projects.clone()))?;
-    router.register_handler("diagnostics.read", move |_| Ok(diagnostics.clone()))?;
-    router.register_handler("git.status.read", move |_| Ok(git_status.clone()))?;
-    let notification_plugin = plugin_id.to_string();
-    router.register_handler("notifications.create", move |payload| {
-        let (title, message) = notification_content(payload)?;
-        eprintln!("[{notification_plugin}] {title}: {message}");
-        Ok(serde_json::json!({ "delivered": true }))
-    })?;
-    Ok(router)
+    Ok(PluginPayloads {
+        projects,
+        diagnostics: serde_json::Value::Array(diagnostics),
+        git_status,
+    })
 }
 
 fn print_install_review(package: &ValidatedPackage, trust_store: &std::path::Path) -> Result<()> {
