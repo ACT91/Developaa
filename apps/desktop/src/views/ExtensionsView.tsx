@@ -31,6 +31,9 @@ import type {
   InstalledPlugin,
   PluginAuditEvent,
   PluginPackagePreview,
+  PublisherTrustState,
+  PublisherTrustStatus,
+  PublisherTrustSummary,
 } from "../lib/types";
 import { cn } from "../lib/utils";
 import {
@@ -164,8 +167,28 @@ const PLATFORM_STAGES = [
   "Validate each local package archive, manifest, and declared SHA-256 hash.",
   "Approve requested capabilities individually before installing.",
   "Run WASM components with fuel and memory limits and no ambient OS access.",
-  "Verify local Ed25519 signatures and pin each plugin ID's first signed key; publisher identity and marketplace discovery are not available yet.",
+  "Verify local Ed25519 signatures, pin each plugin ID's first signed key, and evaluate explicitly trusted local publisher roots, rotation, and revocation offline; public publisher identity and marketplace discovery are not available yet.",
 ];
+
+const PUBLISHER_TRUST_LABELS: Record<PublisherTrustState, string> = {
+  verified: "matches a locally trusted publisher key",
+  unverified: "no matching local publisher root",
+  untrusted: "not signed by the locally trusted publisher key",
+  rotated: "rotated key (run or rollback only)",
+  revoked: "revoked publisher key",
+  mismatch: "publisher identity does not match the signing key",
+};
+
+function publisherTrustTone(state: PublisherTrustState) {
+  if (state === "verified") return "border-success/30 bg-success/5 text-success";
+  if (state === "unverified") return "border-line bg-raised text-muted-foreground";
+  if (state === "rotated") return "border-warning/30 bg-warning/10 text-warning";
+  return "border-destructive/30 bg-destructive/5 text-destructive";
+}
+
+function publisherTrustTitle(status: PublisherTrustStatus) {
+  return status.detail ?? PUBLISHER_TRUST_LABELS[status.state];
+}
 
 function grantedUiContributions(plugin: InstalledPlugin) {
   const granted = new Set(plugin.grantedCapabilities);
@@ -187,6 +210,7 @@ export function ExtensionsView({
   const { api, dashboard, runtime } = useDevelopaa();
   const { confirm, alert } = useConfirmDialog();
   const [installedPlugins, setInstalledPlugins] = useState<InstalledPlugin[]>([]);
+  const [trustedPublishers, setTrustedPublishers] = useState<PublisherTrustSummary[]>([]);
   const [preview, setPreview] = useState<{ path: string; package: PluginPackagePreview } | null>(null);
   const [grants, setGrants] = useState<Set<string>>(new Set());
   const [pluginOutput, setPluginOutput] = useState<Record<string, string>>({});
@@ -197,12 +221,14 @@ export function ExtensionsView({
   const reloadPlugins = async () => {
     if (!api) return;
     try {
-      const [plugins, audit] = await Promise.all([
+      const [plugins, audit, publishers] = await Promise.all([
         api.listInstalledPlugins(),
         api.listPluginAudit(40),
+        api.listPublisherTrust(),
       ]);
       setInstalledPlugins(plugins);
       setAuditEvents(audit);
+      setTrustedPublishers(publishers);
       setPluginError(null);
     } catch (error) {
       setPluginError(error instanceof Error ? error.message : String(error));
@@ -585,7 +611,7 @@ export function ExtensionsView({
         flush
       >
         <div className="border-b border-line px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
-          Plugins run as WASM components with fuel and memory limits. Signed local packages are verified before install; the first version of a plugin may be side-loaded unsigned. Installing another version requires a signature and makes it active, keeping older versions for rollback. A signed install pins the plugin's local key; a package signed by a different key is rejected until you explicitly run `developaa plugin trust-signer` from the CLI. Neither signatures nor local pins prove publisher identity, so review the source and approve only capabilities you understand.
+          Plugins run as WASM components with fuel and memory limits. Signed local packages are verified before install; the first version of a plugin may be side-loaded unsigned. Installing another version requires a signature and makes it active, keeping older versions for rollback. A signed install pins the plugin's local key; a package signed by a different key is rejected until you explicitly run `developaa plugin trust-signer` from the CLI. Local publisher roots, signed key rotations, and revocations are separate explicit local state evaluated offline; they are not public publisher verification or marketplace review, and neither signatures nor local pins prove publisher identity. Review the source and approve only capabilities you understand.
         </div>
         {pluginError ? (
           <Alert
@@ -612,6 +638,18 @@ export function ExtensionsView({
                     ? `Signed locally by ${preview.package.signature.keyId}`
                     : "Unsigned side-load"}
                 </div>
+                <div
+                  className={cn("mt-1 flex flex-wrap items-center gap-1.5 rounded border px-1.5 py-px text-[9px]", publisherTrustTone(preview.package.publisherTrust.state))}
+                  title={publisherTrustTitle(preview.package.publisherTrust)}
+                >
+                  <span className="font-medium">Publisher trust: {preview.package.publisherTrust.state}</span>
+                  <span>{PUBLISHER_TRUST_LABELS[preview.package.publisherTrust.state]}</span>
+                </div>
+                {preview.package.publisherTrust.detail ? (
+                  <p className="mt-1 max-w-[560px] text-[9px] leading-relaxed text-muted-foreground">
+                    {preview.package.publisherTrust.detail}
+                  </p>
+                ) : null}
                 {previewExistingVersions.length > 0 ? (
                   <p className="mt-1.5 max-w-[560px] text-[9px] leading-relaxed text-muted-foreground">
                     Installed versions: {previewExistingVersions.join(", ")}. This package becomes
@@ -671,6 +709,12 @@ export function ExtensionsView({
                         <span>Granted: {plugin.grantedCapabilities.join(", ") || "none"}</span>
                         <span>·</span>
                         <span className={plugin.signature ? "text-success" : "text-warning"}>{plugin.signature ? `signed ${plugin.signature.keyId}` : "unsigned side-load"}</span>
+                        <span
+                          className={cn("rounded border px-1.5 py-px", publisherTrustTone(plugin.publisherTrust.state))}
+                          title={publisherTrustTitle(plugin.publisherTrust)}
+                        >
+                          publisher trust: {plugin.publisherTrust.state}
+                        </span>
                       </div>
                     </div>
                     {uiCommands.length ? uiCommands.map((command) => (
@@ -690,6 +734,46 @@ export function ExtensionsView({
                 </li>
               );
             })}
+          </ul>
+        )}
+      </Panel>
+
+      <Panel
+        title="Local publisher trust"
+        meta={`${trustedPublishers.length} publisher root${trustedPublishers.length === 1 ? "" : "s"}`}
+        flush
+      >
+        <div className="border-b border-line px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
+          Explicit local trust roots are stored separately from the plugin store.
+          Signed key-rotation and revocation records are verified and imported
+          with <code className="font-mono text-[9px]">developaa plugin publisher-trust</code>.
+          This is local mutable trust state, not public publisher identity,
+          independent review, or marketplace verification.
+        </div>
+        {trustedPublishers.length === 0 ? (
+          <p className="px-3 py-5 text-[10.5px] text-muted-foreground">
+            No local publisher roots configured. Untrusted side-loads and local
+            signer pins still apply.
+          </p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {trustedPublishers.map((publisher) => (
+              <li key={publisher.publisherId} className="px-3 py-2.5 text-[10px]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-[10px] font-medium">{publisher.publisherId}</span>
+                  <span className="rounded border border-line bg-raised px-1.5 py-px font-mono text-[9px] text-muted-foreground">
+                    root {publisher.rootKeyId}
+                  </span>
+                  <span className="text-[9px] text-faint">trusted {relativeTime(publisher.trustedAt)}</span>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-[9px] text-muted-foreground">
+                  <span>active key: {publisher.activeKeyId ?? "none"}</span>
+                  <span>records: {publisher.recordCount}</span>
+                  {publisher.rotatedKeyIds.length > 0 ? <span>rotated keys: {publisher.rotatedKeyIds.length}</span> : null}
+                  {publisher.revokedKeyIds.length > 0 ? <span className="text-destructive">revoked keys: {publisher.revokedKeyIds.length}</span> : null}
+                </div>
+              </li>
+            ))}
           </ul>
         )}
       </Panel>
@@ -757,8 +841,10 @@ export function ExtensionsView({
               Local plugins use the versioned manifest and capability contract.
               The installer verifies package contents and local Ed25519
               signatures when present, pins the first signed key per plugin ID,
-              persists per-plugin grants, and runs components only after you
-              press Run. Public discovery, publisher identity, and marketplace
+              evaluates explicitly configured local publisher roots plus
+              imported rotation and revocation records offline, persists
+              per-plugin grants, and runs components only after you press Run.
+              Public discovery, public publisher identity, and marketplace
               trust are not shipped.
             </p>
           </div>
@@ -825,6 +911,15 @@ export function ExtensionsView({
                 label="Local signatures"
                 value="Verified; signer pinned"
                 good
+              />
+              <Row
+                label="Publisher roots"
+                value={
+                  trustedPublishers.length > 0
+                    ? `${trustedPublishers.length} locally trusted`
+                    : "None configured"
+                }
+                good={trustedPublishers.length > 0}
               />
               <Row
                 label="Marketplace"

@@ -110,7 +110,7 @@ pub fn create_developer_key(path: impl AsRef<Path>) -> Result<DeveloperKeyInfo> 
     })
 }
 
-fn read_developer_key(path: &Path) -> Result<SigningKey> {
+pub(crate) fn read_developer_key(path: &Path) -> Result<SigningKey> {
     let metadata = fs::symlink_metadata(path).map_err(|error| {
         PluginError::InvalidPackage(format!("cannot read developer key: {error}"))
     })?;
@@ -321,6 +321,42 @@ fn signature_subject(manifest: &PluginManifest, manifest_sha256: &str) -> Vec<u8
 fn key_id_for(public_key: &[u8; 32]) -> String {
     let digest = Sha256::digest(public_key);
     format!("ed25519:{}", hex::encode(&digest[..8]))
+}
+
+/// Derive and validate a key ID and public key pair.
+pub(crate) fn public_key_identity(public_key: &str) -> Result<(String, [u8; 32])> {
+    if public_key.len() > 128 {
+        return Err(PluginError::InvalidPackage("public key is too long".into()));
+    }
+    let bytes = decode_fixed::<32>(public_key, "public key")?;
+    Ok((key_id_for(&bytes), bytes))
+}
+
+/// Return the key ID and hex public key for a signing key.
+pub(crate) fn signing_key_identity(signing_key: &SigningKey) -> (String, String) {
+    let public_key = signing_key.verifying_key().to_bytes();
+    (key_id_for(&public_key), hex::encode(public_key))
+}
+
+/// Sign raw record bytes with an Ed25519 key.
+pub(crate) fn sign_bytes(signing_key: &SigningKey, message: &[u8]) -> String {
+    hex::encode(signing_key.sign(message).to_bytes())
+}
+
+/// Verify a raw Ed25519 signature against a hex public key.
+pub(crate) fn verify_bytes(
+    public_key: &str,
+    message: &[u8],
+    signature: &str,
+    label: &str,
+) -> Result<()> {
+    let (_, public_bytes) = public_key_identity(public_key)?;
+    let signature_bytes = decode_fixed::<64>(signature, label)?;
+    let verifying_key = VerifyingKey::from_bytes(&public_bytes)
+        .map_err(|error| PluginError::InvalidPackage(format!("invalid public key: {error}")))?;
+    verifying_key
+        .verify_strict(message, &Signature::from_bytes(&signature_bytes))
+        .map_err(|_| PluginError::InvalidPackage(format!("{label} verification failed")))
 }
 
 /// Validate that a stored key ID is derived from the stored public key.

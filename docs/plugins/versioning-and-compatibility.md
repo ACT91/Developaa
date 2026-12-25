@@ -8,11 +8,11 @@ not be conflated.
 | `manifestVersion` | manifest | Shape of the manifest document |
 | `apiVersion` | manifest | Capability API major version the plugin targets |
 | `version` | manifest | SemVer release of this plugin |
-| `schemaVersion` | `signature.json`, developer key files, and `trusted-signer.json` | Local signing and signer-pin formats |
+| `schemaVersion` | `signature.json`, developer key files, `trusted-signer.json`, and `publisher-trust.json` records | Local signing, signer-pin, and publisher-trust formats |
 
 The current values are `manifestVersion: "1"`, `apiVersion: "1"`,
-`runtime: "wasm32-wasip2"`, and signature/key/signer-pin `schemaVersion: "1"`.
-The host rejects other values rather than guessing.
+`runtime: "wasm32-wasip2"`, and signature/key/signer-pin/publisher-trust
+`schemaVersion: "1"`. The host rejects other values rather than guessing.
 
 ## SemVer rules for plugin releases
 
@@ -38,11 +38,19 @@ installed, the plugin ID is pinned to that local signer; installing or updating
 with a different key requires an explicit `plugin trust-signer <signed-package>`
 replacement. Uninstalling the last installed version clears the pin.
 
+An optional manifest `publisherId` is additive in manifest v1, but the schema
+still rejects unknown fields: packages that use it require a host release whose
+manifest validator accepts `publisherId` (this implementation). Older hosts
+would reject the package during validation rather than ignore the field. Local
+publisher trust is stored separately in `publisher-trust.json`; it never edits
+the plugin store, signer pin, or package signatures, and public/registry
+publisher identity verification remains unimplemented.
+
 The plugin ID is more stable than the version. Keep the same ID for releases that
 should share grants, rollback history, and audit history. Changing the ID creates
-a separate plugin with no inherited grants or versions. Changing `publisher`
-does not change the ID, and a local signature does not prove that either value is
-authentic.
+a separate plugin with no inherited grants or versions. Changing `publisher` or
+`publisherId` does not change the ID, and a local signature does not prove that
+either value is authentic.
 
 ## API compatibility
 
@@ -120,7 +128,10 @@ signing keys. Migrate explicitly:
 5. Rebuild and pack, then validate the `.dap` before signing.
 6. Sign with a key you control and validate the signed package. If this plugin
    ID is already pinned to a different key, run `plugin trust-signer` only after
-   confirming the replacement key is intended.
+   confirming the replacement key is intended. If the package declares a
+   locally trusted `publisherId`, also review the publisher root, rotation, and
+   revocation state with `plugin publisher-trust list`; a new key requires the
+   publisher chain to have an imported rotation.
 7. Install or update into an isolated plugin store and run the plugin against
    real local project data.
 8. Review the new grant prompt. An update preserves grants only for capabilities
@@ -138,9 +149,17 @@ A signature record with a different `schemaVersion` is rejected by this host.
 Key files with a different `schemaVersion` are rejected by `plugin sign`.
 Local signer replacement uses `plugin trust-signer` and keeps
 `schemaVersion: "1"` in the local pin record; it is not publisher-key
-verification or revocation. Trusted publisher-key rotation, revocation, and
-migration policy do not exist in v1 and would need their own schema and
-migration path.
+verification or revocation.
+
+The local publisher trust store uses `schemaVersion: "1"` and the contracts in
+[`publisher-trust-v1.schema.json`](../../schemas/plugins/publisher-trust-v1.schema.json).
+Rotation and revocation records are verified offline before import and reject
+unsupported schema versions, bad key derivation, non-chaining rotations, and
+invalid signatures; importing them never changes packages, grants, or the local
+signer pin. There is no automatic migration from a trust layout that never
+existed, and no migration to a future trust format is defined yet. Public
+publisher key distribution and marketplace policy remain separate unimplemented
+gates.
 
 Re-sign after every manifest or payload change. If a package is modified after
 signing, validation fails with a manifest digest or file-hash error. Do not

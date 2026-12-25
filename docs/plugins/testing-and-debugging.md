@@ -48,9 +48,18 @@ valid and returns empty arrays; it does not create demo projects. To test agains
 real project data, register projects through the desktop app or VS Code
 connector, or point `--data-dir` at a copy of a local data directory.
 
-Delete the temporary directories to reset grants, versions, signer pins, and
-audit history. Do not point `--plugin-store` at a directory that contains
-unrelated files.
+Local publisher trust defaults to `<data-dir>/publisher-trust.json`, separate
+from the plugin store; the global `--publisher-trust-store <FILE>` option
+overrides it. You can also exercise trust without touching the default store:
+
+```sh
+developaa --plugin-store .tmp/plugins --data-dir .tmp/data \
+  --publisher-trust-store .tmp/publisher-trust.json plugin publisher-trust list
+```
+
+Delete the temporary directories to reset grants, versions, signer pins,
+publisher trust, and audit history. Do not point `--plugin-store` at a directory
+that contains unrelated files.
 
 ## Inspect audit events
 
@@ -62,10 +71,14 @@ developaa --plugin-store .tmp/plugins plugin audit --limit 1000 \
 
 Events are JSON Lines with `timestamp`, `action`, `pluginId`, `version`,
 `publisher`, `outcome`, and an optional `detail`. Actions include `install`,
-`update`, `rollback`, `enable`, `disable`, `uninstall`, `run`, `capability`, and
-`trust-signer`. Outcomes are `success`, `denied`, or `failed`. Capability
-denials and failures include the capability ID and error text in `detail`;
-payloads and project data are never written to the audit log.
+`update`, `rollback`, `enable`, `disable`, `uninstall`, `run`, `capability`,
+`trust-signer`, `trust-publisher-root`, `remove-trusted-publisher`,
+`create-publisher-rotation`, `create-publisher-revocation`, and
+`import-publisher-record`. Outcomes are `success`, `denied`, or `failed`.
+Capability denials and failures include the capability ID and error text in
+`detail`; publisher trust failures and key-governance events record decisions
+and key IDs, never private key bytes. Payloads and project data are never written
+to the audit log.
 
 The log rotates at 1 MiB to `audit.log.1`; older rotated content is discarded.
 It is local and mutable, not tamper-resistant evidence. Export it if another tool
@@ -79,7 +92,9 @@ needs the records.
 | `plugin requests an unsupported capability` | Capability ID is not in v1 or version is not `"1"` | Use an ID from the [capability reference](capability-reference.md) |
 | `plugin file hash does not match manifest` | File changed after packing or package was edited | Rebuild, pack, and validate again |
 | `plugin signature verification failed` | Manifest or payload changed after signing, wrong key file, or corrupted signature | Sign a freshly validated package |
-| `is pinned to signer ...` | Package is signed by a different key than the plugin ID's local pin, or is unsigned while a pin exists | Confirm the new key is intended, then run `plugin trust-signer <signed-package>` to replace the pin before installing or updating |
+| `is pinned to signer ...` | Package is signed by a different key than the plugin ID's local pin, or is unsigned while a pin exists | Confirm the new key is intended, then run `plugin trust-signer <signed-package>` to replace the pin before installing or updating; publisher key rotation does not replace this local pin |
+| `publisher trust check failed: ...` / `publisher trust rejected ...` | Package failed local publisher trust: untrusted key or unsigned package declaring a trusted publisher, rotated predecessor on new install/update, revoked key, or publisher-ID mismatch | Review `plugin publisher-trust list` and the package manifest/signature; use the current trusted key, import a valid rotation/revocation record, or remove the local publisher entry only if that trust decision is no longer intended |
+| `publisher trust store is invalid` | Local publisher trust store is malformed, oversized, symlinked, or has an invalid chain | Inspect or repair the JSON store from a backup or remove it to return to no local publisher policy; commands fail closed until it is valid |
 | `installing another version ... requires a signed package` | First version was unsigned and a second version is unsigned | Sign the new package |
 | `updates require a signed package` | `plugin update` received an unsigned package | Sign it, then update |
 | `must be newer than active version` | Same or older SemVer, or only build metadata changed | Bump the patch/minor version or use `plugin rollback` for an installed version |
@@ -114,12 +129,17 @@ The Extensions view reads the same local store as the CLI. To test manually:
 5. Make the previous version active and confirm rollback.
 6. Check the audit list and export.
 7. Remove the version and confirm it disappears from the list.
+8. With a local publisher configured, confirm package preview and installed
+   rows show the evaluated trust state, check the local publisher trust panel,
+   and confirm a revoked or mismatched package is rejected for run/update.
 
 The desktop only renders a declared panel or command when its matching UI
 capability was granted. Notification announcements are prefixed with the plugin
 ID. Installing an update signed by a different key fails with a signer-mismatch
 error; deliberately replace the local pin with `plugin trust-signer` in the CLI
-before retrying.
+before retrying. Publisher roots, rotation records, and revocation records are
+also managed through `plugin publisher-trust` in the CLI; the desktop reads and
+displays the same trust store but does not edit it.
 
 ## Repository checks
 
@@ -138,8 +158,13 @@ cargo clippy -j 1 -p developaa-plugins -p developaa-daemon --all-targets -- -D w
 exercise the public boundary. The CLI E2E covers validation, key generation,
 deterministic repacking, signing, signed install, execution, enable/disable,
 update with grant preservation, signer pinning and mismatch rejection, explicit
-signer replacement, rollback, audit export, uninstall, and a freshly scaffolded
-package. These are local checks, not an external security review.
+signer replacement, rollback, audit export, uninstall, a freshly scaffolded
+package, explicit local publisher trust, publisher mismatch/untrusted rejection,
+dual-signed rotation and revocation record creation and import, revoked-key
+rejection, malformed trust-store fail-closed behavior, and trust audit events.
+The schema smoke check parses the manifest, capability, signature, and
+publisher-trust JSON Schemas and checks their key constraints. These are local
+checks, not an external security review.
 
 For the full workspace, use the commands in
 [Getting started](../development/getting-started.md) and the CI workflow. One
@@ -158,5 +183,7 @@ handler; each capability call has a two-second dispatch deadline that returns an
 audited failure, but a timed-out handler may continue detached on its worker
 thread. Every invocation also allows at most 64 host capability calls by default;
 extra calls fail before handler dispatch, and only the first over-quota call is
-audited. Process isolation and handler cancellation remain Developer Preview
-gates, not features hidden behind a flag.
+audited. Local publisher trust state is explicit local mutable state and does not
+verify a public publisher identity; rotation and revocation are offline records
+you choose to import. Process isolation and handler cancellation remain Developer
+Preview gates, not features hidden behind a flag.

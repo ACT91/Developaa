@@ -52,8 +52,9 @@ In scope:
 - managed project-script launch and process-tree termination;
 - application-log, plugin-audit, dependency-SBOM, API metadata, and database
   result export;
-- local plugin package validation, signing, local signer pinning, capability
-  grants, request/response schema validation, and the Wasmtime host;
+- local plugin package validation, signing, local signer pinning, explicit
+  local publisher trust roots/rotation/revocation import and evaluation,
+  capability grants, request/response schema validation, and the Wasmtime host;
 - the release workflows, checksum generation, artifact flattening, and build
   provenance;
 - dependency and supply-chain risks in shipped components.
@@ -228,10 +229,12 @@ Ranked by expected risk:
    subcommands must keep their existing local lifecycle behavior and reject
    `--json`.
 6. **Plugin host.** Check package/manifest validation, hash coverage, signature
-   verification, local signer pinning and explicit replacement, capability
-   routing and request/response schema validation, Git response sanitization,
-   fuel/memory/time/output limits, host
-   handler behavior, and whether a guest can reach ambient capabilities.
+   verification, local signer pinning and explicit replacement, the separate
+   local publisher trust store (explicit roots, offline rotation/revocation
+   record verification, fail-closed parsing, and install vs execution policy),
+   capability routing and request/response schema validation, Git response
+   sanitization, fuel/memory/time/output limits, host handler behavior, and
+   whether a guest can reach ambient capabilities.
 7. **Log and audit redaction.** Check whether source contents, credentials,
    database rows, HTTP bodies, or unredacted service output can reach
    application logs or exports, and whether opt-in persisted service logs can

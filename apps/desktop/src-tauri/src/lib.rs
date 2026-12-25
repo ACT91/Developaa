@@ -22,11 +22,14 @@ use developaa_environment::environment::{self, EnvironmentSnapshot};
 use developaa_environment::ports::{collect_listening_ports, ListeningPort};
 use developaa_ipc::{IpcListener, IpcServer, IpcServerConfig};
 use developaa_plugins::{
-    append_audit_event, git_status_payload, install_package_with_grants, is_plugin_active,
-    is_plugin_enabled, list_installed, notification_content, project_metadata_payload,
-    read_audit_log, read_permissions, set_active_version, set_plugin_enabled, uninstall_package,
-    validate_installed_package, validate_package, AuditEvent, CapabilityRouter, PluginManifest,
-    PluginPermissions, PluginSignature, WasmPluginHost,
+    append_audit_event, default_publisher_trust_store_path, git_status_payload,
+    install_package_with_grants_and_trust, is_plugin_active, is_plugin_enabled, list_installed,
+    notification_content, project_metadata_payload, publisher_trust_status,
+    publisher_trust_summaries, read_audit_log, read_permissions, set_active_version,
+    set_plugin_enabled, uninstall_package, validate_installed_package, validate_package,
+    verify_publisher_for_execution, AuditEvent, CapabilityRouter, PluginManifest,
+    PluginPermissions, PluginSignature, PublisherTrustStatus, PublisherTrustSummary,
+    WasmPluginHost,
 };
 use developaa_protocol::runtime::RuntimeInfo;
 use developaa_protocol::types::{
@@ -59,6 +62,7 @@ struct DesktopState {
     service_logs: Arc<ServiceLogStore>,
     plugin_host: Arc<WasmPluginHost>,
     plugin_store: PathBuf,
+    publisher_trust_store: PathBuf,
     api_secrets: Arc<dyn api::SecretStore>,
     api_ops: tokio::sync::Mutex<()>,
     database_secrets: Arc<dyn api::SecretStore>,
@@ -76,6 +80,7 @@ struct InstalledPluginInfo {
     enabled: bool,
     active: bool,
     signature: Option<PluginSignature>,
+    publisher_trust: PublisherTrustStatus,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -83,6 +88,7 @@ struct InstalledPluginInfo {
 struct PluginPackagePreview {
     manifest: PluginManifest,
     signature: Option<PluginSignature>,
+    publisher_trust: PublisherTrustStatus,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2226,13 +2232,22 @@ async fn get_runtime_status(state: State<'_, DesktopState>) -> Result<RuntimeSta
 }
 
 #[tauri::command]
-fn inspect_plugin_package(path: String) -> Result<PluginPackagePreview, String> {
-    validate_package(&path)
-        .map(|package| PluginPackagePreview {
-            manifest: package.manifest,
-            signature: package.signature,
-        })
-        .map_err(|error| error.to_string())
+fn inspect_plugin_package(
+    state: State<'_, DesktopState>,
+    path: String,
+) -> Result<PluginPackagePreview, String> {
+    let package = validate_package(&path).map_err(|error| error.to_string())?;
+    let publisher_trust = publisher_trust_status(
+        &state.publisher_trust_store,
+        &package.manifest,
+        package.signature.as_ref(),
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(PluginPackagePreview {
+        manifest: package.manifest,
+        signature: package.signature,
+        publisher_trust,
+    })
 }
 
 #[tauri::command]
@@ -2247,6 +2262,12 @@ fn list_installed_plugins(
             let installed = validate_installed_package(&path).map_err(|error| error.to_string())?;
             let permissions = read_permissions(&path).map_err(|error| error.to_string())?;
             verify_grants(&installed.manifest, &permissions)?;
+            let publisher_trust = publisher_trust_status(
+                &state.publisher_trust_store,
+                &installed.manifest,
+                installed.signature.as_ref(),
+            )
+            .map_err(|error| error.to_string())?;
             Ok(InstalledPluginInfo {
                 manifest: installed.manifest,
                 granted_capabilities: permissions.granted_capabilities,
@@ -2255,9 +2276,17 @@ fn list_installed_plugins(
                 active: is_plugin_active(&path, &state.plugin_store)
                     .map_err(|error| error.to_string())?,
                 signature: installed.signature,
+                publisher_trust,
             })
         })
         .collect()
+}
+
+#[tauri::command]
+fn list_publisher_trust(
+    state: State<'_, DesktopState>,
+) -> Result<Vec<PublisherTrustSummary>, String> {
+    publisher_trust_summaries(&state.publisher_trust_store).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -2267,18 +2296,38 @@ fn install_plugin_package(
     granted_capabilities: Vec<String>,
 ) -> Result<InstalledPluginInfo, String> {
     let preview = validate_package(&path).map_err(|error| error.to_string())?;
+    let publisher_trust = publisher_trust_status(
+        &state.publisher_trust_store,
+        &preview.manifest,
+        preview.signature.as_ref(),
+    )
+    .map_err(|error| {
+        let _ = record_plugin_audit(
+            &state.plugin_store,
+            "install",
+            &preview.manifest,
+            "failed",
+            Some(error.to_string()),
+        );
+        error.to_string()
+    })?;
     let grants: BTreeSet<_> = granted_capabilities.into_iter().collect();
-    let installed = install_package_with_grants(&path, &state.plugin_store, grants.clone())
-        .map_err(|error| {
-            let _ = record_plugin_audit(
-                &state.plugin_store,
-                "install",
-                &preview.manifest,
-                "failed",
-                Some(error.to_string()),
-            );
-            error.to_string()
-        })?;
+    let installed = install_package_with_grants_and_trust(
+        &path,
+        &state.plugin_store,
+        &state.publisher_trust_store,
+        grants.clone(),
+    )
+    .map_err(|error| {
+        let _ = record_plugin_audit(
+            &state.plugin_store,
+            "install",
+            &preview.manifest,
+            "failed",
+            Some(error.to_string()),
+        );
+        error.to_string()
+    })?;
     record_plugin_audit(
         &state.plugin_store,
         "install",
@@ -2292,6 +2341,7 @@ fn install_plugin_package(
         enabled: true,
         active: true,
         signature: preview.signature,
+        publisher_trust,
     })
 }
 
@@ -2303,6 +2353,20 @@ fn rollback_plugin(
 ) -> Result<(), String> {
     let path = find_installed_plugin(&state.plugin_store, &id, &version)?;
     let package = validate_installed_package(&path).map_err(|error| error.to_string())?;
+    if let Err(error) = verify_publisher_for_execution(
+        &state.publisher_trust_store,
+        &package.manifest,
+        package.signature.as_ref(),
+    ) {
+        let _ = record_plugin_audit(
+            &state.plugin_store,
+            "rollback",
+            &package.manifest,
+            "failed",
+            Some(error.to_string()),
+        );
+        return Err(error.to_string());
+    }
     set_active_version(&state.plugin_store, &id, &version).map_err(|error| error.to_string())?;
     set_plugin_enabled(&path, &state.plugin_store, true).map_err(|error| error.to_string())?;
     record_plugin_audit(
@@ -2392,6 +2456,20 @@ async fn run_plugin(
 ) -> Result<String, String> {
     let installed_path = find_installed_plugin(&state.plugin_store, &id, &version)?;
     let package = validate_installed_package(&installed_path).map_err(|error| error.to_string())?;
+    if let Err(error) = verify_publisher_for_execution(
+        &state.publisher_trust_store,
+        &package.manifest,
+        package.signature.as_ref(),
+    ) {
+        let _ = record_plugin_audit(
+            &state.plugin_store,
+            "run",
+            &package.manifest,
+            "failed",
+            Some(error.to_string()),
+        );
+        return Err(error.to_string());
+    }
     let permissions = read_permissions(&installed_path).map_err(|error| error.to_string())?;
     verify_grants(&package.manifest, &permissions)?;
     if !is_plugin_enabled(&installed_path, &state.plugin_store)
@@ -2654,6 +2732,7 @@ pub fn run() {
             get_runtime_status,
             inspect_plugin_package,
             list_installed_plugins,
+            list_publisher_trust,
             install_plugin_package,
             uninstall_plugin,
             set_installed_plugin_enabled,
@@ -2683,6 +2762,8 @@ pub fn run() {
             let service_logs = Arc::new(ServiceLogStore::open(core.data_dir()));
             let plugin_store = paths::data_dir().join("plugins");
             std::fs::create_dir_all(&plugin_store)?;
+            let publisher_trust_store = default_publisher_trust_store_path(&plugin_store)
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
             let plugin_host = Arc::new(
                 WasmPluginHost::new()
                     .map_err(|error| std::io::Error::other(error.to_string()))?,
@@ -2756,6 +2837,7 @@ pub fn run() {
                 service_logs,
                 plugin_host,
                 plugin_store,
+                publisher_trust_store,
                 api_secrets: Arc::new(api::KeyringSecretStore::new()),
                 api_ops: tokio::sync::Mutex::new(()),
                 database_secrets: Arc::new(api::KeyringSecretStore::with_service(

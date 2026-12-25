@@ -684,6 +684,7 @@ export interface PluginManifest {
   description?: string;
   version: string;
   publisher: string;
+  publisherId?: string;
   apiVersion: string;
   runtime: string;
   entrypoint: string;
@@ -705,9 +706,35 @@ export interface PluginSignature {
   signature: string;
 }
 
+export type PublisherTrustState =
+  | "verified"
+  | "unverified"
+  | "untrusted"
+  | "rotated"
+  | "revoked"
+  | "mismatch";
+
+export interface PublisherTrustStatus {
+  state: PublisherTrustState;
+  publisherId?: string;
+  keyId?: string;
+  detail?: string;
+}
+
+export interface PublisherTrustSummary {
+  publisherId: string;
+  rootKeyId: string;
+  trustedAt: string;
+  activeKeyId?: string;
+  recordCount: number;
+  rotatedKeyIds: string[];
+  revokedKeyIds: string[];
+}
+
 export interface PluginPackagePreview {
   manifest: PluginManifest;
   signature?: PluginSignature;
+  publisherTrust: PublisherTrustStatus;
 }
 
 export interface InstalledPlugin {
@@ -716,6 +743,7 @@ export interface InstalledPlugin {
   enabled: boolean;
   active: boolean;
   signature?: PluginSignature;
+  publisherTrust: PublisherTrustStatus;
 }
 
 export interface PluginAuditEvent {

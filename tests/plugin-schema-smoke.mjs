@@ -7,10 +7,15 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(await readFile(path.join(root, "schemas/plugins/manifest-v1.schema.json"), "utf8"));
 const capability = JSON.parse(await readFile(path.join(root, "schemas/plugins/capability-v1.schema.json"), "utf8"));
 const signature = JSON.parse(await readFile(path.join(root, "schemas/plugins/signature-v1.schema.json"), "utf8"));
+const publisherTrust = JSON.parse(await readFile(path.join(root, "schemas/plugins/publisher-trust-v1.schema.json"), "utf8"));
 
 assert.equal(manifest.properties.manifestVersion.const, "1");
 assert.equal(manifest.properties.apiVersion.const, "1");
 assert.equal(manifest.properties.runtime.const, "wasm32-wasip2");
+assert.ok(!manifest.required.includes("publisherId"));
+assert.equal(manifest.properties.publisherId.pattern, manifest.properties.id.pattern);
+assert.equal(manifest.properties.publisherId.maxLength, 160);
+assert.match(manifest.properties.publisherId.description, /explicitly configured local publisher trust store/);
 assert.deepEqual(manifest.properties.capabilities.items, { $ref: "capability-v1.schema.json#/$defs/capabilityRequest" });
 assert.ok(capability.$defs.capabilityRequest.properties.id.enum.includes("workspace.projects.read"));
 assert.ok(!capability.$defs.capabilityRequest.properties.id.enum.includes("process.exec"));
@@ -117,4 +122,66 @@ assert.deepEqual(signature.required, [
   "signedAt",
   "signature",
 ]);
+assert.match(signature.description, /does not establish publisher identity/);
+assert.equal(publisherTrust.properties.schemaVersion.const, "1");
+assert.deepEqual(publisherTrust.required, ["schemaVersion", "publishers"]);
+assert.equal(publisherTrust.additionalProperties, false);
+assert.equal(publisherTrust.properties.publishers.maxItems, 128);
+const trustState = publisherTrust.$defs.publisherTrustState;
+assert.deepEqual(trustState.enum, [
+  "verified",
+  "unverified",
+  "untrusted",
+  "rotated",
+  "revoked",
+  "mismatch",
+]);
+const trustedPublisher = publisherTrust.$defs.trustedPublisher;
+assert.equal(trustedPublisher.additionalProperties, false);
+assert.deepEqual(trustedPublisher.required, [
+  "publisherId",
+  "rootKeyId",
+  "rootPublicKey",
+  "trustedAt",
+  "records",
+]);
+assert.equal(trustedPublisher.properties.records.maxItems, 128);
+assert.deepEqual(publisherTrust.$defs.keyRotationRecord.required, [
+  "recordType",
+  "schemaVersion",
+  "publisherId",
+  "previousKeyId",
+  "previousPublicKey",
+  "nextKeyId",
+  "nextPublicKey",
+  "issuedAt",
+  "previousSignature",
+  "nextSignature",
+]);
+assert.equal(publisherTrust.$defs.keyRotationRecord.properties.recordType.const, "keyRotation");
+assert.deepEqual(publisherTrust.$defs.keyRevocationRecord.required, [
+  "recordType",
+  "schemaVersion",
+  "publisherId",
+  "revokedKeyId",
+  "revokedPublicKey",
+  "reason",
+  "issuedAt",
+  "signerKeyId",
+  "signerPublicKey",
+  "signature",
+]);
+assert.equal(publisherTrust.$defs.keyRevocationRecord.properties.recordType.const, "keyRevocation");
+assert.equal(publisherTrust.$defs.keyRevocationRecord.properties.reason.maxLength, 240);
+assert.deepEqual(publisherTrust.$defs.publisherTrustStatus.required, ["state"]);
+assert.deepEqual(publisherTrust.$defs.publisherTrustSummary.required, [
+  "publisherId",
+  "rootKeyId",
+  "trustedAt",
+  "activeKeyId",
+  "recordCount",
+  "rotatedKeyIds",
+  "revokedKeyIds",
+]);
+assert.match(publisherTrust.description, /does not represent public publisher identity/);
 console.log("Plugin schema smoke check passed");

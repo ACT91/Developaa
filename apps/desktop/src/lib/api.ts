@@ -34,6 +34,7 @@ import type {
   PluginAuditEvent,
   PluginPackagePreview,
   ProjectSnapshot,
+  PublisherTrustSummary,
   RuntimeStatus,
   ServiceLogSettings,
   SourceFile,
@@ -106,6 +107,7 @@ export interface ApiClient {
   discardLogExportPreview(snapshotId: string): Promise<void>;
   inspectPluginPackage(path: string): Promise<PluginPackagePreview>;
   listInstalledPlugins(): Promise<InstalledPlugin[]>;
+  listPublisherTrust(): Promise<PublisherTrustSummary[]>;
   installPluginPackage(path: string, grantedCapabilities: string[]): Promise<InstalledPlugin>;
   uninstallPlugin(id: string, version: string): Promise<void>;
   setPluginEnabled(id: string, version: string, enabled: boolean): Promise<void>;
@@ -183,6 +185,7 @@ class BrowserApi implements ApiClient {
   async discardLogExportPreview(): Promise<void> { throw new Error("Log export requires the desktop application."); }
   async inspectPluginPackage(): Promise<PluginPackagePreview> { throw new Error("Plugin management requires the desktop application."); }
   async listInstalledPlugins(): Promise<InstalledPlugin[]> { return []; }
+  async listPublisherTrust(): Promise<PublisherTrustSummary[]> { return []; }
   async installPluginPackage(): Promise<InstalledPlugin> { throw new Error("Plugin management requires the desktop application."); }
   async uninstallPlugin(): Promise<void> { throw new Error("Plugin management requires the desktop application."); }
   async setPluginEnabled(): Promise<void> { throw new Error("Plugin management requires the desktop application."); }
@@ -644,6 +647,11 @@ class TauriApi implements ApiClient {
   async listInstalledPlugins(): Promise<InstalledPlugin[]> {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<InstalledPlugin[]>("list_installed_plugins");
+  }
+
+  async listPublisherTrust(): Promise<PublisherTrustSummary[]> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<PublisherTrustSummary[]>("list_publisher_trust");
   }
 
   async installPluginPackage(path: string, grantedCapabilities: string[]): Promise<InstalledPlugin> {

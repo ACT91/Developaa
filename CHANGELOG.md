@@ -249,6 +249,27 @@ stable release exists yet.
   `plugin trust-signer <signed-package>` explicitly replaces the pin, and
   removing the last installed version clears it. The pin is local mutable state,
   not publisher identity or revocation.
+- Optional manifest `publisherId` (reverse-DNS, additive in manifest v1 and
+  validated before use) with a separate local publisher trust store
+  (`publisher-trust.json`, separate from the plugin store and signer pin). The
+  CLI provides `plugin publisher-trust trust-root/list/remove/rotate/revoke/import`
+  plus global `--publisher-trust-store <FILE>`, and `plugin new --publisher-id`
+  scaffolds the field. Trust roots are explicit local keys checked for key-ID
+  derivation; rotation records are offline dual-signed and must chain from the
+  active key without key reuse; revocation records are signed by the trusted
+  root or active key; import verifies records offline and applies them only to
+  an already trusted local publisher. Evaluation is offline and reports
+  `verified`, `unverified`, `untrusted`, `rotated`, `revoked`, or `mismatch`:
+  install/update accept `verified` and `unverified`, run/rollback also accept
+  `rotated` for already-installed packages, and reject revoked, mismatched, or
+  untrusted packages; a missing store means no local publisher policy and
+  malformed, oversized, symlinked, or inconsistent stores fail closed. Trust
+  changes, rotations, revocations, imports, and rejected operations are audited.
+  The desktop shows evaluated trust states and the local publisher-root list
+  (read-only; managed through the CLI). This store is local mutable state and
+  does not change the local signer pin, installed versions, grants, or packages;
+  it is not public publisher identity verification, registry key distribution,
+  independent review, or marketplace policy.
 - Per-capability v1 request payload schemas enforced before dispatch and
   successful handler response schemas enforced before returning: read
   capabilities accept only an empty JSON object, `notifications.create` accepts
@@ -260,11 +281,11 @@ stable release exists yet.
   `recentCommits`, and other project fields are excluded and rejected by the
   response schema.
 - Rust guest SDK, plugin CLI, template, schemas, and developer documentation.
-- Trusted publisher identity, verified publisher rotation or revocation,
-  process-level isolation, cancellation or containment for timed-out handler
-  workers, marketplace distribution, and an independent external security review
-  remain outstanding. The reviewer packet is prepared, but no reviewer has
-  completed a report.
+- Public publisher identity and registry verification, trusted public
+  publisher-key distribution, process-level isolation, cancellation or
+  containment for timed-out handler workers, marketplace distribution, and an
+  independent external security review remain outstanding. The reviewer packet
+  is prepared, but no reviewer has completed a report.
 
 ### Release engineering
 

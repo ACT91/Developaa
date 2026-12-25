@@ -45,7 +45,10 @@ The generated project contains:
 | `package/plugin.wasm` | Created by `plugin build` |
 | `dist/` | Created by `plugin build` for the `.dap` output |
 
-The publisher string is a display label, not a verified identity.
+The publisher string is a display label, not a verified identity. Pass the
+optional `--publisher-id dev.example.publisher` to record a stable reverse-DNS
+`publisherId` used only for matching an explicitly configured local publisher
+trust store.
 
 ## 2. Implement the plugin
 
@@ -152,10 +155,14 @@ rejected before install.
 developaa plugin keygen ../hello-plugin/developer.key
 ```
 
-The key is an unencrypted Ed25519 private key. Keep it out of source control and
-back it up. The key ID is derived from the public key. Signing proves possession
-of this key and integrity of the manifest and declared hashes; it does not prove
-publisher identity.
+The generated developer key file contains the `keyId` (derived from the 32-byte
+Ed25519 public key) and the public key; use those values with
+`plugin publisher-trust trust-root` when you deliberately want to trust that
+publisher root. The key is an unencrypted Ed25519 private key. Keep it out of
+source control and back it up. The key ID is derived from the public key.
+Signing proves possession of this key and integrity of the manifest and declared
+hashes; it does not prove publisher identity. Optional explicit local publisher
+trust is separate from local signing and is described in section 9.
 
 Sign the package as a new archive:
 
@@ -264,7 +271,63 @@ Without `--to`, rollback selects the newest installed version that is not active
 An update failure leaves the previous active version usable. Rollback is not a
 download: only versions already present in the local store can be activated.
 
-## 9. Inspect the audit log and uninstall
+## 9. Optional local publisher trust
+
+A package may declare `publisherId`. To make install and update require that
+identifier to match a key you explicitly trust, configure the separate local
+trust store:
+
+```sh
+developaa plugin publisher-trust trust-root dev.example.publisher \
+  --key-id ed25519:<16-hex-key-id> \
+  --public-key <64-hex-public-key>
+developaa plugin publisher-trust list
+```
+
+The trust store defaults to `<data-dir>/publisher-trust.json`; pass the global
+`--publisher-trust-store <FILE>` option to use another file. It is separate
+from the plugin store and from the local signer pin. Replacing an existing root
+requires `--replace`.
+
+To rotate a publisher key, create an offline dual-signed record from the old and
+new developer keys, then import it after reviewing both keys:
+
+```sh
+developaa plugin publisher-trust rotate dev.example.publisher \
+  --previous-key old.key --next-key new.key --output rotation.json
+developaa plugin publisher-trust import rotation.json
+```
+
+To revoke a key, create and import a signed revocation record:
+
+```sh
+developaa plugin publisher-trust revoke dev.example.publisher \
+  --signer-key new.key \
+  --revoked-key-id ed25519:<16-hex-key-id> \
+  --revoked-public-key <64-hex-public-key> \
+  --reason "key compromise" --output revocation.json
+developaa plugin publisher-trust import revocation.json
+```
+
+Creating records does not change local trust; `import` verifies them offline and
+updates only the local trust store. Keeping a publisher's rotation and revocation
+records current is a manual local responsibility; there is no network, registry,
+or public publisher verification. Once the publisher is trusted, install/update
+accept only its current active key with the matching `publisherId` (`verified`),
+reject unrelated or unsigned packages declaring that publisher (`untrusted`),
+publisher-ID mismatches (`mismatch`), rotated predecessor keys on new installs or
+updates (`rotated`), and revoked keys (`revoked`). A rotated predecessor already
+installed may still run or be restored by rollback. Packages with no matching
+local publisher policy remain `unverified` and keep the local side-loading rules.
+A malformed trust store fails closed.
+
+Local publisher trust and the local signer pin are separate decisions. A
+rotation or imported revocation record does not change the pin; if a plugin ID
+already has a pin, replacing it still requires `plugin trust-signer` on the
+package signed by the new key. `plugin publisher-trust remove <publisher-id>`
+removes the local entry and its records.
+
+## 10. Inspect the audit log and uninstall
 
 ```sh
 developaa plugin audit --limit 50
@@ -275,22 +338,28 @@ developaa plugin uninstall dev.example.hello 0.1.0
 
 The audit log is local JSON Lines in `<plugin-store>/.state/audit.log`. It records
 installs, updates, rollbacks, enable/disable, uninstalls, signer pin changes
-(`trust-signer`), run outcomes, and capability denials/failures. It rotates at
+(`trust-signer`), local publisher trust changes and imports, run outcomes, and
+capability denials/failures. It rotates at
 1 MiB and is not tamper-resistant external evidence. Uninstall removes the
 selected version and its grants; removing the last installed version of a
 plugin also clears its local signer pin. Uninstall does not remove the plugin's
 source project or your signing key.
 
-## 10. Use the desktop Extensions view
+## 11. Use the desktop Extensions view
 
 Open **Extensions** in the desktop app. The view supports local packages only:
 
-1. Choose a `.dap` file to inspect its manifest and signature status.
+1. Choose a `.dap` file to inspect its manifest, signature status, and local
+   publisher trust status (`verified`, `unverified`, `untrusted`, `rotated`,
+   `revoked`, or `mismatch`).
 2. Review each requested capability. A local signature warning is shown; do not
-   treat a local signature as publisher verification.
+   treat a local signature or local publisher trust entry as independent review
+   or public publisher verification.
 3. Install with only the capabilities you approve.
 4. Run the active version, enable or disable it, make another installed version
-   active, uninstall a version, or export recent audit events.
+   active, uninstall a version, or export recent audit events. The Extensions
+   view also lists locally trusted publisher roots with active, rotated, and
+   revoked key summaries; manage those entries with the CLI commands above.
 
 When you inspect an update, capabilities granted to the active version are
 preselected if the new manifest still requests them. New or previously declined

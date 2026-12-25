@@ -15,7 +15,16 @@ mod trust;
 
 pub use audit::{append_audit_event, audit_log_path, read_audit_log, AuditEvent};
 pub use signing::{create_developer_key, sign_package, DeveloperKeyInfo, PluginSignature};
-pub use trust::{read_trusted_signer, trust_plugin_signer, TrustedSigner};
+pub use trust::{
+    create_key_revocation_record, create_key_rotation_record, default_publisher_trust_store_path,
+    import_publisher_trust_record, publisher_trust_status, publisher_trust_summaries,
+    read_publisher_trust_record, read_publisher_trust_store, read_trusted_signer,
+    remove_trusted_publisher, trust_plugin_signer, trust_publisher_root,
+    verify_publisher_for_execution, verify_publisher_for_install, write_publisher_trust_record,
+    KeyRevocationRecord, KeyRotationRecord, PublisherTrustRecord, PublisherTrustState,
+    PublisherTrustStatus, PublisherTrustStore, PublisherTrustSummary, TrustedPublisher,
+    TrustedSigner,
+};
 
 pub use signing::verify_signature as verify_plugin_signature;
 
@@ -85,6 +94,8 @@ pub enum PluginError {
         expected: String,
         actual: String,
     },
+    #[error("publisher trust check failed: {0}")]
+    PublisherTrustRejected(String),
 }
 
 pub type Result<T> = std::result::Result<T, PluginError>;
@@ -100,6 +111,11 @@ pub struct PluginManifest {
     pub description: Option<String>,
     pub version: String,
     pub publisher: String,
+    /// Stable reverse-DNS publisher identity used only when the developer
+    /// explicitly trusts a matching publisher root in the separate local
+    /// publisher trust store. Absent on legacy packages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub publisher_id: Option<String>,
     pub api_version: String,
     pub runtime: String,
     pub entrypoint: String,
@@ -465,6 +481,10 @@ fn validate_manifest(manifest: &PluginManifest, archive_names: &BTreeSet<String>
         || manifest.publisher.trim().is_empty()
         || manifest.publisher.len() > 120
         || manifest
+            .publisher_id
+            .as_deref()
+            .is_some_and(|publisher_id| !valid_publisher_id(publisher_id))
+        || manifest
             .description
             .as_ref()
             .is_some_and(|value| value.len() > 500)
@@ -631,6 +651,12 @@ pub fn valid_plugin_id(id: &str) -> bool {
                     .bytes()
                     .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
         })
+}
+
+/// Publisher IDs use the same reverse-DNS shape as plugin IDs and are matched
+/// only against an explicitly configured local publisher trust store.
+pub fn valid_publisher_id(id: &str) -> bool {
+    valid_plugin_id(id)
 }
 
 fn valid_semver(version: &str) -> bool {
@@ -1111,11 +1137,31 @@ pub fn validate_capability_response(capability: &str, response: &serde_json::Val
 
 /// Validate and atomically install a `.dap` package into the local plugin store.
 /// The caller is responsible for obtaining user consent before invoking this.
+///
+/// Publisher trust is checked against the default local trust store path next
+/// to the plugin store. Untrusted side-loads remain allowed when no local
+/// publisher policy applies.
 pub fn install_package(
     package_path: impl AsRef<Path>,
     store_path: impl AsRef<Path>,
 ) -> Result<PathBuf> {
+    let trust_store_path = trust::default_publisher_trust_store_path(&store_path)?;
+    install_package_with_trust(package_path, store_path, trust_store_path)
+}
+
+/// Validate and atomically install a `.dap` package with an explicit local
+/// publisher trust store path.
+pub fn install_package_with_trust(
+    package_path: impl AsRef<Path>,
+    store_path: impl AsRef<Path>,
+    trust_store_path: impl AsRef<Path>,
+) -> Result<PathBuf> {
     let validated = validate_package(package_path)?;
+    trust::verify_publisher_for_install(
+        trust_store_path,
+        &validated.manifest,
+        validated.signature.as_ref(),
+    )?;
     let store_path = store_path.as_ref();
     fs::create_dir_all(store_path).map_err(|error| {
         PluginError::InvalidPackage(format!("cannot create plugin store: {error}"))
@@ -1184,6 +1230,18 @@ pub fn install_package_with_grants(
     store_path: impl AsRef<Path>,
     grants: BTreeSet<String>,
 ) -> Result<PathBuf> {
+    let trust_store_path = trust::default_publisher_trust_store_path(&store_path)?;
+    install_package_with_grants_and_trust(package_path, store_path, trust_store_path, grants)
+}
+
+/// Validate and install a package with explicit permission grants and an
+/// explicit local publisher trust store path.
+pub fn install_package_with_grants_and_trust(
+    package_path: impl AsRef<Path>,
+    store_path: impl AsRef<Path>,
+    trust_store_path: impl AsRef<Path>,
+    grants: BTreeSet<String>,
+) -> Result<PathBuf> {
     let store_path = store_path.as_ref().to_path_buf();
     let validated = validate_package(package_path.as_ref())?;
     let previous_trusted_signer = trust::read_trusted_signer(&store_path, &validated.manifest.id)?;
@@ -1205,7 +1263,7 @@ pub fn install_package_with_grants(
             "installing another version of an installed plugin requires a signed package".into(),
         ));
     }
-    let installed = install_package(package_path, &store_path)?;
+    let installed = install_package_with_trust(package_path, &store_path, trust_store_path)?;
     let permissions = PluginPermissions {
         granted_capabilities: grants,
     };
@@ -2990,6 +3048,15 @@ mod tests {
     }
 
     fn write_package_version(path: &Path, version: &str, correct_hash: bool) {
+        write_package_version_for_publisher(path, version, None, correct_hash);
+    }
+
+    fn write_package_version_for_publisher(
+        path: &Path,
+        version: &str,
+        publisher_id: Option<&str>,
+        correct_hash: bool,
+    ) {
         use std::io::Write;
         let wasm = b"\0asm\x01\0\0\0";
         let mut hash = format!("{:x}", Sha256::digest(wasm));
@@ -2997,13 +3064,16 @@ mod tests {
             let replacement = if &hash[0..1] == "0" { "1" } else { "0" };
             hash.replace_range(0..1, replacement);
         }
-        let manifest = serde_json::json!({
+        let mut manifest = serde_json::json!({
             "manifestVersion": "1", "id": "example.test", "name": "Test",
             "version": version, "publisher": "Developaa", "apiVersion": "1",
             "runtime": "wasm32-wasip2", "entrypoint": "plugin.wasm",
             "capabilities": [{"id":"workspace.projects.read", "version":"1"}],
             "files": {"plugin.wasm": hash}
         });
+        if let Some(publisher_id) = publisher_id {
+            manifest["publisherId"] = serde_json::Value::String(publisher_id.to_string());
+        }
         let file = File::create(path).unwrap();
         let mut archive = zip::ZipWriter::new(file);
         archive
@@ -3095,6 +3165,7 @@ mod tests {
             description: None,
             version: version.into(),
             publisher: "Developaa".into(),
+            publisher_id: None,
             api_version: "1".into(),
             runtime: "wasm32-wasip2".into(),
             entrypoint: "plugin.wasm".into(),
@@ -3350,6 +3421,411 @@ mod tests {
         let repaired = trust_plugin_signer(&signed, &store).unwrap();
         assert_eq!(repaired.key_id, pinned.key_id);
         assert!(install_package(&signed, &store).is_ok());
+    }
+
+    #[test]
+    fn publisher_trust_store_distinguishes_verified_roots_from_side_loads() {
+        let directory = tempfile::tempdir().unwrap();
+        let trust_store = directory.path().join("publisher-trust.json");
+        let store = directory.path().join("plugins");
+        let publisher_id = "dev.example.publisher";
+        let key_a = directory.path().join("publisher-a.key");
+        let key_b = directory.path().join("publisher-b.key");
+        let key_a_info = create_developer_key(&key_a).unwrap();
+        let key_b_info = create_developer_key(&key_b).unwrap();
+
+        let unsigned = directory.path().join("unsigned.dap");
+        write_package_version_for_publisher(&unsigned, "1.0.0", Some(publisher_id), true);
+        let signed_a = directory.path().join("signed-a.dap");
+        let signed_b = directory.path().join("signed-b.dap");
+        sign_package(&unsigned, &key_a, &signed_a).unwrap();
+        sign_package(&unsigned, &key_b, &signed_b).unwrap();
+        let legacy_unsigned = directory.path().join("legacy.dap");
+        write_package_version_for_publisher(&legacy_unsigned, "1.0.0", None, true);
+        let legacy_signed = directory.path().join("legacy-signed.dap");
+        sign_package(&legacy_unsigned, &key_a, &legacy_signed).unwrap();
+        let other_unsigned = directory.path().join("other.dap");
+        write_package_version_for_publisher(
+            &other_unsigned,
+            "1.0.0",
+            Some("dev.other.publisher"),
+            true,
+        );
+        let other_signed = directory.path().join("other-signed.dap");
+        sign_package(&other_unsigned, &key_a, &other_signed).unwrap();
+
+        let trusted_a = validate_package(&signed_a).unwrap();
+        let trusted_b = validate_package(&signed_b).unwrap();
+        let unsigned_package = validate_package(&unsigned).unwrap();
+        let legacy_package = validate_package(&legacy_signed).unwrap();
+        let other_package = validate_package(&other_signed).unwrap();
+
+        assert_eq!(
+            publisher_trust_status(
+                &trust_store,
+                &trusted_a.manifest,
+                trusted_a.signature.as_ref()
+            )
+            .unwrap()
+            .state,
+            PublisherTrustState::Unverified
+        );
+        assert!(trust_publisher_root(
+            &trust_store,
+            publisher_id,
+            &key_a_info.key_id,
+            &key_b_info.public_key,
+            false
+        )
+        .is_err());
+        let trusted = trust_publisher_root(
+            &trust_store,
+            publisher_id,
+            &key_a_info.key_id,
+            &key_a_info.public_key,
+            false,
+        )
+        .unwrap();
+        assert_eq!(trusted.root_key_id, key_a_info.key_id);
+        assert!(trust_publisher_root(
+            &trust_store,
+            publisher_id,
+            &key_a_info.key_id,
+            &key_a_info.public_key,
+            false
+        )
+        .is_err());
+
+        assert_eq!(
+            publisher_trust_status(
+                &trust_store,
+                &trusted_a.manifest,
+                trusted_a.signature.as_ref()
+            )
+            .unwrap()
+            .state,
+            PublisherTrustState::Verified
+        );
+        assert_eq!(
+            publisher_trust_status(
+                &trust_store,
+                &trusted_b.manifest,
+                trusted_b.signature.as_ref()
+            )
+            .unwrap()
+            .state,
+            PublisherTrustState::Untrusted
+        );
+        assert_eq!(
+            publisher_trust_status(
+                &trust_store,
+                &unsigned_package.manifest,
+                unsigned_package.signature.as_ref()
+            )
+            .unwrap()
+            .state,
+            PublisherTrustState::Untrusted
+        );
+        assert_eq!(
+            publisher_trust_status(
+                &trust_store,
+                &legacy_package.manifest,
+                legacy_package.signature.as_ref()
+            )
+            .unwrap()
+            .state,
+            PublisherTrustState::Mismatch
+        );
+        assert_eq!(
+            publisher_trust_status(
+                &trust_store,
+                &other_package.manifest,
+                other_package.signature.as_ref()
+            )
+            .unwrap()
+            .state,
+            PublisherTrustState::Mismatch
+        );
+
+        let grants = BTreeSet::from(["workspace.projects.read".into()]);
+        install_package_with_grants_and_trust(&signed_a, &store, &trust_store, grants.clone())
+            .unwrap();
+        let rejected =
+            install_package_with_grants_and_trust(&signed_b, &store, &trust_store, grants.clone())
+                .unwrap_err();
+        assert!(matches!(
+            rejected,
+            PluginError::PublisherTrustRejected(detail)
+                if detail.contains("not its current trusted key")
+        ));
+        assert_eq!(
+            installed_plugin_versions(&store, "example.test").unwrap(),
+            vec!["1.0.0".to_string()]
+        );
+        assert_eq!(
+            read_trusted_signer(&store, "example.test")
+                .unwrap()
+                .unwrap()
+                .key_id,
+            key_a_info.key_id
+        );
+
+        let side_load_store = directory.path().join("side-load-plugins");
+        let missing_trust_store = directory.path().join("missing-trust.json");
+        install_package_with_trust(&signed_b, &side_load_store, &missing_trust_store).unwrap();
+        assert!(!missing_trust_store.exists());
+
+        fs::write(&trust_store, b"{ not valid json").unwrap();
+        assert!(matches!(
+            publisher_trust_status(
+                &trust_store,
+                &trusted_a.manifest,
+                trusted_a.signature.as_ref()
+            ),
+            Err(PluginError::InvalidPackage(_))
+        ));
+        assert!(matches!(
+            install_package_with_trust(
+                &signed_a,
+                directory.path().join("malformed-store"),
+                &trust_store
+            ),
+            Err(PluginError::InvalidPackage(_))
+        ));
+    }
+
+    #[test]
+    fn publisher_key_rotation_and_revocation_chain_is_enforced() {
+        let directory = tempfile::tempdir().unwrap();
+        let trust_store = directory.path().join("publisher-trust.json");
+        let store = directory.path().join("plugins");
+        let publisher_id = "dev.example.publisher";
+        let key_a = directory.path().join("root.key");
+        let key_b = directory.path().join("next.key");
+        let key_c = directory.path().join("unrelated.key");
+        let key_a_info = create_developer_key(&key_a).unwrap();
+        let key_b_info = create_developer_key(&key_b).unwrap();
+        let _key_c_info = create_developer_key(&key_c).unwrap();
+        trust_publisher_root(
+            &trust_store,
+            publisher_id,
+            &key_a_info.key_id,
+            &key_a_info.public_key,
+            false,
+        )
+        .unwrap();
+
+        let first_unsigned = directory.path().join("first.dap");
+        write_package_version_for_publisher(&first_unsigned, "1.0.0", Some(publisher_id), true);
+        let first_signed = directory.path().join("first-signed.dap");
+        sign_package(&first_unsigned, &key_a, &first_signed).unwrap();
+        let second_unsigned = directory.path().join("second.dap");
+        write_package_version_for_publisher(&second_unsigned, "2.0.0", Some(publisher_id), true);
+        let second_root_signed = directory.path().join("second-root-signed.dap");
+        let second_next_signed = directory.path().join("second-next-signed.dap");
+        sign_package(&second_unsigned, &key_a, &second_root_signed).unwrap();
+        sign_package(&second_unsigned, &key_b, &second_next_signed).unwrap();
+
+        let first = validate_package(&first_signed).unwrap();
+        let second_root = validate_package(&second_root_signed).unwrap();
+        let second_next = validate_package(&second_next_signed).unwrap();
+        let grants = BTreeSet::from(["workspace.projects.read".into()]);
+        install_package_with_grants_and_trust(&first_signed, &store, &trust_store, grants.clone())
+            .unwrap();
+        assert_eq!(
+            verify_publisher_for_install(
+                &trust_store,
+                &second_root.manifest,
+                second_root.signature.as_ref()
+            )
+            .unwrap()
+            .state,
+            PublisherTrustState::Verified
+        );
+
+        let rotation = create_key_rotation_record(publisher_id, &key_a, &key_b).unwrap();
+        let rotation_path = directory.path().join("rotation.json");
+        write_publisher_trust_record(&rotation_path, &rotation).unwrap();
+        let (imported, publisher) =
+            import_publisher_trust_record(&trust_store, &rotation_path).unwrap();
+        assert_eq!(imported.record_type(), "keyRotation");
+        assert_eq!(publisher.records.len(), 1);
+        let summaries = publisher_trust_summaries(&trust_store).unwrap();
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(
+            summaries[0].active_key_id.as_deref(),
+            Some(key_b_info.key_id.as_str())
+        );
+        assert_eq!(
+            summaries[0].rotated_key_ids,
+            vec![key_a_info.key_id.clone()]
+        );
+        assert!(summaries[0].revoked_key_ids.is_empty());
+
+        assert!(matches!(
+            verify_publisher_for_install(
+                &trust_store,
+                &second_root.manifest,
+                second_root.signature.as_ref()
+            ),
+            Err(PluginError::PublisherTrustRejected(detail)) if detail.contains("has been rotated")
+        ));
+        assert_eq!(
+            verify_publisher_for_install(
+                &trust_store,
+                &second_next.manifest,
+                second_next.signature.as_ref()
+            )
+            .unwrap()
+            .state,
+            PublisherTrustState::Verified
+        );
+        assert_eq!(
+            verify_publisher_for_execution(&trust_store, &first.manifest, first.signature.as_ref())
+                .unwrap()
+                .state,
+            PublisherTrustState::Rotated
+        );
+
+        let pin_mismatch = install_package_with_grants_and_trust(
+            &second_next_signed,
+            &store,
+            &trust_store,
+            grants.clone(),
+        )
+        .unwrap_err();
+        assert!(matches!(pin_mismatch, PluginError::SignerMismatch { .. }));
+        assert_eq!(
+            read_trusted_signer(&store, "example.test")
+                .unwrap()
+                .unwrap()
+                .key_id,
+            key_a_info.key_id
+        );
+        trust_plugin_signer(&second_next_signed, &store).unwrap();
+        install_package_with_grants_and_trust(&second_next_signed, &store, &trust_store, grants)
+            .unwrap();
+        assert_eq!(
+            read_trusted_signer(&store, "example.test")
+                .unwrap()
+                .unwrap()
+                .key_id,
+            key_b_info.key_id
+        );
+
+        let bad_revocation = create_key_revocation_record(
+            publisher_id,
+            &key_c,
+            &key_b_info.key_id,
+            &key_b_info.public_key,
+            "unrelated signer",
+        )
+        .unwrap();
+        let bad_revocation_path = directory.path().join("bad-revocation.json");
+        write_publisher_trust_record(&bad_revocation_path, &bad_revocation).unwrap();
+        assert!(import_publisher_trust_record(&trust_store, &bad_revocation_path).is_err());
+        assert_eq!(
+            publisher_trust_summaries(&trust_store).unwrap()[0].record_count,
+            1
+        );
+
+        let revoke_next = create_key_revocation_record(
+            publisher_id,
+            &key_a,
+            &key_b_info.key_id,
+            &key_b_info.public_key,
+            "retired signing key",
+        )
+        .unwrap();
+        let revoke_next_path = directory.path().join("revoke-next.json");
+        write_publisher_trust_record(&revoke_next_path, &revoke_next).unwrap();
+        import_publisher_trust_record(&trust_store, &revoke_next_path).unwrap();
+        let summaries = publisher_trust_summaries(&trust_store).unwrap();
+        assert!(summaries[0].active_key_id.is_none());
+        assert_eq!(
+            summaries[0].revoked_key_ids,
+            vec![key_b_info.key_id.clone()]
+        );
+        assert!(matches!(
+            verify_publisher_for_execution(
+                &trust_store,
+                &second_next.manifest,
+                second_next.signature.as_ref()
+            ),
+            Err(PluginError::PublisherTrustRejected(detail)) if detail.contains("is revoked")
+        ));
+        assert_eq!(
+            verify_publisher_for_execution(&trust_store, &first.manifest, first.signature.as_ref())
+                .unwrap()
+                .state,
+            PublisherTrustState::Rotated
+        );
+
+        let revoke_root = create_key_revocation_record(
+            publisher_id,
+            &key_a,
+            &key_a_info.key_id,
+            &key_a_info.public_key,
+            "retired publisher root",
+        )
+        .unwrap();
+        let revoke_root_path = directory.path().join("revoke-root.json");
+        write_publisher_trust_record(&revoke_root_path, &revoke_root).unwrap();
+        import_publisher_trust_record(&trust_store, &revoke_root_path).unwrap();
+        assert!(matches!(
+            verify_publisher_for_execution(
+                &trust_store,
+                &first.manifest,
+                first.signature.as_ref()
+            ),
+            Err(PluginError::PublisherTrustRejected(detail)) if detail.contains("is revoked")
+        ));
+        assert!(remove_trusted_publisher(&trust_store, publisher_id).unwrap());
+        assert!(!remove_trusted_publisher(&trust_store, publisher_id).unwrap());
+        assert_eq!(
+            publisher_trust_status(&trust_store, &first.manifest, first.signature.as_ref())
+                .unwrap()
+                .state,
+            PublisherTrustState::Unverified
+        );
+    }
+
+    #[test]
+    fn publisher_trust_records_fail_closed_when_tampered() {
+        let directory = tempfile::tempdir().unwrap();
+        let trust_store = directory.path().join("publisher-trust.json");
+        let publisher_id = "dev.example.publisher";
+        let key_a = directory.path().join("root.key");
+        let key_b = directory.path().join("next.key");
+        let key_a_info = create_developer_key(&key_a).unwrap();
+        let _key_b_info = create_developer_key(&key_b).unwrap();
+        trust_publisher_root(
+            &trust_store,
+            publisher_id,
+            &key_a_info.key_id,
+            &key_a_info.public_key,
+            false,
+        )
+        .unwrap();
+
+        let rotation = create_key_rotation_record(publisher_id, &key_a, &key_b).unwrap();
+        let mut tampered = serde_json::to_value(&rotation).unwrap();
+        let signature = tampered["previousSignature"].as_str().unwrap();
+        let replacement = if signature.starts_with('0') { "1" } else { "0" };
+        tampered["previousSignature"] =
+            serde_json::Value::String(format!("{replacement}{}", &signature[1..]));
+        let tampered_path = directory.path().join("tampered-rotation.json");
+        fs::write(
+            &tampered_path,
+            serde_json::to_vec_pretty(&tampered).unwrap(),
+        )
+        .unwrap();
+        assert!(read_publisher_trust_record(&tampered_path).is_err());
+        assert!(import_publisher_trust_record(&trust_store, &tampered_path).is_err());
+        assert_eq!(
+            publisher_trust_summaries(&trust_store).unwrap()[0].record_count,
+            0
+        );
     }
 
     #[test]

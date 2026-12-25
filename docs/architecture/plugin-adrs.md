@@ -54,8 +54,8 @@ manifest and declared hashes, not ZIP metadata.
 its declared file hashes, and writes a new archive. The host verifies the
 signature before install and when reading an installed package. The signature
 key is self-asserted; it provides integrity and proves possession of the local
-key, not publisher identity. Local signer pinning and explicit replacement are
-described in ADR-006.
+key, not publisher identity. Local signer pinning and explicit replacement, plus
+separate explicit local publisher trust, are described in ADR-006.
 
 ## ADR-003: Manifest and capability versions
 
@@ -162,10 +162,38 @@ store can replace it, and the pin does not re-check rollback or run of versions
 that were already installed.
 
 The public key travels inside the signature record, so any key can sign any
-publisher string. Local pinning is not publisher authentication. Trusted
-publisher-key distribution, verified publisher rotation, revocation, and
-marketplace signer policy remain unimplemented and are required before external
-distribution.
+publisher string. Local pinning is not publisher authentication.
+
+A package can also declare an optional reverse-DNS `publisherId`. The host
+evaluates it offline against a separate local publisher trust store
+(`publisher-trust.json` by default next to the plugin store, or the documented
+CLI override). `plugin publisher-trust trust-root` records an explicit local
+root key after verifying that `keyId` derives from the public key; an existing
+root is replaced only with `--replace`. `plugin publisher-trust rotate` creates
+an offline dual-signed rotation record between a previous and next key, and
+`plugin publisher-trust revoke` creates a signed revocation record. `import`
+verifies these records offline before appending them: the publisher must already
+be locally trusted, rotations must continue from the active key without reusing
+keys, revocations must be signed by the trusted root or current active key, and
+revoking the root revokes the chain. `list` and `remove` inspect and remove
+local entries. Creating or importing records never changes installed versions,
+grants, or the local signer pin; a new signer still requires an explicit
+`plugin trust-signer` replacement when a pin exists.
+
+Evaluation yields `verified` (trusted publisher, matching `publisherId`, current
+active key), `unverified` (no local publisher policy matches, preserving local
+side-loads), `untrusted` (declares a trusted publisher but is unsigned or signed
+by a non-current/unrelated key), `rotated` (trusted rotated predecessor key),
+`revoked`, or `mismatch` (signing key belongs to a trusted publisher but the
+manifest omits or declares another `publisherId`). Install and update allow
+`verified` and `unverified`; run and rollback additionally allow `rotated` for
+already-installed packages. `untrusted`, `mismatch`, and `revoked` are rejected,
+and `rotated` is rejected for new installs and updates. A missing store means
+no local publisher policy; malformed, oversized, symlinked, or inconsistent
+store data fails closed. Trust decisions and failures are audited locally. This
+store is explicit local mutable state, not public publisher identity
+verification, registry key distribution, independent review, or marketplace
+signer policy, and those external pieces remain unimplemented.
 
 ## ADR-007: UI contributions
 
@@ -179,17 +207,19 @@ usability review.
 ## External preview security gate
 
 Current coverage includes package path/hash validation, local signature
-verification, local signer pinning and explicit replacement, grant checks,
-payload limits, schema smoke checks, audit-log
-writes, active-version rollback, fuel exhaustion, rejection of components that
-reserve or grow past the memory cap, the guest wall-clock timeout, oversized
-output, guest traps, missing and malformed exports, empty filesystem preopens,
-blocked TCP socket creation, denied, failed, timed-out, and panicking capability
-handlers, malformed capability payloads, invalid request and response shapes,
-the per-invocation host-call quota, and an end-to-end signed
-install/run/update/rollback/uninstall path. The runtime
-fixtures are in-process WAT components, not compiled third-party guests or an
-external review. Before an external preview, add process-level isolation or
-equivalent containment, cancellation/containment for timed-out handler workers,
-trusted publisher-key distribution and revocation, and an external security
-review.
+verification, local signer pinning and explicit replacement, explicit local
+publisher root trust with offline-verified rotation and revocation records and
+fail-closed trust enforcement, grant checks, payload limits, schema smoke
+checks, audit-log writes, active-version rollback, fuel exhaustion, rejection of
+components that reserve or grow past the memory cap, the guest wall-clock
+timeout, oversized output, guest traps, missing and malformed exports, empty
+filesystem preopens, blocked TCP socket creation, denied, failed, timed-out, and
+panicking capability handlers, malformed capability payloads, invalid request
+and response shapes, the per-invocation host-call quota, and an end-to-end
+signed install/run/update/rollback/uninstall path plus a scaffolded publisher
+trust workflow. The runtime fixtures are in-process WAT components, not
+compiled third-party guests or an external review. Before an external preview,
+add process-level isolation or equivalent containment,
+cancellation/containment for timed-out handler workers, public/registry
+publisher identity and key distribution beyond the local trust store, and an
+external security review.

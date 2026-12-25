@@ -30,6 +30,16 @@ Approval rules:
   version. A signed install or update must also match the plugin ID's local
   pinned signer unless the developer explicitly replaces it with
   `plugin trust-signer`.
+- An optional manifest `publisherId` is evaluated separately against the local
+  publisher trust store. Install/update reject packages declaring a locally
+  trusted publisher without its current active key signature, packages signed
+  by a trusted publisher key with a different or missing `publisherId`, rotated
+  predecessor keys, revoked keys, and a malformed trust store; run/rollback also
+  reject untrusted, mismatched, and revoked keys but still allow rotated
+  predecessors for already-installed versions. Packages with no matching local
+  publisher entry remain side-loadable under the local signature and signer-pin
+  rules. Local publisher trust is explicit local mutable state, not public
+  publisher verification or independent review.
 - Updates preserve grants for capabilities that remain requested. Newly
   requested capabilities require approval and are reported separately.
   Capabilities that were requested before but declined remain declined.

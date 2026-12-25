@@ -78,10 +78,13 @@ until `plugin trust-signer` explicitly replaces the pin. The first version of a
 plugin may be side-loaded unsigned; installing another version requires a
 signature. Update, rollback, and a local lifecycle audit log are implemented.
 Local signatures and pins prove integrity and local key continuity, not
-publisher identity; trusted publisher verification, revocation, registry
-distribution, and marketplace features are not available. See the
-[plugin developer guide](docs/plugins/README.md) for the scaffold, packaging,
-signing, install, and testing workflow.
+publisher identity. A package may also declare an optional `publisherId` that is
+evaluated offline against a separate local publisher trust store: explicit local
+publisher roots, dual-signed key-rotation records, and signed key-revocation
+records. This store is explicit local mutable state, not public publisher
+verification, registry distribution, independent review, or a marketplace. See
+the [plugin developer guide](docs/plugins/README.md) for the scaffold, packaging,
+signing, local publisher trust, install, and testing workflow.
 
 ## Releases and local data
 

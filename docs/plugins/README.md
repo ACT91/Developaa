@@ -18,6 +18,10 @@ Implemented locally:
 - `.dap` package validation, deterministic package archives, SHA-256 file
   integrity, local Ed25519 signing, and local per-plugin signer pinning with
   explicit `plugin trust-signer` replacement;
+- a separate local publisher trust store for optional manifest `publisherId`
+  values: explicit local publisher root trust, offline dual-signed key-rotation
+  records, signed key-revocation records, fail-closed verification, and
+  trust-state display in the CLI and desktop;
 - per-capability grants, update/rollback, enable/disable, uninstall, and a local
   audit log;
 - a Wasmtime/WASI Preview 2 host with fuel, memory, payload, guest
@@ -31,8 +35,9 @@ Implemented locally:
 Not implemented:
 
 - a public crate or npm package for the SDK;
-- trusted publisher keys, publisher identity verification, verified publisher
-  key rotation or revocation, and marketplace signer policy;
+- public publisher identity or registry verification, public publisher-key
+  distribution, and marketplace signer policy (the local publisher trust store
+  is explicit local state, not a registry);
 - a registry, marketplace, install links, update checks, or ratings;
 - process-level isolation, cancellation or containment of a timed-out
   host-handler worker, or an external security review;
@@ -44,8 +49,21 @@ signed by a key in the package. It does not prove who the publisher is, and any
 key can sign any publisher string. After the first signed install, the plugin ID
 is pinned locally to that key; installs and updates from another key fail until
 you explicitly run `plugin trust-signer` with a signed package. The pin is local
-mutable state, not a trusted publisher identity or revocation list. Treat
-packages as untrusted local code and grant only capabilities you understand.
+mutable state, not a trusted publisher identity or revocation list.
+
+Independently, a package may declare an optional reverse-DNS `publisherId`.
+`plugin publisher-trust trust-root` records an explicitly trusted local
+publisher root key in a separate `publisher-trust.json` store, separate from the
+plugin store and signer pin. Offline `rotate` and `revoke` records are
+dual-signed or signed with publisher keys, verified on `import`, and evaluated
+locally to `verified`, `unverified`, `untrusted`, `rotated`, `revoked`, or
+`mismatch`. Packages from a locally trusted publisher must match its current
+active key and declared publisher ID for install/update; revoked/mismatched keys
+are rejected, while rotated predecessor keys only remain runnable/rollbackable
+for already-installed packages. Local trust state fails closed when malformed and
+is never public publisher verification, independent review, or marketplace
+policy. Treat packages as untrusted local code and grant only capabilities you
+understand.
 
 ## Quick start
 
@@ -92,8 +110,9 @@ The implementation boundary is described in
 [Plugin architecture](../architecture/plugins.md) and
 [plugin decisions](../architecture/plugin-adrs.md). The machine-readable
 contracts are the [manifest schema](../../schemas/plugins/manifest-v1.schema.json),
-[capability schema](../../schemas/plugins/capability-v1.schema.json), and
-[signature schema](../../schemas/plugins/signature-v1.schema.json).
+[capability schema](../../schemas/plugins/capability-v1.schema.json),
+[signature schema](../../schemas/plugins/signature-v1.schema.json), and
+[publisher trust schema](../../schemas/plugins/publisher-trust-v1.schema.json).
 
 ## What a plugin can do today
 
@@ -126,8 +145,9 @@ attempts fail before handler dispatch, and only the first excess call is audited
 
 The plugin platform is not ready for third-party distribution until it has:
 
-- trusted publisher-key distribution, verified rotation/revocation, and signer
-  policy;
+- a public publisher identity and key-distribution service, plus registry and
+  marketplace signer policy (explicit local publisher roots, rotation, and
+  revocation exist only as local trust state);
 - an external security review;
 - process-level isolation or equivalent containment, plus cancellation or
   containment for timed-out host-handler workers;
