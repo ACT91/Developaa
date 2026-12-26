@@ -15,6 +15,12 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Progress } from "../components/ui/progress";
 import { healthTone, relativeTime, shortPath } from "../lib/format";
+import {
+  countDiagnosticCoverage,
+  coverageLabel,
+  coverageSentence,
+  dashboardDiagnosticsEmptyCopy,
+} from "../lib/coverage";
 import type { PriorityIssue, Severity, View } from "../lib/types";
 import { cn } from "../lib/utils";
 import {
@@ -164,10 +170,35 @@ export function DashboardView({
   const changes = totalGitChanges(dashboard.projects);
   const bridges = collectIdeBridges(dashboard.projects);
   const recent = recentProject(dashboard.projects);
-  const tone = healthTone(dashboard.averageHealth);
-  const health = healthLabel(dashboard.averageHealth);
+  const coverage = countDiagnosticCoverage(dashboard.projects);
+  const averageHealth = dashboard.averageHealth;
+  const tone =
+    averageHealth !== undefined ? healthTone(averageHealth) : undefined;
+  const health = averageHealth !== undefined ? healthLabel(averageHealth) : null;
+  const healthCoverageDetail =
+    coverage.total === 0
+      ? "No workspaces"
+      : coverage.current === 0
+        ? coverage.stale > 0
+          ? "Stored diagnostics are stale"
+          : "No diagnostics collected"
+        : `${coverage.current} of ${coverage.total} with current diagnostics`;
   const maxSignal = signals[0]?.[1] ?? 1;
   const diagnosticsCount = dashboard.totalErrors + dashboard.totalWarnings;
+  const diagnosticsTone =
+    dashboard.totalErrors > 0
+      ? "error"
+      : coverage.current === 0
+        ? "default"
+        : "success";
+  const diagnosticsDetail =
+    coverage.current === 0
+      ? coverage.stale > 0
+        ? "Stale stored diagnostics"
+        : "Not collected yet"
+      : `${dashboard.totalWarnings} ${
+          dashboard.totalWarnings === 1 ? "warning" : "warnings"
+        }`;
 
   return (
     <div className="dashboard-view mx-auto w-full max-w-[1800px] p-3">
@@ -187,11 +218,12 @@ export function DashboardView({
             value: `${dashboard.totalErrors} ${
               dashboard.totalErrors === 1 ? "error" : "errors"
             }`,
-            tone: dashboard.totalErrors > 0 ? "error" : "success",
-            detail: `${dashboard.totalWarnings} ${
-              dashboard.totalWarnings === 1 ? "warning" : "warnings"
-            }`,
-            detailTone: dashboard.totalWarnings > 0 ? "warning" : "default",
+            tone: diagnosticsTone,
+            detail: diagnosticsDetail,
+            detailTone:
+              coverage.current > 0 && dashboard.totalWarnings > 0
+                ? "warning"
+                : "default",
           },
           {
             label: "Working trees",
@@ -204,20 +236,30 @@ export function DashboardView({
           },
           {
             label: "Workspace health",
-            value: `${dashboard.averageHealth}/100`,
+            value:
+              averageHealth !== undefined
+                ? `${averageHealth}/100`
+                : "Not scored",
             tone:
-              tone === "good"
-                ? "success"
-                : tone === "fair"
-                  ? "warning"
-                  : "error",
-            detail: health,
+              tone === undefined
+                ? "default"
+                : tone === "good"
+                  ? "success"
+                  : tone === "fair"
+                    ? "warning"
+                    : "error",
+            detail:
+              health !== null
+                ? `${health} · ${healthCoverageDetail}`
+                : healthCoverageDetail,
             detailTone:
-              tone === "good"
-                ? "success"
-                : tone === "fair"
-                  ? "warning"
-                  : "error",
+              tone === undefined
+                ? "default"
+                : tone === "good"
+                  ? "success"
+                  : tone === "fair"
+                    ? "warning"
+                    : "error",
           },
         ]}
       />
@@ -268,11 +310,17 @@ export function DashboardView({
 
             {filteredIssues.length === 0 ? (
               <div className="dashboard-empty flex items-center gap-2 px-3 py-3 text-[11px] text-muted-foreground">
-                <TriangleAlert size={15} className="shrink-0 text-warning" />
+                <TriangleAlert
+                  size={15}
+                  className={cn(
+                    "shrink-0",
+                    coverage.current > 0 ? "text-warning" : "text-faint"
+                  )}
+                />
                 <span>
                   {normalizedQuery
                     ? "No diagnostics match your search."
-                    : "No actionable diagnostics. The connected workspaces are clean."}
+                    : dashboardDiagnosticsEmptyCopy(dashboard.projects)}
                 </span>
               </div>
             ) : (
@@ -424,7 +472,9 @@ export function DashboardView({
               <ul className="dashboard-project-list divide-y divide-line">
                 {projects.slice(0, 4).map((project) => {
                   const projectChanges = gitChangeCount(project.git);
-                  const projectTone = healthTone(project.analysis.healthScore);
+                  const score = project.analysis.healthScore;
+                  const projectTone =
+                    score !== undefined ? healthTone(score) : undefined;
                   return (
                     <li key={project.id}>
                       <Button
@@ -461,10 +511,15 @@ export function DashboardView({
                                 ? "tone-good text-success"
                                 : projectTone === "fair"
                                   ? "tone-fair text-warning"
-                                  : "tone-poor text-destructive"
+                                  : projectTone === "poor"
+                                    ? "tone-poor text-destructive"
+                                    : "tone-none text-faint"
                             )}
+                            title={coverageSentence(project.diagnosticCoverage)}
                           >
-                            {project.analysis.healthScore}
+                            {score !== undefined
+                              ? score
+                              : coverageLabel(project.diagnosticCoverage)}
                           </span>
                         </span>
                       </Button>

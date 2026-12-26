@@ -110,6 +110,10 @@ Publish with the documented methods:
 - `diagnostics/publish` — normalized diagnostics (file path relative to root
   when possible, severity `error`/`warning`/`information`/`hint`, message, line,
   column, optional code/source). Respect the 2,000 default and 5,000 cap.
+  Publishing over an IPC connection marks the workspace `connected` for that
+  connection; closing the connection marks its workspaces `stale` until the
+  connector reconnects and republishes. Reconnect and republish so coverage
+  becomes current again.
 - `git/publish` — repository flag, branch/upstream, ahead/behind counts,
   changed-file counts and paths (200-file cap), optional file details and
   recent-commit sample, and `collectedAt`. Do not send diffs or file contents.

@@ -362,6 +362,36 @@ version = "3.1.1"
   assert.match(workspaceId, /^ws-[a-f0-9]{20}$/);
   assert.equal(project.name, "demo-app");
 
+  log("Checking uncollected CLI diagnostics state");
+  const uncollectedDiagnostics = runCli([
+    "diagnostics",
+    "--runtime-file",
+    runtimeFile,
+  ]);
+  assert.equal(
+    uncollectedDiagnostics.status,
+    0,
+    uncollectedDiagnostics.stderr
+  );
+  assert.match(
+    uncollectedDiagnostics.stdout,
+    /No diagnostics collected yet\./
+  );
+  const uncollectedProjects = runCli([
+    "projects",
+    "--runtime-file",
+    runtimeFile,
+  ]);
+  assert.equal(uncollectedProjects.status, 0, uncollectedProjects.stderr);
+  assert.match(
+    uncollectedProjects.stdout,
+    /no health score \(not collected\)/
+  );
+  assert.match(
+    uncollectedProjects.stdout,
+    /no diagnostics collected/
+  );
+
   await ipcClient.request("diagnostics/publish", {
     workspaceId,
     diagnostics: [
@@ -491,7 +521,7 @@ version = "3.1.1"
     runtimeFile,
   ]);
   assert.equal(hintsOnly.status, 0, hintsOnly.stderr);
-  assert.match(hintsOnly.stdout, /No diagnostics found\./);
+  assert.match(hintsOnly.stdout, /No diagnostics match this filter\./);
 
   log("Checking dependencies and local installed state");
   const dependencies = runJsonCli([

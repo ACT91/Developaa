@@ -25,6 +25,18 @@ export interface RuleIssueCount {
   count: number;
 }
 
+export type DiagnosticCoverageState =
+  | "not_collected"
+  | "connected"
+  | "collected"
+  | "stale";
+
+export interface DiagnosticCoverage {
+  state: DiagnosticCoverageState;
+  lastPublishedAt?: string;
+  source?: string;
+}
+
 export interface AnalysisSummary {
   totalDiagnostics: number;
   errors: number;
@@ -32,7 +44,7 @@ export interface AnalysisSummary {
   information: number;
   hints: number;
   affectedFiles: number;
-  healthScore: number;
+  healthScore?: number;
   topFiles: FileIssueCount[];
   topRules: RuleIssueCount[];
   generatedAt: string;
@@ -100,6 +112,7 @@ export interface ProjectSummary {
   ide: IdeInfo;
   available: boolean;
   analysis: AnalysisSummary;
+  diagnosticCoverage: DiagnosticCoverage;
   git?: GitStatus;
   activity?: EditorActivity;
   lastSeenAt: string;
@@ -112,6 +125,7 @@ export interface ProjectSnapshot {
   git?: GitStatus;
   activity?: EditorActivity;
   analysis: AnalysisSummary;
+  diagnosticCoverage: DiagnosticCoverage;
   updatedAt: string;
 }
 
@@ -288,7 +302,8 @@ export interface IndexedProject {
   ideVersion: string;
   available: boolean;
   branch?: string;
-  healthScore: number;
+  healthScore?: number;
+  diagnosticCoverage: DiagnosticCoverage;
   errors: number;
   warnings: number;
   lastSeenAt: string;
@@ -656,7 +671,8 @@ export interface DashboardSnapshot {
   totalProjects: number;
   totalErrors: number;
   totalWarnings: number;
-  averageHealth: number;
+  averageHealth?: number;
+  diagnosticsCoveredProjects: number;
   priorityIssues: PriorityIssue[];
   generatedAt: string;
 }

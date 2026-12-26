@@ -10,9 +10,10 @@ projects and does not include sample workspaces or fabricated results.
   for the normalized path; repeated registration reconciles to the existing
   project. Removing a project does not delete project files.
 - Start from a first-run guide that explains the local-first boundary, registers
-  a real project folder, and shows the optional VS Code connector command.
-  Empty project states point to the same action instead of implying that the
-  connector is required.
+  a real project folder, and states that an editor connector is required for
+  diagnostics. Connector packaging and in-app installation are not bundled yet;
+  onboarding and Extensions say so instead of showing a dead install command.
+  Empty project states point to the same action.
 - Persist workspace state with versioned storage, pre-migration backups, and
   duplicate-path reconciliation.
 - Report a registered folder that was deleted, moved, or disconnected as
@@ -21,6 +22,13 @@ projects and does not include sample workspaces or fabricated results.
 - Collect IDE diagnostics and activity through the authenticated VS Code,
   JetBrains, and Neovim connectors; normalize and deduplicate diagnostics and
   group them by project, severity, file, and rule.
+- Track per-workspace diagnostic coverage (`not_collected`, `connected`,
+  `collected`, or `stale`). Health scores and dashboard averages are shown only
+  for workspaces with current diagnostics; uncollected and stale workspaces
+  show their coverage state instead of a score. Disconnecting an editor marks
+  its stored diagnostics stale, connectionless publications expire after 15
+  minutes, restart and legacy stored diagnostics restore as stale, and
+  Developaa does not scan source files for diagnostics on its own.
 - Read local Git branch, upstream, ahead/behind counts, file-level staged and
   worktree states, and a bounded recent-commit sample. Git is read-only:
   staging, committing, checkout, and history changes remain in the IDE or
@@ -325,7 +333,8 @@ cargo run -p developaa-daemon --bin developaa -- --help
 ## Current release gates
 
 Hosted CI runs formatting, Clippy, Rust and desktop tests, the connector
-builds (VS Code extension and JetBrains core/probe), IPC/CLI smoke tests, the
+builds (VS Code extension and JetBrains core/probe), diagnostic coverage-state
+checks, IPC/CLI smoke tests, the
 connector conformance suite (VS Code, Neovim, and JetBrains core/probe), plugin
 platform tests, and the M1 performance gate on Windows, macOS, and Linux. It
 also builds unsigned MSI/NSIS, DMG, and DEB packages and

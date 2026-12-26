@@ -28,7 +28,11 @@ credentials are unavailable.
 | Linux x86_64 | Debian `.deb` | Built and install-smoke tested in hosted CI; unsigned preview published | Built on Ubuntu 24.04. Requires WebKitGTK 4.1 and the package dependencies declared by the DEB, so Ubuntu 24.04+ or a distribution with an equivalent glibc baseline. Integrity comes from `SHA256SUMS` and GitHub attestations. No RPM, AppImage, or ARM64 artifact is produced yet. |
 
 The VS Code connector is distributed separately as a `.vsix` built from
-`extensions/vscode`. It is not bundled in the desktop installers.
+`extensions/vscode`. It is not bundled in the desktop installers, and the
+desktop has no in-app connector installer yet; onboarding and the Extensions
+view state that packaging and installation are pending. Until an editor
+connector publishes diagnostics, projects show `not_collected` coverage and no
+health score.
 
 Hosted clean-install jobs install the real package, launch the installed
 application, authenticate over the local IPC endpoint, register and remove a
@@ -273,6 +277,10 @@ implemented.
 - No Intel or universal macOS build is produced.
 - No Linux RPM, AppImage, or ARM64 build is produced.
 - There is no auto-updater, update channel, or rollback client.
+- Editor connectors are not bundled or installable from the desktop app: the
+  VS Code `.vsix` must be built from `extensions/vscode`, and JetBrains and
+  Neovim require source builds. The UI states that connector installation is
+  pending instead of showing a dead install command.
 - There is no automated cross-version installer upgrade test.
 - The macOS release job validates the app signature and notarization ticket, but
   the final DMG should also be checked with `spctl` and Gatekeeper on a clean

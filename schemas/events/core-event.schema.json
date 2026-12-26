@@ -150,6 +150,20 @@
       },
       "additionalProperties": false
     },
+    "diagnosticCoverage": {
+      "type": "object",
+      "required": ["state"],
+      "properties": {
+        "state": { "$ref": "#/$defs/diagnosticCoverageState" },
+        "lastPublishedAt": { "type": "string", "format": "date-time" },
+        "source": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "diagnosticCoverageState": {
+      "type": "string",
+      "enum": ["not_collected", "connected", "collected", "stale"]
+    },
     "analysisSummary": {
       "type": "object",
       "required": [
@@ -159,7 +173,6 @@
         "information",
         "hints",
         "affectedFiles",
-        "healthScore",
         "topFiles",
         "topRules",
         "generatedAt"
@@ -194,6 +207,7 @@
         "ide",
         "available",
         "analysis",
+        "diagnosticCoverage",
         "lastSeenAt",
         "updatedAt"
       ],
@@ -206,6 +220,7 @@
         "ide": { "$ref": "#/$defs/ideInfo" },
         "available": { "type": "boolean" },
         "analysis": { "$ref": "#/$defs/analysisSummary" },
+        "diagnosticCoverage": { "$ref": "#/$defs/diagnosticCoverage" },
         "git": { "$ref": "#/$defs/gitStatus" },
         "activity": { "$ref": "#/$defs/editorActivity" },
         "lastSeenAt": { "type": "string", "format": "date-time" },
@@ -219,6 +234,7 @@
         "project",
         "diagnostics",
         "analysis",
+        "diagnosticCoverage",
         "updatedAt"
       ],
       "properties": {
@@ -230,6 +246,7 @@
         "git": { "$ref": "#/$defs/gitStatus" },
         "activity": { "$ref": "#/$defs/editorActivity" },
         "analysis": { "$ref": "#/$defs/analysisSummary" },
+        "diagnosticCoverage": { "$ref": "#/$defs/diagnosticCoverage" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "additionalProperties": false

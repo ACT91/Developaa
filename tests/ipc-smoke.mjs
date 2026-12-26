@@ -303,6 +303,16 @@ try {
   const changed = await projectsChanged;
   assert.equal(changed.projects.length, 1);
   assert.equal(changed.projects[0].id, workspaceId);
+  assert.equal(changed.projects[0].diagnosticCoverage.state, "not_collected");
+  assert.equal(changed.projects[0].analysis.healthScore, undefined);
+
+  log("Checking uncollected workspace state");
+  const uncollected = await client.request("project/get", { workspaceId });
+  assert.equal(uncollected.diagnosticCoverage.state, "not_collected");
+  assert.equal(uncollected.analysis.healthScore, undefined);
+  const uncollectedDashboard = await client.request("dashboard/get");
+  assert.equal(uncollectedDashboard.averageHealth, undefined);
+  assert.equal(uncollectedDashboard.diagnosticsCoveredProjects, 0);
 
   log("Publishing diagnostics");
   const projectUpdated = client.waitForNotification("project/updated");
@@ -343,10 +353,14 @@ try {
   assert.equal(snapshot.analysis.totalDiagnostics, 3);
   assert.equal(snapshot.analysis.affectedFiles, 2);
   assert.ok(snapshot.analysis.healthScore < 100);
+  assert.equal(snapshot.diagnosticCoverage.state, "connected");
+  assert.equal(snapshot.diagnosticCoverage.source, "developaa-smoke");
+  assert.equal(typeof snapshot.diagnosticCoverage.lastPublishedAt, "string");
   const event = await projectUpdated;
   assert.equal(event.snapshot.project.id, workspaceId);
   assert.equal(event.snapshot.analysis.errors, 1);
   assert.equal(event.snapshot.diagnostics.length, 3);
+  assert.equal(event.snapshot.analysis.healthScore, snapshot.analysis.healthScore);
 
   log("Publishing git state and activity");
   await client.request("git/publish", {
@@ -391,12 +405,56 @@ try {
   assert.equal(dashboard.priorityIssues[0].diagnostic.severity, "error");
   assert.equal(dashboard.priorityIssues[0].projectName, "demo-app");
   assert.ok(dashboard.averageHealth < 100);
+  assert.equal(dashboard.diagnosticsCoveredProjects, 1);
+
+  log("Disconnecting the connector and checking stale coverage");
+  client.close();
+  client = createClient(await connectWithRetry(endpoint, 10_000));
+  await client.request("initialize", {
+    token: runtime.token,
+    protocolVersion: "1.0",
+    client: { name: "developaa-smoke-observer", version: "0.1.0", kind: "cli" },
+  });
+  let staleSnapshot = await client.request("project/get", { workspaceId });
+  const staleDeadline = Date.now() + 5_000;
+  while (
+    staleSnapshot.diagnosticCoverage.state !== "stale" &&
+    Date.now() < staleDeadline
+  ) {
+    await delay(50);
+    staleSnapshot = await client.request("project/get", { workspaceId });
+  }
+  assert.equal(staleSnapshot.diagnosticCoverage.state, "stale");
+  assert.equal(staleSnapshot.analysis.healthScore, undefined);
+  assert.equal(staleSnapshot.diagnostics.length, 3);
+  const staleDashboard = await client.request("dashboard/get");
+  assert.equal(staleDashboard.averageHealth, undefined);
+  assert.equal(staleDashboard.diagnosticsCoveredProjects, 0);
+
+  log("Publishing clean diagnostics from a connected client");
+  const cleanUpdated = client.waitForNotification("project/updated");
+  const cleanSnapshot = await client.request("diagnostics/publish", {
+    workspaceId,
+    diagnostics: [],
+  });
+  assert.equal(cleanSnapshot.diagnosticCoverage.state, "connected");
+  assert.equal(cleanSnapshot.analysis.healthScore, 100);
+  assert.equal(cleanSnapshot.diagnostics.length, 0);
+  const cleanEvent = await cleanUpdated;
+  assert.equal(cleanEvent.snapshot.analysis.healthScore, 100);
+  const cleanDashboard = await client.request("dashboard/get");
+  assert.equal(cleanDashboard.averageHealth, 100);
+  assert.equal(cleanDashboard.diagnosticsCoveredProjects, 1);
+  assert.equal(cleanDashboard.totalErrors, 0);
+  assert.equal(cleanDashboard.totalWarnings, 0);
 
   log("Removing the registered workspace");
   await client.request("workspace/unregister", { workspaceId });
   assert.deepEqual(await client.request("project/list"), []);
   const emptyDashboard = await client.request("dashboard/get");
   assert.equal(emptyDashboard.totalProjects, 0);
+  assert.equal(emptyDashboard.averageHealth, undefined);
+  assert.equal(emptyDashboard.diagnosticsCoveredProjects, 0);
 
   client.close();
   console.log("\n\u2713 IPC smoke test passed");

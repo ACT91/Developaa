@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use developaa_protocol::types::{
-    now, AnalysisSummary, Diagnostic, FileIssueCount, RuleIssueCount, Severity,
+    now, AnalysisSummary, Diagnostic, DiagnosticCoverageState, FileIssueCount, RuleIssueCount,
+    Severity,
 };
 
 /// Stateless analysis over the diagnostics currently known for a project.
@@ -10,7 +11,13 @@ use developaa_protocol::types::{
 pub struct Analyzer;
 
 impl Analyzer {
-    pub fn analyze(diagnostics: &[Diagnostic]) -> AnalysisSummary {
+    /// Summarize diagnostics. `health_score` is only present when `coverage`
+    /// shows diagnostics came from a current source (`Connected` or
+    /// `Collected`); an uncollected or stale workspace has no health score.
+    pub fn analyze(
+        diagnostics: &[Diagnostic],
+        coverage: DiagnosticCoverageState,
+    ) -> AnalysisSummary {
         let mut errors = 0;
         let mut warnings = 0;
         let mut information = 0;
@@ -40,6 +47,11 @@ impl Analyzer {
             }
         }
 
+        let has_current_source = matches!(
+            coverage,
+            DiagnosticCoverageState::Connected | DiagnosticCoverageState::Collected
+        );
+
         AnalysisSummary {
             total_diagnostics: diagnostics.len(),
             errors,
@@ -47,7 +59,8 @@ impl Analyzer {
             information,
             hints,
             affected_files: affected.len(),
-            health_score: health_score(errors, warnings, information, hints),
+            health_score: has_current_source
+                .then(|| health_score(errors, warnings, information, hints)),
             top_files: top_files(files),
             top_rules: top_rules(rules),
             generated_at: now(),
@@ -124,7 +137,7 @@ mod tests {
             diagnostic("src/c.ts", Severity::Hint, None),
         ];
 
-        let summary = Analyzer::analyze(&diagnostics);
+        let summary = Analyzer::analyze(&diagnostics, DiagnosticCoverageState::Connected);
         assert_eq!(summary.total_diagnostics, 4);
         assert_eq!(summary.errors, 2);
         assert_eq!(summary.warnings, 1);
@@ -133,13 +146,34 @@ mod tests {
         assert_eq!(summary.top_files[0].file, "src/a.ts");
         assert_eq!(summary.top_files[0].count, 2);
         assert_eq!(summary.top_rules[0].rule, "TS2322");
-        assert!(summary.health_score < 100);
+        assert!(summary.health_score.is_some_and(|score| score < 100));
     }
 
     #[test]
-    fn empty_project_is_healthy() {
-        let summary = Analyzer::analyze(&[]);
-        assert_eq!(summary.health_score, 100);
+    fn connected_clean_project_has_full_health() {
+        let summary = Analyzer::analyze(&[], DiagnosticCoverageState::Connected);
+        assert_eq!(summary.health_score, Some(100));
         assert!(summary.top_files.is_empty());
+    }
+
+    #[test]
+    fn uncollected_workspace_has_no_health_score() {
+        let summary = Analyzer::analyze(&[], DiagnosticCoverageState::NotCollected);
+        assert_eq!(summary.health_score, None);
+        assert_eq!(summary.total_diagnostics, 0);
+    }
+
+    #[test]
+    fn stale_workspace_has_no_health_score() {
+        let diagnostics = vec![diagnostic("src/a.ts", Severity::Error, Some("TS2322"))];
+        let summary = Analyzer::analyze(&diagnostics, DiagnosticCoverageState::Stale);
+        assert_eq!(summary.health_score, None);
+        assert_eq!(summary.errors, 1);
+    }
+
+    #[test]
+    fn recent_collection_has_health_score() {
+        let summary = Analyzer::analyze(&[], DiagnosticCoverageState::Collected);
+        assert_eq!(summary.health_score, Some(100));
     }
 }
