@@ -40,6 +40,11 @@ import {
   shortPath,
 } from "../lib/format";
 import {
+  coverageLabel,
+  coverageSentence,
+  projectDiagnosticsEmptyState,
+} from "../lib/coverage";
+import {
   requirementLabel,
   requirementTone,
 } from "../lib/environment";
@@ -83,6 +88,12 @@ const SourcePreview = lazy(() =>
     default: module.SourcePreview,
   }))
 );
+
+function emptyFindingsCopy(hasData: boolean): string {
+  return hasData
+    ? "No file-level findings."
+    : "No diagnostics collected yet.";
+}
 
 const tabTriggerClass =
   "tab -mb-px h-8 flex-none rounded-none border-0 border-b-2 border-transparent bg-transparent px-3 py-0 text-[11.5px] font-medium text-muted-foreground shadow-none transition-colors after:hidden hover:bg-transparent hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none";
@@ -192,10 +203,22 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
     return null;
   }
 
-  const { project, analysis, git, activity } = snapshot;
-  const tone = healthTone(analysis.healthScore);
+  const { project, analysis, git, activity, diagnosticCoverage } = snapshot;
+  const healthScore = analysis.healthScore;
+  const tone =
+    healthScore !== undefined ? healthTone(healthScore) : undefined;
   const stripTone =
-    tone === "good" ? "success" : tone === "fair" ? "warning" : "error";
+    tone === undefined
+      ? "default"
+      : tone === "good"
+        ? "success"
+        : tone === "fair"
+          ? "warning"
+          : "error";
+  const diagnosticsHaveData =
+    diagnosticCoverage.state !== "not_collected";
+  const diagnosticsEmpty = projectDiagnosticsEmptyState(diagnosticCoverage);
+  const hasDiagnosticFilters = Boolean(query.trim()) || severity !== "all";
   const changes = git
     ? git.staged + git.modified + git.untracked + git.deleted + git.renamed
     : 0;
@@ -398,7 +421,7 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
               variant="secondary"
               className="tab-count h-auto rounded-[3px] bg-overlay px-1 py-0 text-[9px] font-normal text-muted-foreground tabular-nums"
             >
-              {analysis.totalDiagnostics}
+              {diagnosticsHaveData ? analysis.totalDiagnostics : "—"}
             </Badge>
           </TabsTrigger>
           <TabsTrigger value="git" className={tabTriggerClass}>
@@ -435,23 +458,25 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
             items={[
               {
                 label: "Health",
-                value: analysis.healthScore,
+                value: healthScore !== undefined ? healthScore : "Not scored",
                 tone: stripTone,
-                meter: analysis.healthScore,
+                meter: healthScore,
+                detail: coverageLabel(diagnosticCoverage),
               },
               {
                 label: "Errors",
-                value: analysis.errors,
+                value: diagnosticsHaveData ? analysis.errors : "—",
                 tone: analysis.errors > 0 ? "error" : "default",
+                detail: diagnosticsHaveData ? undefined : "No diagnostics",
               },
               {
                 label: "Warnings",
-                value: analysis.warnings,
+                value: diagnosticsHaveData ? analysis.warnings : "—",
                 tone: analysis.warnings > 0 ? "warning" : "default",
               },
               {
                 label: "Affected files",
-                value: analysis.affectedFiles,
+                value: diagnosticsHaveData ? analysis.affectedFiles : "—",
               },
               {
                 label: "Working tree",
@@ -468,7 +493,7 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
             >
               {analysis.topFiles.length === 0 ? (
                 <div className="table-empty px-3 py-[22px] text-[11.5px] text-faint">
-                  No file-level findings.
+                  {emptyFindingsCopy(diagnosticsHaveData)}
                 </div>
               ) : (
                 <div className="table-wrap w-full overflow-x-auto">
@@ -520,7 +545,9 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
             >
               {analysis.topRules.length === 0 ? (
                 <div className="table-empty px-3 py-[22px] text-[11.5px] text-faint">
-                  No repeated rules in this project.
+                  {diagnosticsHaveData
+                    ? "No repeated rules in this project."
+                    : "No diagnostics collected yet."}
                 </div>
               ) : (
                 <div className="table-wrap w-full overflow-x-auto">
@@ -683,6 +710,26 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                   <span className="text-faint">Registered</span>
                   <strong className="font-medium">
                     {relativeTime(project.registeredAt)}
+                  </strong>
+                </div>
+                <div className="flex items-center justify-between gap-3 py-1.5">
+                  <span className="text-faint">Diagnostic coverage</span>
+                  <strong
+                    className="truncate text-right font-medium"
+                    title={coverageSentence(diagnosticCoverage)}
+                  >
+                    {coverageLabel(diagnosticCoverage)}
+                    {diagnosticCoverage.source
+                      ? ` · ${diagnosticCoverage.source}`
+                      : ""}
+                  </strong>
+                </div>
+                <div className="flex items-center justify-between gap-3 py-1.5">
+                  <span className="text-faint">Diagnostics updated</span>
+                  <strong className="font-medium">
+                    {diagnosticCoverage.lastPublishedAt
+                      ? relativeTime(diagnosticCoverage.lastPublishedAt)
+                      : "never"}
                   </strong>
                 </div>
                 <div className="flex items-center justify-between gap-3 py-1.5">
@@ -864,7 +911,7 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
             </ToggleGroup>
             <span className="toolbar-meta ml-auto text-[11px] whitespace-nowrap text-faint">
               {query ? `Filtered by “${query}” · ` : ""}
-              {issues.length} shown
+              {coverageLabel(diagnosticCoverage)} · {issues.length} shown
             </span>
           </div>
 
@@ -872,8 +919,16 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
             <Panel>
               <EmptyState
                 icon={FileCode2}
-                title="No diagnostics match these filters"
-                description="Try a different severity or clear the global search."
+                title={
+                  hasDiagnosticFilters
+                    ? "No diagnostics match these filters"
+                    : diagnosticsEmpty.title
+                }
+                description={
+                  hasDiagnosticFilters
+                    ? "Try a different severity or clear the global search."
+                    : diagnosticsEmpty.description
+                }
               />
             </Panel>
           ) : (
@@ -881,8 +936,8 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
               <IssuesTable
                 issues={issues}
                 showProject={false}
-                emptyTitle="No diagnostics"
-                emptyDescription="This project is clean."
+                emptyTitle={diagnosticsEmpty.title}
+                emptyDescription={diagnosticsEmpty.description}
               />
             </Panel>
           )}

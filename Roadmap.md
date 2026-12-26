@@ -84,7 +84,7 @@ offline without an account.
 | Persistence | Sled-backed records with schema v2 migrations, pre-migration backups, and duplicate-path reconciliation |
 | Headless mode | `developaa-daemon` |
 | Project lifecycle | Stable path-derived identity, duplicate reuse, refresh, removal |
-| Diagnostics | Normalization, deduplication, severity filtering, health score, priority queue |
+| Diagnostics | Normalization, deduplication, severity filtering, coverage states (`not_collected`, `connected`, `collected`, `stale`), health score only when diagnostics are current, priority queue |
 | Git | Engine-side status collection with local git; connector publications |
 | Environment | Git, Node.js, npm, Python, Rust, and Docker probes; declared-requirement comparison; manifests; npm scripts |
 | Dependencies | Direct declarations from seven manifest formats; resolved versions from `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`, `poetry.lock`, `Pipfile.lock`, and `composer.lock`; explicit local npm-only installed-state check; CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup; explicit npm/crates.io/PyPI/Packagist latest-release comparison |
@@ -107,6 +107,16 @@ These are not hidden defects; they are the remaining scope.
 - The hosted matrix verifies builds and automated checks on macOS and Linux;
   interactive desktop validation and additional platform-specific behavior
   coverage remain.
+- Diagnostics come only from editor connectors; Developaa does not scan source
+  files or ship a built-in analyzer. Each workspace reports diagnostic coverage
+  (`not_collected`, `connected`, `collected`, or `stale`). A health score or
+  dashboard average is shown only when diagnostics are current; stored
+  diagnostics become stale when the publishing connector disconnects, when a
+  connectionless publication is older than 15 minutes, after an engine restart,
+  or when legacy stored diagnostics lack coverage metadata. The VS Code `.vsix`
+  is not bundled in the desktop installers and cannot be installed from the app
+  yet; the JetBrains and Neovim connectors require source builds, and the
+  onboarding and Extensions views state that connector installation is pending.
 - API collections, environment metadata, and redacted request history are
   stored in the local engine database per workspace; secret values live only in
   the OS credential store. Import/export covers collections and environment

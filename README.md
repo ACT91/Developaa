@@ -21,7 +21,9 @@ npm run tauri:dev
 
 Build a connector from `extensions/vscode`, `extensions/jetbrains`, or
 `extensions/neovim` (each directory has a README), then open a project in that
-editor to publish local workspace metadata to Developaa.
+editor to publish local workspace metadata to Developaa. The desktop app does
+not bundle or install connectors yet. Until a connector publishes diagnostics,
+workspaces show `Not collected` coverage and no health score.
 
 ## Headless engine
 

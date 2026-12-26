@@ -1,0 +1,483 @@
+# Developaa Production Usability Roadmap
+
+> **Status:** Working execution plan. Not a release promise or date commitment.
+>
+> **Baseline date:** 2026-12-25 (current app version `0.1.0`, unsigned preview).
+>
+> **Relationship to [Roadmap.md](Roadmap.md):** `Roadmap.md` tracks the full
+> engineering and platform scope, including the plugin ecosystem. This file
+> tracks only the gap between the current app and a product a real developer
+> can install, understand, and use without building connectors from source or
+> falling back to another tool for the basics. If the two conflict on priority,
+> this document wins for user-facing work.
+>
+> **Related documents:** [FEATURES.md](FEATURES.md),
+> [README.md](README.md),
+> [release engineering](docs/release/README.md),
+> [auto-update design](docs/release/auto-update.md).
+
+This roadmap answers one question:
+
+> What must be true before a developer on a clean machine can download
+> Developaa, add a real project, trust what the app says, run their project,
+> and update the app without manual setup or source builds?
+
+**Tracking rules**
+
+- Mark a checkbox `[x]` only when code, tests, and docs are updated and the
+  behavior was exercised by a human (or an automated UI test) through the real
+  UI. Rust unit tests alone do not close a user-facing item.
+- Update the milestone **Status** line whenever an item is completed or blocked.
+- Record each merged change in the **Progress log** at the bottom.
+- Prefer one small PR per checkbox where practical.
+
+---
+
+## 1. Finish line for this roadmap
+
+A developer on a supported machine can:
+
+1. Download and install Developaa; the OS trust/signing state is either
+   handled or clearly labeled as an unsigned preview.
+2. Open the app, add a project, and see truthful state: "not collected",
+   "stale", or "clean" are visually and semantically distinct.
+3. Install the editor connector in one click from inside the app, or use a
+   first-party diagnostic source, without building anything from source.
+4. Run the project's common dev tasks with the right package manager, see
+   persistent logs while navigating the app, and stop/restart them.
+5. Review actual changes (diff), jump to the exact file and line in their
+   editor, and search what the app claims to search.
+6. Update the app from inside the app without losing projects or data.
+7. Get honest empty, error, loading, and disconnected states everywhere.
+
+---
+
+## 2. Current gap snapshot (2026-12-25)
+
+| Area | Current state | Why it blocks real users | Priority |
+| --- | --- | --- | --- |
+| First-run diagnostics | Diagnostics arrive only from IDE connectors. With zero diagnostics the analyzer returns 100/100 health and the dashboard says the workspaces are "clean". | The app confidently reports a perfect score on a broken project before it has analyzed anything. | P0 |
+| Connector distribution | The VS Code `.vsix` is not bundled in installers and is not on a marketplace. Onboarding shows `code --install-extension developaa-vscode-0.1.0.vsix`, which most users do not have. JetBrains/Neovim require source builds. | The headline feature is inaccessible, and onboarding calls the connector "Optional". | P0 |
+| Install and updates | Unsigned Windows/Linux preview; macOS signing/notarization unavailable (Gatekeeper blocks); no auto-updater; Settings hardcodes `0.1.0`. | Users hit OS warnings, cannot update normally, and see a stale version string. | P1 (signing externally blocked) |
+| Services and tasks | Only root `package.json` scripts; always launched with `npm run` even for pnpm/yarn/bun projects; no Cargo/Python/Go/Make/custom commands; no global service visibility; logs are local component state. | The dev loop cannot be run from the app, and pnpm/yarn/bun projects may fail to launch. | P1 |
+| Editor and Git loop | Git is a read-only snapshot (branch/counts/recent commits, no diff, no stage/commit); file preview is read-only single-file; no "open in editor at file:line". | Users cannot inspect what changed or move from a finding to the code. | P1 |
+| Search expectations | "Cross-Project Search" indexes metadata, diagnostics, dependencies, ports, and actions only; it never reads source files. | A developer expects file/text search from a developer tool and finds nothing. | P1 |
+| Environment and dependencies | Environment reports PATH tools and requirement mismatches but cannot install/switch anything; dependency inventory is root-level with manual advisory/outdated checks and no upgrade actions. | Diagnoses problems without closing the loop; misleading completeness for monorepos. | P2 |
+| Reliability proof | CI covers Rust crates, IPC/CLI smoke, build matrices, and installed-app smoke, but there is no UI-level end-to-end suite driving real user flows, and no recorded manual cross-platform validation. | Passing CI does not prove the first-run journey works for a person. | P1 |
+| Product identity | The app is too shallow to replace an IDE and too disconnected to smoothly complement one. | Scope decisions stay ambiguous and features remain snapshots. | P0 decision |
+
+---
+
+## 3. Milestones
+
+### Milestone P0 - Truthful first run
+
+**Status:** Implemented in engine, protocol, desktop UI, tests, and docs on
+`feature/p0-truthful-first-run`; pending interactive UI verification on a fresh
+data directory and merge.
+**Goal:** The app never claims a project is healthy when it has no diagnostic
+source, and every diagnostics surface tells the user whether data was actually
+collected.
+
+> **Implementation note (2026-12-26):** Coverage state, nullable health and
+> dashboard aggregation, stale-on-disconnect lifecycle, honest empty/connector
+> copy, and docs are implemented. Automated checks cover the analyzer, core
+> lifecycle, IPC smoke test, and frontend coverage copy
+> (`tests/coverage-state.test.mjs`). Checkboxes stay open until the
+> fresh-data-directory desktop verification and merge are recorded.
+
+#### Work
+
+- [ ] **P0.1 - Add a per-workspace diagnostic coverage state.** Track whether
+      diagnostics are `not_collected`, `connected`, `stale`, or `collected`
+      (use connector/bridge presence and last publication time). Expose it in
+      the snapshot returned by the engine and desktop API.
+      Files: `crates/developaa-core/src/core.rs`,
+      `apps/desktop/src-tauri/src/lib.rs`, `apps/desktop/src/lib/types.ts`.
+- [ ] **P0.2 - Stop showing a health score without a diagnostic source.**
+      Remove or make nullable the `100/100` result when no diagnostics were
+      collected; render "No diagnostics collected" with a next action instead.
+      Keep real 100/100 only for a connected, genuinely clean workspace.
+      Files: `crates/developaa-analysis/src/analyzer.rs`,
+      `apps/desktop/src/views/DashboardView.tsx`,
+      `apps/desktop/src/views/ProjectView.tsx`.
+- [ ] **P0.3 - Fix misleading clean copy.** Replace "The connected workspaces
+      are clean" with state-specific text on the dashboard and diagnostics
+      views; distinguish "connected and clean" from "not connected" and
+      "stale".
+- [ ] **P0.4 - Rework onboarding step 3.** Stop calling the editor connector
+      "Optional" while diagnostics depend on it; replace the dead copy command
+      with the connector install action from Milestone P1 (or state honestly
+      that it is required for editor diagnostics).
+- [ ] **P0.5 - Add tests for all three states.** Engine tests for empty,
+      connected-clean, and stale diagnostics; UI state checks; verify manually
+      on a fresh data directory.
+- [ ] **P0.6 - Update documentation and limitations.** `FEATURES.md`,
+      `Roadmap.md` known limitations, and onboarding copy must describe the
+      coverage-state behavior.
+
+#### Definition of done
+
+- [ ] A project with no connector shows "diagnostics not collected" and no
+      health score anywhere (dashboard, project overview, project switcher).
+- [ ] A connected clean project shows zero issues and a legitimate 100/100.
+- [ ] A disconnected/stale connector is visibly stale, not clean.
+- [ ] No UI surface uses the word "clean" for a workspace with no diagnostic
+      source.
+- [ ] Automated tests cover the states and the dashboard copy.
+
+---
+
+### Milestone P1 - One-click connector and real diagnostics access
+
+**Status:** Not started (depends on P0 truthfulness)
+**Goal:** A VS Code user goes from fresh install to live diagnostics without
+running a terminal command or building anything.
+
+#### Work
+
+- [ ] **P1.1 - Produce and bundle the VS Code VSIX in the desktop app.**
+      Build the extension in the release pipeline and bundle the artifact as a
+      Tauri resource in `apps/desktop/src-tauri/tauri.conf.json`. Update
+      `docs/release/README.md`, which currently says it is not bundled.
+- [ ] **P1.2 - Add connector installation from the app.** Add a desktop command
+      that detects installed VS Code-family CLIs (`code`, `code-insiders`,
+      `cursor`, `codium`, etc. as available) and installs the bundled VSIX
+      with a fixed argument list (no shell interpolation). If no CLI is found,
+      open the actual bundled VSIX path or folder and show correct
+      instructions.
+- [ ] **P1.3 - Replace every hardcoded install command.** Update
+      `apps/desktop/src/views/OnboardingView.tsx` and
+      `apps/desktop/src/views/ExtensionsView.tsx` to call the install action
+      instead of showing `developaa-vscode-0.1.0.vsix`; ensure version bumps
+      do not require editing TSX strings.
+- [ ] **P1.4 - Show connector status properly.** In Extensions and the project
+      view, show which editor connected, extension version, workspace, last
+      diagnostic publication, and a reconnect action when stale.
+- [ ] **P1.5 - Make JetBrains and Neovim honest.** Either provide a packaged
+      install path or clearly mark them as build-from-source connectors with
+      no dead buttons. Do not claim support that requires the user to compile
+      the repository.
+- [ ] **P1.6 - Add tests for install detection and UI states.** Unit tests for
+      editor detection/argument construction; UI test for installed, not
+      installed, and install-failed states.
+
+#### Definition of done
+
+- [ ] On a clean machine with VS Code, a new user clicks install in the app,
+      opens a project, and live diagnostics appear without a terminal.
+- [ ] If no supported editor is installed, the UI shows accurate alternate
+      steps instead of a command pointing at a missing file.
+- [ ] Connector state is visible and truthful when the editor closes or
+      disconnects.
+- [ ] No user-facing string hardcodes a `.vsix` version.
+
+---
+
+### Milestone P2 - Install, update, and release trust
+
+**Status:** Not started; signing tasks are externally blocked (see Roadmap.md
+Milestone 2).
+**Goal:** Users can install without confusion, see the real version, and update
+inside the app without losing data.
+
+#### Work
+
+- [ ] **P2.1 - Make the version real.** Replace the hardcoded `"0.1.0"` in
+      `apps/desktop/src/views/SettingsView.tsx` with the runtime/app version
+      and add a test that fails if it drifts from release metadata.
+- [ ] **P2.2 - Implement the in-app update flow.** Read
+      `docs/release/auto-update.md` first. Add check-for-update, available,
+      downloading, ready-to-restart, up-to-date, and error states, with the
+      update check policy consistent with local-first expectations (explicit
+      or clearly disclosed network call). Never update silently.
+- [ ] **P2.3 - Verify update preserves data.** Automated or scripted test that
+      an existing project list, settings, and history survive an update;
+      document the manual verification.
+- [ ] **P2.4 - Label the release channel in-app.** Show "Preview - unsigned"
+      (or signed status) in Settings/About, with links to checksums and the
+      release notes.
+- [ ] **P2.5 - Track signing as an external dependency.** Windows certificate
+      (paid certificate or SignPath reapplication) and Apple Developer
+      signing/notarization. Until available, explicitly state which platforms
+      are usable from a normal install and keep macOS out of "supported for
+      users" or document the bypass clearly.
+- [ ] **P2.6 - Verify clean install and uninstall on each claimed OS.** Record
+      the machine/version/date and result; include free disk and data paths.
+- [ ] **P2.7 - Revisit the target matrix.** Add Intel macOS, Linux ARM, RPM,
+      or AppImage only after the existing targets are trustworthy.
+
+#### Definition of done
+
+- [ ] Settings shows the installed version from the app itself.
+- [ ] An existing preview user can discover and install an update in the app
+      without losing projects.
+- [ ] Signed builds exist, or the app and download page clearly mark the build
+      as an unsigned preview and do not claim blocked platforms are supported.
+- [ ] A recorded clean-install and update run exists on every OS claimed as
+      supported.
+
+---
+
+### Milestone P3 - Run the project
+
+**Status:** Not started
+**Goal:** The service runner works with the project's actual package manager
+and the app can run more than root npm scripts.
+
+#### Work
+
+- [ ] **P3.1 - Make scripts package-manager aware.** Detect the manager from
+      `packageManager` and lockfiles (`pnpm-lock.yaml`, `yarn.lock`,
+      `bun.lock`/`bun.lockb`, `package-lock.json`), fall back to npm, and
+      invoke the correct tool on Windows and Unix. Replace the hardcoded
+      `npm`/`npm.cmd` in `script_command` in
+      `apps/desktop/src-tauri/src/lib.rs`.
+- [ ] **P3.2 - Test with pnpm, yarn, and bun fixtures.** At minimum verify the
+      command construction and one real launch/smoke path where the tool is
+      available in CI.
+- [ ] **P3.3 - Add non-Node task support or custom commands.** Support common
+      project tasks detected from existing manifests (for example Cargo,
+      Python, Go, Make, Composer), and/or validated user-defined commands
+      scoped to a project. Keep argument handling consistent with the existing
+      security model.
+- [ ] **P3.4 - Make service output reliable across navigation.** Ensure logs
+      survive switching tabs and have a clear/retention story; add a global
+      running-services indicator and surface non-zero exits/errors visibly.
+- [ ] **P3.5 - Verify process cleanup.** Confirm stop, project removal, and
+      app exit always terminate the process tree on supported OSes; keep and
+      extend the existing supervision tests.
+- [ ] **P3.6 - Link ports to services where practical.** When a started script
+      owns a detected port, surface it next to the service with an optional
+      open-in-browser action.
+
+#### Definition of done
+
+- [ ] pnpm, yarn, and bun projects launch scripts successfully (or a clearly
+      tested fallback exists) without calling npm.
+- [ ] At least one non-Node project type can run a task from the app.
+- [ ] Running services and their logs remain visible while navigating; exit
+      failures are obvious.
+- [ ] No managed process remains after stop, project removal, or app exit in a
+      tested run.
+
+---
+
+### Milestone P4 - Close the editor and Git loop
+
+**Status:** Not started
+**Goal:** From any finding or changed file, the user can see what changed and
+open the exact location in their editor.
+
+#### Work
+
+- [ ] **P4.1 - Record the product identity decision.** Decide "companion
+      dashboard" vs "standalone workspace" (D1 below). All items in this
+      milestone assume the recommended companion first; adjust if the decision
+      differs.
+- [ ] **P4.2 - Add open-in-editor at file and line.** On diagnostics, changed
+      files, and file preview, add an action that opens the editor at
+      `path:line` (VS Code family CLI, then OS default/open-folder fallback,
+      then copy path). Validate paths remain inside the registered project
+      root.
+- [ ] **P4.3 - Show real Git diffs.** Clicking a changed file should show a
+      diff (staged and unstaged) instead of only the full file. Keep it
+      read-only if staging/committing stays out of scope.
+- [ ] **P4.4 - Decide Git write scope.** Either add stage/commit/branch
+      actions with confirmations or document clearly that Git is inspection
+      only and rely on P4.2/P4.3. Do not leave the UI half-promising both.
+- [ ] **P4.5 - Resolve the search expectation.** Either implement local source
+      text/file search or rename "Cross-Project Search" to match what it
+      actually indexes, and state the scope in the UI. If source search is
+      added, keep it local, bounded, and gitignore-aware.
+- [ ] **P4.6 - Improve file preview navigation.** Add open-in-editor and a
+      clear back path from the preview; show whether a changed file is staged
+      or unstaged in the preview header.
+
+#### Definition of done
+
+- [ ] A diagnostic and a changed file both offer one-click open in the editor
+      at the right file/line on a fresh machine.
+- [ ] Changed files display an actual diff for staged and unstaged changes.
+- [ ] The search label and UI copy match the real scope; adding or renaming
+      source search is tested.
+- [ ] The Git tab never implies editing actions it does not support.
+
+---
+
+### Milestone P5 - Daily confidence and truthful limits
+
+**Status:** Not started (after P0-P4)
+**Goal:** Secondary daily tools stop at honest boundaries and guide the user
+instead of dead-ending.
+
+#### Work
+
+- [ ] **P5.1 - Environment guidance is actionable.** Keep the no-install
+      policy, but provide copyable install/version-manager guidance and make
+      the PATH-only limitation visible next to mismatches.
+- [ ] **P5.2 - Dependency inventory coverage is visible.** Show which
+      ecosystem/workspace scopes were checked and which were skipped; avoid
+      implying monorepo-wide coverage for root-only data. Decide whether
+      upgrade/install actions are in scope for v1; if not, say so.
+- [ ] **P5.3 - Settings completeness.** Add connector management, data
+      location/open logs, update status, and preferences; remove any remaining
+      hardcoded values.
+- [ ] **P5.4 - Empty, error, loading, and offline pass.** Review every view for
+      truthful states and actionable next steps; an unavailable feature must
+      say why.
+- [ ] **P5.5 - Keyboard and accessibility pass.** Focus order, labels, and
+      dialog behavior on the primary flows.
+
+#### Definition of done
+
+- [ ] No primary view shows a dead end: every empty/error state offers a next
+      action or explains the boundary.
+- [ ] Environment and dependency views state their coverage limits where the
+      data is shown, not only in docs.
+- [ ] Settings contains the controls a real user needs (update, connectors,
+      data/logs) and no hardcoded version or stale path.
+
+---
+
+### Milestone P6 - Reliability proof before calling it usable
+
+**Status:** Not started; each item should be added incrementally as earlier
+milestones land.
+**Goal:** Passing CI means the user journey was exercised, not just the engine.
+
+#### Work
+
+- [ ] **P6.1 - Add a UI-level end-to-end test harness.** Choose one
+      (Playwright against the built web UI with mocked/real IPC, or Tauri
+      WebDriver) and cover: first launch onboarding, add project, no-connector
+      truthful state, connected fixture diagnostics, start/stop script, Settings
+      version, update states (mocked network).
+- [ ] **P6.2 - Upgrade installed-app smoke to exercise real user flows.** The
+      existing smoke drives engine/IPC behavior; add checks that the packaged
+      app window loads and reaches the same core states.
+- [ ] **P6.3 - Record manual validation per release.** Write
+      `docs/release/manual-validation.md` with a per-OS checklist (install,
+      onboarding, add project, connector install, run script, diff, update) and
+      record date, OS, installer, and result for each release candidate.
+- [ ] **P6.4 - Enforce user-flow proof for "Complete".** Update contributor
+      guidance so a roadmap label "Complete" requires linked UI or manual
+      verification, not only Rust tests.
+- [ ] **P6.5 - Extend CI to the items above on Windows, macOS, and Linux**
+      where the platform supports it.
+
+#### Definition of done
+
+- [ ] The core first-run path is covered by an automated UI test that fails
+      if the journey regresses.
+- [ ] Every release candidate has a signed-off manual validation record for
+      each supported OS.
+- [ ] No milestone item is marked complete without a user-level verification
+      reference (test run, manual record, or PR evidence).
+
+---
+
+## 4. Deferred (not part of this roadmap)
+
+Do not start these until P0-P4 are usable by an outside developer:
+
+- Public plugin SDK, marketplace, publisher trust, third-party plugin
+  ecosystem, and plugin packaging polish.
+- Full source editing, debugger, terminal emulator, or full Git client beyond
+  the decision recorded in P4.4.
+- Database writes, migrations, or schema editing.
+- Cloud sync, accounts, team collaboration, telemetry endpoints.
+- Broader analyzer rule catalogs or additional languages without connector
+  distribution in place.
+
+---
+
+## 5. Decisions needed
+
+Check one box per decision before starting the dependent work.
+
+- [ ] **D1 - Product identity.** Companion dashboard (recommended first) vs
+      standalone workspace. *Blocks P4 scope and deferred list.*
+- [ ] **D2 - First-party diagnostics fallback.** Connector-first with truthful
+      empty states (recommended), or built-in linters/type-checkers in v1.
+      *Affects P0 and P1.*
+- [ ] **D3 - Signing path.** Pursue paid certificate/SignPath reapplication,
+      or stay a clearly labeled unsigned preview. *Affects P2 and supported-OS
+      claims.*
+- [ ] **D4 - Non-Node task runner scope.** Native adapters, generic validated
+      custom commands, or defer to a later release. *Affects P3.*
+- [ ] **D5 - Git scope.** Read-only diff only, or add stage/commit/branch
+      operations. *Affects P4.*
+- [ ] **D6 - Source search scope.** Implement local source search or rename the
+      existing search and document its scope. *Affects P4.*
+- [ ] **D7 - Supported OS matrix for the first usable release.** Which targets
+      are actually claimed as supported given signing and packaging limits?
+      *Affects P2 and P6.*
+- [ ] **D8 - Update check policy.** Manual-only check or disclosed startup
+      check, consistent with local-first privacy. *Affects P2.*
+
+---
+
+## 6. Recommended order
+
+| Order | Work | Why first | Size |
+| --- | --- | --- | --- |
+| 1 | P0 truthfulness | Small change with the highest trust impact; fixes the false "clean/100" claim before everything else. | S |
+| 2 | P1 one-click VS Code connector | Unlocks the app's headline value for a normal user. | M |
+| 3 | P3 package-manager-aware runner + persistent logs | Immediate daily utility; fixes real pnpm/yarn/bun failures. | M |
+| 4 | P4 open-in-editor, diffs, search decision | Connects the dashboard to actual developer actions. | M |
+| 5 | P2 update flow + truthful version + channel labeling | Makes the app maintainable by non-developers; signing can proceed externally in parallel. | M/L |
+| 6 | P6 UI and installed-app flow tests | Add alongside each step; make them a release gate before the first "usable" release. | M |
+| 7 | P5 daily confidence polish | Clean up remaining boundaries once the core loop works. | S/M |
+
+**Suggested first PR:** Milestone P0 only (coverage state, no fake health or
+"clean" copy, tests for empty/connected/stale). Keep it small and merge before
+starting connector bundling.
+
+---
+
+## 7. Progress log
+
+Add a row for every merged PR; keep the newest rows at the bottom.
+
+| Date | Milestone / Item | PR or commit | Verification | Notes |
+| --- | --- | --- | --- | --- |
+| 2026-12-25 | Baseline gap analysis recorded | - | Code inspection and docs review | Roadmap created; no product changes yet |
+| 2026-12-26 | P0.1-P0.6 implemented (pending UI verification and merge) | `feature/p0-truthful-first-run` | Workspace/desktop fmt, Clippy, and tests; `npm run build`; `node --test tests/coverage-state.test.mjs`; `tests/ipc-smoke.mjs`; `tests/cli-e2e.mjs` | Coverage state and nullable health; stale on disconnect, expiry, restart, and legacy records; honest empty and connector-install copy; docs updated; interactive fresh-data-directory check remains open |
+
+---
+
+## 8. Definition of done for every item
+
+- [ ] The behavior exists in Rust/TypeScript and is visible through the real
+      desktop UI, not simulated in frontend state.
+- [ ] Unit or integration tests cover the happy path and failure/disconnected
+      states.
+- [ ] Empty, loading, error, stale, and unavailable states are truthful and
+      actionable.
+- [ ] Bound checks remain intact (paths inside registered roots, bounded
+      output/size, no shell interpolation, timeouts where applicable).
+- [ ] `FEATURES.md`, `Roadmap.md` limitations, and user-facing docs are updated
+      to match reality.
+- [ ] The item was exercised manually or through a UI-level automated test on
+      at least one supported desktop OS; cross-platform impact is noted.
+- [ ] No new fake data, placeholder results, hardcoded versions, or claims
+      that a future feature already works.
+
+---
+
+## 9. Evidence map (where the gaps live)
+
+Useful starting points when picking up an item:
+
+| Gap | Primary locations |
+| --- | --- |
+| Diagnostics only from connectors | `crates/developaa-core/src/core.rs` (`publish_diagnostics`, snapshots), `crates/developaa-analysis/src/analyzer.rs` |
+| 100/100 and "clean" with no data | `crates/developaa-analysis/src/analyzer.rs` (`health_score`), `apps/desktop/src/views/DashboardView.tsx` |
+| Unbundled VSIX and install command | `apps/desktop/src/views/OnboardingView.tsx`, `apps/desktop/src/views/ExtensionsView.tsx`, `apps/desktop/src-tauri/tauri.conf.json`, `docs/release/README.md` |
+| Script runner hardcoded to npm | `apps/desktop/src-tauri/src/lib.rs` (`script_command`, `resolve_script_root`, `start_project_script`), `apps/desktop/src/views/project/ProjectServicesTab.tsx`, `crates/developaa-environment/src/environment.rs` |
+| Git read-only and no diff | `crates/developaa-git/src/collector.rs`, `apps/desktop/src/views/ProjectView.tsx` (Git tab) |
+| Search indexes metadata only | `apps/desktop/src-tauri/src/search.rs`, `apps/desktop/src/views/SearchView.tsx` |
+| Read-only source preview | `apps/desktop/src-tauri/src/lib.rs` (preview command), `apps/desktop/src/views/ProjectView.tsx` |
+| Release and update gaps | `docs/release/README.md`, `docs/release/auto-update.md`, `apps/desktop/src/views/SettingsView.tsx`, `.github/workflows/release.yml` |
+| Missing UI end-to-end coverage | `tests/installed-app-smoke.mjs`, `.github/workflows/ci.yml` |
