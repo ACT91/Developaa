@@ -398,7 +398,7 @@ async fn handle_connection(
         return Ok(());
     }
 
-    core.register_connector_connection(&connection_id, &params.client.name)
+    core.register_connector_connection(&connection_id, &params.client.name, &params.client.version)
         .await;
 
     let mut events = core.subscribe();

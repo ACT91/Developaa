@@ -12,12 +12,14 @@ import {
   PackageOpen,
   Play,
   Puzzle,
+  RefreshCw,
   ShieldCheck,
   Terminal,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 
+import { ConnectorSetup } from "../components/ConnectorSetup";
 import { useConfirmDialog } from "../components/ConfirmDialogProvider";
 import { Panel } from "../components/Panel";
 import { StatStrip } from "../components/StatStrip";
@@ -25,23 +27,30 @@ import { Alert, AlertDescription } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
 import { Label } from "../components/ui/label";
+import { Spinner } from "../components/ui/spinner";
+import {
+  connectorHeadline,
+  coverageEditorLabel,
+  coverageExtensionVersion,
+  coverageNeedsReconnect,
+  installedConnectorCount,
+} from "../lib/connector";
+import { coverageLabel } from "../lib/coverage";
 import { relativeTime } from "../lib/format";
-import type { View } from "../lib/types";
 import type {
+  DiagnosticCoverageState,
   InstalledPlugin,
   PluginAuditEvent,
   PluginPackagePreview,
+  ProjectSummary,
   PublisherTrustState,
   PublisherTrustStatus,
   PublisherTrustSummary,
+  View,
 } from "../lib/types";
 import { cn } from "../lib/utils";
-import {
-  collectIdeBridges,
-  fileName,
-  isRecentlyActive,
-} from "../lib/workspace";
 import { useDevelopaa } from "../state/DevelopaaProvider";
+import { useConnectorSetup } from "../state/useConnectorSetup";
 
 interface ExtensionsViewProps {
   query: string;
@@ -190,6 +199,19 @@ function publisherTrustTitle(status: PublisherTrustStatus) {
   return status.detail ?? PUBLISHER_TRUST_LABELS[status.state];
 }
 
+function coverageBadgeTone(state: DiagnosticCoverageState): string {
+  if (state === "connected") {
+    return "border-success/30 bg-success/5 text-success";
+  }
+  if (state === "collected") {
+    return "border-info/30 bg-info/5 text-info";
+  }
+  if (state === "stale") {
+    return "border-warning/30 bg-warning/10 text-warning";
+  }
+  return "border-line bg-raised text-muted-foreground";
+}
+
 function grantedUiContributions(plugin: InstalledPlugin) {
   const granted = new Set(plugin.grantedCapabilities);
   return {
@@ -209,6 +231,7 @@ export function ExtensionsView({
 }: ExtensionsViewProps) {
   const { api, dashboard, runtime } = useDevelopaa();
   const { confirm, alert } = useConfirmDialog();
+  const connector = useConnectorSetup(api, runtime?.activeConnections);
   const [installedPlugins, setInstalledPlugins] = useState<InstalledPlugin[]>([]);
   const [trustedPublishers, setTrustedPublishers] = useState<PublisherTrustSummary[]>([]);
   const [preview, setPreview] = useState<{ path: string; package: PluginPackagePreview } | null>(null);
@@ -217,6 +240,9 @@ export function ExtensionsView({
   const [auditEvents, setAuditEvents] = useState<PluginAuditEvent[]>([]);
   const [pluginError, setPluginError] = useState<string | null>(null);
   const [pluginBusy, setPluginBusy] = useState(false);
+  const [reconnectBusyId, setReconnectBusyId] = useState<string | null>(null);
+  const [reconnectNotice, setReconnectNotice] = useState<string | null>(null);
+  const [reconnectError, setReconnectError] = useState<string | null>(null);
 
   const reloadPlugins = async () => {
     if (!api) return;
@@ -389,17 +415,49 @@ export function ExtensionsView({
       setPluginError(error instanceof Error ? error.message : String(error));
     }
   };
+  const reconnectWorkspace = async (project: ProjectSummary) => {
+    if (!api) {
+      setReconnectError("Reconnecting an editor requires the desktop application.");
+      return;
+    }
+    setReconnectBusyId(project.id);
+    setReconnectError(null);
+    setReconnectNotice(null);
+    try {
+      const result = await api.reconnectConnector(
+        project.id,
+        undefined,
+        project.ide.name || undefined
+      );
+      setReconnectNotice(result.message);
+    } catch (error) {
+      setReconnectError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setReconnectBusyId(null);
+    }
+  };
+
   const projects = dashboard?.projects ?? [];
-  const bridges = useMemo(() => collectIdeBridges(projects), [projects]);
+  const connectorStatus = connector.status;
+  const liveConnectorCount = connectorStatus?.liveConnections.length ?? 0;
+  const detectedEditorCount = connectorStatus?.editors.length ?? 0;
+  const installedEditorCount = installedConnectorCount(connectorStatus);
   const normalized = query.trim().toLowerCase();
 
-  const visibleBridges = normalized
-    ? bridges.filter((bridge) =>
-        [bridge.name, bridge.version, bridge.activeFile]
+  const visibleProjects = normalized
+    ? projects.filter((project) =>
+        [
+          project.name,
+          project.rootPath,
+          project.ide.name,
+          project.diagnosticCoverage.source,
+          project.diagnosticCoverage.state,
+          coverageLabel(project.diagnosticCoverage),
+        ]
           .filter(Boolean)
           .some((value) => value!.toLowerCase().includes(normalized))
       )
-    : bridges;
+    : projects;
 
   const visibleCapabilities = normalized
     ? CAPABILITIES.filter((capability) =>
@@ -410,7 +468,6 @@ export function ExtensionsView({
       )
     : CAPABILITIES;
 
-  const liveBridges = bridges.filter((bridge) => bridge.live).length;
   const previewExistingVersions = preview
     ? installedPlugins
         .filter((plugin) => plugin.manifest.id === preview.package.manifest.id)
@@ -433,10 +490,12 @@ export function ExtensionsView({
         band
         items={[
           {
-            label: "IDE connectors",
-            value: bridges.length,
-            tone: liveBridges > 0 ? "success" : "default",
-            detail: `${liveBridges} live`,
+            label: "Live editor connectors",
+            value: liveConnectorCount,
+            tone: liveConnectorCount > 0 ? "success" : "default",
+            detail: connectorStatus
+              ? `${detectedEditorCount} CLI detected, ${installedEditorCount} installed`
+              : "Checking connector status",
           },
           {
             label: "Registered workspaces",
@@ -458,90 +517,29 @@ export function ExtensionsView({
       />
 
       <Panel
-        title="IDE connectors"
-        meta={`${visibleBridges.length} detected`}
+        title="Editor connectors"
+        meta={connectorHeadline(connectorStatus)}
         flush
       >
-        {visibleBridges.length === 0 ? (
-          <div className="px-4 py-7">
-            <div className="flex items-center gap-2 text-[11px] font-medium">
-              <Terminal size={14} className="text-info" />
-              No IDE connector has registered a workspace
-            </div>
-            <p className="mt-1.5 max-w-[700px] text-[11px] leading-relaxed text-muted-foreground">
-              An editor connector registers a workspace and publishes
-              diagnostics and active-file metadata over the authenticated local
-              connection. The first-party VS Code connector is not bundled or
-              installable from this preview yet; extension packaging and
-              installation are still pending. Until a connector connects,
-              project diagnostics remain uncollected.
-            </p>
-            <p className="mt-2 max-w-[700px] text-[10px] leading-relaxed text-faint">
-              For development builds, the connector source and build
-              instructions are in{" "}
-              <code className="rounded border border-line bg-raised px-1 py-0.5 font-mono text-[9.5px]">
-                extensions/vscode
-              </code>
-              .
-            </p>
+        <div className="px-3 py-3">
+          <ConnectorSetup controller={connector} />
+        </div>
+        <div className="border-t border-line px-3 py-2.5">
+          <div className="flex items-center gap-1.5 text-[10.5px] font-medium">
+            <Terminal size={12} className="text-info" />
+            JetBrains and Neovim connectors: build from source
           </div>
-        ) : (
-          <ul className="divide-y divide-line">
-            {visibleBridges.map((bridge) => (
-              <li
-                key={bridge.name}
-                className="flex flex-wrap items-center gap-3 px-3 py-2.5"
-              >
-                <span
-                  className={cn(
-                    "size-1.5 shrink-0 rounded-full",
-                    bridge.live ? "bg-success" : "bg-line-strong"
-                  )}
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate text-[11.5px] font-medium">
-                      {bridge.name}
-                    </span>
-                    <span className="rounded-[3px] border border-line bg-raised px-1.5 py-px font-mono text-[9px] text-muted-foreground">
-                      {bridge.version || "unknown version"}
-                    </span>
-                    <span
-                      className={cn(
-                        "text-[9.5px]",
-                        bridge.live ? "text-success" : "text-faint"
-                      )}
-                    >
-                      {bridge.live ? "live" : "standby"}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-faint">
-                    <span>
-                      {bridge.projectCount} workspace
-                      {bridge.projectCount === 1 ? "" : "s"}
-                    </span>
-                    <span>·</span>
-                    <span>last metadata {relativeTime(bridge.lastSeenAt)}</span>
-                    {bridge.activeFile ? (
-                      <>
-                        <span>·</span>
-                        <code
-                          className="max-w-[280px] truncate font-mono"
-                          title={bridge.activeFile}
-                        >
-                          {fileName(bridge.activeFile)}
-                        </code>
-                      </>
-                    ) : null}
-                  </div>
-                </div>
-                <span className="shrink-0 text-[9.5px] text-faint">
-                  metadata only
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
+          <p className="mt-1 max-w-[820px] text-[10px] leading-relaxed text-muted-foreground">
+            JetBrains (<code className="font-mono text-[9.5px]">extensions/jetbrains</code>,
+            requires JDK 21 and Gradle) and Neovim
+            (<code className="font-mono text-[9.5px]">extensions/neovim</code>, requires
+            Neovim 0.10+) are not bundled and have no in-app installer. They
+            connect with the same metadata-only protocol after building them
+            from this repository as described in each folder&rsquo;s README; no
+            install button is shown because they cannot be installed from the
+            desktop app.
+          </p>
+        </div>
         <div className="flex items-start gap-1.5 border-t border-line px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
           <LockKeyhole size={12} className="mt-0.5 shrink-0" />
           <span>
@@ -900,9 +898,32 @@ export function ExtensionsView({
                 good={Boolean(runtime)}
               />
               <Row
-                label="IDE connections"
-                value={`${runtime?.activeConnections ?? 0} active`}
-                good={(runtime?.activeConnections ?? 0) > 0}
+                label="Bundled VS Code package"
+                value={
+                  connectorStatus?.bundled.available &&
+                  connectorStatus.bundled.version
+                    ? `v${connectorStatus.bundled.version}`
+                    : "Not packaged"
+                }
+                good={Boolean(connectorStatus?.bundled.available)}
+              />
+              <Row
+                label="Extension installed"
+                value={
+                  !connectorStatus
+                    ? "Checking"
+                    : detectedEditorCount === 0
+                      ? "No editor CLI detected"
+                      : installedEditorCount > 0
+                        ? `${installedEditorCount} of ${detectedEditorCount} editors`
+                        : "Not installed"
+                }
+                good={installedEditorCount > 0}
+              />
+              <Row
+                label="Live editor connectors"
+                value={`${liveConnectorCount} connected`}
+                good={liveConnectorCount > 0}
               />
               <Row
                 label="Third-party code"
@@ -937,36 +958,128 @@ export function ExtensionsView({
           </Panel>
 
           <Panel title="Workspace connectors" meta={`${projects.length}`} flush>
+            {reconnectError ? (
+              <Alert
+                variant="destructive"
+                className="grid-cols-[0_1fr] rounded-none border-x-0 border-t-0 border-b border-line px-3 py-2 text-[10px]"
+              >
+                <AlertDescription className="text-[10px]">
+                  {reconnectError}
+                </AlertDescription>
+              </Alert>
+            ) : null}
+            {reconnectNotice ? (
+              <div className="border-b border-line bg-success/5 px-3 py-2 text-[10px] leading-relaxed text-success">
+                {reconnectNotice}
+              </div>
+            ) : null}
             {projects.length === 0 ? (
               <p className="p-3 text-[10.5px] leading-relaxed text-muted-foreground">
-                No workspace has reported connector metadata yet.
+                No workspace has reported connector metadata yet. Register a
+                project, install the editor extension, then open the project in
+                that editor.
+              </p>
+            ) : visibleProjects.length === 0 ? (
+              <p className="p-3 text-[10.5px] leading-relaxed text-muted-foreground">
+                No workspace connector matches the current search.
               </p>
             ) : (
               <ul className="divide-y divide-line">
-                {projects.slice(0, 6).map((project) => (
-                  <li key={project.id}>
-                    <Button
-                      variant="ghost"
-                      className="flex w-full h-auto items-center gap-2 px-3 py-2 justify-start text-left"
-                      onClick={() => onOpenProject(project.id)}
-                    >
-                      <FolderTree size={12} className="shrink-0 text-faint" />
-                      <span className="min-w-0 flex-1 truncate text-[10.5px]">
-                        {project.name}
-                      </span>
-                      <span
-                        className={cn(
-                          "shrink-0 text-[9px]",
-                          isRecentlyActive(project)
-                            ? "text-success"
-                            : "text-faint"
-                        )}
-                      >
-                        {isRecentlyActive(project) ? "live" : "idle"}
-                      </span>
-                    </Button>
-                  </li>
-                ))}
+                {visibleProjects.map((project) => {
+                  const coverage = project.diagnosticCoverage;
+                  const hasReport = coverage.state !== "not_collected";
+                  const editorLabel = coverageEditorLabel(project, coverage);
+                  const extensionVersion = coverageExtensionVersion(
+                    project,
+                    coverage,
+                    connectorStatus
+                  );
+                  const stale = coverageNeedsReconnect(coverage);
+                  const reconnecting = reconnectBusyId === project.id;
+                  return (
+                    <li key={project.id} className="px-3 py-2.5 text-[10px]">
+                      <div className="flex items-start gap-2">
+                        <FolderTree
+                          size={12}
+                          className="mt-0.5 shrink-0 text-faint"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-[10.5px] font-medium">
+                              {project.name}
+                            </span>
+                            <span
+                              className={cn(
+                                "shrink-0 rounded-[3px] border px-1.5 py-px text-[9px]",
+                                coverageBadgeTone(coverage.state)
+                              )}
+                            >
+                              {coverageLabel(coverage)}
+                            </span>
+                          </div>
+                          <div
+                            className="mt-0.5 break-all font-mono text-[9px] text-faint"
+                            title={project.rootPath}
+                          >
+                            {project.rootPath}
+                          </div>
+                          <dl className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-[9.5px] leading-relaxed">
+                            <dt className="text-faint">Editor</dt>
+                            <dd
+                              className="truncate text-muted-foreground"
+                              title={editorLabel}
+                            >
+                              {hasReport
+                                ? editorLabel
+                                : `${project.ide.name} (no publication yet)`}
+                            </dd>
+                            <dt className="text-faint">Extension</dt>
+                            <dd className="text-muted-foreground">
+                              {extensionVersion
+                                ? `v${extensionVersion}`
+                                : hasReport
+                                  ? "Not reported"
+                                  : "Not connected"}
+                            </dd>
+                            <dt className="text-faint">Last publication</dt>
+                            <dd className="text-muted-foreground">
+                              {coverage.lastPublishedAt
+                                ? relativeTime(coverage.lastPublishedAt)
+                                : "never"}
+                            </dd>
+                          </dl>
+                        </div>
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap items-center justify-end gap-1.5 pl-5">
+                        {stale ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => void reconnectWorkspace(project)}
+                            disabled={reconnectBusyId !== null}
+                          >
+                            {reconnecting ? (
+                              <Spinner className="size-3" />
+                            ) : (
+                              <RefreshCw size={11} />
+                            )}
+                            {reconnecting
+                              ? "Reconnecting..."
+                              : "Reconnect editor"}
+                          </Button>
+                        ) : null}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => onOpenProject(project.id)}
+                        >
+                          Open project
+                        </Button>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
             <div className="flex items-center gap-1.5 border-t border-line px-3 py-2 text-[9.5px] text-faint">

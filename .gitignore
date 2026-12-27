@@ -24,6 +24,9 @@ runtime.json
 *.db
 *.sock
 
+# Generated bundled connector descriptor (VSIX is ignored by *.vsix above)
+apps/desktop/src-tauri/connector/connector.json
+
 # Secrets
 .env
 .env.*

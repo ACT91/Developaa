@@ -61,6 +61,12 @@ is additive within protocol 1.0. The server picks `protocolVersion` when it
 supports it, otherwise the first version in `supportedProtocolVersions` that it
 supports. The client must reject a selected version it does not support.
 
+`client.name` identifies the editor client (for example `Visual Studio Code`
+or `developaa-vscode`). `client.version` is the connector extension version the
+editor is actually running. The core retains both for the lifetime of the
+initialized connection and reports them on `diagnosticCoverage` and through the
+desktop connector status; connection ids and tokens are never exposed.
+
 Success:
 
 ```json
@@ -201,13 +207,15 @@ cannot be refreshed or inspected until the folder is restored.
 {
   "state": "connected",
   "lastPublishedAt": "2026-12-07T18:24:02.000Z",
-  "source": "developaa-vscode"
+  "source": "developaa-vscode",
+  "extensionVersion": "0.1.0"
 }
 ```
 
-`lastPublishedAt` and `source` are omitted when unknown. `source` is the client
-name sent in `initialize`; connection identity is runtime-only and never
-persisted. `state` is one of:
+`lastPublishedAt`, `source`, and `extensionVersion` are omitted when unknown.
+`source` is the client name sent in `initialize`; `extensionVersion` is the
+client `version` reported in `initialize` (the connector extension version).
+Connection identity is runtime-only and never persisted. `state` is one of:
 
 - `not_collected`: no diagnostics have been published for the workspace yet.
 - `connected`: `diagnostics/publish` was received over an active initialized

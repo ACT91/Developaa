@@ -15,6 +15,17 @@ import {
   projectDiagnosticsEmptyState,
   projectHealthLabel,
 } from "../apps/desktop/src/lib/coverage.ts";
+import {
+  bundledConnectorLabel,
+  chooseConnectorEditor,
+  connectorHeadline,
+  coverageEditorLabel,
+  coverageExtensionVersion,
+  coverageNeedsReconnect,
+  installActionLabel,
+  installedConnectorCount,
+  liveConnectionLabels,
+} from "../apps/desktop/src/lib/connector.ts";
 
 function project(overrides = {}) {
   return {
@@ -256,7 +267,7 @@ test("empty dashboard copy does not imply a clean result", () => {
   assert.equal(dashboardFindingsSummary(summary), "No workspaces registered");
 });
 
-test("first-run UI surfaces do not present removed dead connector copy", async () => {
+test("first-run UI uses live connector setup without dead install copy", async () => {
   const onboarding = await readFile(
     new URL("../apps/desktop/src/views/OnboardingView.tsx", import.meta.url),
     "utf8"
@@ -266,14 +277,158 @@ test("first-run UI surfaces do not present removed dead connector copy", async (
     "utf8"
   );
 
-  assert.doesNotMatch(onboarding, /code --install-extension/);
-  assert.doesNotMatch(onboarding, /VSCODE_INSTALL_COMMAND/);
+  for (const [name, source] of [
+    ["OnboardingView", onboarding],
+    ["ExtensionsView", extensions],
+  ]) {
+    assert.doesNotMatch(source, /code --install-extension/, name);
+    assert.doesNotMatch(source, /VSCODE_INSTALL_COMMAND/, name);
+    assert.doesNotMatch(source, /developaa-vscode-\d+\.\d+\.\d+\.vsix/, name);
+    assert.doesNotMatch(source, /not bundled in this preview/i, name);
+    assert.doesNotMatch(source, /still pending/i, name);
+  }
+
   assert.doesNotMatch(onboarding, /Optional\./);
   assert.match(onboarding, /connector is required/i);
-  assert.match(onboarding, /not bundled/i);
+  assert.match(onboarding, /<ConnectorSetup\b/);
+  assert.match(onboarding, /useConnectorSetup\(/);
+  assert.match(onboarding, /JetBrains and Neovim connectors are build-from-source/i);
 
-  assert.doesNotMatch(extensions, /code --install-extension/);
-  assert.doesNotMatch(extensions, /developaa-vscode-0\.1\.0\.vsix/);
-  assert.match(extensions, /not bundled/i);
-  assert.match(extensions, /still pending/i);
+  assert.match(extensions, /<ConnectorSetup\b/);
+  assert.match(extensions, /useConnectorSetup\(/);
+  assert.match(extensions, /JetBrains and Neovim connectors: build from source/);
+  assert.match(extensions, /Reconnect editor/);
+});
+
+test("connector helpers describe bundled package and editor install states honestly", () => {
+  const installed = {
+    id: "vscode",
+    name: "Visual Studio Code",
+    cli: "code",
+    installed: true,
+    installedVersion: "0.1.0",
+    probeError: null,
+  };
+  const notInstalled = {
+    ...installed,
+    installed: false,
+    installedVersion: null,
+  };
+  const bundled = {
+    available: true,
+    path: "C:\\Developaa\\connector\\developaa-vscode-0.1.0.vsix",
+    folder: "C:\\Developaa\\connector",
+    fileName: "developaa-vscode-0.1.0.vsix",
+    version: "0.1.0",
+    extensionId: "developaa.developaa-vscode",
+  };
+  const missing = {
+    available: false,
+    path: null,
+    folder: null,
+    fileName: null,
+    version: null,
+    extensionId: null,
+  };
+  const status = (editors, liveConnections = [], bundledStatus = bundled) => ({
+    bundled: bundledStatus,
+    editors,
+    liveConnections,
+  });
+
+  assert.equal(bundledConnectorLabel(status([installed])), "Bundled VS Code extension v0.1.0");
+  assert.equal(
+    bundledConnectorLabel(status([installed], [], missing)),
+    "No bundled VS Code extension package"
+  );
+  assert.equal(bundledConnectorLabel(null), "Connector package status unavailable");
+
+  assert.equal(installedConnectorCount(status([installed, notInstalled])), 1);
+  assert.equal(installedConnectorCount(status([])), 0);
+  assert.equal(installedConnectorCount(null), 0);
+
+  assert.equal(connectorHeadline(null), "Connector status unavailable");
+  assert.equal(
+    connectorHeadline(
+      status([installed], [{ clientName: "Visual Studio Code", extensionVersion: "0.1.0" }])
+    ),
+    "1 live connector"
+  );
+  assert.equal(
+    connectorHeadline(status([installed, { ...installed, id: "cursor", name: "Cursor" }])),
+    "2 of 2 detected editors have the extension installed"
+  );
+  assert.equal(
+    connectorHeadline(status([installed])),
+    "1 of 1 detected editor has the extension installed"
+  );
+  assert.equal(
+    connectorHeadline(status([notInstalled, { ...notInstalled, id: "cursor", name: "Cursor" }])),
+    "2 editors detected; extension not installed"
+  );
+  assert.equal(connectorHeadline(status([])), "No supported editor CLI detected");
+
+  const cursor = { ...installed, id: "cursor", name: "Cursor" };
+  assert.equal(chooseConnectorEditor(status([notInstalled, installed, cursor]), "cursor"), cursor);
+  assert.equal(chooseConnectorEditor(status([notInstalled, installed]), "Unknown"), installed);
+  assert.equal(chooseConnectorEditor(status([notInstalled, installed])), installed);
+  assert.equal(chooseConnectorEditor(status([notInstalled])), notInstalled);
+  assert.equal(chooseConnectorEditor(status([])), undefined);
+  assert.equal(chooseConnectorEditor(null), undefined);
+
+  assert.equal(installActionLabel(notInstalled, "0.1.0"), "Install v0.1.0");
+  assert.equal(installActionLabel(installed, "0.1.0"), "Reinstall v0.1.0");
+  assert.equal(
+    installActionLabel({ ...installed, installedVersion: "0.0.9" }, "0.1.0"),
+    "Replace with v0.1.0"
+  );
+  assert.equal(installActionLabel(notInstalled, null), "Install extension");
+  assert.equal(installActionLabel(installed, undefined), "Reinstall extension");
+
+  assert.deepEqual(
+    liveConnectionLabels(
+      status([installed], [
+        { clientName: "Visual Studio Code", extensionVersion: "0.1.0" },
+        { clientName: "Cursor", extensionVersion: "0.2.0" },
+      ])
+    ),
+    ["Visual Studio Code (extension v0.1.0)", "Cursor (extension v0.2.0)"]
+  );
+  assert.deepEqual(liveConnectionLabels(null), []);
+
+  const projectInfo = { ide: { name: "Visual Studio Code", version: "1.96.0" } };
+  assert.equal(
+    coverageEditorLabel(projectInfo, { state: "connected", source: "Visual Studio Code" }),
+    "Visual Studio Code"
+  );
+  assert.equal(coverageEditorLabel(projectInfo, { state: "connected" }), "Visual Studio Code");
+  assert.equal(coverageEditorLabel({ ide: { name: "", version: "" } }), "Unknown editor");
+
+  assert.equal(
+    coverageExtensionVersion(
+      projectInfo,
+      { state: "connected", extensionVersion: "0.1.0" },
+      status([])
+    ),
+    "0.1.0"
+  );
+  assert.equal(
+    coverageExtensionVersion(
+      projectInfo,
+      { state: "connected", source: "Visual Studio Code" },
+      status([installed], [{ clientName: "Visual Studio Code", extensionVersion: "0.1.1" }])
+    ),
+    "0.1.1"
+  );
+  assert.equal(
+    coverageExtensionVersion(projectInfo, { state: "stale" }, status([installed])),
+    undefined
+  );
+  assert.equal(coverageExtensionVersion(projectInfo, { state: "stale" }, null), undefined);
+
+  assert.equal(coverageNeedsReconnect({ state: "stale" }), true);
+  assert.equal(coverageNeedsReconnect({ state: "connected" }), false);
+  assert.equal(coverageNeedsReconnect({ state: "collected" }), false);
+  assert.equal(coverageNeedsReconnect({ state: "not_collected" }), false);
+  assert.equal(coverageNeedsReconnect(null), false);
 });

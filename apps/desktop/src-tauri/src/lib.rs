@@ -42,6 +42,7 @@ use std::time::Instant;
 use tokio::sync::watch;
 
 mod api;
+mod connector;
 mod containers;
 mod database;
 mod health_probe;
@@ -2230,6 +2231,92 @@ async fn get_runtime_status(state: State<'_, DesktopState>) -> Result<RuntimeSta
     Ok(state.runtime_status())
 }
 
+fn connector_resource_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .resource_dir()
+        .map(|directory| directory.join("connector"))
+        .map_err(|error| {
+            format!("Could not resolve the bundled connector resource directory: {error}")
+        })
+}
+
+async fn live_connector_connections(core: &Core) -> Vec<connector::LiveConnectorConnection> {
+    core.active_connector_connections()
+        .await
+        .into_iter()
+        .map(|connection| connector::LiveConnectorConnection {
+            client_name: connection.client_name,
+            extension_version: connection.extension_version,
+        })
+        .collect()
+}
+
+#[tauri::command]
+async fn get_connector_status(
+    app: tauri::AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<connector::ConnectorStatus, String> {
+    let resource_dir = connector_resource_dir(&app)?;
+    let live_connections = live_connector_connections(&state.core).await;
+    tauri::async_runtime::spawn_blocking(move || connector::status(&resource_dir, live_connections))
+        .await
+        .map_err(|error| format!("Connector status check failed: {error}"))
+}
+
+#[tauri::command]
+async fn install_connector_extension(
+    app: tauri::AppHandle,
+    state: State<'_, DesktopState>,
+    editor_id: Option<String>,
+) -> Result<connector::ConnectorInstallResult, String> {
+    let resource_dir = connector_resource_dir(&app)?;
+    let live_connections = live_connector_connections(&state.core).await;
+    tauri::async_runtime::spawn_blocking(move || {
+        connector::install(&resource_dir, editor_id.as_deref(), live_connections)
+    })
+    .await
+    .map_err(|error| format!("Connector installation task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn open_connector_location(
+    app: tauri::AppHandle,
+    kind: String,
+) -> Result<(), String> {
+    let resource_dir = connector_resource_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || connector::open_location(&resource_dir, &kind))
+        .await
+        .map_err(|error| format!("Connector location task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn reconnect_connector(
+    app: tauri::AppHandle,
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+    editor_id: Option<String>,
+    preferred_editor_name: Option<String>,
+) -> Result<connector::ConnectorReconnectResult, String> {
+    let resource_dir = connector_resource_dir(&app)?;
+    let id = WorkspaceId::from_string(workspace_id);
+    let snapshot = state
+        .core
+        .snapshot(&id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let workspace_root = PathBuf::from(snapshot.project.root_path);
+    tauri::async_runtime::spawn_blocking(move || {
+        connector::reconnect(
+            &resource_dir,
+            &workspace_root,
+            editor_id.as_deref(),
+            preferred_editor_name.as_deref(),
+        )
+    })
+    .await
+    .map_err(|error| format!("Connector reconnect task failed: {error}"))?
+}
+
 #[tauri::command]
 fn inspect_plugin_package(
     state: State<'_, DesktopState>,
@@ -2724,6 +2811,10 @@ pub fn run() {
             cancel_database_query,
             export_database_result,
             get_runtime_status,
+            get_connector_status,
+            install_connector_extension,
+            open_connector_location,
+            reconnect_connector,
             inspect_plugin_package,
             list_installed_plugins,
             list_publisher_trust,

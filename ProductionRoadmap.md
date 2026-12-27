@@ -130,9 +130,28 @@ collected.
 
 ### Milestone P1 - One-click connector and real diagnostics access
 
-**Status:** Not started (depends on P0 truthfulness)
+**Status:** Implemented in source on `feature/p1-one-click-connector`:
+deterministic VSIX packaging bundled as a desktop resource, fixed-argument
+editor detection/install/reconnect/open commands, honest live connector status
+in onboarding, Extensions, and project view, build-from-source wording for
+JetBrains and Neovim, unit/packaging tests, and a mocked-IPC headless browser
+UI smoke test. Pending real Tauri UI verification on a clean machine with VS
+Code and live diagnostics, plus merge; depends on P0 merge/verification.
 **Goal:** A VS Code user goes from fresh install to live diagnostics without
 running a terminal command or building anything.
+
+> **Implementation note (2026-12-27):** Packaging runs automatically from
+> desktop `dev`/`build` after `npm ci` in `extensions/vscode`; generated VSIX
+> and `connector.json` are ignored build outputs mapped as the `connector`
+> resource. Desktop commands detect `code`, `code-insiders`, `cursor`,
+> `codium`, `windsurf`, and `code-oss` on PATH and in standard install
+> locations, install with a fixed argument list and no shell (the Windows
+> explorer.exe reveal uses a fixed `raw_arg` form), and expose honest
+> missing-package/no-CLI/probe-error states. `tests/connector-packaging.test.mjs`,
+> `tests/coverage-state.test.mjs`, and `tests/connector-ui-smoke.mjs` cover
+> packaging, helper states, and installed/not-installed/install-failed UI in
+> Chromium with mocked Tauri IPC. Checkboxes remain open until a real Tauri run
+> on a clean machine confirms install, reconnect, and live diagnostics.
 
 #### Work
 
@@ -444,6 +463,7 @@ Add a row for every merged PR; keep the newest rows at the bottom.
 | --- | --- | --- | --- | --- |
 | 2026-12-25 | Baseline gap analysis recorded | - | Code inspection and docs review | Roadmap created; no product changes yet |
 | 2026-12-26 | P0.1-P0.6 implemented (pending UI verification and merge) | `feature/p0-truthful-first-run` | Workspace/desktop fmt, Clippy, and tests; `npm run build`; `node --test tests/coverage-state.test.mjs`; `tests/ipc-smoke.mjs`; `tests/cli-e2e.mjs` | Coverage state and nullable health; stale on disconnect, expiry, restart, and legacy records; honest empty and connector-install copy; docs updated; interactive fresh-data-directory check remains open |
+| 2026-12-27 | P1.1-P1.6 implemented in source (pending clean-machine/real Tauri UI verification and merge) | `feature/p1-one-click-connector` | Desktop fmt, Clippy, and tests incl. connector detection/install/opener cases; deterministic packager tests; `node --test tests/coverage-state.test.mjs tests/connector-packaging.test.mjs`; `node tests/connector-ui-smoke.mjs` (Chromium, mocked Tauri IPC); `npm run build`; extension compile/check | Bundled VSIX + descriptor resource; fixed-argument CLI detection/install/reconnect/reveal; honest missing/no-CLI/install-failed states; Extensions/project live connector and coverage details; JetBrains/Neovim build-from-source wording; docs updated; real clean-machine Tauri install + live diagnostics remains open |
 
 ---
 
