@@ -21,9 +21,11 @@ stable release exists yet.
   package, detected editors, installed extension version, live connections,
   workspace path, diagnostics coverage source and extension version, last
   publication time, and stale reconnect actions. JetBrains and Neovim remain
-  build-from-source connectors with no in-app installer. Clean-machine
-  verification of the in-app install flow is pending; the published
-  `v0.1.0-preview.1` installers predate it.
+  build-from-source connectors with no in-app installer. The in-app install
+  flow was exercised through the real desktop UI on a fresh data directory on
+  Windows with a real VS Code CLI/extension; clean-machine verification and a
+  fresh preview build are pending, and the published `v0.1.0-preview.1`
+  installers predate it.
 - Dashboard with project health, diagnostics, Git state, and editor activity.
 - Git view with branch synchronization, file-level staged and worktree states,
   and a bounded recent-commit sample. Git remains read-only; staging and

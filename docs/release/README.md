@@ -43,7 +43,10 @@ JetBrains and Neovim remain build-from-source connectors with no in-app
 installer.
 
 This flow is implemented in source and covered by desktop unit tests, VSIX
-packaging tests, and a headless browser UI smoke test with mocked Tauri IPC.
+packaging tests, and a headless browser UI smoke test with mocked Tauri IPC,
+and was exercised through the real desktop UI on a fresh data directory on
+Windows with a real VS Code CLI/extension (app install, live connected clean
+100/100, stale after closing VS Code, and no-CLI manual-install guidance).
 Clean-machine Tauri verification with a real VS Code install and a fresh
 preview build are still pending; the published `v0.1.0-preview.1` installers
 predate bundled connector packaging and do not include an in-app installer.
@@ -302,11 +305,13 @@ implemented.
 - No Linux RPM, AppImage, or ARM64 build is produced.
 - There is no auto-updater, update channel, or rollback client.
 - The bundled VS Code-family VSIX and in-app install flow are implemented in
-  source builds with unit, packaging, and mocked-IPC UI smoke tests, but
-  clean-machine verification with a real editor and a fresh preview build are
-  still pending. The published `v0.1.0-preview.1` installers predate this flow.
-  JetBrains and Neovim connectors require source builds and have no in-app
-  installer; the UI states this instead of offering dead buttons.
+  source builds with unit, packaging, mocked-IPC UI smoke tests, and a
+  fresh-data-directory real desktop UI check on Windows against a real VS Code
+  CLI/extension; clean-machine verification with a real editor and a fresh
+  preview build are still pending. The published `v0.1.0-preview.1` installers
+  predate this flow. JetBrains and Neovim connectors require source builds and
+  have no in-app installer; the UI states this instead of offering dead
+  buttons.
 - There is no automated cross-version installer upgrade test.
 - The macOS release job validates the app signature and notarization ticket, but
   the final DMG should also be checked with `spctl` and Gatekeeper on a clean

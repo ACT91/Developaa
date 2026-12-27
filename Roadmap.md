@@ -94,7 +94,7 @@ offline without an account.
 | Databases | PostgreSQL, MySQL, and SQLite: keyring-backed read-only profiles (SQLite local files opened read-only), schema tree, bounded history, explicit query cancellation, and CSV/JSON result export |
 | Security | Bounded local pattern scan |
 | Source | Read-only Monaco viewer scoped to registered project roots |
-| IDE integration | VS Code, JetBrains, and Neovim metadata connectors; desktop bundles a deterministic VS Code-family VSIX with in-app detection, installation, status, and reconnect controls (clean-machine validation pending) |
+| IDE integration | VS Code, JetBrains, and Neovim metadata connectors; desktop bundles a deterministic VS Code-family VSIX with in-app detection, installation, status, and reconnect controls (fresh-data real-UI verification on Windows; clean-machine validation pending) |
 | Extensions view | Local `.dap` install, permission grants, run, enable/disable, uninstall |
 
 ### Known limitations
@@ -124,11 +124,14 @@ These are not hidden defects; they are the remaining scope.
   and manual install steps. Extensions and the project view show the connected
   editor, extension version, workspace, last publication, and a reconnect
   action when coverage is stale. This flow is covered by desktop unit tests,
-  packaging tests, and a mocked-IPC browser UI smoke test; clean-machine Tauri
-  verification and a fresh preview build are still pending, and the published
-  `v0.1.0-preview.1` installers predate it. The JetBrains and Neovim connectors
-  require source builds and have no in-app installer; the UI states that
-  honestly.
+  packaging tests, and a mocked-IPC browser UI smoke test, and was exercised
+  through the real desktop UI on a fresh data directory on Windows with a real
+  VS Code CLI/extension (install, live connected clean 100/100, stale after
+  editor close, and no-CLI manual-install guidance). Clean-machine verification
+  (clean OS plus app-initiated workspace open/reconnect) and a fresh preview
+  build are still pending, and the published `v0.1.0-preview.1` installers
+  predate it. The JetBrains and Neovim connectors require source builds and have
+  no in-app installer; the UI states that honestly.
 - API collections, environment metadata, and redacted request history are
   stored in the local engine database per workspace; secret values live only in
   the OS credential store. Import/export covers collections and environment

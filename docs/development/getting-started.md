@@ -226,9 +226,11 @@ Replace `<version>` with the version in `extensions/vscode/package.json`. The
 packager removes stale versioned VSIX files, supports `--no-compile` for tests,
 and fails clearly if `extensions/vscode` was compiled without first running
 `npm ci` there. JetBrains and Neovim have no in-app installer and remain
-build-from-source connectors. The published `v0.1.0-preview.1` installers
-predate bundled connector packaging, and clean-machine verification of the
-in-app install flow is still pending.
+build-from-source connectors. The in-app install flow was exercised through
+the real desktop UI on a fresh data directory on Windows with a real VS Code
+CLI/extension; the published `v0.1.0-preview.1` installers predate bundled
+connector packaging, and clean-machine verification plus a fresh preview build
+are still pending.
 
 ### What should happen
 
