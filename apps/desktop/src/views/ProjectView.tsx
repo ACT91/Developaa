@@ -45,6 +45,11 @@ import {
   projectDiagnosticsEmptyState,
 } from "../lib/coverage";
 import {
+  coverageEditorLabel,
+  coverageExtensionVersion,
+  coverageNeedsReconnect,
+} from "../lib/connector";
+import {
   requirementLabel,
   requirementTone,
 } from "../lib/environment";
@@ -112,11 +117,17 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
   const [severity, setSeverity] = useState<SeverityFilter>("all");
   const [copied, setCopied] = useState(false);
   const [previewPath, setPreviewPath] = useState<string | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [reconnectNotice, setReconnectNotice] = useState<string | null>(null);
+  const [reconnectError, setReconnectError] = useState<string | null>(null);
 
   useEffect(() => {
     setTab("overview");
     setPreviewPath(null);
     setActionError(null);
+    setReconnectNotice(null);
+    setReconnectError(null);
+    setReconnecting(false);
   }, [projectId]);
 
   useEffect(() => {
@@ -204,6 +215,12 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
   }
 
   const { project, analysis, git, activity, diagnosticCoverage } = snapshot;
+  const connectorEditor = coverageEditorLabel(project, diagnosticCoverage);
+  const connectorExtensionVersion = coverageExtensionVersion(
+    project,
+    diagnosticCoverage
+  );
+  const staleDiagnostics = coverageNeedsReconnect(diagnosticCoverage);
   const healthScore = analysis.healthScore;
   const tone =
     healthScore !== undefined ? healthTone(healthScore) : undefined;
@@ -253,6 +270,30 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
       setActionError(caught instanceof Error ? caught.message : String(caught));
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  const reconnectEditor = async () => {
+    if (!api) {
+      setReconnectError(
+        "Reconnecting an editor requires the desktop application."
+      );
+      return;
+    }
+    setReconnecting(true);
+    setReconnectError(null);
+    setReconnectNotice(null);
+    try {
+      const result = await api.reconnectConnector(
+        project.id,
+        undefined,
+        project.ide.name || undefined
+      );
+      setReconnectNotice(result.message);
+    } catch (caught) {
+      setReconnectError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setReconnecting(false);
     }
   };
 
@@ -701,32 +742,57 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
               )}
               <div className="definition-list mt-3 divide-y divide-line border-t border-line text-[10.5px]">
                 <div className="flex items-center justify-between gap-3 py-1.5">
-                  <span className="text-faint">IDE</span>
-                  <strong className="truncate font-medium">
-                    {project.ide.name} {project.ide.version}
+                  <span className="shrink-0 text-faint">Connected editor</span>
+                  <strong
+                    className="truncate text-right font-medium"
+                    title={`${project.ide.name} ${project.ide.version}`}
+                  >
+                    {diagnosticsHaveData
+                      ? connectorEditor
+                      : "Not reported"}
                   </strong>
                 </div>
                 <div className="flex items-center justify-between gap-3 py-1.5">
-                  <span className="text-faint">Registered</span>
-                  <strong className="font-medium">
-                    {relativeTime(project.registeredAt)}
+                  <span className="text-faint">Extension version</span>
+                  <strong
+                    className="truncate text-right font-medium"
+                    title={
+                      connectorExtensionVersion
+                        ? `Extension version reported by ${connectorEditor}`
+                        : undefined
+                    }
+                  >
+                    {connectorExtensionVersion
+                      ? `v${connectorExtensionVersion}`
+                      : "Not reported"}
                   </strong>
                 </div>
                 <div className="flex items-center justify-between gap-3 py-1.5">
-                  <span className="text-faint">Diagnostic coverage</span>
+                  <span className="shrink-0 text-faint">Workspace</span>
+                  <strong
+                    className="min-w-0 truncate text-right font-mono text-[9.5px] font-medium"
+                    title={project.rootPath}
+                  >
+                    {project.rootPath}
+                  </strong>
+                </div>
+                <div className="flex items-center justify-between gap-3 py-1.5">
+                  <span className="shrink-0 text-faint">
+                    Diagnostic coverage
+                  </span>
                   <strong
                     className="truncate text-right font-medium"
                     title={coverageSentence(diagnosticCoverage)}
                   >
                     {coverageLabel(diagnosticCoverage)}
-                    {diagnosticCoverage.source
-                      ? ` · ${diagnosticCoverage.source}`
-                      : ""}
+                    {connectorEditor ? ` · ${connectorEditor}` : ""}
                   </strong>
                 </div>
                 <div className="flex items-center justify-between gap-3 py-1.5">
-                  <span className="text-faint">Diagnostics updated</span>
-                  <strong className="font-medium">
+                  <span className="shrink-0 text-faint">
+                    Last diagnostic publication
+                  </span>
+                  <strong className="text-right font-medium">
                     {diagnosticCoverage.lastPublishedAt
                       ? relativeTime(diagnosticCoverage.lastPublishedAt)
                       : "never"}
@@ -739,6 +805,38 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                   </strong>
                 </div>
               </div>
+              {staleDiagnostics ? (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-warning/30 bg-warning/5 px-2 py-2">
+                  <span className="text-[10px] leading-relaxed text-warning">
+                    Stored diagnostics are stale. Reconnect an editor and reopen
+                    this workspace to publish current diagnostics.
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void reconnectEditor()}
+                    disabled={reconnecting}
+                  >
+                    {reconnecting ? (
+                      <Spinner className="size-3" />
+                    ) : (
+                      <RefreshCw size={11} />
+                    )}
+                    {reconnecting ? "Reconnecting..." : "Reconnect editor"}
+                  </Button>
+                </div>
+              ) : null}
+              {reconnectError ? (
+                <p className="mt-2 text-[10px] leading-relaxed text-destructive">
+                  {reconnectError}
+                </p>
+              ) : null}
+              {reconnectNotice ? (
+                <p className="mt-2 text-[10px] leading-relaxed text-success">
+                  {reconnectNotice}
+                </p>
+              ) : null}
             </Panel>
           </div>
         </TabsContent>

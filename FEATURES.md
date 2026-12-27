@@ -11,9 +11,17 @@ projects and does not include sample workspaces or fabricated results.
   project. Removing a project does not delete project files.
 - Start from a first-run guide that explains the local-first boundary, registers
   a real project folder, and states that an editor connector is required for
-  diagnostics. Connector packaging and in-app installation are not bundled yet;
-  onboarding and Extensions say so instead of showing a dead install command.
-  Empty project states point to the same action.
+  diagnostics. Connector setup detects supported VS Code-family editor CLIs,
+  installs the bundled VSIX with a fixed argument list, or reveals the bundled
+  package and manual install steps when no CLI is found. JetBrains and Neovim
+  are clearly marked as build-from-source only, with no dead install buttons.
+- Package a deterministic `developaa-vscode-<version>.vsix` from the extension
+  metadata and compiled output during desktop builds. The desktop exposes
+  bundled-package availability and version, detected editors, installed state,
+  live connections, diagnostics coverage source, extension version, workspace
+  path, last publication time, and reconnect actions in Extensions and the
+  project view. No desktop source string hardcodes a `.vsix` version or install
+  command.
 - Persist workspace state with versioned storage, pre-migration backups, and
   duplicate-path reconciliation.
 - Report a registered folder that was deleted, moved, or disconnected as
@@ -318,6 +326,7 @@ Requirements: Rust 1.97+, Node.js 20+, and npm 10+. For the desktop shell, use
 the platform's Tauri prerequisites.
 
 ```sh
+(cd extensions/vscode && npm ci)
 cd apps/desktop
 npm ci
 npm run tauri:dev
@@ -333,14 +342,16 @@ cargo run -p developaa-daemon --bin developaa -- --help
 ## Current release gates
 
 Hosted CI runs formatting, Clippy, Rust and desktop tests, the connector
-builds (VS Code extension and JetBrains core/probe), diagnostic coverage-state
-checks, IPC/CLI smoke tests, the
+builds (VS Code extension and JetBrains core/probe), deterministic VSIX
+packaging tests, diagnostic coverage-state checks, a headless browser UI smoke
+test for connector setup states, IPC/CLI smoke tests, the
 connector conformance suite (VS Code, Neovim, and JetBrains core/probe), plugin
 platform tests, and the M1 performance gate on Windows, macOS, and Linux. It
 also builds unsigned MSI/NSIS, DMG, and DEB packages and
 runs clean-install smoke jobs that install, launch, authenticate, register and
 remove a temporary project, then uninstall. The MSI, DMG, and DEB smoke jobs
-pass on all three platforms.
+pass on all three platforms. Clean-machine interactive verification of the
+in-app connector install flow is still pending.
 
 The tag-driven release workflow is configured to add Windows Authenticode
 signing, macOS Developer ID signing and notarization, SHA-256 checksums, and

@@ -34,7 +34,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
+          cache-dependency-path: |
+            apps/desktop/package-lock.json
+            extensions/vscode/package-lock.json
+      - run: npm ci
+        working-directory: extensions/vscode
       - run: npm ci
         working-directory: apps/desktop
       - name: Import signing certificate
@@ -96,7 +100,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
+          cache-dependency-path: |
+            apps/desktop/package-lock.json
+            extensions/vscode/package-lock.json
       - name: Require Apple signing and notarization credentials
         shell: bash
         run: |
@@ -106,6 +112,8 @@ jobs:
               exit 1
             fi
           done
+      - run: npm ci
+        working-directory: extensions/vscode
       - run: npm ci
         working-directory: apps/desktop
       - name: Build, sign, and notarize the DMG
@@ -136,11 +144,15 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
+          cache-dependency-path: |
+            apps/desktop/package-lock.json
+            extensions/vscode/package-lock.json
       - name: Install Linux desktop dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev
+      - run: npm ci
+        working-directory: extensions/vscode
       - run: npm ci
         working-directory: apps/desktop
       - name: Build the Debian package

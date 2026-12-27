@@ -37,7 +37,9 @@ export function activate(context: vscode.ExtensionContext): void {
   statusBar.show();
   context.subscriptions.push(statusBar);
 
-  log("Activating Developaa collector 0.1.0");
+  const connectorVersion = extensionVersion(context);
+  const editorName = vscode.env.appName || "Visual Studio Code";
+  log(`Activating Developaa collector ${connectorVersion}`);
   log(`Runtime handshake: ${runtimeFile()}`);
   log("Privacy: source contents, terminal output, and env files are never sent.");
 
@@ -50,7 +52,11 @@ export function activate(context: vscode.ExtensionContext): void {
         enqueue(registerAndPublish);
       }
     },
-    { runtimeFile: () => runtimeFile() }
+    {
+      runtimeFile: () => runtimeFile(),
+      clientName: editorName,
+      clientVersion: connectorVersion,
+    }
   );
   context.subscriptions.push({
     dispose: () => client.stop(),
@@ -130,6 +136,17 @@ function configuration(): vscode.WorkspaceConfiguration {
   return vscode.workspace.getConfiguration("developaa");
 }
 
+function editorName(): string {
+  return vscode.env.appName || "Visual Studio Code";
+}
+
+function extensionVersion(context: vscode.ExtensionContext): string {
+  const value = context.extension?.packageJSON?.version;
+  return typeof value === "string" && value.trim().length > 0
+    ? value.trim()
+    : "unknown";
+}
+
 function isEnabled(): boolean {
   return configuration().get<boolean>("enabled", true);
 }
@@ -192,7 +209,7 @@ async function registerAndPublish(): Promise<void> {
       workspaceId: workspace.id,
       path: workspace.root,
       ide: {
-        name: "Visual Studio Code",
+        name: editorName(),
         version: vscode.version,
       },
       language: workspace.language,

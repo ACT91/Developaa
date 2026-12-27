@@ -35,6 +35,7 @@ export interface DiagnosticCoverage {
   state: DiagnosticCoverageState;
   lastPublishedAt?: string;
   source?: string;
+  extensionVersion?: string;
 }
 
 export interface AnalysisSummary {
@@ -685,6 +686,50 @@ export interface RuntimeStatus {
   dataDir: string;
   connected: boolean;
   activeConnections?: number;
+}
+
+export interface BundledConnector {
+  available: boolean;
+  path: string | null;
+  folder: string | null;
+  fileName: string | null;
+  version: string | null;
+  extensionId: string | null;
+}
+
+export interface ConnectorEditorStatus {
+  id: string;
+  name: string;
+  cli: string;
+  installed: boolean;
+  installedVersion: string | null;
+  probeError: string | null;
+}
+
+export interface LiveConnectorConnection {
+  clientName: string;
+  extensionVersion: string;
+}
+
+export interface ConnectorStatus {
+  bundled: BundledConnector;
+  editors: ConnectorEditorStatus[];
+  liveConnections: LiveConnectorConnection[];
+}
+
+export interface ConnectorInstallResult {
+  editorId: string;
+  editorName: string;
+  version: string;
+  message: string;
+  status: ConnectorStatus;
+}
+
+export interface ConnectorReconnectResult {
+  editorId: string;
+  editorName: string;
+  workspaceRoot: string;
+  message: string;
 }
 
 export interface PluginCapabilityRequest {

@@ -11,8 +11,19 @@ stable release exists yet.
 - Register, refresh, and remove real local projects without sample data or
   fabricated results.
 - First-run welcome guide explains the local-first boundary, registers a real
-  folder, and shows the optional VS Code connector command. It can be reopened
-  from the command palette, and empty project states point to adding a folder.
+  folder, states that an editor connector is required for diagnostics, and
+  embeds live connector setup (detect VS Code-family CLIs, install the bundled
+  VSIX, or reveal the package path and manual steps). It can be reopened from
+  the command palette, and empty project states point to adding a folder.
+- Bundle a deterministic VS Code-family VSIX and descriptor in desktop dev and
+  build outputs, generated from extension metadata and compiled output with
+  local packaging scripts. The Extensions and project views report the bundled
+  package, detected editors, installed extension version, live connections,
+  workspace path, diagnostics coverage source and extension version, last
+  publication time, and stale reconnect actions. JetBrains and Neovim remain
+  build-from-source connectors with no in-app installer. Clean-machine
+  verification of the in-app install flow is pending; the published
+  `v0.1.0-preview.1` installers predate it.
 - Dashboard with project health, diagnostics, Git state, and editor activity.
 - Git view with branch synchronization, file-level staged and worktree states,
   and a bounded recent-commit sample. Git remains read-only; staging and

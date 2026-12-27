@@ -94,7 +94,7 @@ offline without an account.
 | Databases | PostgreSQL, MySQL, and SQLite: keyring-backed read-only profiles (SQLite local files opened read-only), schema tree, bounded history, explicit query cancellation, and CSV/JSON result export |
 | Security | Bounded local pattern scan |
 | Source | Read-only Monaco viewer scoped to registered project roots |
-| IDE integration | VS Code metadata connector |
+| IDE integration | VS Code, JetBrains, and Neovim metadata connectors; desktop bundles a deterministic VS Code-family VSIX with in-app detection, installation, status, and reconnect controls (clean-machine validation pending) |
 | Extensions view | Local `.dap` install, permission grants, run, enable/disable, uninstall |
 
 ### Known limitations
@@ -103,7 +103,11 @@ These are not hidden defects; they are the remaining scope.
 
 - Future schema changes still need additional ordered migrations.
 - The hosted Windows, macOS, and Linux CI matrix passed on 2026-12-14 ([run 49257883415](https://github.com/ACT91/Developaa/actions/runs/49257883415)); the unsigned [v0.1.0-preview.1](https://github.com/ACT91/Developaa/releases/tag/v0.1.0-preview.1) Windows/Linux preview is public, but no signed release has been published.
-- CI covers Rust tests, desktop builds, connector compilation, IPC/CLI smoke, connector conformance, plugin schemas, and plugin package lifecycle. Broader UI and adapter end-to-end coverage remains.
+- CI covers Rust tests, desktop builds, connector compilation, deterministic
+  VSIX packaging tests, a headless browser UI smoke test for connector states
+  with mocked Tauri IPC, IPC/CLI smoke, connector conformance, plugin schemas,
+  and plugin package lifecycle. Real Tauri UI and cross-platform adapter
+  end-to-end coverage remains.
 - The hosted matrix verifies builds and automated checks on macOS and Linux;
   interactive desktop validation and additional platform-specific behavior
   coverage remain.
@@ -113,10 +117,18 @@ These are not hidden defects; they are the remaining scope.
   dashboard average is shown only when diagnostics are current; stored
   diagnostics become stale when the publishing connector disconnects, when a
   connectionless publication is older than 15 minutes, after an engine restart,
-  or when legacy stored diagnostics lack coverage metadata. The VS Code `.vsix`
-  is not bundled in the desktop installers and cannot be installed from the app
-  yet; the JetBrains and Neovim connectors require source builds, and the
-  onboarding and Extensions views state that connector installation is pending.
+  or when legacy stored diagnostics lack coverage metadata. The desktop build
+  generates and bundles a deterministic VS Code-family VSIX plus descriptor,
+  detects supported VS Code-family CLIs, and installs the package with a fixed
+  argument list; when no supported CLI exists it shows the bundled package path
+  and manual install steps. Extensions and the project view show the connected
+  editor, extension version, workspace, last publication, and a reconnect
+  action when coverage is stale. This flow is covered by desktop unit tests,
+  packaging tests, and a mocked-IPC browser UI smoke test; clean-machine Tauri
+  verification and a fresh preview build are still pending, and the published
+  `v0.1.0-preview.1` installers predate it. The JetBrains and Neovim connectors
+  require source builds and have no in-app installer; the UI states that
+  honestly.
 - API collections, environment metadata, and redacted request history are
   stored in the local engine database per workspace; secret values live only in
   the OS credential store. Import/export covers collections and environment

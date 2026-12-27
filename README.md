@@ -14,16 +14,29 @@ Requirements: Rust 1.97+, Node.js 20+, npm 10+, and the platform prerequisites
 for Tauri.
 
 ```sh
+(cd extensions/vscode && npm ci)
 cd apps/desktop
 npm ci
 npm run tauri:dev
 ```
 
-Build a connector from `extensions/vscode`, `extensions/jetbrains`, or
-`extensions/neovim` (each directory has a README), then open a project in that
-editor to publish local workspace metadata to Developaa. The desktop app does
-not bundle or install connectors yet. Until a connector publishes diagnostics,
-workspaces show `Not collected` coverage and no health score.
+The desktop `dev`, `build`, and `tauri:build` scripts compile
+`extensions/vscode` and bundle a deterministic VS Code-family VSIX plus a
+`connector.json` descriptor under `apps/desktop/src-tauri/connector/`. Run
+`npm ci` in `extensions/vscode` first; packaging fails with a clear message if
+the extension's local TypeScript compiler is missing. To generate the package
+directly, run `node scripts/package-vscode-extension.mjs`.
+
+In onboarding and Extensions, Developaa detects VS Code-family CLIs (`code`,
+`code-insiders`, `cursor`, `codium`, `windsurf`, and `code-oss`), installs the
+bundled VSIX using a fixed argument list, and shows which editor is installed,
+connected, and publishing diagnostics. If no supported CLI exists, it shows the
+bundled VSIX path and manual "Install from VSIX..." steps instead of a dead
+command. JetBrains and Neovim connectors remain build-from-source only with no
+in-app installer. The published `v0.1.0-preview.1` installers predate bundled
+connector packaging; clean-machine verification of the new flow is still
+pending. Until a connector publishes diagnostics, workspaces show
+`Not collected` coverage and no health score.
 
 ## Headless engine
 

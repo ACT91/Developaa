@@ -32,6 +32,10 @@ export interface ConnectionStatus {
 
 export interface ClientOptions {
   runtimeFile?: () => string;
+  /** Editor application name sent in `initialize`; defaults for tests. */
+  clientName?: string;
+  /** Extension/connector version sent in `initialize`. */
+  clientVersion?: string;
   handshakeTimeoutMs?: number;
   requestTimeoutMs?: number;
   pingIntervalMs?: number;
@@ -166,6 +170,10 @@ export class DevelopaaClient {
 
   get connectionId(): string | undefined {
     return this.initialized?.connectionId;
+  }
+
+  get connectorVersion(): string {
+    return this.options.clientVersion ?? "unknown";
   }
 
   get runtimeFilePath(): string {
@@ -462,8 +470,8 @@ export class DevelopaaClient {
         protocolVersion: PROTOCOL_VERSION,
         supportedProtocolVersions: SUPPORTED_PROTOCOL_VERSIONS,
         client: {
-          name: "Visual Studio Code",
-          version: "0.1.0",
+          name: this.options.clientName ?? "Visual Studio Code",
+          version: this.options.clientVersion ?? "unknown",
           kind: "ide",
         },
       },

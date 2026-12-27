@@ -78,11 +78,26 @@ to the `nvim` executable, and set `JAVA_HOME` or `DEVELOPAA_JAVA` for Java.
 
 ## 2. Run the desktop app
 
-```bash
-cd apps/desktop
-npm install
+The desktop `dev` and `build` scripts package the VS Code connector before
+starting Vite or compiling Rust. Install the extension dependencies first so
+the packager can use `extensions/vscode/node_modules/typescript`; the packager
+fails with a clear error if that local compiler is missing.
+
+```sh
+cd extensions/vscode
+npm ci
+cd ../../apps/desktop
+npm ci
 npm run tauri:dev
 ```
+
+`npm run connector:package` compiles the extension and writes the deterministic
+`developaa-vscode-<version>.vsix` plus `connector.json` descriptor to both
+`extensions/vscode/` and `apps/desktop/src-tauri/connector/`. The descriptor is
+mapped into the desktop bundle as the `connector` Tauri resource. If the
+generated package is missing at runtime, the UI reports that honestly instead
+of pointing at a nonexistent file. Run `node scripts/package-vscode-extension.mjs`
+from the repository root to package manually.
 
 The first Tauri compile downloads and builds the webview shell and can take
 several minutes. When the window opens:
@@ -116,9 +131,9 @@ exercise the Rust core or the local source command.
 npm run build
 ```
 
-`npm run build` runs `tsc --noEmit` for type-checking and then `vite build` for
-the production frontend. There is no separate `typecheck` script in
-`package.json`.
+`npm run build` runs `connector:package`, `tsc --noEmit` for type-checking, and
+then `vite build` for the production frontend. There is no separate `typecheck`
+script in `package.json`.
 
 To build the desktop executable and installer bundle:
 
@@ -189,16 +204,31 @@ npm run compile
 
 ### Option B: Package and install
 
+The desktop app packages the extension automatically during `npm run dev` and
+`npm run build`. In the app, open **Extensions & Integrations** (or onboarding
+step 03) to detect VS Code-family CLIs (`code`, `code-insiders`, `cursor`,
+`codium`, `windsurf`, `code-oss`) and install the bundled VSIX with a fixed
+argument list. The same panel shows the connected editor, extension version,
+workspace, last diagnostic publication, and a **Reconnect editor** action when
+coverage is stale. If no supported CLI is found, it shows the actual bundled
+VSIX path and manual **Install from VSIX...** steps.
+
+For a manual development install outside the app:
+
 ```bash
-npx @vscode/vsce package --allow-missing-repository
-code --install-extension developaa-vscode-<version>.vsix
+node scripts/package-vscode-extension.mjs
 ```
 
-Replace `<version>` with the version in `extensions/vscode/package.json` so the
-command points at the generated file, then reload VS Code. The desktop app does
-not bundle or install the connector yet; onboarding and the Extensions view
-state that packaging and installation are pending instead of showing an install
-command. Use this source-built path only for development.
+Then in VS Code run **Extensions: Install from VSIX...** and choose the
+generated `extensions/vscode/developaa-vscode-<version>.vsix` (or run
+`code --install-extension` with that generated path), then reload VS Code.
+Replace `<version>` with the version in `extensions/vscode/package.json`. The
+packager removes stale versioned VSIX files, supports `--no-compile` for tests,
+and fails clearly if `extensions/vscode` was compiled without first running
+`npm ci` there. JetBrains and Neovim have no in-app installer and remain
+build-from-source connectors. The published `v0.1.0-preview.1` installers
+predate bundled connector packaging, and clean-machine verification of the
+in-app install flow is still pending.
 
 ### What should happen
 
@@ -310,10 +340,18 @@ path.
 That is expected in a browser. Launch the working product with
 `npm run tauri:dev` instead of `npm run dev`.
 
+### Desktop build reports TypeScript is not installed for the VS Code extension
+
+Run `npm ci` in `extensions/vscode` before running `npm run dev`,
+`npm run build`, or `npm run tauri:build` in `apps/desktop`. The desktop
+packages the bundled VSIX using the extension's local TypeScript compiler and
+intentionally fails instead of bundling a stale or missing package.
+
 ### TypeScript errors during the desktop build
 
-Run `npm run build` from `apps/desktop`; it performs the `tsc --noEmit` check
-before Vite builds. There is no separate package script for type-checking.
+Run `npm run build` from `apps/desktop`; it performs the `connector:package`
+packaging step and the `tsc --noEmit` check before Vite builds. There is no
+separate package script for type-checking.
 
 ### Missing fonts, icons, or Monaco assets
 

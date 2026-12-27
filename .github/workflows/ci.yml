@@ -74,15 +74,6 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev iproute2 lsof
       - run: npm ci
-        working-directory: apps/desktop
-      - name: Audit desktop npm dependencies
-        if: runner.os == 'Linux'
-        run: npm audit --audit-level=moderate
-        working-directory: apps/desktop
-      - run: npm run build
-        working-directory: apps/desktop
-      - run: node --test tests/coverage-state.test.mjs
-      - run: npm ci
         working-directory: extensions/vscode
       - name: Audit extension npm dependencies
         if: runner.os == 'Linux'
@@ -90,6 +81,16 @@ jobs:
         working-directory: extensions/vscode
       - run: npm run compile
         working-directory: extensions/vscode
+      - run: npm ci
+        working-directory: apps/desktop
+      - name: Audit desktop npm dependencies
+        if: runner.os == 'Linux'
+        run: npm audit --audit-level=moderate
+        working-directory: apps/desktop
+      - run: npm run build
+        working-directory: apps/desktop
+      - run: node --test tests/coverage-state.test.mjs tests/connector-packaging.test.mjs
+      - run: node tests/connector-ui-smoke.mjs
       - run: cargo build -p developaa-daemon --locked
       - run: node tests/ipc-smoke.mjs
       - run: node tests/cli-e2e.mjs
@@ -173,10 +174,14 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
+          cache-dependency-path: |
+            apps/desktop/package-lock.json
+            extensions/vscode/package-lock.json
       - name: Install Linux desktop dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev
+      - run: npm ci
+        working-directory: extensions/vscode
       - run: npm ci
         working-directory: apps/desktop
       - name: Build unsigned packages for validation

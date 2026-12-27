@@ -7,12 +7,14 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { ConnectorSetup } from "../components/ConnectorSetup";
+import { Alert, AlertDescription } from "../components/ui/alert";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import { Separator } from "../components/ui/separator";
 import type { View } from "../lib/types";
 import { useDevelopaa } from "../state/DevelopaaProvider";
-import { Button } from "../components/ui/button";
-import { Badge } from "../components/ui/badge";
-import { Alert, AlertDescription } from "../components/ui/alert";
-import { Separator } from "../components/ui/separator";
+import { useConnectorSetup } from "../state/useConnectorSetup";
 
 interface OnboardingViewProps {
   onNavigate: (view: View) => void;
@@ -21,6 +23,7 @@ interface OnboardingViewProps {
 
 export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
   const { api, dashboard, addProject } = useDevelopaa();
+  const connector = useConnectorSetup(api);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const projects = dashboard?.totalProjects ?? 0;
@@ -128,11 +131,13 @@ export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
           title="Connect your editor"
           detail="Diagnostics, active-file context, and git updates come from an editor connector. A connector is required before Developaa can show diagnostics or a health score."
         >
-          <div className="mt-2.5 rounded border border-line bg-background px-2 py-1.5 text-[10px] leading-relaxed text-muted-foreground">
-            Extension packaging and installation are not bundled in this
-            preview yet. Until an editor connector connects, projects stay
-            unscored and their diagnostics remain uncollected.
+          <div className="mt-2.5">
+            <ConnectorSetup controller={connector} compact />
           </div>
+          <p className="mt-2 text-[9.5px] leading-relaxed text-faint">
+            JetBrains and Neovim connectors are build-from-source only and have
+            no in-app installer.
+          </p>
           <Button
             variant="link"
             size="sm"

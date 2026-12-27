@@ -27,12 +27,28 @@ credentials are unavailable.
 | macOS 11+ Apple Silicon | DMG containing the `.app` | Built and install-smoke tested in hosted CI; unsigned and excluded from the published preview | Built on the `macos-latest` arm64 runner. Trusted distribution requires the paid Apple Developer Program; no Intel or universal artifact is produced yet. |
 | Linux x86_64 | Debian `.deb` | Built and install-smoke tested in hosted CI; unsigned preview published | Built on Ubuntu 24.04. Requires WebKitGTK 4.1 and the package dependencies declared by the DEB, so Ubuntu 24.04+ or a distribution with an equivalent glibc baseline. Integrity comes from `SHA256SUMS` and GitHub attestations. No RPM, AppImage, or ARM64 artifact is produced yet. |
 
-The VS Code connector is distributed separately as a `.vsix` built from
-`extensions/vscode`. It is not bundled in the desktop installers, and the
-desktop has no in-app connector installer yet; onboarding and the Extensions
-view state that packaging and installation are pending. Until an editor
-connector publishes diagnostics, projects show `not_collected` coverage and no
-health score.
+The desktop build bundles a deterministic VS Code-family connector package
+(`developaa-vscode-<version>.vsix` plus a `connector.json` descriptor) under
+the `connector` Tauri resource, generated from `extensions/vscode` and its
+compiled output. In onboarding and Extensions, the desktop detects supported
+VS Code-family CLIs (`code`, `code-insiders`, `cursor`, `codium`, `windsurf`,
+and `code-oss`), checks whether the extension is installed, and installs the
+bundled VSIX with a fixed argument list and no shell. If no supported CLI is
+detected, the UI shows the actual bundled VSIX path and manual **Install from
+VSIX...** instructions; if the resource is missing, it says so instead of
+pointing at a nonexistent file. The Extensions and project views report the
+connected editor, extension version, workspace path, last diagnostic
+publication, and a **Reconnect editor** action when coverage is stale.
+JetBrains and Neovim remain build-from-source connectors with no in-app
+installer.
+
+This flow is implemented in source and covered by desktop unit tests, VSIX
+packaging tests, and a headless browser UI smoke test with mocked Tauri IPC.
+Clean-machine Tauri verification with a real VS Code install and a fresh
+preview build are still pending; the published `v0.1.0-preview.1` installers
+predate bundled connector packaging and do not include an in-app installer.
+Until an editor connector publishes diagnostics, projects show `not_collected`
+coverage and no health score.
 
 Hosted clean-install jobs install the real package, launch the installed
 application, authenticate over the local IPC endpoint, register and remove a
@@ -68,12 +84,17 @@ Requirements follow the Tauri prerequisites for the target platform, plus the
 tool versions in the root README.
 
 ```sh
+(cd extensions/vscode && npm ci)
 cd apps/desktop
 npm ci
 npm run tauri:build -- --ci --bundles msi,nsis   # Windows
 npm run tauri:build -- --ci --bundles dmg       # macOS
 npm run tauri:build -- --ci --bundles deb       # Linux
 ```
+
+The extension dependencies must be installed before the desktop build because
+the desktop build compiles and packages the bundled VSIX with the extension's
+local TypeScript compiler. The packager fails clearly if it is missing.
 
 Unsigned local builds are for validation only. Supported release artifacts must
 come from the `Signed release` workflow so that signing, checksums, and
@@ -193,7 +214,10 @@ attestation have been verified from a clean machine.
 8. Download the draft artifacts on a clean machine. Verify `SHA256SUMS`, the
    GitHub attestation, the Windows Authenticode signature, and the macOS
    signature and notarization ticket. Install, launch, register a project,
-   remove it, and uninstall.
+   remove it, and uninstall. On a clean machine with VS Code, also open
+   Developaa's Extensions view, install the bundled connector in one click, and
+   confirm live diagnostics arrive without a terminal before calling the
+   connector workflow verified.
 9. Publish the verified draft with its checksum and installation notes. If an
    artifact is wrong, keep the release as a draft or mark it as a pre-release
    and publish a corrected version; see [Rollback](#rollback).
@@ -277,10 +301,12 @@ implemented.
 - No Intel or universal macOS build is produced.
 - No Linux RPM, AppImage, or ARM64 build is produced.
 - There is no auto-updater, update channel, or rollback client.
-- Editor connectors are not bundled or installable from the desktop app: the
-  VS Code `.vsix` must be built from `extensions/vscode`, and JetBrains and
-  Neovim require source builds. The UI states that connector installation is
-  pending instead of showing a dead install command.
+- The bundled VS Code-family VSIX and in-app install flow are implemented in
+  source builds with unit, packaging, and mocked-IPC UI smoke tests, but
+  clean-machine verification with a real editor and a fresh preview build are
+  still pending. The published `v0.1.0-preview.1` installers predate this flow.
+  JetBrains and Neovim connectors require source builds and have no in-app
+  installer; the UI states this instead of offering dead buttons.
 - There is no automated cross-version installer upgrade test.
 - The macOS release job validates the app signature and notarization ticket, but
   the final DMG should also be checked with `spctl` and Gatekeeper on a clean

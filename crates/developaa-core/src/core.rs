@@ -43,14 +43,29 @@ struct StoredDiagnosticCoverage {
     last_published_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    extension_version: Option<String>,
     #[serde(default)]
     via_connector: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectorConnectionInfo {
+    pub client_name: String,
+    pub extension_version: String,
+}
+
+#[derive(Debug, Clone)]
+struct ConnectorConnection {
+    client_name: String,
+    extension_version: String,
 }
 
 #[derive(Debug, Clone)]
 struct DiagnosticCoverageRecord {
     last_published_at: Option<String>,
     source: Option<String>,
+    extension_version: Option<String>,
     via_connector: bool,
     connection_id: Option<String>,
 }
@@ -62,6 +77,7 @@ impl DiagnosticCoverageRecord {
         Self {
             last_published_at: None,
             source: None,
+            extension_version: None,
             via_connector: true,
             connection_id: None,
         }
@@ -71,6 +87,7 @@ impl DiagnosticCoverageRecord {
         Self {
             last_published_at: stored.last_published_at,
             source: stored.source,
+            extension_version: stored.extension_version,
             via_connector: stored.via_connector,
             connection_id: None,
         }
@@ -80,6 +97,7 @@ impl DiagnosticCoverageRecord {
         StoredDiagnosticCoverage {
             last_published_at: self.last_published_at.clone(),
             source: self.source.clone(),
+            extension_version: self.extension_version.clone(),
             via_connector: self.via_connector,
         }
     }
@@ -104,6 +122,7 @@ impl DiagnosticCoverageRecord {
             state,
             last_published_at: self.last_published_at.clone(),
             source: self.source.clone(),
+            extension_version: self.extension_version.clone(),
         }
     }
 }
@@ -114,7 +133,7 @@ pub struct Core {
     projects: RwLock<ProjectManager>,
     diagnostics: RwLock<DiagnosticsManager>,
     diagnostic_coverage: RwLock<HashMap<WorkspaceId, DiagnosticCoverageRecord>>,
-    connector_connections: RwLock<HashMap<String, String>>,
+    connector_connections: RwLock<HashMap<String, ConnectorConnection>>,
     git: RwLock<GitManager>,
     activity: RwLock<ActivityManager>,
     api_states: RwLock<HashMap<WorkspaceId, ApiWorkspaceState>>,
@@ -270,12 +289,43 @@ impl Core {
     }
 
     /// Track an initialized IPC connection so diagnostics it publishes are
-    /// attributed to a live connector until that connection closes.
-    pub async fn register_connector_connection(&self, connection_id: &str, client_name: &str) {
-        self.connector_connections
-            .write()
+    /// attributed to a live connector until that connection closes. The client
+    /// name identifies the editor; the client version is the connector version
+    /// reported during `initialize`.
+    pub async fn register_connector_connection(
+        &self,
+        connection_id: &str,
+        client_name: &str,
+        extension_version: &str,
+    ) {
+        self.connector_connections.write().await.insert(
+            connection_id.to_string(),
+            ConnectorConnection {
+                client_name: client_name.to_string(),
+                extension_version: extension_version.to_string(),
+            },
+        );
+    }
+
+    /// Snapshot of currently initialized connector connections for desktop
+    /// status surfaces. Connection ids and tokens are not exposed.
+    pub async fn active_connector_connections(&self) -> Vec<ConnectorConnectionInfo> {
+        let mut connections: Vec<_> = self
+            .connector_connections
+            .read()
             .await
-            .insert(connection_id.to_string(), client_name.to_string());
+            .values()
+            .map(|connection| ConnectorConnectionInfo {
+                client_name: connection.client_name.clone(),
+                extension_version: connection.extension_version.clone(),
+            })
+            .collect();
+        connections.sort_by(|left, right| {
+            left.client_name
+                .cmp(&right.client_name)
+                .then_with(|| left.extension_version.cmp(&right.extension_version))
+        });
+        connections
     }
 
     /// Mark workspaces whose last diagnostics came from this connection as
@@ -337,7 +387,7 @@ impl Core {
             let connections = self.connector_connections.read().await;
             connections.get(connection_id).cloned()
         };
-        let Some(source) = source else {
+        let Some(connection) = source else {
             return Err(Error::InvalidRequest(
                 "connector connection is not active".to_string(),
             ));
@@ -345,7 +395,7 @@ impl Core {
         self.store_diagnostics(
             workspace_id,
             diagnostics,
-            Some((connection_id.to_string(), source)),
+            Some((connection_id.to_string(), connection)),
         )
         .await
     }
@@ -354,7 +404,7 @@ impl Core {
         &self,
         workspace_id: &WorkspaceId,
         diagnostics: Vec<Diagnostic>,
-        connector: Option<(String, String)>,
+        connector: Option<(String, ConnectorConnection)>,
     ) -> Result<ProjectSnapshot> {
         let project = self.project(workspace_id).await?;
         let stored = {
@@ -366,13 +416,19 @@ impl Core {
             )?
         };
 
-        let (source, via_connector, connection_id) = match connector {
-            Some((connection_id, source)) => (Some(source), true, Some(connection_id)),
-            None => (None, false, None),
+        let (source, extension_version, via_connector, connection_id) = match connector {
+            Some((connection_id, connection)) => (
+                Some(connection.client_name),
+                Some(connection.extension_version),
+                true,
+                Some(connection_id),
+            ),
+            None => (None, None, false, None),
         };
         let record = DiagnosticCoverageRecord {
             last_published_at: Some(now()),
             source,
+            extension_version,
             via_connector,
             connection_id,
         };
@@ -995,7 +1051,7 @@ mod tests {
             .expect("register");
         let id = project.id.clone();
 
-        core.register_connector_connection("conn-1", "Visual Studio Code")
+        core.register_connector_connection("conn-1", "Visual Studio Code", "0.1.0")
             .await;
         let snapshot = core
             .publish_diagnostics_from_connector("conn-1", &id, Vec::new())
@@ -1009,18 +1065,34 @@ mod tests {
             snapshot.diagnostic_coverage.source.as_deref(),
             Some("Visual Studio Code")
         );
+        assert_eq!(
+            snapshot.diagnostic_coverage.extension_version.as_deref(),
+            Some("0.1.0")
+        );
         assert!(snapshot.diagnostic_coverage.last_published_at.is_some());
         assert_eq!(snapshot.analysis.health_score, Some(100));
+        assert_eq!(
+            core.active_connector_connections().await,
+            vec![ConnectorConnectionInfo {
+                client_name: "Visual Studio Code".to_string(),
+                extension_version: "0.1.0".to_string(),
+            }]
+        );
 
         let dashboard = core.dashboard().await;
         assert_eq!(dashboard.average_health, Some(100));
         assert_eq!(dashboard.diagnostics_covered_projects, 1);
 
         core.disconnect_connector_connection("conn-1").await;
+        assert!(core.active_connector_connections().await.is_empty());
         let stale = core.snapshot(&id).await.expect("snapshot after disconnect");
         assert_eq!(
             stale.diagnostic_coverage.state,
             DiagnosticCoverageState::Stale
+        );
+        assert_eq!(
+            stale.diagnostic_coverage.extension_version.as_deref(),
+            Some("0.1.0")
         );
         assert_eq!(stale.analysis.health_score, None);
         assert_eq!(stale.diagnostics.len(), 0);
@@ -1116,7 +1188,8 @@ mod tests {
                 .await
                 .expect("register");
             id = project.id.clone();
-            core.register_connector_connection("conn-1", "Neovim").await;
+            core.register_connector_connection("conn-1", "Neovim", "0.2.0")
+                .await;
             core.publish_diagnostics_from_connector("conn-1", &id, Vec::new())
                 .await
                 .expect("publish");
@@ -1131,6 +1204,10 @@ mod tests {
         assert_eq!(
             snapshot.diagnostic_coverage.source.as_deref(),
             Some("Neovim")
+        );
+        assert_eq!(
+            snapshot.diagnostic_coverage.extension_version.as_deref(),
+            Some("0.2.0")
         );
         assert!(snapshot.diagnostic_coverage.last_published_at.is_some());
         assert_eq!(snapshot.analysis.health_score, None);

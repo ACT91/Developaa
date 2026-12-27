@@ -11,6 +11,9 @@ import type {
   ContainerAction,
   ContainerActionResult,
   ContainerInfo,
+  ConnectorInstallResult,
+  ConnectorReconnectResult,
+  ConnectorStatus,
   CoreEventPayload,
   DashboardSnapshot,
   DependencyInventory,
@@ -116,6 +119,14 @@ export interface ApiClient {
   exportPluginAudit(destination: string): Promise<number>;
   runPlugin(id: string, version: string): Promise<string>;
   getRuntimeStatus(): Promise<RuntimeStatus>;
+  getConnectorStatus(): Promise<ConnectorStatus>;
+  installConnectorExtension(editorId?: string): Promise<ConnectorInstallResult>;
+  openConnectorLocation(kind: "package" | "folder"): Promise<void>;
+  reconnectConnector(
+    workspaceId: string,
+    editorId?: string,
+    preferredEditorName?: string
+  ): Promise<ConnectorReconnectResult>;
   readSource(projectId: string, path: string): Promise<SourceFile>;
   subscribe(handler: (event: CoreEventPayload) => void): () => void;
   dispose(): void;
@@ -260,6 +271,30 @@ class BrowserApi implements ApiClient {
   async getRuntimeStatus(): Promise<RuntimeStatus> {
     throw new Error(
       "The Developaa desktop runtime is required to inspect runtime status."
+    );
+  }
+
+  async getConnectorStatus(): Promise<ConnectorStatus> {
+    throw new Error(
+      "Editor connector status and installation require the desktop application."
+    );
+  }
+
+  async installConnectorExtension(): Promise<ConnectorInstallResult> {
+    throw new Error(
+      "Editor connector installation requires the desktop application."
+    );
+  }
+
+  async openConnectorLocation(): Promise<void> {
+    throw new Error(
+      "Opening the bundled editor connector requires the desktop application."
+    );
+  }
+
+  async reconnectConnector(): Promise<ConnectorReconnectResult> {
+    throw new Error(
+      "Reconnecting an editor requires the desktop application."
     );
   }
 
@@ -692,6 +727,38 @@ class TauriApi implements ApiClient {
   async getRuntimeStatus(): Promise<RuntimeStatus> {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<RuntimeStatus>("get_runtime_status");
+  }
+
+  async getConnectorStatus(): Promise<ConnectorStatus> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ConnectorStatus>("get_connector_status");
+  }
+
+  async installConnectorExtension(
+    editorId?: string
+  ): Promise<ConnectorInstallResult> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ConnectorInstallResult>("install_connector_extension", {
+      editorId: editorId ?? null,
+    });
+  }
+
+  async openConnectorLocation(kind: "package" | "folder"): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("open_connector_location", { kind });
+  }
+
+  async reconnectConnector(
+    workspaceId: string,
+    editorId?: string,
+    preferredEditorName?: string
+  ): Promise<ConnectorReconnectResult> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<ConnectorReconnectResult>("reconnect_connector", {
+      workspaceId,
+      editorId: editorId ?? null,
+      preferredEditorName: preferredEditorName ?? null,
+    });
   }
 
   async readSource(projectId: string, path: string): Promise<SourceFile> {
