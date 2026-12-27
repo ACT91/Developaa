@@ -35,8 +35,8 @@ use developaa_protocol::error_codes;
 use developaa_protocol::methods::{method, ClientInfo, InitializeResult, Pong};
 use developaa_protocol::runtime::RuntimeInfo;
 use developaa_protocol::types::{
-    DashboardSnapshot, ManagedServiceInfo, ManagedServiceState, ProjectSnapshot, ProjectSummary,
-    Severity,
+    DashboardSnapshot, DiagnosticCoverage, DiagnosticCoverageState, ManagedServiceInfo,
+    ManagedServiceState, ProjectSnapshot, ProjectSummary, Severity,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -662,8 +662,29 @@ struct StatusSummary {
     unavailable_projects: usize,
     total_errors: usize,
     total_warnings: usize,
-    average_health: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    average_health: Option<u8>,
+    diagnostics_covered_projects: usize,
     generated_at: String,
+}
+
+fn coverage_label(state: DiagnosticCoverageState) -> &'static str {
+    match state {
+        DiagnosticCoverageState::NotCollected => "not collected",
+        DiagnosticCoverageState::Connected => "connected",
+        DiagnosticCoverageState::Collected => "recent collection",
+        DiagnosticCoverageState::Stale => "stale",
+    }
+}
+
+fn coverage_description(coverage: &DiagnosticCoverage) -> String {
+    let label = coverage_label(coverage.state);
+    match (&coverage.source, &coverage.last_published_at) {
+        (Some(source), Some(at)) => format!("{label} via {source} at {at}"),
+        (None, Some(at)) => format!("{label} at {at}"),
+        (Some(source), None) => format!("{label} via {source}"),
+        (None, None) => label.to_string(),
+    }
 }
 
 #[derive(Serialize)]
@@ -700,6 +721,7 @@ async fn status_command(
             total_errors: dashboard.total_errors,
             total_warnings: dashboard.total_warnings,
             average_health: dashboard.average_health,
+            diagnostics_covered_projects: dashboard.diagnostics_covered_projects,
             generated_at: dashboard.generated_at.clone(),
         },
     };
@@ -721,10 +743,23 @@ async fn status_command(
         report.summary.available_projects,
         report.summary.unavailable_projects
     );
-    println!(
-        "Diagnostics: {} errors, {} warnings, average health {}/100",
-        report.summary.total_errors, report.summary.total_warnings, report.summary.average_health
-    );
+    match report.summary.average_health {
+        Some(average) => println!(
+            "Diagnostics: {} errors, {} warnings, average health {}/100 ({} of {} projects with current diagnostics)",
+            report.summary.total_errors,
+            report.summary.total_warnings,
+            average,
+            report.summary.diagnostics_covered_projects,
+            report.summary.total_projects
+        ),
+        None => println!(
+            "Diagnostics: {} errors, {} warnings, no current health score ({} of {} projects with current diagnostics)",
+            report.summary.total_errors,
+            report.summary.total_warnings,
+            report.summary.diagnostics_covered_projects,
+            report.summary.total_projects
+        ),
+    }
     Ok(())
 }
 
@@ -753,15 +788,32 @@ async fn projects_command(
             .and_then(|git| git.branch.as_deref())
             .map(|branch| format!("  branch {branch}"))
             .unwrap_or_default();
+        let health = match project.analysis.health_score {
+            Some(score) => format!("health {score}/100"),
+            None => format!(
+                "no health score ({})",
+                coverage_label(project.diagnostic_coverage.state)
+            ),
+        };
+        let diagnostics = match project.diagnostic_coverage.state {
+            DiagnosticCoverageState::NotCollected => "no diagnostics collected".to_string(),
+            DiagnosticCoverageState::Stale => format!(
+                "stored {} errors, {} warnings (stale)",
+                project.analysis.errors, project.analysis.warnings
+            ),
+            _ => format!(
+                "{} errors, {} warnings",
+                project.analysis.errors, project.analysis.warnings
+            ),
+        };
         println!(
-            "{}  {}  {}{}  health {}/100  {} errors, {} warnings  {}  {}{}",
+            "{}  {}  {}{}  {}  {}  {}  {}{}",
             project.id,
             project.name,
             project.language,
             framework,
-            project.analysis.health_score,
-            project.analysis.errors,
-            project.analysis.warnings,
+            health,
+            diagnostics,
             if project.available {
                 "available"
             } else {
@@ -807,15 +859,35 @@ async fn project_command(
         .map(|framework| format!(" ({framework})"))
         .unwrap_or_default();
     println!("Language: {}{}", project.language, framework);
-    println!(
-        "Health: {}/100  {} errors, {} warnings, {} information, {} hints ({} diagnostics)",
-        snapshot.analysis.health_score,
-        snapshot.analysis.errors,
-        snapshot.analysis.warnings,
-        snapshot.analysis.information,
-        snapshot.analysis.hints,
-        snapshot.analysis.total_diagnostics
-    );
+    match snapshot.analysis.health_score {
+        Some(score) => println!(
+            "Health: {}/100  {} errors, {} warnings, {} information, {} hints ({} diagnostics)  coverage: {}",
+            score,
+            snapshot.analysis.errors,
+            snapshot.analysis.warnings,
+            snapshot.analysis.information,
+            snapshot.analysis.hints,
+            snapshot.analysis.total_diagnostics,
+            coverage_description(&snapshot.diagnostic_coverage)
+        ),
+        None =>
+            if snapshot.diagnostic_coverage.state == DiagnosticCoverageState::NotCollected {
+                println!(
+                    "Health: not scored  coverage: {}",
+                    coverage_description(&snapshot.diagnostic_coverage)
+                );
+            } else {
+                println!(
+                    "Health: not scored  stored {} errors, {} warnings, {} information, {} hints ({} diagnostics)  coverage: {}",
+                    snapshot.analysis.errors,
+                    snapshot.analysis.warnings,
+                    snapshot.analysis.information,
+                    snapshot.analysis.hints,
+                    snapshot.analysis.total_diagnostics,
+                    coverage_description(&snapshot.diagnostic_coverage)
+                );
+            },
+    }
     if let Some(git) = snapshot.git.as_ref().filter(|git| git.is_repository) {
         println!(
             "Git: branch {}  ahead {}, behind {}, staged {}, modified {}, untracked {}, deleted {}, renamed {}",
@@ -888,6 +960,14 @@ async fn diagnostics_command(
             collected
         }
     };
+    let total_projects = snapshots.len();
+    let had_stored_diagnostics = snapshots
+        .iter()
+        .any(|snapshot| !snapshot.diagnostics.is_empty());
+    let coverage_states: Vec<DiagnosticCoverageState> = snapshots
+        .iter()
+        .map(|snapshot| snapshot.diagnostic_coverage.state)
+        .collect();
     for snapshot in snapshots {
         for diagnostic in snapshot.diagnostics {
             if let Some(filter) = severity {
@@ -921,7 +1001,47 @@ async fn diagnostics_command(
         return print_json(&entries);
     }
     if entries.is_empty() {
-        println!("No diagnostics found.");
+        if had_stored_diagnostics {
+            println!("No diagnostics match this filter.");
+            return Ok(());
+        }
+        if total_projects == 0 {
+            println!("No projects registered.");
+            return Ok(());
+        }
+        let current = coverage_states
+            .iter()
+            .filter(|state| {
+                matches!(
+                    state,
+                    DiagnosticCoverageState::Connected | DiagnosticCoverageState::Collected
+                )
+            })
+            .count();
+        let stale = coverage_states
+            .iter()
+            .filter(|state| **state == DiagnosticCoverageState::Stale)
+            .count();
+        if current == 0 {
+            if stale > 0 {
+                println!(
+                    "No current diagnostics. Stored diagnostics are stale for {stale} of {total_projects} projects; reconnect an editor."
+                );
+            } else {
+                println!(
+                    "No diagnostics collected yet. Connect an editor connector to publish diagnostics."
+                );
+            }
+        } else if current < total_projects {
+            println!(
+                "No diagnostics reported for {current} of {total_projects} projects with current diagnostics; {} projects are stale or not collected.",
+                total_projects - current
+            );
+        } else {
+            println!(
+                "No diagnostics reported. Current diagnostics were collected for {total_projects} of {total_projects} projects."
+            );
+        }
         return Ok(());
     }
     for entry in entries {

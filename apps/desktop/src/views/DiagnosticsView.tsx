@@ -9,6 +9,10 @@ import { Alert, AlertDescription } from "../components/ui/alert";
 import { Label } from "../components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
+import {
+  countDiagnosticCoverage,
+  diagnosticsEmptyState,
+} from "../lib/coverage";
 import type { DiagnosticsFilter } from "../lib/filters";
 import type { PriorityIssue, ProjectSnapshot, Severity } from "../lib/types";
 import { useDevelopaa } from "../state/DevelopaaProvider";
@@ -130,6 +134,11 @@ export function DiagnosticsView({
     return result;
   }, [snapshots]);
 
+  const coverage = useMemo(() => countDiagnosticCoverage(snapshots), [snapshots]);
+  const hasFilters =
+    severity !== "all" || projectFilter !== "all" || query.trim().length > 0;
+  const emptyCopy = diagnosticsEmptyState(snapshots);
+
   return (
     <div className="page page-fill mx-auto flex min-h-full w-full max-w-[1800px] flex-col px-[18px] pt-[14px] pb-[22px]">
       <div className="toolbar mb-3 flex min-h-[26px] flex-wrap items-center gap-2">
@@ -184,16 +193,32 @@ export function DiagnosticsView({
         </Alert>
       ) : null}
 
+      {!loading && snapshots.length > 0 && coverage.current < coverage.total ? (
+        <Alert variant="warning" className="mb-2">
+          <AlertDescription>
+            {coverage.current === 0
+              ? coverage.stale > 0
+                ? "Stored diagnostics are stale. No editor connector is currently reporting diagnostics."
+                : "No diagnostics have been collected yet. Connect an editor connector to publish diagnostics."
+              : `${coverage.current} of ${coverage.total} projects have current diagnostics. The remaining projects are stale or have not been collected.`}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
       {loading ? (
         <Panel>
-          <LoadingState label="Collecting diagnostics from each workspace…" />
+          <LoadingState label="Loading diagnostics from each workspace…" />
         </Panel>
       ) : issues.length === 0 ? (
         <Panel>
           <EmptyState
             icon={ListChecks}
-            title="No diagnostics match these filters"
-            description="Try another severity, project, or search term. A clean queue means your connected workspaces are healthy."
+            title={hasFilters ? "No diagnostics match these filters" : emptyCopy.title}
+            description={
+              hasFilters
+                ? "Try another severity, project, or search term."
+                : emptyCopy.description
+            }
           />
         </Panel>
       ) : (

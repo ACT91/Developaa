@@ -29,9 +29,11 @@ import {
 import { Kbd } from "../components/ui/kbd";
 import { Spinner } from "../components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
+import { coverageLabel, coverageSentence } from "../lib/coverage";
 import { formatTime, relativeTime } from "../lib/format";
 import type {
   IndexedPort,
+  IndexedProject,
   WorkspaceIndex,
 } from "../lib/types";
 import { cn } from "../lib/utils";
@@ -94,6 +96,17 @@ function formatEndpoint(port: IndexedPort): string {
       ? `[${port.address}]`
       : port.address;
   return `${address}:${port.port}`;
+}
+
+function projectDiagnosticsLabel(project: IndexedProject): string {
+  const coverage = coverageLabel(project.diagnosticCoverage).toLowerCase();
+  if (project.healthScore !== undefined) {
+    return `health ${project.healthScore} · ${project.errors} errors · ${project.warnings} warnings`;
+  }
+  if (project.diagnosticCoverage.state === "not_collected") {
+    return `diagnostics ${coverage}`;
+  }
+  return `diagnostics ${coverage} · ${project.errors} stored errors · ${project.warnings} stored warnings`;
 }
 
 function resultMeta(matched: number, available: number, narrowed: boolean) {
@@ -670,10 +683,12 @@ export function SearchView({
                                 {project.language} · {project.ideName}{" "}
                                 {project.ideVersion}
                               </span>
-                              <span className="mt-0.5 block truncate text-[10px] text-faint">
-                                {project.rootPath} · health{" "}
-                                {project.healthScore} · {project.errors} errors
-                                · {project.warnings} warnings · seen{" "}
+                              <span
+                                className="mt-0.5 block truncate text-[10px] text-faint"
+                                title={coverageSentence(project.diagnosticCoverage)}
+                              >
+                                {project.rootPath} ·{" "}
+                                {projectDiagnosticsLabel(project)} · seen{" "}
                                 {relativeTime(project.lastSeenAt)}
                               </span>
                             </span>

@@ -18,6 +18,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import { countDiagnosticCoverage } from "../lib/coverage";
 import type { DashboardSnapshot, View } from "../lib/types";
 import { pairedTheme, themeDefinition, themeScheme, type Theme } from "../lib/theme";
 import { cn } from "../lib/utils";
@@ -110,6 +111,19 @@ export function TopNav({
   const nextTheme = themeDefinition(pairedTheme(theme));
   const nextThemeIcon = themeScheme(theme) === "dark" ? Sun : Moon;
   const projects = dashboard?.projects ?? [];
+  const diagnosticsCoverage = countDiagnosticCoverage(projects);
+  const diagnosticsDetail =
+    diagnosticsCoverage.total === 0
+      ? "No workspaces registered"
+      : diagnosticsCoverage.current === 0
+        ? diagnosticsCoverage.stale > 0
+          ? "Stored diagnostics stale · reconnect an editor"
+          : "Not collected · connect an editor"
+        : `${dashboard?.totalErrors ?? 0} errors · ${dashboard?.totalWarnings ?? 0} warnings${
+            diagnosticsCoverage.current < diagnosticsCoverage.total
+              ? ` · ${diagnosticsCoverage.current}/${diagnosticsCoverage.total} covered`
+              : ""
+          }`;
   const projectItems: MenuEntry[] = projects.slice(0, 5).map((project) => ({
     id: `project-${project.id}`,
     label: project.name,
@@ -131,7 +145,7 @@ export function TopNav({
 
   const menus: Record<NavTarget, MenuEntry[]> = {
     dashboard: [
-      { id: "overview", label: "Project Overview", detail: "Cross-project health and priority issues", icon: LayoutDashboard, run: () => onNavigate({ name: "dashboard" }) },
+      { id: "overview", label: "Project Overview", detail: "Diagnostic coverage, health, and priority issues", icon: LayoutDashboard, run: () => onNavigate({ name: "dashboard" }) },
       { id: "palette", label: "Command Palette", detail: "Search every view and project", icon: Command, run: onOpenPalette },
       { id: "settings", label: "Settings", detail: "Appearance, runtime, and privacy", icon: Settings, separatorBefore: true, run: () => onNavigate({ name: "settings" }) },
       { id: "theme", label: `Switch to ${nextTheme.label} theme`, icon: nextThemeIcon, run: onToggleTheme },
@@ -145,7 +159,7 @@ export function TopNav({
       { id: "search-palette", label: "Command Palette", detail: "Run commands and jump to views", icon: Command, separatorBefore: true, run: onOpenPalette },
     ],
     diagnostics: [
-      { id: "diagnostics", label: "All Diagnostics", detail: `${dashboard?.totalErrors ?? 0} errors · ${dashboard?.totalWarnings ?? 0} warnings`, icon: Bug, run: () => onNavigate({ name: "diagnostics" }) },
+      { id: "diagnostics", label: "All Diagnostics", detail: diagnosticsDetail, icon: Bug, run: () => onNavigate({ name: "diagnostics" }) },
       { id: "run-diagnostics", label: refreshing ? "Scanning…" : "Run Diagnostics", detail: "Refresh from connected IDE bridges", icon: RefreshCw, disabled: refreshing, separatorBefore: true, run: onRefresh },
     ],
     tools: [

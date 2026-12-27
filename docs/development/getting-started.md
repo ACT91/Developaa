@@ -191,10 +191,14 @@ npm run compile
 
 ```bash
 npx @vscode/vsce package --allow-missing-repository
-code --install-extension developaa-vscode-0.1.0.vsix
+code --install-extension developaa-vscode-<version>.vsix
 ```
 
-Reload VS Code after installing.
+Replace `<version>` with the version in `extensions/vscode/package.json` so the
+command points at the generated file, then reload VS Code. The desktop app does
+not bundle or install the connector yet; onboarding and the Extensions view
+state that packaging and installation are pending instead of showing an install
+command. Use this source-built path only for development.
 
 ### What should happen
 
@@ -205,6 +209,11 @@ The extension:
 3. sends `initialize` with the token;
 4. registers the primary workspace folder;
 5. publishes diagnostics, git status, and active-editor activity.
+
+Until the connector publishes diagnostics, the project shows `not_collected`
+coverage and no health score. While this connection stays open the workspace is
+`connected`; closing the editor marks its stored diagnostics `stale` until the
+connector reconnects and republishes.
 
 The desktop title bar switches to **Local Engine** and the project appears within
 a second or two. The extension sends metadata only; it does not read or transmit

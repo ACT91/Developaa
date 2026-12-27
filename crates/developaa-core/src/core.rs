@@ -18,21 +18,103 @@ use developaa_git::GitManager;
 use developaa_projects::ProjectManager;
 use developaa_protocol::methods::WorkspaceRegisterParams;
 use developaa_protocol::types::{
-    now, AnalysisSummary, DashboardSnapshot, Diagnostic, EditorActivity, GitStatus, IdeInfo,
-    PriorityIssue, ProjectInfo, ProjectSnapshot, ProjectSummary, Severity, WorkspaceId,
+    elapsed_seconds_since, now, AnalysisSummary, DashboardSnapshot, Diagnostic, DiagnosticCoverage,
+    DiagnosticCoverageState, EditorActivity, GitStatus, IdeInfo, PriorityIssue, ProjectInfo,
+    ProjectSnapshot, ProjectSummary, Severity, WorkspaceId,
 };
 use developaa_storage::Storage;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, RwLock};
 
 use crate::activity::ActivityManager;
 use crate::error::{Error, Result};
 use crate::events::CoreEvent;
 
+/// Diagnostics older than this without a live connector connection are stale.
+const DIAGNOSTIC_FRESHNESS_SECONDS: i64 = 15 * 60;
+
+/// Persisted publication metadata. Runtime connection identity is never
+/// persisted; after a restart a connector-sourced record is stale until the
+/// connector publishes again.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredDiagnosticCoverage {
+    #[serde(default)]
+    last_published_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
+    #[serde(default)]
+    via_connector: bool,
+}
+
+#[derive(Debug, Clone)]
+struct DiagnosticCoverageRecord {
+    last_published_at: Option<String>,
+    source: Option<String>,
+    via_connector: bool,
+    connection_id: Option<String>,
+}
+
+impl DiagnosticCoverageRecord {
+    /// Diagnostics restored from storage written before coverage tracking
+    /// existed. They are real stored findings, but they have no current source.
+    fn legacy() -> Self {
+        Self {
+            last_published_at: None,
+            source: None,
+            via_connector: true,
+            connection_id: None,
+        }
+    }
+
+    fn from_stored(stored: StoredDiagnosticCoverage) -> Self {
+        Self {
+            last_published_at: stored.last_published_at,
+            source: stored.source,
+            via_connector: stored.via_connector,
+            connection_id: None,
+        }
+    }
+
+    fn stored(&self) -> StoredDiagnosticCoverage {
+        StoredDiagnosticCoverage {
+            last_published_at: self.last_published_at.clone(),
+            source: self.source.clone(),
+            via_connector: self.via_connector,
+        }
+    }
+
+    fn view(&self) -> DiagnosticCoverage {
+        let state = if self.connection_id.is_some() {
+            DiagnosticCoverageState::Connected
+        } else if self.via_connector || self.last_published_at.is_none() {
+            DiagnosticCoverageState::Stale
+        } else if self
+            .last_published_at
+            .as_deref()
+            .and_then(elapsed_seconds_since)
+            .is_some_and(|elapsed| elapsed <= DIAGNOSTIC_FRESHNESS_SECONDS)
+        {
+            DiagnosticCoverageState::Collected
+        } else {
+            DiagnosticCoverageState::Stale
+        };
+
+        DiagnosticCoverage {
+            state,
+            last_published_at: self.last_published_at.clone(),
+            source: self.source.clone(),
+        }
+    }
+}
+
 /// Shared state for the local engine. Cheap to clone behind an `Arc`; all
 /// mutable state is internally synchronized.
 pub struct Core {
     projects: RwLock<ProjectManager>,
     diagnostics: RwLock<DiagnosticsManager>,
+    diagnostic_coverage: RwLock<HashMap<WorkspaceId, DiagnosticCoverageRecord>>,
+    connector_connections: RwLock<HashMap<String, String>>,
     git: RwLock<GitManager>,
     activity: RwLock<ActivityManager>,
     api_states: RwLock<HashMap<WorkspaceId, ApiWorkspaceState>>,
@@ -48,6 +130,7 @@ impl Core {
         let storage = Storage::open(data_dir.as_ref())?;
         let mut projects = ProjectManager::new();
         let mut diagnostics = DiagnosticsManager::new();
+        let mut diagnostic_coverage = HashMap::new();
         let mut git = GitManager::new();
         let mut activity = ActivityManager::new();
         let mut api_states = HashMap::new();
@@ -57,10 +140,19 @@ impl Core {
             if let Some(project) = storage.get_workspace_data::<ProjectInfo>(&id, "project")? {
                 projects.restore([project]);
             }
-            if let Some(items) =
-                storage.get_workspace_data::<Vec<Diagnostic>>(&id, "diagnostics")?
-            {
+            let stored_diagnostics =
+                storage.get_workspace_data::<Vec<Diagnostic>>(&id, "diagnostics")?;
+            let had_diagnostics = stored_diagnostics.is_some();
+            if let Some(items) = stored_diagnostics {
                 diagnostics.restore([(id.clone(), items)]);
+            }
+            if let Some(coverage) = storage
+                .get_workspace_data::<StoredDiagnosticCoverage>(&id, "diagnostic_coverage")?
+            {
+                diagnostic_coverage
+                    .insert(id.clone(), DiagnosticCoverageRecord::from_stored(coverage));
+            } else if had_diagnostics {
+                diagnostic_coverage.insert(id.clone(), DiagnosticCoverageRecord::legacy());
             }
             if let Some(status) = storage.get_workspace_data::<GitStatus>(&id, "git")? {
                 git.restore([(id.clone(), status)]);
@@ -96,6 +188,8 @@ impl Core {
         Ok(Self {
             projects: RwLock::new(projects),
             diagnostics: RwLock::new(diagnostics),
+            diagnostic_coverage: RwLock::new(diagnostic_coverage),
+            connector_connections: RwLock::new(HashMap::new()),
             git: RwLock::new(git),
             activity: RwLock::new(activity),
             api_states: RwLock::new(api_states),
@@ -149,6 +243,10 @@ impl Core {
             diagnostics.remove(workspace_id);
         }
         {
+            let mut coverage = self.diagnostic_coverage.write().await;
+            coverage.remove(workspace_id);
+        }
+        {
             let mut git = self.git.write().await;
             git.remove(workspace_id);
         }
@@ -171,10 +269,92 @@ impl Core {
         Ok(())
     }
 
+    /// Track an initialized IPC connection so diagnostics it publishes are
+    /// attributed to a live connector until that connection closes.
+    pub async fn register_connector_connection(&self, connection_id: &str, client_name: &str) {
+        self.connector_connections
+            .write()
+            .await
+            .insert(connection_id.to_string(), client_name.to_string());
+    }
+
+    /// Mark workspaces whose last diagnostics came from this connection as
+    /// stale as soon as the connector disconnects.
+    pub async fn disconnect_connector_connection(&self, connection_id: &str) {
+        self.connector_connections
+            .write()
+            .await
+            .remove(connection_id);
+
+        let affected = {
+            let mut records = self.diagnostic_coverage.write().await;
+            let mut affected = Vec::new();
+            for (workspace_id, record) in records.iter_mut() {
+                if record.connection_id.as_deref() == Some(connection_id) {
+                    record.connection_id = None;
+                    let _ = self.storage.set_workspace_data(
+                        workspace_id,
+                        "diagnostic_coverage",
+                        &record.stored(),
+                    );
+                    affected.push(workspace_id.clone());
+                }
+            }
+            affected
+        };
+
+        if affected.is_empty() {
+            return;
+        }
+        for workspace_id in &affected {
+            if let Ok(snapshot) = self.snapshot(workspace_id).await {
+                self.emit(CoreEvent::ProjectUpdated(Box::new(snapshot)));
+            }
+        }
+        self.emit(CoreEvent::ProjectsChanged(self.list_projects().await));
+    }
+
+    /// Publish diagnostics without a persistent connector connection. The
+    /// collection is fresh for a bounded window and then becomes stale.
     pub async fn publish_diagnostics(
         &self,
         workspace_id: &WorkspaceId,
         diagnostics: Vec<Diagnostic>,
+    ) -> Result<ProjectSnapshot> {
+        self.store_diagnostics(workspace_id, diagnostics, None)
+            .await
+    }
+
+    /// Publish diagnostics from an active connector connection. Coverage stays
+    /// `connected` until that connection closes or publishes again.
+    pub async fn publish_diagnostics_from_connector(
+        &self,
+        connection_id: &str,
+        workspace_id: &WorkspaceId,
+        diagnostics: Vec<Diagnostic>,
+    ) -> Result<ProjectSnapshot> {
+        let source = {
+            let connections = self.connector_connections.read().await;
+            connections.get(connection_id).cloned()
+        };
+        let Some(source) = source else {
+            return Err(Error::InvalidRequest(
+                "connector connection is not active".to_string(),
+            ));
+        };
+        self.store_diagnostics(
+            workspace_id,
+            diagnostics,
+            Some((connection_id.to_string(), source)),
+        )
+        .await
+    }
+
+    async fn store_diagnostics(
+        &self,
+        workspace_id: &WorkspaceId,
+        diagnostics: Vec<Diagnostic>,
+        connector: Option<(String, String)>,
     ) -> Result<ProjectSnapshot> {
         let project = self.project(workspace_id).await?;
         let stored = {
@@ -186,12 +366,36 @@ impl Core {
             )?
         };
 
+        let (source, via_connector, connection_id) = match connector {
+            Some((connection_id, source)) => (Some(source), true, Some(connection_id)),
+            None => (None, false, None),
+        };
+        let record = DiagnosticCoverageRecord {
+            last_published_at: Some(now()),
+            source,
+            via_connector,
+            connection_id,
+        };
+        {
+            let mut coverage = self.diagnostic_coverage.write().await;
+            coverage.insert(workspace_id.clone(), record.clone());
+        }
+        self.storage
+            .set_workspace_data(workspace_id, "diagnostic_coverage", &record.stored())?;
         self.storage
             .set_workspace_data(workspace_id, "diagnostics", &stored)?;
         self.touch(workspace_id).await?;
         let snapshot = self.snapshot(workspace_id).await?;
         self.emit(CoreEvent::ProjectUpdated(Box::new(snapshot.clone())));
         Ok(snapshot)
+    }
+
+    async fn diagnostic_coverage(&self, workspace_id: &WorkspaceId) -> DiagnosticCoverage {
+        let records = self.diagnostic_coverage.read().await;
+        records
+            .get(workspace_id)
+            .map(DiagnosticCoverageRecord::view)
+            .unwrap_or_default()
     }
 
     pub async fn publish_git(&self, workspace_id: &WorkspaceId, status: GitStatus) -> Result<()> {
@@ -462,9 +666,11 @@ impl Core {
             let manager = self.activity.read().await;
             manager.get(workspace_id).cloned()
         };
+        let coverage = self.diagnostic_coverage(workspace_id).await;
 
         Ok(ProjectSnapshot {
-            analysis: Analyzer::analyze(&diagnostics),
+            analysis: Analyzer::analyze(&diagnostics, coverage.state),
+            diagnostic_coverage: coverage,
             updated_at: project.last_seen_at.clone(),
             project,
             diagnostics,
@@ -494,9 +700,11 @@ impl Core {
                 let manager = self.activity.read().await;
                 manager.get(&project.id).cloned()
             };
+            let coverage = self.diagnostic_coverage(&project.id).await;
 
             summaries.push(ProjectSummary {
-                analysis: Analyzer::analyze(&diagnostics),
+                analysis: Analyzer::analyze(&diagnostics, coverage.state),
+                diagnostic_coverage: coverage,
                 updated_at: project.last_seen_at.clone(),
                 id: project.id.clone(),
                 name: project.name.clone(),
@@ -519,14 +727,18 @@ impl Core {
         let total_projects = projects.len();
         let total_errors = projects.iter().map(|item| item.analysis.errors).sum();
         let total_warnings = projects.iter().map(|item| item.analysis.warnings).sum();
-        let average_health = if projects.is_empty() {
-            100
+        let scores: Vec<u8> = projects
+            .iter()
+            .filter_map(|item| item.analysis.health_score)
+            .collect();
+        let diagnostics_covered_projects = scores.len();
+        let average_health = if scores.is_empty() {
+            None
         } else {
-            (projects
-                .iter()
-                .map(|item| item.analysis.health_score as u32)
-                .sum::<u32>()
-                / projects.len() as u32) as u8
+            Some(
+                (scores.iter().map(|score| u32::from(*score)).sum::<u32>()
+                    / diagnostics_covered_projects as u32) as u8,
+            )
         };
 
         let mut priority_issues = Vec::new();
@@ -561,6 +773,7 @@ impl Core {
             total_errors,
             total_warnings,
             average_health,
+            diagnostics_covered_projects,
             priority_issues,
             generated_at: now(),
         }
@@ -628,8 +841,8 @@ pub fn project_info_with_ide(
     }
 }
 
-pub fn summarize(diagnostics: &[Diagnostic]) -> AnalysisSummary {
-    Analyzer::analyze(diagnostics)
+pub fn summarize(diagnostics: &[Diagnostic], coverage: DiagnosticCoverageState) -> AnalysisSummary {
+    Analyzer::analyze(diagnostics, coverage)
 }
 
 fn severity_rank(severity: Severity) -> u8 {
@@ -715,11 +928,263 @@ mod tests {
             .expect("publish");
         assert_eq!(snapshot.analysis.errors, 1);
         assert_eq!(snapshot.diagnostics[0].file, "src/app.tsx");
+        assert_eq!(
+            snapshot.diagnostic_coverage.state,
+            DiagnosticCoverageState::Collected
+        );
+        assert!(snapshot
+            .analysis
+            .health_score
+            .is_some_and(|score| score < 100));
 
         let dashboard = core.dashboard().await;
         assert_eq!(dashboard.total_projects, 1);
         assert_eq!(dashboard.total_errors, 1);
-        assert!(dashboard.average_health < 100);
+        assert_eq!(dashboard.diagnostics_covered_projects, 1);
+        assert!(dashboard.average_health.is_some_and(|score| score < 100));
+    }
+
+    #[tokio::test]
+    async fn empty_workspace_without_connector_has_no_health_score() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let project_dir = directory.path().join("demo-app");
+        std::fs::create_dir_all(&project_dir).expect("project dir");
+        let core = Core::open(directory.path().join("data")).expect("core");
+        let project = core
+            .register_workspace(WorkspaceRegisterParams {
+                workspace_id: WorkspaceId::new(),
+                path: project_dir.to_string_lossy().to_string(),
+                ide: None,
+                language: None,
+                framework: None,
+            })
+            .await
+            .expect("register");
+        let id = project.id.clone();
+
+        let snapshot = core.snapshot(&id).await.expect("snapshot");
+        assert_eq!(
+            snapshot.diagnostic_coverage.state,
+            DiagnosticCoverageState::NotCollected
+        );
+        assert_eq!(snapshot.diagnostic_coverage.last_published_at, None);
+        assert_eq!(snapshot.analysis.health_score, None);
+        assert_eq!(snapshot.analysis.total_diagnostics, 0);
+
+        let dashboard = core.dashboard().await;
+        assert_eq!(dashboard.total_projects, 1);
+        assert_eq!(dashboard.average_health, None);
+        assert_eq!(dashboard.diagnostics_covered_projects, 0);
+    }
+
+    #[tokio::test]
+    async fn connector_diagnostics_are_connected_until_disconnect() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let project_dir = directory.path().join("demo-app");
+        std::fs::create_dir_all(&project_dir).expect("project dir");
+        let core = Core::open(directory.path().join("data")).expect("core");
+        let project = core
+            .register_workspace(WorkspaceRegisterParams {
+                workspace_id: WorkspaceId::new(),
+                path: project_dir.to_string_lossy().to_string(),
+                ide: None,
+                language: None,
+                framework: None,
+            })
+            .await
+            .expect("register");
+        let id = project.id.clone();
+
+        core.register_connector_connection("conn-1", "Visual Studio Code")
+            .await;
+        let snapshot = core
+            .publish_diagnostics_from_connector("conn-1", &id, Vec::new())
+            .await
+            .expect("connector publish");
+        assert_eq!(
+            snapshot.diagnostic_coverage.state,
+            DiagnosticCoverageState::Connected
+        );
+        assert_eq!(
+            snapshot.diagnostic_coverage.source.as_deref(),
+            Some("Visual Studio Code")
+        );
+        assert!(snapshot.diagnostic_coverage.last_published_at.is_some());
+        assert_eq!(snapshot.analysis.health_score, Some(100));
+
+        let dashboard = core.dashboard().await;
+        assert_eq!(dashboard.average_health, Some(100));
+        assert_eq!(dashboard.diagnostics_covered_projects, 1);
+
+        core.disconnect_connector_connection("conn-1").await;
+        let stale = core.snapshot(&id).await.expect("snapshot after disconnect");
+        assert_eq!(
+            stale.diagnostic_coverage.state,
+            DiagnosticCoverageState::Stale
+        );
+        assert_eq!(stale.analysis.health_score, None);
+        assert_eq!(stale.diagnostics.len(), 0);
+        let dashboard = core.dashboard().await;
+        assert_eq!(dashboard.average_health, None);
+        assert_eq!(dashboard.diagnostics_covered_projects, 0);
+    }
+
+    #[tokio::test]
+    async fn connector_publish_requires_active_connection() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let project_dir = directory.path().join("demo-app");
+        std::fs::create_dir_all(&project_dir).expect("project dir");
+        let core = Core::open(directory.path().join("data")).expect("core");
+        let project = core
+            .register_workspace(WorkspaceRegisterParams {
+                workspace_id: WorkspaceId::new(),
+                path: project_dir.to_string_lossy().to_string(),
+                ide: None,
+                language: None,
+                framework: None,
+            })
+            .await
+            .expect("register");
+        let error = core
+            .publish_diagnostics_from_connector("missing-connection", &project.id, Vec::new())
+            .await
+            .expect_err("inactive connection must not publish");
+        assert!(error.to_string().contains("not active"));
+    }
+
+    #[tokio::test]
+    async fn connectionless_collection_expires_to_stale() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let project_dir = directory.path().join("demo-app");
+        std::fs::create_dir_all(&project_dir).expect("project dir");
+        let core = Core::open(directory.path().join("data")).expect("core");
+        let project = core
+            .register_workspace(WorkspaceRegisterParams {
+                workspace_id: WorkspaceId::new(),
+                path: project_dir.to_string_lossy().to_string(),
+                ide: None,
+                language: None,
+                framework: None,
+            })
+            .await
+            .expect("register");
+        let id = project.id.clone();
+
+        let snapshot = core
+            .publish_diagnostics(&id, Vec::new())
+            .await
+            .expect("publish");
+        assert_eq!(
+            snapshot.diagnostic_coverage.state,
+            DiagnosticCoverageState::Collected
+        );
+        assert_eq!(snapshot.analysis.health_score, Some(100));
+
+        {
+            let mut records = core.diagnostic_coverage.write().await;
+            let record = records.get_mut(&id).expect("coverage record");
+            record.last_published_at = Some("2020-01-01T00:00:00Z".to_string());
+        }
+        let stale = core.snapshot(&id).await.expect("snapshot");
+        assert_eq!(
+            stale.diagnostic_coverage.state,
+            DiagnosticCoverageState::Stale
+        );
+        assert_eq!(stale.analysis.health_score, None);
+        let dashboard = core.dashboard().await;
+        assert_eq!(dashboard.average_health, None);
+        assert_eq!(dashboard.diagnostics_covered_projects, 0);
+    }
+
+    #[tokio::test]
+    async fn restored_connector_diagnostics_are_stale_without_live_connection() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let project_dir = directory.path().join("demo-app");
+        std::fs::create_dir_all(&project_dir).expect("project dir");
+        let data_dir = directory.path().join("data");
+        let id;
+        {
+            let core = Core::open(&data_dir).expect("core");
+            let project = core
+                .register_workspace(WorkspaceRegisterParams {
+                    workspace_id: WorkspaceId::new(),
+                    path: project_dir.to_string_lossy().to_string(),
+                    ide: None,
+                    language: None,
+                    framework: None,
+                })
+                .await
+                .expect("register");
+            id = project.id.clone();
+            core.register_connector_connection("conn-1", "Neovim").await;
+            core.publish_diagnostics_from_connector("conn-1", &id, Vec::new())
+                .await
+                .expect("publish");
+        }
+
+        let core = reopen_core(&data_dir);
+        let snapshot = core.snapshot(&id).await.expect("snapshot");
+        assert_eq!(
+            snapshot.diagnostic_coverage.state,
+            DiagnosticCoverageState::Stale
+        );
+        assert_eq!(
+            snapshot.diagnostic_coverage.source.as_deref(),
+            Some("Neovim")
+        );
+        assert!(snapshot.diagnostic_coverage.last_published_at.is_some());
+        assert_eq!(snapshot.analysis.health_score, None);
+    }
+
+    #[tokio::test]
+    async fn legacy_diagnostics_without_coverage_restore_as_stale() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let project_dir = directory.path().join("demo-app");
+        std::fs::create_dir_all(&project_dir).expect("project dir");
+        let data_dir = directory.path().join("data");
+        let id;
+        {
+            let core = Core::open(&data_dir).expect("core");
+            let project = core
+                .register_workspace(WorkspaceRegisterParams {
+                    workspace_id: WorkspaceId::new(),
+                    path: project_dir.to_string_lossy().to_string(),
+                    ide: None,
+                    language: None,
+                    framework: None,
+                })
+                .await
+                .expect("register");
+            id = project.id.clone();
+            core.storage
+                .set_workspace_data(
+                    &id,
+                    "diagnostics",
+                    &vec![Diagnostic {
+                        file: "src/a.ts".to_string(),
+                        severity: Severity::Error,
+                        code: Some("TS2322".to_string()),
+                        source: None,
+                        message: "Type mismatch".to_string(),
+                        line: 1,
+                        column: 1,
+                    }],
+                )
+                .expect("seed legacy diagnostics");
+        }
+
+        let core = reopen_core(&data_dir);
+        let snapshot = core.snapshot(&id).await.expect("snapshot");
+        assert_eq!(
+            snapshot.diagnostic_coverage.state,
+            DiagnosticCoverageState::Stale
+        );
+        assert_eq!(snapshot.diagnostics.len(), 1);
+        assert_eq!(snapshot.analysis.errors, 1);
+        assert_eq!(snapshot.analysis.health_score, None);
+        let dashboard = core.dashboard().await;
+        assert_eq!(dashboard.average_health, None);
+        assert_eq!(dashboard.diagnostics_covered_projects, 0);
     }
 
     #[tokio::test]

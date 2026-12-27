@@ -24,8 +24,8 @@ export function IssuesTable({
   issues,
   showProject = true,
   onOpenProject,
-  emptyTitle = "No issues in the queue",
-  emptyDescription = "The connected projects are currently clean.",
+  emptyTitle = "No diagnostics to show",
+  emptyDescription = "No issues match the current filters.",
 }: IssuesTableProps) {
   if (issues.length === 0) {
     return (

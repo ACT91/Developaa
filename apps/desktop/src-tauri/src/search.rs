@@ -9,7 +9,9 @@
 use std::collections::HashMap;
 
 use developaa_core::{Core, DependencyInventory};
-use developaa_protocol::types::{now, Diagnostic, ProjectSummary, Severity, WorkspaceId};
+use developaa_protocol::types::{
+    now, Diagnostic, DiagnosticCoverage, ProjectSummary, Severity, WorkspaceId,
+};
 use futures_util::{stream, StreamExt};
 use serde::Serialize;
 
@@ -38,7 +40,9 @@ pub(crate) struct IndexedProject {
     pub available: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
-    pub health_score: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub health_score: Option<u8>,
+    pub diagnostic_coverage: DiagnosticCoverage,
     pub errors: usize,
     pub warnings: usize,
     pub last_seen_at: String,
@@ -284,6 +288,7 @@ pub(crate) fn compile_index(sources: IndexSources) -> WorkspaceIndex {
                 MAX_FIELD_CHARS,
             ),
             health_score: project.analysis.health_score,
+            diagnostic_coverage: project.diagnostic_coverage.clone(),
             errors: project.analysis.errors,
             warnings: project.analysis.warnings,
             last_seen_at: project.last_seen_at.clone(),
@@ -499,8 +504,12 @@ mod tests {
             analysis: AnalysisSummary {
                 errors: 1,
                 warnings: 2,
-                health_score: 75,
+                health_score: Some(75),
                 ..AnalysisSummary::default()
+            },
+            diagnostic_coverage: DiagnosticCoverage {
+                state: developaa_protocol::types::DiagnosticCoverageState::Connected,
+                ..DiagnosticCoverage::default()
             },
             git: branch.map(|branch| developaa_protocol::types::GitStatus {
                 is_repository: true,

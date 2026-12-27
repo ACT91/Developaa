@@ -383,7 +383,7 @@ async fn handle_connection(
                 requests_per_second: rate_limit.requests_per_second,
             }),
         },
-        connection_id,
+        connection_id: connection_id.clone(),
     };
 
     if send_response(
@@ -397,6 +397,9 @@ async fn handle_connection(
         writer_task.abort();
         return Ok(());
     }
+
+    core.register_connector_connection(&connection_id, &params.client.name)
+        .await;
 
     let mut events = core.subscribe();
     let broadcast_tx = writer_tx.clone();
@@ -421,6 +424,7 @@ async fn handle_connection(
             &core,
             &mut shutdown,
             &config,
+            &connection_id,
         ));
         tokio::select! {
             result = &mut read_future => result,
@@ -437,6 +441,7 @@ async fn handle_connection(
 
     broadcast_task.abort();
     writer_task.abort();
+    core.disconnect_connector_connection(&connection_id).await;
 
     read_result
 }
@@ -447,6 +452,7 @@ async fn read_loop(
     core: &Arc<Core>,
     shutdown: &mut watch::Receiver<bool>,
     config: &IpcServerConfig,
+    connection_id: &str,
 ) -> Result<()> {
     let mut limiter = TokenBucket::new(&config.rate_limit);
     let mut consecutive_limited = 0u32;
@@ -529,14 +535,16 @@ async fn read_loop(
 
         match incoming {
             IncomingMessage::Request(request) => {
-                let response = handle_request(core, config, &request).await;
+                let response = handle_request(core, config, &request, connection_id).await;
                 if let Err(error) = send_response(writer, response, config.queue_timeout).await {
                     debug!(error = %error, "failed to write response");
                     break;
                 }
             }
             IncomingMessage::Notification(notification) => {
-                if let Err(error) = handle_notification(core, config, &notification).await {
+                if let Err(error) =
+                    handle_notification(core, config, &notification, connection_id).await
+                {
                     debug!(method = %notification.method, error = %error.message, "notification failed");
                 }
             }
@@ -550,8 +558,17 @@ async fn handle_request(
     core: &Arc<Core>,
     config: &IpcServerConfig,
     request: &RpcRequest,
+    connection_id: &str,
 ) -> RpcResponse {
-    match dispatch(core, config, &request.method, request.params.clone()).await {
+    match dispatch(
+        core,
+        config,
+        Some(connection_id),
+        &request.method,
+        request.params.clone(),
+    )
+    .await
+    {
         Ok(result) => RpcResponse::success(request.id.clone(), result),
         Err(error) => RpcResponse::failure(request.id.clone(), error),
     }
@@ -561,12 +578,14 @@ async fn handle_notification(
     core: &Arc<Core>,
     config: &IpcServerConfig,
     notification: &RpcNotification,
+    connection_id: &str,
 ) -> std::result::Result<(), RpcErrorObject> {
     match notification.method.as_str() {
         method::ACTIVITY_PUBLISH | method::DIAGNOSTICS_PUBLISH | method::GIT_PUBLISH => {
             dispatch(
                 core,
                 config,
+                Some(connection_id),
                 &notification.method,
                 notification.params.clone(),
             )
@@ -586,6 +605,7 @@ async fn handle_notification(
 async fn dispatch(
     core: &Arc<Core>,
     config: &IpcServerConfig,
+    connection_id: Option<&str>,
     method_name: &str,
     params: Value,
 ) -> std::result::Result<Value, RpcErrorObject> {
@@ -620,10 +640,20 @@ async fn dispatch(
 
         method::DIAGNOSTICS_PUBLISH => {
             let params: DiagnosticsPublishParams = parse_params(params)?;
-            let snapshot = core
-                .publish_diagnostics(&params.workspace_id, params.diagnostics)
-                .await
-                .map_err(core_error)?;
+            let snapshot = match connection_id {
+                Some(connection_id) => core
+                    .publish_diagnostics_from_connector(
+                        connection_id,
+                        &params.workspace_id,
+                        params.diagnostics,
+                    )
+                    .await
+                    .map_err(core_error)?,
+                None => core
+                    .publish_diagnostics(&params.workspace_id, params.diagnostics)
+                    .await
+                    .map_err(core_error)?,
+            };
             Ok(serde_json::to_value(snapshot).map_err(internal_error)?)
         }
 
@@ -1201,6 +1231,7 @@ mod tests {
         let api = dispatch(
             &core,
             &config,
+            None,
             method::API_GET,
             serde_json::json!({ "workspaceId": id.as_str() }),
         )
@@ -1216,6 +1247,7 @@ mod tests {
         let database = dispatch(
             &core,
             &config,
+            None,
             method::DATABASE_GET,
             serde_json::json!({ "workspaceId": id.as_str() }),
         )
@@ -1224,9 +1256,15 @@ mod tests {
         assert_eq!(database["profiles"][0]["driver"], "postgresql");
         assert_eq!(database["history"][0]["query"], "SELECT 1");
 
-        let services = dispatch(&core, &config, method::SERVICES_LIST, serde_json::json!({}))
-            .await
-            .expect("services/list");
+        let services = dispatch(
+            &core,
+            &config,
+            None,
+            method::SERVICES_LIST,
+            serde_json::json!({}),
+        )
+        .await
+        .expect("services/list");
         assert_eq!(services[0]["pid"], 4242);
         assert_eq!(services[0]["state"], "running");
 
@@ -1234,6 +1272,7 @@ mod tests {
         let no_services = dispatch(
             &core,
             &headless,
+            None,
             method::SERVICES_LIST,
             serde_json::json!({}),
         )
@@ -1244,6 +1283,7 @@ mod tests {
         let missing = dispatch(
             &core,
             &headless,
+            None,
             method::API_GET,
             serde_json::json!({ "workspaceId": "ws-missing" }),
         )

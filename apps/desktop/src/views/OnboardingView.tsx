@@ -1,8 +1,6 @@
 import {
   ArrowRight,
-  Check,
   Code2,
-  Copy,
   FolderPlus,
   LockKeyhole,
   type LucideIcon,
@@ -21,14 +19,10 @@ interface OnboardingViewProps {
   onDismiss: () => void;
 }
 
-const VSCODE_INSTALL_COMMAND =
-  "code --install-extension developaa-vscode-0.1.0.vsix";
-
 export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
   const { api, dashboard, addProject } = useDevelopaa();
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   const projects = dashboard?.totalProjects ?? 0;
 
   const addFirstProject = async () => {
@@ -48,16 +42,6 @@ export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
       setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
       setAdding(false);
-    }
-  };
-
-  const copyCommand = async () => {
-    try {
-      await navigator.clipboard.writeText(VSCODE_INSTALL_COMMAND);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1_600);
-    } catch {
-      setCopied(false);
     }
   };
 
@@ -112,7 +96,7 @@ export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
           index="01"
           icon={LockKeyhole}
           title="Everything stays local"
-          detail="Developaa reads manifests, Git state, diagnostics, and ports on this machine. It does not edit project files, and workspace data is not uploaded."
+          detail="Developaa reads manifests, Git state, and ports on this machine, and receives diagnostics from an editor connector. It does not edit project files, and workspace data is not uploaded."
         >
           <p className="mt-2 text-[10px] leading-relaxed text-faint">
             Network requests happen only when you explicitly send one, and application logs stay in
@@ -142,25 +126,12 @@ export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
           index="03"
           icon={Code2}
           title="Connect your editor"
-          detail="Optional. The first-party VS Code connector adds active-file and diagnostic context over an authenticated local connection."
+          detail="Diagnostics, active-file context, and git updates come from an editor connector. A connector is required before Developaa can show diagnostics or a health score."
         >
-          <div className="mt-2.5 flex items-center gap-1 rounded border border-line bg-background p-1">
-            <code className="min-w-0 flex-1 truncate px-1 font-mono text-[9.5px] text-muted-foreground">
-              {VSCODE_INSTALL_COMMAND}
-            </code>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => void copyCommand()}
-              aria-label="Copy VS Code extension install command"
-              title="Copy command"
-            >
-              {copied ? (
-                <Check size={11} className="text-success" />
-              ) : (
-                <Copy size={11} />
-              )}
-            </Button>
+          <div className="mt-2.5 rounded border border-line bg-background px-2 py-1.5 text-[10px] leading-relaxed text-muted-foreground">
+            Extension packaging and installation are not bundled in this
+            preview yet. Until an editor connector connects, projects stay
+            unscored and their diagnostics remain uncollected.
           </div>
           <Button
             variant="link"

@@ -1,3 +1,8 @@
+import {
+  coverageLabel,
+  coverageSentence,
+  coverageState,
+} from "../lib/coverage";
 import { healthTone, relativeTime, shortPath } from "../lib/format";
 import type { ProjectSummary } from "../lib/types";
 import { cn } from "../lib/utils";
@@ -96,7 +101,11 @@ export function ProjectTable({
                 git.deleted +
                 git.renamed
               : 0;
-            const tone = healthTone(analysis.healthScore);
+            const score = analysis.healthScore;
+            const tone = score !== undefined ? healthTone(score) : undefined;
+            const coverage = project.diagnosticCoverage;
+            const hasDiagnosticsData =
+              coverageState(coverage) !== "not_collected";
             return (
               <TableRow
                 key={project.id}
@@ -138,7 +147,7 @@ export function ProjectTable({
                   </Badge>
                 </TableCell>
                 <TableCell className="num text-right">
-                  {project.available ? (
+                  {project.available && score !== undefined && tone ? (
                     <span
                       className={cn(
                         "health-inline inline-flex items-center justify-end gap-1.5",
@@ -146,13 +155,20 @@ export function ProjectTable({
                       )}
                     >
                       <span className="health-number w-6 text-right text-[11px] font-medium tabular-nums">
-                        {analysis.healthScore}
+                        {score}
                       </span>
                       <Progress
-                        value={Math.max(0, Math.min(100, analysis.healthScore))}
+                        value={Math.max(0, Math.min(100, score))}
                         className="health-bar h-[3px] w-10 rounded-full bg-line-strong/60"
                         indicatorClassName={TONE_BAR[tone]}
                       />
+                    </span>
+                  ) : project.available ? (
+                    <span
+                      className="text-[10px] whitespace-nowrap text-faint"
+                      title={coverageSentence(coverage)}
+                    >
+                      {coverageLabel(coverage)}
                     </span>
                   ) : (
                     <span className="text-faint">—</span>
@@ -161,22 +177,30 @@ export function ProjectTable({
                 <TableCell
                   className={cn(
                     "num text-right tabular-nums",
-                    analysis.errors > 0 && project.available
+                    analysis.errors > 0 &&
+                      project.available &&
+                      hasDiagnosticsData
                       ? "text-destructive"
                       : "muted text-faint"
                   )}
                 >
-                  {project.available ? analysis.errors : "—"}
+                  {project.available && hasDiagnosticsData
+                    ? analysis.errors
+                    : "—"}
                 </TableCell>
                 <TableCell
                   className={cn(
                     "num text-right tabular-nums",
-                    analysis.warnings > 0 && project.available
+                    analysis.warnings > 0 &&
+                      project.available &&
+                      hasDiagnosticsData
                       ? "text-warning"
                       : "muted text-faint"
                   )}
                 >
-                  {project.available ? analysis.warnings : "—"}
+                  {project.available && hasDiagnosticsData
+                    ? analysis.warnings
+                    : "—"}
                 </TableCell>
                 <TableCell className="col-branch max-[1200px]:hidden">
                   {project.available && git?.isRepository ? (

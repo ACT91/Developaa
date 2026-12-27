@@ -1,5 +1,6 @@
 import { GitBranch, LockKeyhole, TriangleAlert } from "lucide-react";
 
+import { countDiagnosticCoverage } from "../lib/coverage";
 import { relativeTime } from "../lib/format";
 import type { DashboardSnapshot, RuntimeStatus, View } from "../lib/types";
 import { cn } from "../lib/utils";
@@ -32,8 +33,27 @@ export function StatusBar({
   const projects = dashboard?.projects ?? [];
   const repository = focusProject(projects, view);
   const git = repository?.git?.isRepository ? repository.git : undefined;
-  const diagnostics =
+  const coverage = countDiagnosticCoverage(projects);
+  const findings =
     (dashboard?.totalErrors ?? 0) + (dashboard?.totalWarnings ?? 0);
+  const diagnosticsLabel =
+    coverage.total === 0
+      ? "Diagnostics"
+      : coverage.current === 0
+        ? coverage.stale > 0
+          ? "Diagnostics stale"
+          : "Diagnostics not collected"
+        : `${findings} ${findings === 1 ? "Diagnostic" : "Diagnostics"}`;
+  const coverageNote =
+    coverage.total === 0
+      ? "No workspaces registered"
+      : coverage.current === coverage.total
+        ? "Current diagnostics"
+        : coverage.current === 0
+          ? coverage.stale > 0
+            ? "Stored diagnostics are stale"
+            : "No diagnostics collected yet"
+          : `${coverage.current} of ${coverage.total} workspaces have current diagnostics`;
   const bridges = collectIdeBridges(projects);
   const bridgeLabel =
     bridges.length === 0
@@ -103,12 +123,10 @@ export function StatusBar({
               <span className="contents">
                 <TriangleAlert size={11} />
               </span>
-              <span>
-                {diagnostics} {diagnostics === 1 ? "Diagnostic" : "Diagnostics"}
-              </span>
+              <span>{diagnosticsLabel}</span>
             </Button>
           </TooltipTrigger>
-          <TooltipContent>Open diagnostics</TooltipContent>
+          <TooltipContent>{`Open diagnostics · ${coverageNote}`}</TooltipContent>
         </Tooltip>
       </div>
 

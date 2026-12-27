@@ -190,6 +190,35 @@ pub struct RuleIssueCount {
     pub count: usize,
 }
 
+/// Whether diagnostics for a workspace came from a current source.
+///
+/// - `not_collected`: no diagnostic publication has ever been recorded.
+/// - `connected`: a connector connection that published diagnostics is active
+///   and the publication is fresh.
+/// - `collected`: diagnostics were published recently by a source without a
+///   persistent connector connection.
+/// - `stale`: diagnostics were published before, but the connector disconnected
+///   or the publication is older than the freshness window.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DiagnosticCoverageState {
+    #[default]
+    NotCollected,
+    Connected,
+    Collected,
+    Stale,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnosticCoverage {
+    pub state: DiagnosticCoverageState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_published_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalysisSummary {
@@ -199,8 +228,10 @@ pub struct AnalysisSummary {
     pub information: usize,
     pub hints: usize,
     pub affected_files: usize,
-    /// 0-100. Higher is healthier.
-    pub health_score: u8,
+    /// 0-100. Higher is healthier. Absent until diagnostics have been
+    /// collected from a current source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub health_score: Option<u8>,
     pub top_files: Vec<FileIssueCount>,
     pub top_rules: Vec<RuleIssueCount>,
     pub generated_at: String,
@@ -215,7 +246,7 @@ impl Default for AnalysisSummary {
             information: 0,
             hints: 0,
             affected_files: 0,
-            health_score: 100,
+            health_score: None,
             top_files: Vec::new(),
             top_rules: Vec::new(),
             generated_at: now(),
@@ -233,6 +264,8 @@ pub struct ProjectSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub activity: Option<EditorActivity>,
     pub analysis: AnalysisSummary,
+    #[serde(default)]
+    pub diagnostic_coverage: DiagnosticCoverage,
     pub updated_at: String,
 }
 
@@ -248,6 +281,8 @@ pub struct ProjectSummary {
     pub ide: IdeInfo,
     pub available: bool,
     pub analysis: AnalysisSummary,
+    #[serde(default)]
+    pub diagnostic_coverage: DiagnosticCoverage,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub git: Option<GitStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -289,7 +324,13 @@ pub struct DashboardSnapshot {
     pub total_projects: usize,
     pub total_errors: usize,
     pub total_warnings: usize,
-    pub average_health: u8,
+    /// Average health across workspaces that have diagnostics from a current
+    /// source. Absent when no workspace has a current diagnostic score.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub average_health: Option<u8>,
+    /// Number of workspaces included in `average_health`.
+    #[serde(default)]
+    pub diagnostics_covered_projects: usize,
     /// The highest-signal issues across all projects, already sorted.
     pub priority_issues: Vec<PriorityIssue>,
     pub generated_at: String,
@@ -303,6 +344,13 @@ pub fn now() -> String {
 
 pub fn parse_time(value: &str) -> Option<OffsetDateTime> {
     OffsetDateTime::parse(value, &Rfc3339).ok()
+}
+
+/// Whole seconds elapsed since an RFC 3339 timestamp. Negative values mean the
+/// timestamp is in the future relative to the local clock.
+pub fn elapsed_seconds_since(value: &str) -> Option<i64> {
+    let parsed = parse_time(value)?;
+    Some((OffsetDateTime::now_utc() - parsed).whole_seconds())
 }
 
 #[cfg(test)]

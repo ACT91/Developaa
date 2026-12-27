@@ -439,7 +439,7 @@ export function ExtensionsView({
             detail: `${liveBridges} live`,
           },
           {
-            label: "Connected workspaces",
+            label: "Registered workspaces",
             value: projects.length,
             detail: "registered",
           },
@@ -469,14 +469,21 @@ export function ExtensionsView({
               No IDE connector has registered a workspace
             </div>
             <p className="mt-1.5 max-w-[700px] text-[11px] leading-relaxed text-muted-foreground">
-              Install the first-party VS Code extension, open a project folder,
-              and start the desktop application. The connector discovers the
-              local engine through its runtime handshake, authenticates with the
-              per-run token, and publishes metadata only.
+              An editor connector registers a workspace and publishes
+              diagnostics and active-file metadata over the authenticated local
+              connection. The first-party VS Code connector is not bundled or
+              installable from this preview yet; extension packaging and
+              installation are still pending. Until a connector connects,
+              project diagnostics remain uncollected.
             </p>
-            <code className="mt-2 inline-block rounded border border-line bg-raised px-2 py-1 font-mono text-[10px] text-muted-foreground">
-              code --install-extension developaa-vscode-0.1.0.vsix
-            </code>
+            <p className="mt-2 max-w-[700px] text-[10px] leading-relaxed text-faint">
+              For development builds, the connector source and build
+              instructions are in{" "}
+              <code className="rounded border border-line bg-raised px-1 py-0.5 font-mono text-[9.5px]">
+                extensions/vscode
+              </code>
+              .
+            </p>
           </div>
         ) : (
           <ul className="divide-y divide-line">

@@ -2,12 +2,19 @@ import {
   CheckCircle2,
   ChevronDown,
   ExternalLink,
+  Info,
   Server,
   Terminal,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 
+import {
+  countDiagnosticCoverage,
+  dashboardDiagnosticsEmptyCopy,
+  dashboardFindingsSummary,
+  dashboardScanSummary,
+} from "../lib/coverage";
 import { formatTime, relativeTime, shortPath } from "../lib/format";
 import type {
   DashboardSnapshot,
@@ -94,6 +101,14 @@ export function BottomPanel({
   }), [dashboard]);
 
   const issues = dashboard?.priorityIssues ?? [];
+  const coverage = useMemo(
+    () =>
+      dashboard
+        ? countDiagnosticCoverage(dashboard.projects)
+        : { total: 0, connected: 0, collected: 0, current: 0, stale: 0, notCollected: 0 },
+    [dashboard]
+  );
+  const hasCurrentCoverage = coverage.total > 0 && coverage.current > 0;
 
   const logs = useMemo<LogLine[]>(() => {
     const lines: LogLine[] = [];
@@ -107,12 +122,25 @@ export function BottomPanel({
       });
     }
     if (dashboard) {
+      const coverage = countDiagnosticCoverage(dashboard.projects);
       lines.push({
         time: formatTime(dashboard.generatedAt),
         tag: "scan",
-        status: "complete",
-        message: `${totals.projects} workspaces · ${dashboard.totalErrors} errors · ${dashboard.totalWarnings} warnings · health ${dashboard.averageHealth}`,
-        tone: dashboard.totalErrors > 0 ? "warning" : dashboard.totalWarnings > 0 ? "info" : "success",
+        status:
+          coverage.current === 0
+            ? coverage.stale > 0
+              ? "stale"
+              : "not collected"
+            : "complete",
+        message: dashboardScanSummary(dashboard),
+        tone:
+          dashboard.totalErrors > 0
+            ? "warning"
+            : dashboard.totalWarnings > 0
+              ? "info"
+              : coverage.current > 0
+                ? "success"
+                : "info",
       });
     }
     if (runtime) {
@@ -132,12 +160,22 @@ export function BottomPanel({
       });
     }
     if (lastUpdated) {
+      const coverage = dashboard
+        ? countDiagnosticCoverage(dashboard.projects)
+        : null;
       lines.push({
         time: formatTime(lastUpdated),
         tag: "sync",
         status: "updated",
-        message: `${totals.findings} actionable findings across ${totals.projects} workspaces`,
-        tone: totals.findings > 0 ? "warning" : "success",
+        message: dashboard
+          ? dashboardFindingsSummary(dashboard)
+          : `${totals.findings} actionable findings across ${totals.projects} workspaces`,
+        tone:
+          totals.findings > 0
+            ? "warning"
+            : coverage && coverage.current > 0
+              ? "success"
+              : "info",
       });
     }
     lines.push({
@@ -256,8 +294,16 @@ export function BottomPanel({
           <ScrollArea className="h-full">
             {issues.length === 0 ? (
               <div className="panel-empty flex items-center gap-2 px-3 py-3 text-[11px] text-muted-foreground">
-                <CheckCircle2 size={15} className="text-success" />
-                <span>No problems detected in the connected workspaces.</span>
+                {hasCurrentCoverage ? (
+                  <CheckCircle2 size={15} className="shrink-0 text-success" />
+                ) : (
+                  <Info size={15} className="shrink-0 text-faint" />
+                )}
+                <span>
+                  {dashboard
+                    ? dashboardDiagnosticsEmptyCopy(dashboard.projects)
+                    : "No problems detected."}
+                </span>
               </div>
             ) : (
               <div className="problem-list">

@@ -193,6 +193,45 @@ registered root directory exists and is reachable when the response is
 generated. An unavailable project keeps its stored metadata and diagnostics but
 cannot be refreshed or inspected until the folder is restored.
 
+### Diagnostic coverage and health
+
+`ProjectSummary` and `ProjectSnapshot` include a `diagnosticCoverage` object:
+
+```json
+{
+  "state": "connected",
+  "lastPublishedAt": "2026-12-07T18:24:02.000Z",
+  "source": "developaa-vscode"
+}
+```
+
+`lastPublishedAt` and `source` are omitted when unknown. `source` is the client
+name sent in `initialize`; connection identity is runtime-only and never
+persisted. `state` is one of:
+
+- `not_collected`: no diagnostics have been published for the workspace yet.
+- `connected`: `diagnostics/publish` was received over an active initialized
+  IPC connection. The state remains `connected` until that connection closes or
+  publishes again. When the connection closes, workspaces whose latest
+  diagnostics came from it become `stale`, and the core emits
+  `project/updated` and `projects/changed`.
+- `collected`: diagnostics were published through the connectionless core path
+  (an embedded caller rather than IPC) within the last 15 minutes. Older
+  publications become `stale`.
+- `stale`: stored diagnostics exist, but the publishing connector disconnected,
+  the 15-minute connectionless freshness window elapsed, the engine restarted
+  (connector-sourced records are not restored as current), or legacy stored
+  diagnostics have no coverage metadata.
+
+`analysis.healthScore` is present only when `diagnosticCoverage.state` is
+`connected` or `collected`. A current empty diagnostics list legitimately
+produces `healthScore: 100`; `not_collected` and `stale` omit the field.
+`DashboardSnapshot.averageHealth` averages only workspaces with a health score
+and is omitted when none do; `diagnosticsCoveredProjects` counts the workspaces
+included in that average. `totalErrors` and `totalWarnings` still sum stored
+diagnostics, so clients must present them together with coverage state rather
+than treating zero stored issues as a completed clean scan.
+
 ### Diagnostic shape
 
 ```json
