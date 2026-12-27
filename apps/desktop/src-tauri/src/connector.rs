@@ -994,7 +994,12 @@ mod tests {
 
     #[test]
     fn constructs_platform_specific_opener_commands() {
-        let vsix = Path::new(r"C:\Users\Dev Name\AppData\Local\Developaa\connector\developaa-vscode-0.2.1.vsix");
+        // Build the fixture with the host separator so `parent()` resolves on every platform
+        // while still exercising spaces in the path.
+        let vsix = std::env::temp_dir()
+            .join("Developaa Connector")
+            .join("developaa-vscode-0.2.1.vsix");
+        let vsix = vsix.as_path();
         let windows_package =
             opener_launch_spec(Platform::Windows, "package", vsix).expect("windows package");
         assert_eq!(windows_package.program, "explorer.exe");
