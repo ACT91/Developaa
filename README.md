@@ -33,10 +33,12 @@ bundled VSIX using a fixed argument list, and shows which editor is installed,
 connected, and publishing diagnostics. If no supported CLI exists, it shows the
 bundled VSIX path and manual "Install from VSIX..." steps instead of a dead
 command. JetBrains and Neovim connectors remain build-from-source only with no
-in-app installer. The published `v0.1.0-preview.1` installers predate bundled
-connector packaging; clean-machine verification of the new flow is still
-pending. Until a connector publishes diagnostics, workspaces show
-`Not collected` coverage and no health score.
+in-app installer. The flow was exercised through the real desktop UI on a fresh
+data directory on Windows with a real VS Code CLI/extension; the published
+`v0.1.0-preview.1` installers predate bundled connector packaging, and
+clean-machine verification plus a fresh preview build are still pending. Until
+a connector publishes diagnostics, workspaces show `Not collected` coverage and
+no health score.
 
 ## Headless engine
 

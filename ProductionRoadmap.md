@@ -72,9 +72,9 @@ A developer on a supported machine can:
 
 ### Milestone P0 - Truthful first run
 
-**Status:** Implemented in engine, protocol, desktop UI, tests, and docs on
-`feature/p0-truthful-first-run`; pending interactive UI verification on a fresh
-data directory and merge.
+**Status:** Implemented in engine, protocol, desktop UI, tests, and docs; merged
+in PR #48 (`d1e698f`); verified through the real desktop UI on a fresh isolated
+app-data directory on Windows (2026-12-27).
 **Goal:** The app never claims a project is healthy when it has no diagnostic
 source, and every diagnostics surface tells the user whether data was actually
 collected.
@@ -83,60 +83,71 @@ collected.
 > dashboard aggregation, stale-on-disconnect lifecycle, honest empty/connector
 > copy, and docs are implemented. Automated checks cover the analyzer, core
 > lifecycle, IPC smoke test, and frontend coverage copy
-> (`tests/coverage-state.test.mjs`). Checkboxes stay open until the
-> fresh-data-directory desktop verification and merge are recorded.
+> (`tests/coverage-state.test.mjs`).
+
+> **Verification note (2026-12-27):** A debug desktop build from `main` was
+> driven through the real Tauri WebView via CDP with a fresh isolated
+> `LOCALAPPDATA` and a real VS Code CLI/extension. The dashboard and project
+> view showed `Not collected` / `Not scored` before any connector published;
+> after the app installed extension 0.1.0 and an isolated VS Code window
+> connected, the clean project showed `Connected`, zero issues, and `100/100`;
+> closing VS Code switched the dashboard, project view, and Extensions to
+> `Stale` / `Not scored` with a reconnect action. The project was registered by
+> invoking the real backend command instead of the native folder picker.
 
 #### Work
 
-- [ ] **P0.1 - Add a per-workspace diagnostic coverage state.** Track whether
+- [x] **P0.1 - Add a per-workspace diagnostic coverage state.** Track whether
       diagnostics are `not_collected`, `connected`, `stale`, or `collected`
       (use connector/bridge presence and last publication time). Expose it in
       the snapshot returned by the engine and desktop API.
       Files: `crates/developaa-core/src/core.rs`,
       `apps/desktop/src-tauri/src/lib.rs`, `apps/desktop/src/lib/types.ts`.
-- [ ] **P0.2 - Stop showing a health score without a diagnostic source.**
+- [x] **P0.2 - Stop showing a health score without a diagnostic source.**
       Remove or make nullable the `100/100` result when no diagnostics were
       collected; render "No diagnostics collected" with a next action instead.
       Keep real 100/100 only for a connected, genuinely clean workspace.
       Files: `crates/developaa-analysis/src/analyzer.rs`,
       `apps/desktop/src/views/DashboardView.tsx`,
       `apps/desktop/src/views/ProjectView.tsx`.
-- [ ] **P0.3 - Fix misleading clean copy.** Replace "The connected workspaces
+- [x] **P0.3 - Fix misleading clean copy.** Replace "The connected workspaces
       are clean" with state-specific text on the dashboard and diagnostics
       views; distinguish "connected and clean" from "not connected" and
       "stale".
-- [ ] **P0.4 - Rework onboarding step 3.** Stop calling the editor connector
+- [x] **P0.4 - Rework onboarding step 3.** Stop calling the editor connector
       "Optional" while diagnostics depend on it; replace the dead copy command
       with the connector install action from Milestone P1 (or state honestly
       that it is required for editor diagnostics).
-- [ ] **P0.5 - Add tests for all three states.** Engine tests for empty,
+- [x] **P0.5 - Add tests for all three states.** Engine tests for empty,
       connected-clean, and stale diagnostics; UI state checks; verify manually
       on a fresh data directory.
-- [ ] **P0.6 - Update documentation and limitations.** `FEATURES.md`,
+- [x] **P0.6 - Update documentation and limitations.** `FEATURES.md`,
       `Roadmap.md` known limitations, and onboarding copy must describe the
       coverage-state behavior.
 
 #### Definition of done
 
-- [ ] A project with no connector shows "diagnostics not collected" and no
+- [x] A project with no connector shows "diagnostics not collected" and no
       health score anywhere (dashboard, project overview, project switcher).
-- [ ] A connected clean project shows zero issues and a legitimate 100/100.
-- [ ] A disconnected/stale connector is visibly stale, not clean.
-- [ ] No UI surface uses the word "clean" for a workspace with no diagnostic
+- [x] A connected clean project shows zero issues and a legitimate 100/100.
+- [x] A disconnected/stale connector is visibly stale, not clean.
+- [x] No UI surface uses the word "clean" for a workspace with no diagnostic
       source.
-- [ ] Automated tests cover the states and the dashboard copy.
+- [x] Automated tests cover the states and the dashboard copy.
 
 ---
 
 ### Milestone P1 - One-click connector and real diagnostics access
 
-**Status:** Implemented in source on `feature/p1-one-click-connector`:
+**Status:** Implemented and merged in PR #49 (`9f4b395`), stacked on P0:
 deterministic VSIX packaging bundled as a desktop resource, fixed-argument
 editor detection/install/reconnect/open commands, honest live connector status
 in onboarding, Extensions, and project view, build-from-source wording for
 JetBrains and Neovim, unit/packaging tests, and a mocked-IPC headless browser
-UI smoke test. Pending real Tauri UI verification on a clean machine with VS
-Code and live diagnostics, plus merge; depends on P0 merge/verification.
+UI smoke test. Verified through the real desktop UI on a fresh isolated
+app-data directory on Windows with a real VS Code CLI/extension; clean-machine
+verification (clean OS plus opening the workspace from the app's reconnect
+action) remains open, so the first DoD item and milestone stay open.
 **Goal:** A VS Code user goes from fresh install to live diagnostics without
 running a terminal command or building anything.
 
@@ -150,34 +161,49 @@ running a terminal command or building anything.
 > missing-package/no-CLI/probe-error states. `tests/connector-packaging.test.mjs`,
 > `tests/coverage-state.test.mjs`, and `tests/connector-ui-smoke.mjs` cover
 > packaging, helper states, and installed/not-installed/install-failed UI in
-> Chromium with mocked Tauri IPC. Checkboxes remain open until a real Tauri run
-> on a clean machine confirms install, reconnect, and live diagnostics.
+> Chromium with mocked Tauri IPC.
+
+> **Verification note (2026-12-27):** A debug desktop build from `main` was
+> driven through the real Tauri WebView via CDP against a fresh isolated
+> `LOCALAPPDATA` and a real VS Code CLI/extension. With the extension
+> uninstalled, onboarding showed `Bundled VS Code extension v0.1.0`,
+> `Not installed`, and `Install v0.1.0`; clicking install added
+> `developaa.developaa-vscode@0.1.0` to VS Code and the UI showed
+> `Installed v0.1.0`. An isolated VS Code window running the bundled extension
+> connected (`Connected now: Visual Studio Code (extension v0.1.0)`), and the
+> clean project showed `Connected` / `100/100`; closing VS Code switched the
+> project and Extensions views to `Stale`, `Not scored`, and `Reconnect editor`.
+> A second fresh run with VS Code removed from PATH showed the no-CLI state with
+> the actual bundled VSIX path and `Install from VSIX...` instructions. Project
+> registration and launching the isolated VS Code profile were scripted outside
+> the UI; the reconnect button was not clicked to avoid disturbing existing
+> VS Code windows. Clean-machine verification remains open.
 
 #### Work
 
-- [ ] **P1.1 - Produce and bundle the VS Code VSIX in the desktop app.**
+- [x] **P1.1 - Produce and bundle the VS Code VSIX in the desktop app.**
       Build the extension in the release pipeline and bundle the artifact as a
       Tauri resource in `apps/desktop/src-tauri/tauri.conf.json`. Update
       `docs/release/README.md`, which currently says it is not bundled.
-- [ ] **P1.2 - Add connector installation from the app.** Add a desktop command
+- [x] **P1.2 - Add connector installation from the app.** Add a desktop command
       that detects installed VS Code-family CLIs (`code`, `code-insiders`,
       `cursor`, `codium`, etc. as available) and installs the bundled VSIX
       with a fixed argument list (no shell interpolation). If no CLI is found,
       open the actual bundled VSIX path or folder and show correct
       instructions.
-- [ ] **P1.3 - Replace every hardcoded install command.** Update
+- [x] **P1.3 - Replace every hardcoded install command.** Update
       `apps/desktop/src/views/OnboardingView.tsx` and
       `apps/desktop/src/views/ExtensionsView.tsx` to call the install action
       instead of showing `developaa-vscode-0.1.0.vsix`; ensure version bumps
       do not require editing TSX strings.
-- [ ] **P1.4 - Show connector status properly.** In Extensions and the project
+- [x] **P1.4 - Show connector status properly.** In Extensions and the project
       view, show which editor connected, extension version, workspace, last
       diagnostic publication, and a reconnect action when stale.
-- [ ] **P1.5 - Make JetBrains and Neovim honest.** Either provide a packaged
+- [x] **P1.5 - Make JetBrains and Neovim honest.** Either provide a packaged
       install path or clearly mark them as build-from-source connectors with
       no dead buttons. Do not claim support that requires the user to compile
       the repository.
-- [ ] **P1.6 - Add tests for install detection and UI states.** Unit tests for
+- [x] **P1.6 - Add tests for install detection and UI states.** Unit tests for
       editor detection/argument construction; UI test for installed, not
       installed, and install-failed states.
 
@@ -185,11 +211,14 @@ running a terminal command or building anything.
 
 - [ ] On a clean machine with VS Code, a new user clicks install in the app,
       opens a project, and live diagnostics appear without a terminal.
-- [ ] If no supported editor is installed, the UI shows accurate alternate
+      *Real fresh-data-directory install + live diagnostics were verified on
+      Windows; clean-machine proof and app-initiated workspace open/reconnect
+      remain pending.*
+- [x] If no supported editor is installed, the UI shows accurate alternate
       steps instead of a command pointing at a missing file.
-- [ ] Connector state is visible and truthful when the editor closes or
+- [x] Connector state is visible and truthful when the editor closes or
       disconnects.
-- [ ] No user-facing string hardcodes a `.vsix` version.
+- [x] No user-facing string hardcodes a `.vsix` version.
 
 ---
 
@@ -464,6 +493,8 @@ Add a row for every merged PR; keep the newest rows at the bottom.
 | 2026-12-25 | Baseline gap analysis recorded | - | Code inspection and docs review | Roadmap created; no product changes yet |
 | 2026-12-26 | P0.1-P0.6 implemented (pending UI verification and merge) | `feature/p0-truthful-first-run` | Workspace/desktop fmt, Clippy, and tests; `npm run build`; `node --test tests/coverage-state.test.mjs`; `tests/ipc-smoke.mjs`; `tests/cli-e2e.mjs` | Coverage state and nullable health; stale on disconnect, expiry, restart, and legacy records; honest empty and connector-install copy; docs updated; interactive fresh-data-directory check remains open |
 | 2026-12-27 | P1.1-P1.6 implemented in source (pending clean-machine/real Tauri UI verification and merge) | `feature/p1-one-click-connector` | Desktop fmt, Clippy, and tests incl. connector detection/install/opener cases; deterministic packager tests; `node --test tests/coverage-state.test.mjs tests/connector-packaging.test.mjs`; `node tests/connector-ui-smoke.mjs` (Chromium, mocked Tauri IPC); `npm run build`; extension compile/check | Bundled VSIX + descriptor resource; fixed-argument CLI detection/install/reconnect/reveal; honest missing/no-CLI/install-failed states; Extensions/project live connector and coverage details; JetBrains/Neovim build-from-source wording; docs updated; real clean-machine Tauri install + live diagnostics remains open |
+| 2026-12-27 | P0.1-P0.6 merged (PR #48) and fresh-data real-UI verified | `d1e698f` (merge of #48) | Real debug Tauri UI via CDP on isolated fresh `LOCALAPPDATA` with real VS Code CLI/extension: Not collected/Not scored → Installed → Connected 100/100 → Stale/Not scored after editor close; CI green; workspace/desktop fmt, Clippy, tests, IPC smoke, browser UI smoke, and conformance | P0 work and DoD checked; verification was Windows dev machine with real installed VS Code, not a clean OS |
+| 2026-12-27 | P1.1-P1.6 merged (PR #49) and fresh-data real-UI verified; clean-machine DoD item remains open | `9f4b395` (merge of #49), `ed94ef1` (test portability fix) | CI green on Linux/macOS/Windows incl. Rust, desktop packages, install smoke; `node tests/connector-conformance.mjs` passed locally with Neovim 0.13.0 and Temurin JDK 21; real debug Tauri UI + real VS Code CLI/extension verified bundled v0.1.0, app Install → Installed, live connected extension 0.1.0, connected clean 100/100, stale/reconnect after closing VS Code, and no-CLI bundled-path instructions; mocked-IPC Chromium smoke covers all states | P1.1-P1.6 and DoD items 2-4 checked; clean-machine/new-user proof and app-initiated workspace open/reconnect remain open, and published `v0.1.0-preview.1` predates the flow |
 
 ---
 

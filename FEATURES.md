@@ -350,8 +350,10 @@ platform tests, and the M1 performance gate on Windows, macOS, and Linux. It
 also builds unsigned MSI/NSIS, DMG, and DEB packages and
 runs clean-install smoke jobs that install, launch, authenticate, register and
 remove a temporary project, then uninstall. The MSI, DMG, and DEB smoke jobs
-pass on all three platforms. Clean-machine interactive verification of the
-in-app connector install flow is still pending.
+pass on all three platforms. The in-app connector install flow was also
+exercised through the real desktop UI on a fresh data directory on Windows with
+a real VS Code CLI/extension; clean-machine interactive verification remains
+pending.
 
 The tag-driven release workflow is configured to add Windows Authenticode
 signing, macOS Developer ID signing and notarization, SHA-256 checksums, and
