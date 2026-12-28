@@ -372,6 +372,90 @@ mod tests {
     }
 
     #[test]
+    fn upgrading_preserves_project_list_settings_and_history() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let first = WorkspaceId::from_string("project-a");
+        let second = WorkspaceId::from_string("project-b");
+        let history = serde_json::json!({
+            "history": [{
+                "id": "request-1",
+                "method": "GET",
+                "url": "https://api.example.test/users",
+                "recordedAt": "2026-12-27T10:00:00Z"
+            }]
+        });
+        let service_logs = directory.path().join("service-logs");
+        fs::create_dir_all(&service_logs).expect("service log directory");
+        let settings_path = service_logs.join("settings.json");
+        let settings = "{\n  \"enabled\": true\n}\n";
+        fs::write(&settings_path, settings).expect("write settings");
+
+        {
+            let storage = Storage::open(directory.path()).expect("open v1 fixture");
+            storage.write_stored_schema_version(1).expect("version");
+            storage
+                .set_workspace_data(
+                    &first,
+                    "project",
+                    &project("project-a", "/projects/a", "2024-01-01T00:00:00Z"),
+                )
+                .expect("first project");
+            storage
+                .set_workspace_data(
+                    &second,
+                    "project",
+                    &project("project-b", "/projects/b", "2024-02-01T00:00:00Z"),
+                )
+                .expect("second project");
+            storage
+                .set_workspace_data(&first, "api", &history)
+                .expect("API history");
+            storage.flush().expect("flush v1 fixture");
+        }
+        write_marker(directory.path(), 1).expect("v1 marker");
+
+        let storage = reopen_storage(directory.path());
+        assert_eq!(storage.schema_version(), CURRENT_SCHEMA_VERSION);
+        assert_eq!(
+            storage.workspace_ids().expect("ids"),
+            vec![first.clone(), second.clone()]
+        );
+        assert_eq!(
+            storage
+                .get_workspace_data::<ProjectInfo>(&first, "project")
+                .expect("read first project")
+                .map(|project| project.root_path),
+            Some("/projects/a".to_string())
+        );
+        assert_eq!(
+            storage
+                .get_workspace_data::<ProjectInfo>(&second, "project")
+                .expect("read second project")
+                .map(|project| project.root_path),
+            Some("/projects/b".to_string())
+        );
+        assert_eq!(
+            storage
+                .get_workspace_data::<serde_json::Value>(&first, "api")
+                .expect("read history"),
+            Some(history)
+        );
+        assert_eq!(
+            fs::read_to_string(&settings_path).expect("read settings"),
+            settings
+        );
+
+        let backups: Vec<_> = fs::read_dir(directory.path().join("backups"))
+            .expect("backups")
+            .collect();
+        assert_eq!(
+            backups.len(),
+            1,
+            "an upgrade must keep a pre-migration copy"
+        );
+    }
+
+    #[test]
     fn migration_is_idempotent() {
         let directory = tempfile::tempdir().expect("temp dir");
         drop(Storage::open(directory.path()).expect("open"));

@@ -89,7 +89,7 @@ jobs:
         working-directory: apps/desktop
       - run: npm run build
         working-directory: apps/desktop
-      - run: node --test tests/coverage-state.test.mjs tests/connector-packaging.test.mjs
+      - run: node --test tests/coverage-state.test.mjs tests/connector-packaging.test.mjs tests/version-display.test.mjs
       - run: node tests/connector-ui-smoke.mjs
       - run: cargo build -p developaa-daemon --locked
       - run: node tests/ipc-smoke.mjs

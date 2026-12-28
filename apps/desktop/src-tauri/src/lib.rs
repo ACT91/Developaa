@@ -49,6 +49,7 @@ mod health_probe;
 mod log_redaction;
 mod search;
 mod service_logs;
+mod update;
 
 use service_logs::{PersistedServiceLogLine, ServiceLogSettings, ServiceLogStore};
 
@@ -69,7 +70,20 @@ struct DesktopState {
     database_ops: tokio::sync::Mutex<()>,
     database_cancellation: database::QueryCancellation,
     log_export_snapshot: Mutex<Option<(String, String)>>,
+    updates: tokio::sync::Mutex<update::UpdateState>,
+    update_ops: tokio::sync::Mutex<()>,
     _log_guard: tracing_appender::non_blocking::WorkerGuard,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppInfo {
+    version: String,
+    channel: String,
+    signing_status: String,
+    platform: String,
+    platform_supported: bool,
+    releases_url: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2734,6 +2748,79 @@ async fn read_project_source(
     read_source_file(Path::new(&snapshot.project.root_path), &path)
 }
 
+#[tauri::command]
+fn get_app_info(app: tauri::AppHandle) -> AppInfo {
+    AppInfo {
+        version: app.package_info().version.to_string(),
+        channel: update::RELEASE_CHANNEL.to_string(),
+        signing_status: update::SIGNING_STATUS.to_string(),
+        platform: update::platform_id().to_string(),
+        platform_supported: update::platform_supported(),
+        releases_url: update::RELEASES_PAGE_URL.to_string(),
+    }
+}
+
+#[tauri::command]
+async fn get_update_state(
+    state: State<'_, DesktopState>,
+) -> Result<update::UpdateStatusSnapshot, String> {
+    let updates = state.updates.lock().await;
+    Ok(updates.snapshot())
+}
+
+#[tauri::command]
+async fn check_for_updates(
+    app: tauri::AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<update::UpdateCheckOutcome, String> {
+    let _guard = state.update_ops.lock().await;
+    let current_version = app.package_info().version.to_string();
+    let source = update::UpdateSource::current();
+    let mut updates = state.updates.lock().await;
+    update::check_for_updates(&current_version, &source, &mut updates).await
+}
+
+#[tauri::command]
+async fn download_update(
+    app: tauri::AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<update::UpdateDownloadOutcome, String> {
+    let _guard = state.update_ops.lock().await;
+    let pending = {
+        let updates = state.updates.lock().await;
+        updates.pending().cloned().ok_or_else(|| {
+            "Check for updates first, then download the available release.".to_string()
+        })?
+    };
+    let updates_root = state.core.data_dir().join("updates");
+    let source = update::UpdateSource::current();
+    let outcome = update::download_release(&pending, &updates_root, &source, |progress| {
+        let _ = app.emit(update::UPDATE_PROGRESS_EVENT, progress);
+    })
+    .await?;
+    let mut updates = state.updates.lock().await;
+    updates.set_ready(outcome.clone());
+    Ok(outcome)
+}
+
+#[tauri::command]
+async fn reveal_downloaded_update(state: State<'_, DesktopState>) -> Result<(), String> {
+    let path = {
+        let updates = state.updates.lock().await;
+        updates.ready().map(|ready| ready.path.clone()).ok_or_else(|| {
+            "No verified update download is available. Check for updates and download the release first."
+                .to_string()
+        })?
+    };
+    let updates_root = state.core.data_dir().join("updates");
+    update::reveal_downloaded(Path::new(&path), &updates_root)
+}
+
+#[tauri::command]
+fn open_release_link(url: String) -> Result<(), String> {
+    update::open_release_link(&url)
+}
+
 fn remove_own_runtime_file(state: &DesktopState) {
     let Ok(current) = RuntimeInfo::read(&state.runtime_file) else {
         return;
@@ -2825,7 +2912,13 @@ pub fn run() {
             list_plugin_audit,
             export_plugin_audit,
             run_plugin,
-            read_project_source
+            read_project_source,
+            get_app_info,
+            get_update_state,
+            check_for_updates,
+            download_update,
+            reveal_downloaded_update,
+            open_release_link
         ])
         .setup(|app| {
             paths::ensure_directories()?;
@@ -2926,6 +3019,8 @@ pub fn run() {
                 database_ops: tokio::sync::Mutex::new(()),
                 database_cancellation: database::QueryCancellation::new(),
                 log_export_snapshot: Mutex::new(None),
+                updates: tokio::sync::Mutex::new(update::UpdateState::default()),
+                update_ops: tokio::sync::Mutex::new(()),
                 _log_guard: log_guard,
             });
 

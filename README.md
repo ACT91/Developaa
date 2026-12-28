@@ -121,10 +121,13 @@ invited a reapplication as the project grows; see the
 [application record](docs/release/signpath-application.md). macOS signing and
 notarization require the paid Apple Developer Program and are deferred. Supported
 targets, version alignment, the release checklist, and upgrade and rollback
-behavior are in [docs/release/README.md](docs/release/README.md). The update
-design is documented in
-[docs/release/auto-update.md](docs/release/auto-update.md); no updater exists
-yet.
+behavior are in [docs/release/README.md](docs/release/README.md). Preview
+builds show the runtime version and `Preview - unsigned` channel in Settings
+and offer a manual-only update check with checksum-verified installer download
+for Windows x86_64 and Linux x86_64; the app never auto-installs, macOS is
+unsupported for in-app updates, and the published `v0.1.0-preview.1` predates
+this UI. Signed auto-update remains unimplemented; see
+[docs/release/auto-update.md](docs/release/auto-update.md).
 
 Project data is stored locally under the platform data directory and is kept
 across application upgrades. Logs stay local and are exported only through a

@@ -1,5 +1,6 @@
 import type {
   AdvisoryReport,
+  AppInfo,
   ApiCollection,
   ApiEnvironment,
   ApiExportSummary,
@@ -41,10 +42,15 @@ import type {
   RuntimeStatus,
   ServiceLogSettings,
   SourceFile,
+  UpdateCheckOutcome,
+  UpdateDownloadOutcome,
+  UpdateProgress,
+  UpdateStatusSnapshot,
   WorkspaceIndex,
 } from "./types";
 
 export const EVENT_NAME = "developaa://event";
+export const UPDATE_PROGRESS_EVENT = "developaa://update-progress";
 
 export interface LogExportPreview {
   snapshotId: string;
@@ -127,8 +133,15 @@ export interface ApiClient {
     editorId?: string,
     preferredEditorName?: string
   ): Promise<ConnectorReconnectResult>;
+  getAppInfo(): Promise<AppInfo>;
+  getUpdateState(): Promise<UpdateStatusSnapshot>;
+  checkForUpdates(): Promise<UpdateCheckOutcome>;
+  downloadUpdate(): Promise<UpdateDownloadOutcome>;
+  revealDownloadedUpdate(): Promise<void>;
+  openReleaseLink(url: string): Promise<void>;
   readSource(projectId: string, path: string): Promise<SourceFile>;
   subscribe(handler: (event: CoreEventPayload) => void): () => void;
+  subscribeUpdateProgress(handler: (progress: UpdateProgress) => void): () => void;
   dispose(): void;
 }
 
@@ -298,6 +311,30 @@ class BrowserApi implements ApiClient {
     );
   }
 
+  async getAppInfo(): Promise<AppInfo> {
+    throw new Error("App information is available in the desktop application.");
+  }
+
+  async getUpdateState(): Promise<UpdateStatusSnapshot> {
+    return { latest: null, ready: null };
+  }
+
+  async checkForUpdates(): Promise<UpdateCheckOutcome> {
+    throw new Error("Update checks require the desktop application.");
+  }
+
+  async downloadUpdate(): Promise<UpdateDownloadOutcome> {
+    throw new Error("Update downloads require the desktop application.");
+  }
+
+  async revealDownloadedUpdate(): Promise<void> {
+    throw new Error("Revealing an update download requires the desktop application.");
+  }
+
+  async openReleaseLink(): Promise<void> {
+    throw new Error("Opening release links requires the desktop application.");
+  }
+
   async readSource(_projectId: string, _path: string): Promise<SourceFile> {
     throw new Error(
       "Source preview is available in the desktop application only."
@@ -305,6 +342,10 @@ class BrowserApi implements ApiClient {
   }
 
   subscribe(_handler: (event: CoreEventPayload) => void): () => void {
+    return () => undefined;
+  }
+
+  subscribeUpdateProgress(_handler: (progress: UpdateProgress) => void): () => void {
     return () => undefined;
   }
 
@@ -317,10 +358,13 @@ class TauriApi implements ApiClient {
   readonly live = true;
   private handler: ((event: CoreEventPayload) => void) | undefined;
   private unlisten: (() => void) | undefined;
+  private updateProgressHandler: ((progress: UpdateProgress) => void) | undefined;
+  private unlistenUpdateProgress: (() => void) | undefined;
   private disposed = false;
 
   constructor() {
     void this.attachListener();
+    void this.attachUpdateProgressListener();
   }
 
   async getDashboard(): Promise<DashboardSnapshot> {
@@ -761,6 +805,36 @@ class TauriApi implements ApiClient {
     });
   }
 
+  async getAppInfo(): Promise<AppInfo> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<AppInfo>("get_app_info");
+  }
+
+  async getUpdateState(): Promise<UpdateStatusSnapshot> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<UpdateStatusSnapshot>("get_update_state");
+  }
+
+  async checkForUpdates(): Promise<UpdateCheckOutcome> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<UpdateCheckOutcome>("check_for_updates");
+  }
+
+  async downloadUpdate(): Promise<UpdateDownloadOutcome> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<UpdateDownloadOutcome>("download_update");
+  }
+
+  async revealDownloadedUpdate(): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("reveal_downloaded_update");
+  }
+
+  async openReleaseLink(url: string): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("open_release_link", { url });
+  }
+
   async readSource(projectId: string, path: string): Promise<SourceFile> {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<SourceFile>("read_project_source", {
@@ -778,10 +852,23 @@ class TauriApi implements ApiClient {
     };
   }
 
+  subscribeUpdateProgress(
+    handler: (progress: UpdateProgress) => void
+  ): () => void {
+    this.updateProgressHandler = handler;
+    return () => {
+      if (this.updateProgressHandler === handler) {
+        this.updateProgressHandler = undefined;
+      }
+    };
+  }
+
   dispose(): void {
     this.disposed = true;
     this.unlisten?.();
     this.unlisten = undefined;
+    this.unlistenUpdateProgress?.();
+    this.unlistenUpdateProgress = undefined;
   }
 
   private async attachListener(): Promise<void> {
@@ -799,6 +886,27 @@ class TauriApi implements ApiClient {
       }
     } catch {
       // The command layer still works if live events are unavailable.
+    }
+  }
+
+  private async attachUpdateProgressListener(): Promise<void> {
+    try {
+      const { listen } = await import("@tauri-apps/api/event");
+      const unlisten = await listen<UpdateProgress>(
+        UPDATE_PROGRESS_EVENT,
+        (event) => {
+          if (!this.disposed) {
+            this.updateProgressHandler?.(event.payload);
+          }
+        }
+      );
+      if (this.disposed) {
+        unlisten();
+      } else {
+        this.unlistenUpdateProgress = unlisten;
+      }
+    } catch {
+      // Downloads still report their final result if events are unavailable.
     }
   }
 }

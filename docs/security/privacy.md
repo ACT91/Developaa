@@ -54,6 +54,14 @@ no background upload of workspace data. Its implemented data paths are:
    inventory for at most 50 available projects, and the local TCP listener
    table. It never reads source files, never persists the index, and contacts no
    network service.
+8. **Explicit manual update check and download.** Clicking **Check for updates**
+   in Settings makes one HTTPS request to the fixed GitHub release list for
+   `ACT91/Developaa`; if a newer supported release exists, it also reads that
+   release's `SHA256SUMS` asset. Clicking **Download update** fetches only the
+   selected Windows x86_64 or Linux x86_64 installer to local app data and
+   checks its declared size and SHA-256 digest. There is no startup, timed, or
+   background update check, no auto-install or execution, and no telemetry. See
+   [Manual update check and download](#manual-update-check-and-download).
 
 The distinction matters. The connectors are not source collectors, and the
 desktop source viewer is not a protocol feature available to IDE connectors.
@@ -580,6 +588,52 @@ file outside the log directory, and never overwrites an existing file. The
 export path does not upload anything. Redaction is pattern-based defense in
 depth, so a developer should still review the preview before sharing it.
 
+### Manual update check and download
+
+The preview desktop app has an explicit, manual-only update check in Settings.
+No update request is made at startup, on a timer, or in the background. A
+request starts only when the developer clicks **Check for updates** or
+**Download update**, and the Settings section discloses that the check is
+manual-only and sends no account, device, installation, or usage identifier.
+
+The update check sends one HTTPS GET to the fixed
+`https://api.github.com/repos/ACT91/Developaa/releases?per_page=20` endpoint
+with a `Developaa/<version>` user agent. As with any GitHub request, GitHub
+can see the user's IP address and standard request metadata; Developaa adds no
+identifier. If a newer non-draft release has a supported installer for Windows
+x86_64 or Linux x86_64, the app also fetches that release's `SHA256SUMS`
+asset. macOS and other platforms are reported as unsupported for in-app
+updates and no installer is offered.
+
+Response and transfer limits are fixed: 20-second check timeout, 10-second
+connect timeout, 900-second download timeout, at most 1 MiB for the release
+list, 256 KiB for `SHA256SUMS`, and 512 MiB for the installer. Only HTTPS
+origins for `github.com`, `api.github.com`, and GitHub release asset hosts
+are accepted; release page and checksum links are restricted to
+`https://github.com/ACT91/Developaa/releases`. Redirects are followed only to
+allowlisted origins (at most five hops), and an installer's initial download URL
+must stay under the release download prefix.
+
+Clicking **Download update** streams only the selected installer to a
+`.part` file under `<data dir>/updates/<tag>/`, checks the streamed byte
+count against the release metadata, computes its SHA-256 digest, and compares
+it with the entry in the same release's `SHA256SUMS`. The file is renamed into
+place only when both match; a size mismatch, checksum mismatch, or interrupted
+transfer deletes the `.part` file and reports an error. Results and downloaded
+files are not tracked with telemetry. The downloaded installer is never
+executed or installed by the app: the verified state shows its path, size,
+digest, unsigned warning, and manual installation instructions, and **Show
+downloaded file** opens the OS file manager after an explicit click. **Release
+notes** and **SHA256SUMS** open the allowlisted GitHub release URLs in the
+default browser.
+
+The digest check detects transfer corruption or a mismatch between the installer
+and `SHA256SUMS` from the same GitHub release. It is not a signed manifest and
+does not establish independent publisher authenticity; preview installers are
+unsigned and labeled `Preview - unsigned`. A debug-only loopback override for
+local UI verification accepts only `http://127.0.0.1:<port>` and is compiled
+out of release builds.
+
 ## Plugin boundary (local development)
 
 Developaa runs local `.dap` packages as WebAssembly components through Wasmtime.
@@ -893,6 +947,20 @@ The desktop command surface is deliberately bounded:
 - `export_database_result` — CSV or versioned JSON export of the displayed
   query result snapshot to a new local file outside application data;
 - `scan_project_security` — bounded local pattern scan;
+- `get_app_info`, `get_update_state` — read runtime version, channel,
+  signing status, platform, and the current session's last update result or
+  verified download path; no network;
+- `check_for_updates` — explicit manual release-list check against the fixed
+  GitHub endpoint, with optional `SHA256SUMS` fetch for a newer supported
+  release, bounded responses, fixed timeouts, and no request payload;
+- `download_update` — explicit download of the selected allowlisted
+  installer asset to `<data dir>/updates/<tag>/`, streaming to `.part`,
+  checking declared size and SHA-256 digest from `SHA256SUMS`, removing a
+  mismatched file, and never executing or installing it;
+- `reveal_downloaded_update` — explicit OS file-manager reveal of the
+  validated downloaded installer path inside `<data dir>/updates/`;
+- `open_release_link` — explicit default-browser open of a validated
+  `https://github.com/ACT91/Developaa/releases` link;
 - `preview_logs`, `export_logs`, `discard_log_export_preview` — sanitized log
   review and explicit save;
 - plugin package inspection, install, enable/disable, run, rollback, uninstall,
@@ -913,8 +981,11 @@ editor or a source-analysis feature.
 The [security review record](review.md) lists the controls, fixed findings,
 accepted risks, and open release gates for this baseline. Supported platforms,
 signing, checksums, upgrade behavior, and the release checklist are documented
-in [release engineering](../release/README.md). The update design in
-[auto-update.md](../release/auto-update.md) is not implemented.
+in [release engineering](../release/README.md). The preview app implements the
+manual update check and checksum-verified download described in
+[auto-update.md](../release/auto-update.md); signed in-app installation,
+automatic execution, and the signed manifest described there are not
+implemented.
 
 ## Reporting
 

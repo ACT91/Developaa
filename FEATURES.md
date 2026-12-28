@@ -24,6 +24,22 @@ projects and does not include sample workspaces or fabricated results.
   command.
 - Persist workspace state with versioned storage, pre-migration backups, and
   duplicate-path reconciliation.
+- Show the installed runtime version, release channel (`Preview - unsigned`),
+  and platform in Settings/About, read from the Rust runtime rather than a UI
+  literal; `tests/version-display.test.mjs` guards version alignment and fails
+  on hardcoded SemVer display strings.
+- Check for preview updates and download an installer only on explicit action in
+  Settings: manual-only (no startup, timer, or background check), fixed GitHub
+  release-list endpoint with a `Developaa/<version>` user agent, no telemetry
+  or identifier, and a clear disclosure of what is contacted. Windows x86_64
+  (NSIS preferred over MSI) and Linux x86_64 (`.deb`) are supported; macOS is
+  reported unsupported and offered no installer. The download streams to
+  `<data dir>/updates/<tag>/`, verifies declared size and the SHA-256 digest
+  against the same release's `SHA256SUMS`, removes mismatched `.part` files,
+  and shows a verified **Ready to install manually** state with path, digest,
+  unsigned warning, and manual instructions. The app never executes, installs,
+  or restarts anything automatically; signed auto-install and a signed manifest
+  host/keys remain unimplemented.
 - Report a registered folder that was deleted, moved, or disconnected as
   `Path unavailable`. Stored metadata is retained, and the workspace can be
   removed without treating the missing folder as healthy.
@@ -343,8 +359,9 @@ cargo run -p developaa-daemon --bin developaa -- --help
 
 Hosted CI runs formatting, Clippy, Rust and desktop tests, the connector
 builds (VS Code extension and JetBrains core/probe), deterministic VSIX
-packaging tests, diagnostic coverage-state checks, a headless browser UI smoke
-test for connector setup states, IPC/CLI smoke tests, the
+packaging tests, diagnostic coverage-state checks, version-display checks
+(`tests/version-display.test.mjs`), a headless browser UI smoke test for
+connector and update states, IPC/CLI smoke tests, the
 connector conformance suite (VS Code, Neovim, and JetBrains core/probe), plugin
 platform tests, and the M1 performance gate on Windows, macOS, and Linux. It
 also builds unsigned MSI/NSIS, DMG, and DEB packages and
@@ -353,7 +370,12 @@ remove a temporary project, then uninstall. The MSI, DMG, and DEB smoke jobs
 pass on all three platforms. The in-app connector install flow was also
 exercised through the real desktop UI on a fresh data directory on Windows with
 a real VS Code CLI/extension; clean-machine interactive verification remains
-pending.
+pending. The manual-only update check and checksum-verified download flow was
+exercised through the real debug desktop UI on Windows against a loopback
+release fixture (up-to-date, available, download progress, verified download,
+restored ready state, file-manager reveal, tampered payload rejection, HTTP
+error, and ready state clearing); a real update across two published builds and
+clean-machine verification remain pending.
 
 The tag-driven release workflow is configured to add Windows Authenticode
 signing, macOS Developer ID signing and notarization, SHA-256 checksums, and
@@ -366,13 +388,20 @@ Windows signing is blocked: the free SignPath Foundation program declined the
 application on 2026-12-14 for insufficient public visibility and invited a
 reapplication as the project grows; macOS signing requires the paid Apple
 Developer Program and is deferred. The manual workflow can prepare later
-unsigned previews. Windows
-x86_64, Apple Silicon macOS, and Ubuntu 24.04+ x86_64 are the currently built
-targets; Intel macOS, Linux ARM64, RPM, and AppImage are not produced.
+unsigned previews. Windows x86_64, Apple Silicon macOS, and Ubuntu 24.04+
+x86_64 are the currently built targets; Windows x86_64 and Linux x86_64 are the
+platforms claimed for normal installation and in-app update checks, while Apple
+Silicon macOS is built/smoke-tested in CI only, is not published, and is
+reported unsupported for in-app updates. Intel macOS, Linux ARM64, RPM, and
+AppImage are not produced.
 
 Upgrades preserve the local data directory, and storage migrations create a
-pre-migration backup. There is no auto-updater yet; updates require installing a
-newer signed package manually. See
+pre-migration backup. Preview Settings offers a manual-only update check and
+checksum-verified download (Windows x86_64 and Linux x86_64 only) that never
+installs or executes the installer; signed auto-install and update channel
+support do not exist yet, so installation remains manual. A real
+installer-over-installer update run preserving data across two published
+packages remains outstanding. See
 [release engineering](docs/release/README.md) for the platform matrix, release
 checklist, rollback limits, and outstanding release gates.
 

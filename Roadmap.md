@@ -95,6 +95,7 @@ offline without an account.
 | Security | Bounded local pattern scan |
 | Source | Read-only Monaco viewer scoped to registered project roots |
 | IDE integration | VS Code, JetBrains, and Neovim metadata connectors; desktop bundles a deterministic VS Code-family VSIX with in-app detection, installation, status, and reconnect controls (fresh-data real-UI verification on Windows; clean-machine validation pending) |
+| Release and updates | Runtime version/channel/platform display in Settings/About; manual-only preview update check and SHA-256-verified installer download for Windows x86_64 and Linux x86_64 (never auto-installed; macOS unsupported for updates; signed auto-update not implemented) |
 | Extensions view | Local `.dap` install, permission grants, run, enable/disable, uninstall |
 
 ### Known limitations
@@ -103,6 +104,13 @@ These are not hidden defects; they are the remaining scope.
 
 - Future schema changes still need additional ordered migrations.
 - The hosted Windows, macOS, and Linux CI matrix passed on 2026-12-14 ([run 49257883415](https://github.com/ACT91/Developaa/actions/runs/49257883415)); the unsigned [v0.1.0-preview.1](https://github.com/ACT91/Developaa/releases/tag/v0.1.0-preview.1) Windows/Linux preview is public, but no signed release has been published.
+- Preview Settings shows the runtime version, `Preview - unsigned`, and
+  platform, and offers a manual-only update check with checksum-verified
+  installer download for Windows x86_64 and Linux x86_64; the app never installs
+  or executes the download, macOS is reported unsupported, and the published
+  `v0.1.0-preview.1` predates this UI. Signed auto-install, a signed manifest
+  host/keys, clean-install records on each claimed OS, and a real
+  installer-over-installer update preserving data remain open.
 - CI covers Rust tests, desktop builds, connector compilation, deterministic
   VSIX packaging tests, a headless browser UI smoke test for connector states
   with mocked Tauri IPC, IPC/CLI smoke, connector conformance, plugin schemas,
@@ -390,12 +398,15 @@ security mistake.
    work. The protocol has an independent compatibility version.
 
 5. **Design auto-update deliberately.**
-   Implemented as a design only in
-   [docs/release/auto-update.md](docs/release/auto-update.md): opt-in checks,
-   separate manifest and platform signatures, stable/beta channels, local
-   rollout buckets, offline behavior, atomic installation, health checks,
-   backup-before-migration, and post-migration rollback limits. No update client,
-   update host, or telemetry exists.
+   The signed update design (opt-in checks, separate manifest and platform
+   signatures, stable/beta channels, local rollout buckets, offline behavior,
+   atomic installation, health checks, backup-before-migration, and
+   post-migration rollback limits) is documented in
+   [docs/release/auto-update.md](docs/release/auto-update.md). Preview builds
+   additionally implement a manual-only update check and checksum-verified
+   installer download for Windows x86_64 and Linux x86_64 in Settings; it never
+   installs or executes the installer, sends no telemetry, and has no signed
+   manifest or signed auto-updater yet.
 
 6. **Add local diagnostics and log export.**
    Implemented: rotating local logs, a bounded sanitized preview of the newest
