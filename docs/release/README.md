@@ -372,8 +372,12 @@ automatic rollback are not.
 - Rust dependencies are checked by RustSec, and npm dependencies by `npm audit`
   in CI. SQLx 0.9.1 desktop features exclude `mysql-rsa`, so the desktop
   lockfile contains no `rsa` crate, and bundled `libsqlite3-sys` is 0.40.0
-  within SQLx's `<0.41.0` constraint; `.cargo/audit.toml` currently has no
-  advisory ignore entries.
+  within SQLx's `<0.41.0` constraint. `.cargo/audit.toml` has one temporary
+  ignore for `RUSTSEC-2026-0724`: the desktop lockfile pins `zbus` 5.19.1,
+  which includes the backported fix, while the advisory still lists only
+  `>=6.9.0` as patched. Remove the ignore when
+  [rustsec/advisory-db#3841](https://github.com/rustsec/advisory-db/pull/3841)
+  updates the range.
 
 ## Known release gaps
 

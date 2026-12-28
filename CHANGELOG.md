@@ -368,7 +368,10 @@ stable release exists yet.
   lockfiles use `wasmtime` and `wasmtime-wasi` 51.0.2, which include the fixes
   for `RUSTSEC-2026-0691`, `RUSTSEC-2026-0692`, and `RUSTSEC-2026-0693`;
   wasmtime 51 sets the documented Rust minimum at 1.97. `.cargo/audit.toml`
-  has no advisory ignore entries.
+  has one temporary ignore for `RUSTSEC-2026-0724`: the desktop lockfile pins
+  `zbus` 5.19.1, which includes the backported fix, while the advisory still
+  lists only `>=6.9.0` as patched
+  ([rustsec/advisory-db#3841](https://github.com/rustsec/advisory-db/pull/3841)).
 
 ### Security baseline
 

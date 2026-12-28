@@ -269,6 +269,7 @@ pub(crate) struct UpdateDownloadOutcome {
 pub(crate) struct PendingRelease {
     info: UpdateReleaseInfo,
     download_url: String,
+    platform: UpdatePlatform,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -556,6 +557,7 @@ fn build_release_info(
 async fn check_release(
     current_version: &str,
     source: &UpdateSource,
+    platform: UpdatePlatform,
     client: &reqwest::Client,
 ) -> Result<(UpdateCheckOutcome, Option<PendingRelease>), String> {
     let current = Version::parse(current_version.trim_start_matches('v'))
@@ -610,7 +612,6 @@ async fn check_release(
         ));
     }
 
-    let platform = UpdatePlatform::current();
     if !platform.supported() {
         return Err(format!(
             "Release {} is available, but in-app update checks are only supported on Windows x86_64 and Linux x86_64 preview builds. This {} build is not a normal-install target; download a supported preview or build from source.",
@@ -686,6 +687,7 @@ async fn check_release(
         Some(PendingRelease {
             info,
             download_url,
+            platform,
         }),
     ))
 }
@@ -699,7 +701,7 @@ pub(crate) async fn check_for_updates(
 ) -> Result<UpdateCheckOutcome, String> {
     state.pending = None;
     let client = build_client(source, CHECK_TIMEOUT)?;
-    match check_release(current_version, source, &client).await {
+    match check_release(current_version, source, UpdatePlatform::current(), &client).await {
         Ok((outcome, pending)) => {
             let keep_ready = match (&state.ready, &pending) {
                 (Some(ready), Some(pending)) => ready.tag == pending.info.tag,
@@ -783,7 +785,7 @@ where
 {
     validate_tag_directory(&pending.info.tag)?;
     validate_file_name(&pending.info.asset_name)?;
-    let platform = UpdatePlatform::current();
+    let platform = pending.platform;
     if !platform.supported() {
         return Err(format!(
             "In-app update downloads are only supported on Windows x86_64 and Linux x86_64 preview builds. This {} build is not a normal-install target.",
@@ -1044,13 +1046,6 @@ mod tests {
         )
     }
 
-    fn current_asset_name() -> &'static str {
-        match UpdatePlatform::current() {
-            UpdatePlatform::WindowsX64 => "Developaa_0.2.0_x64-setup.exe",
-            _ => "Developaa_0.2.0_amd64.deb",
-        }
-    }
-
     #[test]
     fn parses_release_tags_and_orders_versions() {
         assert_eq!(parse_tag_version("v0.2.0").unwrap().to_string(), "0.2.0");
@@ -1195,7 +1190,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn checks_available_release_and_downloads_verified_artifact() {
-        let asset_name = current_asset_name();
+        let asset_name = "Developaa_0.2.0_x64-setup.exe";
         let bytes = b"verified preview installer fixture".to_vec();
         let digest: String = Sha256::digest(&bytes)
             .iter()
@@ -1261,10 +1256,12 @@ mod tests {
         });
         let source = UpdateSource::for_origin(&origin);
         let client = build_client(&source, Duration::from_secs(10)).expect("fixture client");
-        let (outcome, pending) = check_release("0.1.0", &source, &client)
-            .await
-            .expect("check fixture release");
+        let (outcome, pending) =
+            check_release("0.1.0", &source, UpdatePlatform::WindowsX64, &client)
+                .await
+                .expect("check fixture release");
         assert_eq!(outcome.status, UpdateCheckStatus::Available);
+        assert!(outcome.message.contains("Windows x86_64"));
         let release = outcome.release.expect("release details");
         assert_eq!(release.version, "0.2.0");
         assert_eq!(release.channel, "preview");
@@ -1339,9 +1336,10 @@ mod tests {
         });
         let source = UpdateSource::for_origin(&origin);
         let client = build_client(&source, Duration::from_secs(10)).expect("fixture client");
-        let (outcome, pending) = check_release("0.1.0", &source, &client)
-            .await
-            .expect("up-to-date check");
+        let (outcome, pending) =
+            check_release("0.1.0", &source, UpdatePlatform::WindowsX64, &client)
+                .await
+                .expect("up-to-date check");
         assert_eq!(outcome.status, UpdateCheckStatus::UpToDate);
         assert!(pending.is_none());
         assert!(outcome.message.contains("newer than the latest published release"));
@@ -1352,7 +1350,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn rejects_tampered_artifact() {
-        let asset_name = current_asset_name();
+        let asset_name = "Developaa_0.2.0_x64-setup.exe";
         let bytes = b"tampered installer".to_vec();
         let declared = "0".repeat(64);
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind tamper fixture");
@@ -1409,9 +1407,10 @@ mod tests {
         });
         let source = UpdateSource::for_origin(&origin);
         let client = build_client(&source, Duration::from_secs(10)).expect("fixture client");
-        let (outcome, pending) = check_release("0.1.0", &source, &client)
-            .await
-            .expect("check tamper fixture");
+        let (outcome, pending) =
+            check_release("0.1.0", &source, UpdatePlatform::WindowsX64, &client)
+                .await
+                .expect("check tamper fixture");
         assert_eq!(outcome.status, UpdateCheckStatus::Available);
         let pending = pending.expect("pending tamper fixture");
         let updates_root = std::env::temp_dir().join(format!(
@@ -1427,6 +1426,58 @@ mod tests {
             .join(asset_name)
             .exists());
         let _ = fs::remove_dir_all(&updates_root);
+        drop(server);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn reports_unsupported_platform_for_newer_release() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind platform fixture");
+        let address = listener.local_addr().expect("platform fixture address");
+        let origin = format!("http://{address}");
+        let body = release_json(
+            &origin,
+            "v0.2.0",
+            "Developaa_0.2.0_x64-setup.exe",
+            128,
+            &"0".repeat(64),
+        );
+        let hit_counter = hits.clone();
+        let server = thread::spawn(move || {
+            let Some(Ok(mut stream)) = listener.incoming().next() else {
+                return;
+            };
+            hit_counter.fetch_add(1, Ordering::SeqCst);
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 1024];
+            loop {
+                match stream.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(count) => {
+                        request.extend_from_slice(&buffer[..count]);
+                        if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(body.as_bytes());
+            let _ = stream.flush();
+        });
+        let source = UpdateSource::for_origin(&origin);
+        let client = build_client(&source, Duration::from_secs(10)).expect("fixture client");
+        let error = check_release("0.1.0", &source, UpdatePlatform::MacOs, &client)
+            .await
+            .expect_err("macOS must be reported unsupported");
+        assert!(error.contains("Windows x86_64 and Linux x86_64"));
+        assert!(error.contains("macOS"));
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
         drop(server);
     }
 
