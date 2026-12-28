@@ -3,13 +3,18 @@
 This document describes how Developaa is versioned, packaged, signed, and
 verified. It also records the current release status and supported platforms.
 
-**Current status (2026-12-14):** the version is `0.1.0`. The unsigned
+**Current status (2026-12-28):** the version is `0.1.0`. The unsigned
 [`v0.1.0-preview.1`](https://github.com/ACT91/Developaa/releases/tag/v0.1.0-preview.1)
 Windows/Linux preview is published, but no signed release has been published and
 no paid Windows or Apple signing credentials are configured. The unsigned
 package builds and clean-install smoke jobs pass in hosted CI on Windows, macOS,
 and Linux (run
 [49257883415](https://github.com/ACT91/Developaa/actions/runs/49257883415)).
+Source builds also include a manual-only in-app update check with
+checksum-verified installer download for Windows x86_64 and Linux x86_64
+previews; signed in-app installation, automatic execution, and a signed manifest
+host/keys do not exist yet. The published `v0.1.0-preview.1` installers predate
+this update UI.
 Stable tags are configured to create a draft release that must be verified and
 published manually once signing credentials are available. The free SignPath
 Foundation program declined Windows signing on 2026-12-14 for insufficient
@@ -21,11 +26,17 @@ credentials are unavailable.
 
 ## Supported platforms
 
+Windows x86_64 and Linux x86_64 are the only platforms currently published
+for normal installation and offered in-app update checks and verified downloads.
+macOS is built and smoke-tested in hosted CI only; it is not published, is not
+claimed as usable for a normal install, and the app reports in-app updates as
+unsupported on macOS.
+
 | Platform | Artifact | Status | Requirements and limits |
 | --- | --- | --- | --- |
-| Windows 10/11 x86_64 | MSI and NSIS `.exe` | MSI install-smoke tested in hosted CI; NSIS built; unsigned preview published | Microsoft WebView2 Runtime. The installers are configured to install it when missing. SignPath Foundation signing was declined on 2026-12-14 for insufficient public visibility; the application record is in [signpath-application.md](signpath-application.md). |
-| macOS 11+ Apple Silicon | DMG containing the `.app` | Built and install-smoke tested in hosted CI; unsigned and excluded from the published preview | Built on the `macos-latest` arm64 runner. Trusted distribution requires the paid Apple Developer Program; no Intel or universal artifact is produced yet. |
-| Linux x86_64 | Debian `.deb` | Built and install-smoke tested in hosted CI; unsigned preview published | Built on Ubuntu 24.04. Requires WebKitGTK 4.1 and the package dependencies declared by the DEB, so Ubuntu 24.04+ or a distribution with an equivalent glibc baseline. Integrity comes from `SHA256SUMS` and GitHub attestations. No RPM, AppImage, or ARM64 artifact is produced yet. |
+| Windows 10/11 x86_64 | MSI and NSIS `.exe` | Unsigned preview published; MSI/NSIS install-smoke tested in hosted CI; in-app update check/download supported | Microsoft WebView2 Runtime. The installers are configured to install it when missing. SignPath Foundation signing was declined on 2026-12-14 for insufficient public visibility; the application record is in [signpath-application.md](signpath-application.md). Windows shows "Unknown publisher" or SmartScreen warnings. |
+| macOS 11+ Apple Silicon | DMG containing the `.app` | Built and install-smoke tested in hosted CI only; not published and not claimed for a normal install; in-app updates unsupported | Built on the `macos-latest` arm64 runner. Trusted distribution requires the paid Apple Developer Program; no Intel or universal artifact is produced yet. Excluded from the unsigned preview workflow and from in-app update checks/downloads. |
+| Linux x86_64 | Debian `.deb` | Unsigned preview published; install-smoke tested in hosted CI; in-app update check/download supported | Built on Ubuntu 24.04. Requires WebKitGTK 4.1 and the package dependencies declared by the DEB, so Ubuntu 24.04+ or a distribution with an equivalent glibc baseline. Integrity comes from `SHA256SUMS` and GitHub attestations. No RPM, AppImage, or ARM64 artifact is produced yet. |
 
 The desktop build bundles a deterministic VS Code-family connector package
 (`developaa-vscode-<version>.vsix` plus a `connector.json` descriptor) under
@@ -59,6 +70,48 @@ temporary project, and uninstall or delete the installed application. The MSI,
 DMG, and DEB jobs passed in run 49257883415 on Windows, macOS, and Linux. These
 jobs validate installation and first-run behavior; they are not a substitute
 for interactive testing on every supported desktop environment.
+
+## In-app update check and verified download (preview)
+
+Settings shows the installed version from the running desktop binary, the
+release channel (`Preview - unsigned`), and the current platform. The
+`App updates` section offers an explicit **Check for updates** action and a
+**Releases page** link. It is manual-only: the app does not check at startup, on
+a timer, or in the background, and the UI states that checking contacts the
+GitHub release list and sends no telemetry or identifier.
+
+On Windows x86_64 and Linux x86_64 previews, a check reads the fixed GitHub
+release list with a `Developaa/<version>` user agent and, when a newer
+published release exists, reads that release's `SHA256SUMS` and offers the
+NSIS `.exe` (preferred over `.msi`) or `.deb` asset. Clicking **Download
+update** streams the installer under `<data dir>/updates/<tag>/`, enforces the
+declared size, verifies the SHA-256 digest against `SHA256SUMS`, removes a
+mismatched `.part` file, and only then shows a verified **Ready to install
+manually** state with the path, digest, unsigned warning, and manual
+instructions. **Show downloaded file** reveals the file in the OS file manager.
+The app never executes, installs, or restarts anything automatically, and it
+does not delete the user's data directory. Older releases, unsupported
+platforms (including macOS), malformed metadata, HTTP/network failures, and
+checksum mismatches are reported in Settings without changing the current
+installation. Downloaded installers remain in `updates/` until manually
+removed.
+
+The check and download flow is implemented in Rust and TypeScript and covered
+by update unit tests (release ordering, asset selection, strict `SHA256SUMS`
+parsing, URL/path allowlists, up-to-date without checksum fetch, verified
+download, and tampered-artifact rejection), mocked-IPC UI smoke scenarios, and
+a real debug desktop UI run against a loopback release fixture on Windows
+(version/channel/platform display, no requests before explicit check,
+up-to-date, available release details, progress, verified download, reveal,
+checksum-mismatch rejection, host error, and restored ready state). A real
+update across two published builds has not been run.
+
+The digest verifies integrity against the same GitHub release's `SHA256SUMS`;
+it is not a signed manifest or an independent authenticity proof, because
+preview installers are unsigned and the checksum comes from the same host. The
+signed updater design in [auto-update.md](auto-update.md) remains blocked on
+Windows/macOS signing credentials and a first-party signed manifest host and
+keys.
 
 ## Versioning
 
@@ -207,8 +260,8 @@ attestation have been verified from a clean machine.
 3. Regenerate `THIRD_PARTY_NOTICES.md` with
    `node scripts/generate-third-party-notices.mjs` after any dependency change.
 4. Run `node scripts/verify-release-version.mjs`, the desktop production build,
-   and the CI suite on the release commit. `main` requires the `CI required`
-   status check.
+   `node --test tests/version-display.test.mjs`, and the CI suite on the
+   release commit. `main` requires the `CI required` status check.
 5. Confirm the repository signing secrets are present and current.
 6. Create and push an annotated tag: `git tag -a v0.1.0 -m "Developaa 0.1.0"` and
    `git push origin v0.1.0`.
@@ -220,7 +273,12 @@ attestation have been verified from a clean machine.
    remove it, and uninstall. On a clean machine with VS Code, also open
    Developaa's Extensions view, install the bundled connector in one click, and
    confirm live diagnostics arrive without a terminal before calling the
-   connector workflow verified.
+   connector workflow verified. In Settings > App updates, confirm the About
+   line shows the runtime version and channel, click **Check for updates**,
+   confirm it reports the published release and downloads a checksum-verified
+   installer, and confirm the app does not execute it. Install the newer
+   package over the older one manually and verify existing projects, settings,
+   API collections/history, and database profiles/history remain present.
 9. Publish the verified draft with its checksum and installation notes. If an
    artifact is wrong, keep the release as a draft or mark it as a pre-release
    and publish a corrected version; see [Rollback](#rollback).
@@ -236,10 +294,12 @@ directory. User data lives under:
 | macOS and Linux | `$XDG_DATA_HOME/developaa`, falling back to `$HOME/.local/share/developaa` |
 
 The directory contains the Sled database (`db`), schema marker (`schema.json`),
-pre-migration backups (`backups`), logs (`logs`), and installed plugin state
-(`plugins`). Uninstalling the application does not promise to delete this
-directory. Removing it manually deletes all registered projects and plugin
-state, but never deletes the project folders themselves.
+pre-migration backups (`backups`), logs (`logs`), installed plugin state
+(`plugins`), and any manually downloaded update installers under `updates/`.
+Uninstalling the application does not promise to delete this directory.
+Removing it manually deletes all registered projects and plugin state, but
+never deletes the project folders themselves. Downloaded installers can be
+deleted from `updates/` at any time.
 
 Schema migrations run before the engine accepts work. Before upgrading an
 existing database, the application copies it to `backups/db-v<version>-<stamp>`.
@@ -247,17 +307,40 @@ If a migration fails, the copy is restored and startup fails with an error.
 A database written by a newer schema is refused rather than opened with unknown
 data.
 
-The storage test `upgrading_from_v1_preserves_project_data` seeds a version-1
-database with project, diagnostic, Git, and activity records, upgrades it, and
-verifies every record and the backup. The core restart test separately verifies
-that registered projects and diagnostics survive a normal close and reopen.
+Between them, the storage tests `upgrading_from_v1_preserves_project_data`
+and `upgrading_preserves_project_list_settings_and_history` seed a version-1
+database with project, diagnostic, Git, activity, API history, service-log
+settings, and multiple project records, upgrade it to the current schema, and
+verify every record plus the pre-migration backup. The core restart tests
+separately verify that registered projects, diagnostics, API workspace state,
+and database workspace state survive a normal close and reopen.
+
+Manual update-preservation check to run on a clean machine for any new preview
+or signed release:
+
+1. Install the older published package, launch it, register a project, toggle
+   service-log persistence, save an API collection/history entry, and save a
+   database profile.
+2. Use Settings > App updates to check for and download the newer installer,
+   then close Developaa and run the downloaded installer manually (or install
+   the newer draft package over the older one).
+3. Launch the newer version and verify the project list, diagnostics coverage,
+   service-log setting, API collection/history, database profile/history, logs,
+   and backup directory are still present. Confirm Settings/About shows the new
+   runtime version, then update the downloaded package once more if testing an
+   in-app update flow.
+
 An automated installer-upgrade test that carries a real data directory across
-two published package versions is still outstanding.
+two published package versions, and a recorded manual run of the steps above,
+are still outstanding. The storage migration tests alone do not prove an
+installer-over-installer update.
 
 ## Rollback
 
-There is no auto-updater and no automatic rollback in `0.1.0`. To roll back a
-release:
+There is no signed auto-updater, automatic installer execution, or automatic
+rollback in `0.1.0`. The preview Settings flow can manually check for and
+download a checksum-verified installer, but installation is manual and the app
+never runs the installer. To roll back a release:
 
 - stop distributing the affected version and mark it as a pre-release or
   withdraw its assets;
@@ -267,10 +350,11 @@ release:
   must restore a pre-upgrade backup from `backups/` while the application is
   closed.
 
-The updater design, including signature verification, channels, staged rollout,
-offline behavior, and rollback, is in
-[auto-update.md](auto-update.md). It is a design only; no update client is
-implemented.
+The signed updater design, including signature verification, channels, staged
+rollout, offline behavior, and rollback, is in
+[auto-update.md](auto-update.md). Only the manual preview check and
+checksum-verified download flow is implemented; signed in-app installation and
+automatic rollback are not.
 
 ## Integrity and provenance
 
@@ -303,7 +387,12 @@ implemented.
 - No stable tag has been released through the signed-release workflow.
 - No Intel or universal macOS build is produced.
 - No Linux RPM, AppImage, or ARM64 build is produced.
-- There is no auto-updater, update channel, or rollback client.
+- There is no signed auto-updater, automatic installer execution, update
+  channel selection, or automatic rollback. Preview Settings offers a
+  manual-only update check and checksum-verified download for Windows x86_64
+  and Linux x86_64 only; macOS is excluded, and signed in-app installation
+  remains blocked on signing credentials plus a first-party signed manifest host
+  and keys. The published `v0.1.0-preview.1` predates the update UI.
 - The bundled VS Code-family VSIX and in-app install flow are implemented in
   source builds with unit, packaging, mocked-IPC UI smoke tests, and a
   fresh-data-directory real desktop UI check on Windows against a real VS Code
@@ -312,7 +401,11 @@ implemented.
   predate this flow. JetBrains and Neovim connectors require source builds and
   have no in-app installer; the UI states this instead of offering dead
   buttons.
-- There is no automated cross-version installer upgrade test.
+- There is no automated cross-version installer upgrade test, and no
+  installer-over-installer update run preserving data across two published
+  package versions has been recorded. Storage migration tests and the manual
+  procedure above cover the data path in isolation and document the remaining
+  verification.
 - The macOS release job validates the app signature and notarization ticket, but
   the final DMG should also be checked with `spctl` and Gatekeeper on a clean
   machine before publishing.

@@ -224,46 +224,88 @@ running a terminal command or building anything.
 
 ### Milestone P2 - Install, update, and release trust
 
-**Status:** Not started; signing tasks are externally blocked (see Roadmap.md
-Milestone 2).
+**Status:** In progress. Runtime version/channel labeling and a manual-only
+update check with checksum-verified download are implemented and real-UI
+verified on Windows; signed in-app installation, a published update, and
+clean-machine verification remain blocked (see Roadmap.md Milestone 2 and the
+release docs).
 **Goal:** Users can install without confusion, see the real version, and update
 inside the app without losing data.
 
 #### Work
 
-- [ ] **P2.1 - Make the version real.** Replace the hardcoded `"0.1.0"` in
+- [x] **P2.1 - Make the version real.** Replace the hardcoded `"0.1.0"` in
       `apps/desktop/src/views/SettingsView.tsx` with the runtime/app version
       and add a test that fails if it drifts from release metadata.
+      *Verified 2026-12-28: Settings/About reads version, channel, and platform
+      from the Rust runtime; `tests/version-display.test.mjs` guards against
+      drift and hardcoded SemVer literals, and the real desktop UI showed
+      `Version 0.1.0`.*
 - [ ] **P2.2 - Implement the in-app update flow.** Read
       `docs/release/auto-update.md` first. Add check-for-update, available,
       downloading, ready-to-restart, up-to-date, and error states, with the
       update check policy consistent with local-first expectations (explicit
       or clearly disclosed network call). Never update silently.
+      *Partial 2026-12-28: explicit manual-only check, available, downloading,
+      checksum-verified ready-to-install-manually, up-to-date, and error states
+      are implemented and real-UI verified; nothing is installed or executed
+      automatically. Signed in-app install/ready-to-restart, automatic
+      execution, and the signed manifest remain blocked.*
 - [ ] **P2.3 - Verify update preserves data.** Automated or scripted test that
       an existing project list, settings, and history survive an update;
       document the manual verification.
-- [ ] **P2.4 - Label the release channel in-app.** Show "Preview - unsigned"
+      *Partial 2026-12-28: storage migration tests cover project list, settings,
+      API history, and the pre-migration backup, and docs/release/README.md now
+      records the manual installer-over-installer verification procedure. No
+      real cross-version installer update has been run yet.*
+- [x] **P2.4 - Label the release channel in-app.** Show "Preview - unsigned"
       (or signed status) in Settings/About, with links to checksums and the
       release notes.
-- [ ] **P2.5 - Track signing as an external dependency.** Windows certificate
+      *Verified 2026-12-28: About shows `Preview - unsigned` and the runtime
+      platform; available-update cards show release notes, `SHA256SUMS`, and
+      allowlisted GitHub release links, exercised by mocked-IPC and real
+      desktop UI checks.*
+- [x] **P2.5 - Track signing as an external dependency.** Windows certificate
       (paid certificate or SignPath reapplication) and Apple Developer
       signing/notarization. Until available, explicitly state which platforms
       are usable from a normal install and keep macOS out of "supported for
       users" or document the bypass clearly.
+      *Recorded 2026-12-28: SignPath Foundation declined on 2026-12-14 and
+      invites reapplication; paid Apple Developer signing is out of budget and
+      deferred. Docs name Windows x86_64 and Linux x86_64 previews as the only
+      normal-install targets and exclude macOS from publication and in-app
+      updates.*
 - [ ] **P2.6 - Verify clean install and uninstall on each claimed OS.** Record
       the machine/version/date and result; include free disk and data paths.
+      *Hosted CI clean-install smoke exists for Windows, macOS, and Linux, but
+      per-OS interactive records and a P2 update-install/uninstall run are not
+      yet recorded; local P2 verification used a fresh data directory on one
+      Windows dev machine, not a clean OS.*
 - [ ] **P2.7 - Revisit the target matrix.** Add Intel macOS, Linux ARM, RPM,
       or AppImage only after the existing targets are trustworthy.
+      *Not started; target matrix unchanged.*
 
 #### Definition of done
 
-- [ ] Settings shows the installed version from the app itself.
+- [x] Settings shows the installed version from the app itself.
+      *Real desktop UI verified 2026-12-28: `Version 0.1.0`, `Preview -
+      unsigned`, `Windows x86_64`.*
 - [ ] An existing preview user can discover and install an update in the app
       without losing projects.
-- [ ] Signed builds exist, or the app and download page clearly mark the build
+      *The preview flow can discover and checksum-verify a download, but it
+      never installs in-app, the published `v0.1.0-preview.1` predates the UI,
+      and no cross-version install preserving data has been run.*
+- [x] Signed builds exist, or the app and download page clearly mark the build
       as an unsigned preview and do not claim blocked platforms are supported.
+      *The app labels the channel `Preview - unsigned`; the published
+      `v0.1.0-preview.1` release page is titled "(unsigned preview)" and lists
+      only Windows/Linux (macOS not included); docs exclude macOS from normal
+      install and in-app updates.*
 - [ ] A recorded clean-install and update run exists on every OS claimed as
       supported.
+      *Still open: hosted CI install-smoke runs predate P2 and no update-install
+      run is recorded on Windows or Linux; the local verification was a fresh
+      data directory on an existing Windows development machine.*
 
 ---
 
@@ -449,20 +491,31 @@ Check one box per decision before starting the dependent work.
 - [ ] **D2 - First-party diagnostics fallback.** Connector-first with truthful
       empty states (recommended), or built-in linters/type-checkers in v1.
       *Affects P0 and P1.*
-- [ ] **D3 - Signing path.** Pursue paid certificate/SignPath reapplication,
+- [x] **D3 - Signing path.** Pursue paid certificate/SignPath reapplication,
       or stay a clearly labeled unsigned preview. *Affects P2 and supported-OS
-      claims.*
+      claims.* Decision 2026-12-28: stay a clearly labeled unsigned preview
+      until credentials exist; SignPath Foundation declined on 2026-12-14 and
+      invited reapplication, and paid Windows/Apple certificates are out of
+      budget. The app shows `Preview - unsigned` and never claims signed or
+      auto-installing updates.
 - [ ] **D4 - Non-Node task runner scope.** Native adapters, generic validated
       custom commands, or defer to a later release. *Affects P3.*
 - [ ] **D5 - Git scope.** Read-only diff only, or add stage/commit/branch
       operations. *Affects P4.*
 - [ ] **D6 - Source search scope.** Implement local source search or rename the
       existing search and document its scope. *Affects P4.*
-- [ ] **D7 - Supported OS matrix for the first usable release.** Which targets
+- [x] **D7 - Supported OS matrix for the first usable release.** Which targets
       are actually claimed as supported given signing and packaging limits?
-      *Affects P2 and P6.*
-- [ ] **D8 - Update check policy.** Manual-only check or disclosed startup
-      check, consistent with local-first privacy. *Affects P2.*
+      *Affects P2 and P6.* Decision 2026-12-28: claim Windows x86_64 and Linux
+      x86_64 for normal installation from the unsigned preview (with WebView2 /
+      WebKitGTK requirements documented), and exclude macOS from publication,
+      normal-install claims, and in-app updates until Apple signing and
+      notarization exist. Intel macOS, Linux ARM, RPM, and AppImage stay out.
+- [x] **D8 - Update check policy.** Manual-only check or disclosed startup
+      check, consistent with local-first privacy. *Affects P2.* Decision
+      2026-12-28: manual-only explicit check in Settings; no startup, timed, or
+      background check and no telemetry or identifier. The UI discloses what the
+      check contacts, and downloads happen only on an explicit click.
 
 ---
 
@@ -495,6 +548,7 @@ Add a row for every merged PR; keep the newest rows at the bottom.
 | 2026-12-27 | P1.1-P1.6 implemented in source (pending clean-machine/real Tauri UI verification and merge) | `feature/p1-one-click-connector` | Desktop fmt, Clippy, and tests incl. connector detection/install/opener cases; deterministic packager tests; `node --test tests/coverage-state.test.mjs tests/connector-packaging.test.mjs`; `node tests/connector-ui-smoke.mjs` (Chromium, mocked Tauri IPC); `npm run build`; extension compile/check | Bundled VSIX + descriptor resource; fixed-argument CLI detection/install/reconnect/reveal; honest missing/no-CLI/install-failed states; Extensions/project live connector and coverage details; JetBrains/Neovim build-from-source wording; docs updated; real clean-machine Tauri install + live diagnostics remains open |
 | 2026-12-27 | P0.1-P0.6 merged (PR #48) and fresh-data real-UI verified | `d1e698f` (merge of #48) | Real debug Tauri UI via CDP on isolated fresh `LOCALAPPDATA` with real VS Code CLI/extension: Not collected/Not scored → Installed → Connected 100/100 → Stale/Not scored after editor close; CI green; workspace/desktop fmt, Clippy, tests, IPC smoke, browser UI smoke, and conformance | P0 work and DoD checked; verification was Windows dev machine with real installed VS Code, not a clean OS |
 | 2026-12-27 | P1.1-P1.6 merged (PR #49) and fresh-data real-UI verified; clean-machine DoD item remains open | `9f4b395` (merge of #49), `ed94ef1` (test portability fix) | CI green on Linux/macOS/Windows incl. Rust, desktop packages, install smoke; `node tests/connector-conformance.mjs` passed locally with Neovim 0.13.0 and Temurin JDK 21; real debug Tauri UI + real VS Code CLI/extension verified bundled v0.1.0, app Install → Installed, live connected extension 0.1.0, connected clean 100/100, stale/reconnect after closing VS Code, and no-CLI bundled-path instructions; mocked-IPC Chromium smoke covers all states | P1.1-P1.6 and DoD items 2-4 checked; clean-machine/new-user proof and app-initiated workspace open/reconnect remain open, and published `v0.1.0-preview.1` predates the flow |
+| 2026-12-28 | P2.1, P2.4, P2.5 done; P2.2/P2.3 partial; P2.6/P2.7 and signed auto-install open (PR #51) | `feature/p2-install-update-trust` | Desktop/storage/update Rust tests incl. tampered-artifact and migration preservation; `node --test tests/coverage-state.test.mjs tests/connector-packaging.test.mjs tests/version-display.test.mjs`; `node tests/connector-ui-smoke.mjs`; desktop `npm run build`; real debug Tauri UI via CDP with isolated fresh `LOCALAPPDATA` and loopback release fixture on Windows verified About runtime version/channel/platform, no requests before explicit check, up-to-date, available notes/size/SHA-256/links, download progress, SHA-256-verified ready state with manual instructions and no execution, file-manager reveal, tampered payload rejection with leftover cleanup, HTTP 500 error state, and restored ready state | Manual-only update check + checksum-verified download implemented; no signed auto-install, no published update run, no installer-over-installer data-preservation run, no per-OS clean-install record; published `v0.1.0-preview.1` predates the UI. Decisions D3 (unsigned preview), D7 (Windows x86_64 + Linux x86_64 only; exclude macOS), D8 (manual-only check) recorded. |
 
 ---
 

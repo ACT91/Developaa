@@ -1,8 +1,57 @@
 # Auto-update design
 
-**Status:** design only. Developaa `0.1.0` contains no update client, does not
-check for updates, and performs no background network requests. This document
-defines the constraints an updater must satisfy before it ships.
+**Status:** partial. The preview desktop app contains a manual update check and
+checksum-verified download flow (Settings > App updates). It performs no
+background update checks and never installs or executes an update. Signed
+in-app installation, launch, health checks, rollback, and the signed manifest
+described below are not implemented. Until the delivery prerequisites are met,
+users install downloaded preview installers manually.
+
+## Implemented preview flow (manual)
+
+The current source implements a narrow manual preview flow:
+
+- **Manual check only.** Clicking **Check for updates** in Settings performs one
+  HTTPS GET to the fixed GitHub release list
+  (`https://api.github.com/repos/ACT91/Developaa/releases?per_page=20`) with a
+  `Developaa/<version>` user agent. The app does not check on startup, on a
+  timer, or in the background. If a newer published release exists for the
+  current platform, it additionally fetches that release's `SHA256SUMS` asset.
+  The check contacts no other host and sends no account, device, installation,
+  or usage identifier.
+- **Platform scope.** In-app checks and downloads select Windows x86_64 NSIS
+  (`-setup.exe`, preferred over `.msi`) or Linux x86_64 `.deb` assets. macOS
+  and other platforms are reported as unsupported instead of being offered an
+  installer.
+- **Explicit download and checksum verification.** Clicking **Download update**
+  fetches only the selected installer asset, streamed to a `.part` file under
+  `<data dir>/updates/<tag>/`, capped at 512 MB and checked against the size
+  declared in release metadata. The final file is renamed into place only when
+  the streamed byte count matches and the SHA-256 digest matches the entry in
+  the release's `SHA256SUMS` asset. A mismatched download is deleted and the
+  check fails closed.
+- **No automatic install or execution.** A verified download is shown with its
+  path, size, digest, `Preview - unsigned` label, and manual installation
+  instructions. **Show downloaded file** reveals it in the OS file manager.
+  Nothing is executed, installed, or restarted by the app. Downloads can be
+  deleted manually from `<data dir>/updates/`.
+- **Failure handling.** Network, HTTP, size, checksum, missing-asset, and
+  malformed-metadata errors are shown in Settings and leave the current
+  installation untouched. Results and downloaded files are not tracked with
+  telemetry.
+
+**Trust limitation.** The release list and `SHA256SUMS` are read from GitHub
+without a signed manifest or pinned release key, and preview installers are
+unsigned. The digest check detects transfer corruption or a mismatch between
+the asset and the same release's `SHA256SUMS`; it does not establish independent
+authenticity in the sense of the trust model below. The flow is therefore
+labeled `Preview - unsigned` and requires manual installation. It is not the
+signed, pinned, atomic updater described in the rest of this document.
+
+## Signed auto-update requirements
+
+These constraints apply to a future signed in-app updater. The preview manual
+flow above does not satisfy them yet.
 
 ## Goals
 
@@ -164,10 +213,13 @@ Before an updater ships, it must pass a dedicated review covering:
 - supply-chain compromise of the release workflow;
 - offline behavior and failure reporting without telemetry.
 
-The updater also needs end-to-end tests with a local signed metadata server,
-tampered manifests, tampered artifacts, expired metadata, withdrawn releases,
-downgrade attempts, interrupted downloads, failed health checks, and failed
-migrations. None of these exist yet.
+The preview manual flow has local loopback-fixture tests for available,
+up-to-date, and tampered-artifact cases, URL and path validation tests, mocked
+IPC UI tests, and a real desktop UI verification. The signed updater still
+needs end-to-end tests with a local signed metadata server, tampered manifests,
+expired metadata, withdrawn releases, downgrade attempts, interrupted
+downloads, failed health checks, and failed migrations. None of those exist
+yet.
 
 ## Delivery prerequisites
 
@@ -181,5 +233,7 @@ The updater is blocked until:
   destination;
 - the security review above is complete.
 
-Until then, users update by downloading and installing a newer signed release
-manually.
+Until then, the preview flow above only checks for and downloads a
+checksum-verified installer; users install it manually. Any future signed
+release is likewise installed manually until the signed updater exists and
+passes the prerequisites above.

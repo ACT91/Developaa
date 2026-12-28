@@ -12,6 +12,7 @@ import { toast } from "sonner";
 
 import { createApi, type ApiClient } from "../lib/api";
 import type {
+  AppInfo,
   CoreEventPayload,
   DashboardSnapshot,
   RuntimeStatus,
@@ -21,6 +22,7 @@ interface DevelopaaContextValue {
   api: ApiClient | null;
   dashboard: DashboardSnapshot | null;
   runtime: RuntimeStatus | null;
+  appInfo: AppInfo | null;
   loading: boolean;
   refreshing: boolean;
   error: string | null;
@@ -37,6 +39,7 @@ export function DevelopaaProvider({ children }: { children: ReactNode }) {
   const [api, setApi] = useState<ApiClient | null>(null);
   const [dashboard, setDashboard] = useState<DashboardSnapshot | null>(null);
   const [runtime, setRuntime] = useState<RuntimeStatus | null>(null);
+  const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -82,6 +85,11 @@ export function DevelopaaProvider({ children }: { children: ReactNode }) {
           setRuntime(await api.getRuntimeStatus());
         } catch {
           // Runtime metadata is supplementary; the dashboard still works.
+        }
+        try {
+          setAppInfo(await api.getAppInfo());
+        } catch {
+          // App metadata is unavailable outside the desktop runtime.
         }
         setRevision((value) => value + 1);
       } catch (caught) {
@@ -153,6 +161,7 @@ export function DevelopaaProvider({ children }: { children: ReactNode }) {
       api,
       dashboard,
       runtime,
+      appInfo,
       loading,
       refreshing,
       error,
@@ -166,6 +175,7 @@ export function DevelopaaProvider({ children }: { children: ReactNode }) {
       api,
       dashboard,
       runtime,
+      appInfo,
       loading,
       refreshing,
       error,

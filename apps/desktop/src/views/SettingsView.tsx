@@ -1,7 +1,23 @@
-import { Check, Copy, Download, LockKeyhole, X } from "lucide-react";
-import { useState } from "react";
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  ExternalLink,
+  FolderOpen,
+  LockKeyhole,
+  RefreshCw,
+  X,
+} from "lucide-react";
+import { useEffect, useState } from "react";
 
 import type { LogExportPreview } from "../lib/api";
+import type {
+  UpdateCheckOutcome,
+  UpdateDownloadOutcome,
+  UpdateProgress,
+} from "../lib/types";
 import { relativeTime } from "../lib/format";
 import { THEMES, type Theme } from "../lib/theme";
 import { cn } from "../lib/utils";
@@ -34,11 +50,125 @@ const sectionTitle =
   "text-[10px] font-semibold tracking-[0.06em] text-muted-foreground uppercase";
 
 export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
-  const { runtime, dashboard, api } = useDevelopaa();
+  const { runtime, appInfo, dashboard, api } = useDevelopaa();
   const [copied, setCopied] = useState<string | null>(null);
   const [logMessage, setLogMessage] = useState<string | null>(null);
   const [logPreview, setLogPreview] = useState<LogExportPreview | null>(null);
   const [logPreviewBusy, setLogPreviewBusy] = useState(false);
+  const [checkOutcome, setCheckOutcome] = useState<UpdateCheckOutcome | null>(null);
+  const [readyDownload, setReadyDownload] = useState<UpdateDownloadOutcome | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [updateNotice, setUpdateNotice] = useState<string | null>(null);
+
+  const platformSupported = appInfo?.platformSupported ?? true;
+
+  useEffect(() => {
+    if (!api?.live) return;
+    let cancelled = false;
+    void api
+      .getUpdateState()
+      .then((snapshot) => {
+        if (!cancelled && snapshot.ready) {
+          setReadyDownload(snapshot.ready);
+        }
+      })
+      .catch(() => {
+        // Update state is supplementary; the Settings page still works.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api]);
+
+  useEffect(() => {
+    if (!api?.live) return;
+    return api.subscribeUpdateProgress((progress) => {
+      setUpdateProgress(progress);
+    });
+  }, [api]);
+
+  const checkForUpdates = async () => {
+    if (!api) return;
+    setCheckingUpdates(true);
+    setUpdateError(null);
+    setUpdateNotice(null);
+    setCheckOutcome(null);
+    setUpdateProgress(null);
+    try {
+      const outcome = await api.checkForUpdates();
+      setCheckOutcome(outcome);
+      if (outcome.status === "up_to_date") {
+        setReadyDownload(null);
+      } else if (
+        readyDownload &&
+        outcome.release &&
+        readyDownload.tag !== outcome.release.tag
+      ) {
+        setReadyDownload(null);
+      }
+    } catch (caught) {
+      setUpdateError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
+
+  const downloadUpdate = async () => {
+    if (!api) return;
+    setDownloadingUpdate(true);
+    setUpdateError(null);
+    setUpdateNotice(null);
+    setUpdateProgress(null);
+    try {
+      const outcome = await api.downloadUpdate();
+      setReadyDownload(outcome);
+    } catch (caught) {
+      setUpdateError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setDownloadingUpdate(false);
+      setUpdateProgress(null);
+    }
+  };
+
+  const revealDownloaded = async () => {
+    if (!api) return;
+    setUpdateError(null);
+    setUpdateNotice(null);
+    try {
+      await api.revealDownloadedUpdate();
+      setUpdateNotice("Opened the downloaded update in your file manager.");
+    } catch (caught) {
+      setUpdateError(caught instanceof Error ? caught.message : String(caught));
+    }
+  };
+
+  const openReleaseLink = async (url: string) => {
+    if (!api) return;
+    setUpdateError(null);
+    try {
+      await api.openReleaseLink(url);
+    } catch (caught) {
+      setUpdateError(caught instanceof Error ? caught.message : String(caught));
+    }
+  };
+
+  const availableRelease = checkOutcome?.release ?? null;
+  const readyMatchesAvailable =
+    readyDownload !== null &&
+    availableRelease !== null &&
+    readyDownload.tag === availableRelease.tag;
+  const progressPercent =
+    updateProgress && updateProgress.totalBytes > 0
+      ? Math.min(
+          100,
+          Math.round(
+            (updateProgress.downloadedBytes / updateProgress.totalBytes) * 100
+          )
+        )
+      : 0;
 
   const previewLogs = async () => {
     if (!api) return;
@@ -249,7 +379,19 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
           </header>
           <Separator />
           <div className="settings-rows flex flex-col">
-            <SettingRow label="Version" value="0.1.0" />
+            <SettingRow label="Version" value={appInfo?.version ?? "Unavailable"} />
+            <SettingRow
+              label="Release channel"
+              value={
+                appInfo
+                  ? `${capitalize(appInfo.channel)} - ${appInfo.signingStatus}`
+                  : "Unavailable"
+              }
+            />
+            <SettingRow
+              label="Platform"
+              value={appInfo ? platformLabel(appInfo.platform) : "Unavailable"}
+            />
             <SettingRow label="Projects tracked" value={dashboard?.totalProjects ?? 0} />
             <SettingRow label="Stack" value="React 19 · Tailwind 4 · Tauri 2 · Rust" mono />
             <SettingRow label="Transport" value="JSON-RPC 2.0" mono />
@@ -258,6 +400,280 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
           </div>
         </section>
       </div>
+
+      {/* App updates */}
+      <section className={section}>
+        <header className={sectionHead}>
+          <h2 className={sectionTitle}>App updates</h2>
+          <Badge
+            variant="outline"
+            className="h-4 rounded-[3px] border-line px-1.5 text-[9px] font-normal text-muted-foreground"
+          >
+            {appInfo
+              ? `${capitalize(appInfo.channel)} - ${appInfo.signingStatus}`
+              : "Desktop runtime required"}
+          </Badge>
+        </header>
+        <Separator />
+        <div className="flex flex-col gap-2.5 px-3 py-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <p className="min-w-0 flex-1 text-[10.5px] leading-relaxed text-muted-foreground">
+              Manual check only. Developaa never checks for updates in the background and sends no
+              telemetry. Checking contacts the fixed GitHub release list once; nothing downloads
+              until you choose to download it, and nothing is installed automatically.
+            </p>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void checkForUpdates()}
+                disabled={
+                  !api?.live || checkingUpdates || downloadingUpdate || !platformSupported
+                }
+              >
+                <RefreshCw size={13} className={checkingUpdates ? "animate-spin" : undefined} />
+                {checkingUpdates ? "Checking…" : "Check for updates"}
+              </Button>
+              {appInfo ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void openReleaseLink(appInfo.releasesUrl)}
+                  disabled={!api?.live}
+                >
+                  <ExternalLink size={12} />
+                  Releases page
+                </Button>
+              ) : null}
+            </div>
+          </div>
+
+          {!platformSupported && appInfo ? (
+            <Alert className="border-line bg-raised/40 px-3 py-2">
+              <AlertDescription className="flex items-start gap-2 text-[10.5px] leading-relaxed text-muted-foreground">
+                <AlertTriangle size={14} className="mt-px shrink-0 text-warning" />
+                <span>
+                  In-app update checks and downloads are only supported on Windows x86_64 and Linux
+                  x86_64 preview builds. This {platformLabel(appInfo.platform)} build is not a
+                  normal-install target for in-app updates; download a supported preview or install
+                  manually from the Releases page.
+                </span>
+              </AlertDescription>
+            </Alert>
+          ) : null}
+
+          {appInfo && !appInfo.platformSupported ? null : (
+            <p className="text-[10px] text-faint">
+              Update checks and downloads require Windows x86_64 or Linux x86_64 preview builds.
+              Unsigned preview builds are installed manually after the SHA-256 checksum is verified.
+            </p>
+          )}
+
+          {updateError ? (
+            <Alert
+              variant="destructive"
+              className="rounded-md border-destructive/40 bg-destructive/5 px-3 py-2"
+            >
+              <AlertDescription className="text-[10.5px] text-destructive">
+                {updateError}
+              </AlertDescription>
+            </Alert>
+          ) : null}
+
+          {updateNotice ? (
+            <Alert className="rounded-md border-line bg-raised/40 px-3 py-2">
+              <AlertDescription className="text-[10.5px] text-muted-foreground">
+                {updateNotice}
+              </AlertDescription>
+            </Alert>
+          ) : null}
+
+          {checkOutcome?.status === "up_to_date" ? (
+            <Alert className="rounded-md border-line bg-raised/40 px-3 py-2">
+              <AlertDescription className="flex items-start gap-2 text-[10.5px] leading-relaxed text-muted-foreground">
+                <CheckCircle2 size={14} className="mt-px shrink-0 text-success" />
+                <span>
+                  {checkOutcome.message} Checked {relativeTime(checkOutcome.checkedAt)}.
+                </span>
+              </AlertDescription>
+            </Alert>
+          ) : null}
+
+          {checkOutcome?.status === "available" &&
+          availableRelease &&
+          !readyMatchesAvailable ? (
+            <div className="flex flex-col gap-2.5 rounded-md border border-line bg-raised/30 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-medium text-foreground">
+                    Version {availableRelease.version} is available
+                  </span>
+                  <Badge
+                    variant="outline"
+                    className="h-4 rounded-[3px] border-line px-1.5 text-[9px] font-normal text-muted-foreground"
+                  >
+                    {capitalize(availableRelease.channel)} - {checkOutcome.signingStatus}
+                  </Badge>
+                </div>
+                <span className="text-[10px] text-faint">
+                  {availableRelease.publishedAt
+                    ? `Published ${availableRelease.publishedAt.slice(0, 10)}`
+                    : "Publication date unavailable"}
+                </span>
+              </div>
+              <p className="text-[10.5px] leading-relaxed text-muted-foreground">
+                {checkOutcome.message}
+              </p>
+              {availableRelease.notes ? (
+                <div className="max-h-40 overflow-auto rounded border border-line bg-surface p-2">
+                  <p className="mb-1 text-[9px] font-semibold tracking-[0.06em] text-faint uppercase">
+                    Release notes
+                  </p>
+                  <p className="whitespace-pre-wrap break-words text-[10.5px] leading-relaxed text-muted-foreground">
+                    {availableRelease.notes}
+                    {availableRelease.notesTruncated
+                      ? "\n… truncated; open the release notes for the full text."
+                      : ""}
+                  </p>
+                </div>
+              ) : null}
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[10px] text-muted-foreground max-[700px]:grid-cols-1">
+                <span>
+                  Download size: {formatBytes(availableRelease.assetSizeBytes)}
+                </span>
+                <span className="min-w-0 truncate">
+                  Installer: <code>{availableRelease.assetName}</code>
+                </span>
+                <span className="col-span-full break-all">
+                  SHA-256: <code>{availableRelease.assetSha256}</code>
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  onClick={() => void downloadUpdate()}
+                  disabled={!api?.live || downloadingUpdate}
+                >
+                  <Download size={13} />
+                  {downloadingUpdate
+                    ? "Downloading…"
+                    : `Download update ${availableRelease.version}`}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void openReleaseLink(availableRelease.releaseNotesUrl)}
+                  disabled={!api?.live}
+                >
+                  <ExternalLink size={12} />
+                  Release notes
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void openReleaseLink(availableRelease.checksumsUrl)}
+                  disabled={!api?.live}
+                >
+                  <ExternalLink size={12} />
+                  SHA256SUMS
+                </Button>
+              </div>
+              {downloadingUpdate ? (
+                <div className="flex flex-col gap-1">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-raised">
+                    <div
+                      className="h-full rounded-full bg-foreground transition-[width]"
+                      style={{ width: `${progressPercent}%` }}
+                    />
+                  </div>
+                  <span className="text-[10px] text-muted-foreground">
+                    {updateProgress
+                      ? `Downloading ${updateProgress.fileName}: ${formatBytes(
+                          updateProgress.downloadedBytes
+                        )} of ${formatBytes(updateProgress.totalBytes)} (${progressPercent}%)`
+                      : "Starting download…"}
+                  </span>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {readyDownload ? (
+            <div className="flex flex-col gap-2.5 rounded-md border border-success/40 bg-success/5 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-[11px] font-medium text-foreground">
+                  <CheckCircle2 size={14} className="shrink-0 text-success" />
+                  Ready to install v{readyDownload.version} manually
+                </span>
+                <Badge
+                  variant="outline"
+                  className="h-4 rounded-[3px] border-line px-1.5 text-[9px] font-normal text-muted-foreground"
+                >
+                  SHA-256 verified · {readyDownload.signatureStatus} preview
+                </Badge>
+              </div>
+              <div className="flex flex-col gap-1 text-[10.5px] leading-relaxed text-muted-foreground">
+                <span className="break-all">
+                  Verified download: <code>{readyDownload.path}</code>
+                </span>
+                <span className="break-all">
+                  Size {formatBytes(readyDownload.sizeBytes)} · SHA-256{" "}
+                  <code>{readyDownload.sha256}</code>
+                </span>
+                <span>
+                  Nothing was installed or executed automatically. This preview build is unsigned;
+                  verify the checksum before running the installer.
+                </span>
+              </div>
+              <ol className="flex list-decimal flex-col gap-1 pl-4 text-[10.5px] leading-relaxed text-muted-foreground">
+                {readyDownload.instructions.map((instruction) => (
+                  <li key={instruction}>{instruction}</li>
+                ))}
+              </ol>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void revealDownloaded()}
+                  disabled={!api?.live}
+                >
+                  <FolderOpen size={13} />
+                  Show downloaded file
+                </Button>
+                {availableRelease && availableRelease.tag === readyDownload.tag ? (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void openReleaseLink(availableRelease.releaseNotesUrl)}
+                      disabled={!api?.live}
+                    >
+                      <ExternalLink size={12} />
+                      Release notes
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void openReleaseLink(availableRelease.checksumsUrl)}
+                      disabled={!api?.live}
+                    >
+                      <ExternalLink size={12} />
+                      SHA256SUMS
+                    </Button>
+                  </>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          {!checkOutcome && !readyDownload && !checkingUpdates && !updateError ? (
+            <p className="text-[10.5px] text-muted-foreground">
+              No update check has been run in this session. Click Check for updates to ask the
+              GitHub release list for the latest published preview.
+            </p>
+          ) : null}
+        </div>
+      </section>
 
       {/* Diagnostics support */}
       <section className={section}>
@@ -430,6 +846,34 @@ function InfoRow({
       ) : null}
     </div>
   );
+}
+
+function capitalize(value: string): string {
+  if (!value) return value;
+  return `${value[0].toUpperCase()}${value.slice(1)}`;
+}
+
+function platformLabel(platform: string): string {
+  switch (platform) {
+    case "windows-x86_64":
+      return "Windows x86_64";
+    case "linux-x86_64":
+      return "Linux x86_64";
+    case "macos-arm64":
+      return "macOS Apple Silicon";
+    case "macos-x86_64":
+      return "macOS Intel";
+    default:
+      return platform === "unsupported" ? "Unsupported platform" : platform;
+  }
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB";
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
 function SettingRow({

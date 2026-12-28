@@ -688,6 +688,67 @@ export interface RuntimeStatus {
   activeConnections?: number;
 }
 
+export interface AppInfo {
+  version: string;
+  channel: string;
+  signingStatus: string;
+  platform: string;
+  platformSupported: boolean;
+  releasesUrl: string;
+}
+
+export interface UpdateReleaseInfo {
+  version: string;
+  tag: string;
+  name: string;
+  channel: string;
+  publishedAt: string;
+  notes: string;
+  notesTruncated: boolean;
+  releaseNotesUrl: string;
+  checksumsUrl: string;
+  assetName: string;
+  assetSizeBytes: number;
+  assetSha256: string;
+}
+
+export interface UpdateCheckOutcome {
+  status: "up_to_date" | "available";
+  currentVersion: string;
+  currentChannel: string;
+  latestVersion: string | null;
+  latestChannel: string | null;
+  latestTag: string | null;
+  latestPublishedAt: string | null;
+  signingStatus: string;
+  checkedAt: string;
+  message: string;
+  release: UpdateReleaseInfo | null;
+}
+
+export interface UpdateProgress {
+  fileName: string;
+  downloadedBytes: number;
+  totalBytes: number;
+}
+
+export interface UpdateDownloadOutcome {
+  version: string;
+  tag: string;
+  fileName: string;
+  path: string;
+  sizeBytes: number;
+  sha256: string;
+  sha256Verified: boolean;
+  signatureStatus: string;
+  instructions: string[];
+}
+
+export interface UpdateStatusSnapshot {
+  latest: UpdateReleaseInfo | null;
+  ready: UpdateDownloadOutcome | null;
+}
+
 export interface BundledConnector {
   available: boolean;
   path: string | null;

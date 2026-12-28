@@ -187,6 +187,92 @@ const INSTALLED_IDLE_STATUS = connectorStatus(
   []
 );
 
+const APP_INFO = {
+  version: "0.1.0",
+  channel: "preview",
+  signingStatus: "unsigned",
+  platform: "windows-x86_64",
+  platformSupported: true,
+  releasesUrl: "https://github.com/ACT91/Developaa/releases",
+};
+const MAC_APP_INFO = {
+  ...APP_INFO,
+  platform: "macos-arm64",
+  platformSupported: false,
+};
+const UPDATE_RELEASE = {
+  version: "0.2.0",
+  tag: "v0.2.0",
+  name: "Developaa v0.2.0",
+  channel: "preview",
+  publishedAt: "2026-12-27T10:00:00Z",
+  notes: "Faster diagnostics refresh.\n\nFixed connector reconnect handling.",
+  notesTruncated: false,
+  releaseNotesUrl: "https://github.com/ACT91/Developaa/releases/tag/v0.2.0",
+  checksumsUrl:
+    "https://github.com/ACT91/Developaa/releases/download/v0.2.0/SHA256SUMS",
+  assetName: "Developaa_0.2.0_x64-setup.exe",
+  assetSizeBytes: 8_912_896,
+  assetSha256: "a".repeat(64),
+};
+const UPDATE_AVAILABLE = {
+  status: "available",
+  currentVersion: "0.1.0",
+  currentChannel: "preview",
+  latestVersion: "0.2.0",
+  latestChannel: "preview",
+  latestTag: "v0.2.0",
+  latestPublishedAt: "2026-12-27T10:00:00Z",
+  signingStatus: "unsigned",
+  checkedAt: "2026-12-27T12:00:00Z",
+  message:
+    "Release v0.2.0 is available for Windows x86_64. Download it and install it manually after the SHA-256 checksum is verified.",
+  release: UPDATE_RELEASE,
+};
+const UPDATE_UP_TO_DATE = {
+  status: "up_to_date",
+  currentVersion: "0.1.0",
+  currentChannel: "preview",
+  latestVersion: "0.1.0",
+  latestChannel: "preview",
+  latestTag: "v0.1.0",
+  latestPublishedAt: "2026-12-27T10:00:00Z",
+  signingStatus: "unsigned",
+  checkedAt: "2026-12-27T12:00:00Z",
+  message: "You are running the latest published release (v0.1.0).",
+  release: null,
+};
+const UPDATE_DOWNLOADED = {
+  version: "0.2.0",
+  tag: "v0.2.0",
+  fileName: "Developaa_0.2.0_x64-setup.exe",
+  path: "C:\\Users\\Test\\AppData\\Local\\Developaa\\updates\\v0.2.0\\Developaa_0.2.0_x64-setup.exe",
+  sizeBytes: 8_912_896,
+  sha256: "a".repeat(64),
+  sha256Verified: true,
+  signatureStatus: "unsigned",
+  instructions: [
+    'Close Developaa, then run "C:\\Users\\Test\\AppData\\Local\\Developaa\\updates\\v0.2.0\\Developaa_0.2.0_x64-setup.exe".',
+    "Reopen Developaa after the installer finishes. Projects, settings, and history stay in your Developaa data folder.",
+    "This preview installer is unsigned, so Windows may show an Unknown publisher or SmartScreen warning.",
+  ],
+};
+const UPDATE_DOWNLOAD_ERROR =
+  "The downloaded update did not match the SHA-256 checksum in SHA256SUMS. The download was discarded.";
+const NO_UPDATE_STATE = { latest: null, ready: null };
+
+function settingsScenario(extra = {}) {
+  return {
+    dashboard: dashboardFor(NOT_COLLECTED_COVERAGE, undefined),
+    project: projectSnapshot(NOT_COLLECTED_COVERAGE, undefined),
+    runtime: runtimeStatus(0),
+    status: INSTALLED_IDLE_STATUS,
+    appInfo: APP_INFO,
+    updateState: NO_UPDATE_STATE,
+    ...extra,
+  };
+}
+
 const scenarios = {
   "onboarding-install": {
     dashboard: dashboardFor(null, undefined),
@@ -232,16 +318,40 @@ const scenarios = {
     runtime: runtimeStatus(0),
     status: connectorStatus(BUNDLED_MISSING, [EDITOR_NOT_INSTALLED]),
   },
+  "settings-up-to-date": settingsScenario({ updateCheck: UPDATE_UP_TO_DATE }),
+  "settings-update-available": settingsScenario({
+    updateCheck: UPDATE_AVAILABLE,
+    updateDownload: UPDATE_DOWNLOADED,
+    updateDownloadDelayMs: 400,
+  }),
+  "settings-download-failed": settingsScenario({
+    updateCheck: UPDATE_AVAILABLE,
+    updateDownloadError: UPDATE_DOWNLOAD_ERROR,
+  }),
+  "settings-check-failed": settingsScenario({
+    updateCheckError:
+      "The update check could not connect to the update host.",
+  }),
+  "settings-update-ready": settingsScenario({
+    updateState: { latest: UPDATE_RELEASE, ready: UPDATE_DOWNLOADED },
+  }),
+  "settings-unsupported": settingsScenario({ appInfo: MAC_APP_INFO }),
 };
 
-function mockDocumentScript(allScenarios) {
+function mockDocumentScript(allScenarios, defaultAppInfo) {
   return `(() => {
   const scenarios = ${JSON.stringify(allScenarios)};
+  const defaultAppInfo = ${JSON.stringify(defaultAppInfo)};
   const scenarioName = new URLSearchParams(location.search).get("scenario") || "onboarding-install";
-  const scenario = scenarios[scenarioName] || scenarios["onboarding-install"];
+  const scenario = {
+    appInfo: defaultAppInfo,
+    updateState: { latest: null, ready: null },
+    ...(scenarios[scenarioName] || scenarios["onboarding-install"]),
+  };
   const clone = (value) => JSON.parse(JSON.stringify(value));
   let currentStatus = clone(scenario.status);
   const callbacks = new Map();
+  const eventHandlers = new Map();
   let nextCallback = 1;
   const log = [];
   window.__TAURI_MOCK__ = { log };
@@ -304,9 +414,54 @@ function mockDocumentScript(allScenarios) {
           };
         case "open_connector_location":
           return null;
-        case "plugin:event|listen":
-          return 1;
+        case "get_app_info":
+          return clone(scenario.appInfo);
+        case "get_update_state":
+          return clone(scenario.updateState);
+        case "check_for_updates":
+          if (scenario.updateCheckError) throw new Error(scenario.updateCheckError);
+          return clone(scenario.updateCheck);
+        case "download_update": {
+          if (scenario.updateDownloadError) {
+            throw new Error(scenario.updateDownloadError);
+          }
+          const handlers = eventHandlers.get("developaa://update-progress");
+          if (handlers && scenario.updateDownload) {
+            const totalBytes = scenario.updateDownload.sizeBytes;
+            const progress = [
+              { fileName: scenario.updateDownload.fileName, downloadedBytes: Math.floor(totalBytes * 0.4), totalBytes },
+              { fileName: scenario.updateDownload.fileName, downloadedBytes: totalBytes, totalBytes },
+            ];
+            for (let index = 0; index < progress.length; index += 1) {
+              for (const handlerId of handlers) {
+                const entry = callbacks.get(handlerId);
+                if (entry) {
+                  entry.callback({ event: "developaa://update-progress", id: 0, payload: clone(progress[index]) });
+                }
+              }
+              if (index === 0 && scenario.updateDownloadDelayMs) {
+                await new Promise((resolve) => setTimeout(resolve, scenario.updateDownloadDelayMs));
+              }
+            }
+          }
+          if (!scenario.updateDownload) throw new Error("No update download configured");
+          return clone(scenario.updateDownload);
+        }
+        case "reveal_downloaded_update":
+        case "open_release_link":
+          return null;
+        case "plugin:event|listen": {
+          if (typeof args.handler === "number" && typeof args.event === "string") {
+            if (!eventHandlers.has(args.event)) eventHandlers.set(args.event, new Set());
+            eventHandlers.get(args.event).add(args.handler);
+          }
+          return args.handler ?? 1;
+        }
         case "plugin:event|unlisten":
+          if (typeof args.event === "string" && eventHandlers.has(args.event)) {
+            eventHandlers.delete(args.event);
+          }
+          return null;
         case "plugin:window|set_theme":
           return null;
         default:
@@ -630,12 +785,11 @@ async function clickButton(cdp, label) {
   assert.equal(outcome, "clicked", `click button ${JSON.stringify(label)}`);
 }
 
-async function clickExtensions(cdp) {
-  const selector = 'button[aria-label="Extensions & Integrations"]';
+async function clickActivity(cdp, selector, label) {
   await waitFor(
     cdp,
     `Boolean(document.querySelector(${JSON.stringify(selector)}))`,
-    "Extensions activity button"
+    `${label} activity button`
   );
   const clicked = await evaluate(
     cdp,
@@ -646,7 +800,19 @@ async function clickExtensions(cdp) {
       return true;
     })()`
   );
-  assert.equal(clicked, true, "click Extensions navigation");
+  assert.equal(clicked, true, `click ${label} navigation`);
+}
+
+async function clickExtensions(cdp) {
+  await clickActivity(
+    cdp,
+    'button[aria-label="Extensions & Integrations"]',
+    "Extensions"
+  );
+}
+
+async function clickSettings(cdp) {
+  await clickActivity(cdp, 'button[aria-label="Settings"]', "Settings");
 }
 
 async function mockLog(cdp) {
@@ -756,7 +922,7 @@ try {
 
   // 1. Not installed in onboarding -> install -> installed in the same view.
   await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
-    source: mockDocumentScript(scenarios),
+    source: mockDocumentScript(scenarios, APP_INFO),
   });
   await openScenario({ cdp, origin, name: "onboarding-install" });
   await waitForText(cdp, "Welcome to Developaa");
@@ -949,13 +1115,161 @@ try {
   );
   assert.equal(installDisabled, true);
 
+  // 7. Settings: real app version, release labels, and manual update check.
+  await openScenario({ cdp, origin, name: "settings-up-to-date" });
+  await clickSettings(cdp);
+  await waitForText(cdp, "APP UPDATES");
+  text = await bodyText(cdp);
+  assertIncludes(text, "Version 0.1.0");
+  assertIncludes(text, "Preview - unsigned");
+  assertIncludes(text, "Windows x86_64");
+  assertIncludes(text, "Manual check only.");
+  assertIncludes(text, "No update check has been run in this session.");
+  assertExcludes(text, "macOS");
+  await clickButton(cdp, "Check for updates");
+  await waitForText(
+    cdp,
+    "You are running the latest published release (v0.1.0)."
+  );
+  text = await bodyText(cdp);
+  assertIncludes(text, "Preview - unsigned");
+  assertExcludes(text, "Ready to install");
+  log = await mockLog(cdp);
+  let updateChecks = callsFor(log, "check_for_updates");
+  assert.ok(updateChecks.length >= 1, "check_for_updates invoked");
+  assert.deepEqual(updateChecks.at(-1).args, {});
+
+  // 8. Available update: release details, notes/checksum links, download, ready state, reveal.
+  await openScenario({ cdp, origin, name: "settings-update-available" });
+  await clickSettings(cdp);
+  await waitForText(cdp, "APP UPDATES");
+  await clickButton(cdp, "Check for updates");
+  await waitForText(cdp, "Version 0.2.0 is available");
+  text = await bodyText(cdp);
+  assertIncludes(text, "Preview - unsigned");
+  assertIncludes(text, "Faster diagnostics refresh.");
+  assertIncludes(text, "Fixed connector reconnect handling.");
+  assertIncludes(text, "Download size: 8.5 MB");
+  assertIncludes(text, "Developaa_0.2.0_x64-setup.exe");
+  assertIncludes(text, "a".repeat(64));
+  assertIncludes(text, "Release notes");
+  assertIncludes(text, "SHA256SUMS");
+  await clickButton(cdp, "Release notes");
+  await clickButton(cdp, "SHA256SUMS");
+  log = await mockLog(cdp);
+  let linkCalls = callsFor(log, "open_release_link");
+  assert.ok(linkCalls.length >= 2, "release note and checksum links opened");
+  assert.deepEqual(linkCalls.at(-2).args, {
+    url: UPDATE_RELEASE.releaseNotesUrl,
+  });
+  assert.deepEqual(linkCalls.at(-1).args, {
+    url: UPDATE_RELEASE.checksumsUrl,
+  });
+
+  await clickButton(cdp, "Download update 0.2.0");
+  await waitForText(
+    cdp,
+    "Downloading Developaa_0.2.0_x64-setup.exe: 3.4 MB of 8.5 MB (40%)"
+  );
+  await waitForText(cdp, "Ready to install v0.2.0 manually");
+  await waitForText(cdp, "SHA-256 verified · unsigned preview");
+  text = await bodyText(cdp);
+  assertIncludes(text, UPDATE_DOWNLOADED.path);
+  assertIncludes(text, "Nothing was installed or executed automatically.");
+  assertIncludes(text, "Close Developaa, then run");
+  assertIncludes(text, "Unknown publisher or SmartScreen warning");
+  assertExcludes(text, "Version 0.2.0 is available");
+  log = await mockLog(cdp);
+  let downloadCalls = callsFor(log, "download_update");
+  assert.ok(downloadCalls.length >= 1, "download_update invoked");
+  assert.deepEqual(downloadCalls.at(-1).args, {});
+
+  await clickButton(cdp, "Show downloaded file");
+  await waitForText(
+    cdp,
+    "Opened the downloaded update in your file manager."
+  );
+  log = await mockLog(cdp);
+  let revealCalls = callsFor(log, "reveal_downloaded_update");
+  assert.ok(revealCalls.length >= 1, "reveal_downloaded_update invoked");
+  assert.deepEqual(revealCalls.at(-1).args, {});
+
+  // 9. Checksum/verification failure never becomes a ready-to-install state.
+  await openScenario({ cdp, origin, name: "settings-download-failed" });
+  await clickSettings(cdp);
+  await waitForText(cdp, "APP UPDATES");
+  await clickButton(cdp, "Check for updates");
+  await waitForText(cdp, "Version 0.2.0 is available");
+  await clickButton(cdp, "Download update 0.2.0");
+  await waitForText(cdp, UPDATE_DOWNLOAD_ERROR);
+  text = await bodyText(cdp);
+  assertIncludes(text, UPDATE_DOWNLOAD_ERROR);
+  assertExcludes(text, "Ready to install");
+  assertExcludes(text, "Show downloaded file");
+
+  // 9b. Failed update checks report honestly and leave the UI usable.
+  await openScenario({ cdp, origin, name: "settings-check-failed" });
+  await clickSettings(cdp);
+  await waitForText(cdp, "APP UPDATES");
+  await clickButton(cdp, "Check for updates");
+  await waitForText(
+    cdp,
+    "The update check could not connect to the update host."
+  );
+  text = await bodyText(cdp);
+  assertIncludes(text, "The update check could not connect to the update host.");
+  assertExcludes(text, "is available");
+  assertExcludes(text, "Ready to install");
+  await waitForButton(cdp, "Check for updates");
+
+  // 10. Verified download state is restored when returning to Settings.
+  await openScenario({ cdp, origin, name: "settings-update-ready" });
+  await clickSettings(cdp);
+  await waitForText(cdp, "Ready to install v0.2.0 manually");
+  text = await bodyText(cdp);
+  assertIncludes(text, UPDATE_DOWNLOADED.path);
+  assertIncludes(text, "Show downloaded file");
+  log = await mockLog(cdp);
+  assert.ok(
+    callsFor(log, "get_update_state").length >= 1,
+    "get_update_state invoked on Settings mount"
+  );
+
+  // 11. Unsupported platforms are not claimed as supported for in-app updates.
+  await openScenario({ cdp, origin, name: "settings-unsupported" });
+  await clickSettings(cdp);
+  await waitForText(cdp, "APP UPDATES");
+  text = await bodyText(cdp);
+  assertIncludes(text, "Version 0.1.0");
+  assertIncludes(text, "Preview - unsigned");
+  assertIncludes(text, "macOS Apple Silicon");
+  assertIncludes(
+    text,
+    "In-app update checks and downloads are only supported on Windows x86_64 and Linux x86_64 preview builds."
+  );
+  const checkDisabled = await evaluate(
+    cdp,
+    `(() => {
+      const button = Array.from(document.querySelectorAll("button")).find(
+        (candidate) => (candidate.innerText || "").replace(/\\s+/g, " ").trim() === "Check for updates"
+      );
+      return button ? button.disabled : null;
+    })()`
+  );
+  assert.equal(checkDisabled, true);
+  await clickButton(cdp, "Releases page");
+  log = await mockLog(cdp);
+  linkCalls = callsFor(log, "open_release_link");
+  assert.ok(linkCalls.length >= 1, "open_release_link invoked for releases page");
+  assert.deepEqual(linkCalls.at(-1).args, { url: APP_INFO.releasesUrl });
+
   assert.deepEqual(
     runtimeExceptions,
     [],
     `Uncaught runtime exceptions during UI smoke:\n${runtimeExceptions.join("\n")}`
   );
   console.log(
-    "\u2713 Connector UI smoke passed (not installed -> installed, installed/live, install failed, stale reconnect, no editor CLI, missing bundle)"
+    "\u2713 Connector and update UI smoke passed (onboarding install, installed/live, install failed, stale reconnect, no editor CLI, missing bundle, settings version/updates, checksum failure, restored ready state, unsupported platform)"
   );
 } finally {
   if (cdp) {

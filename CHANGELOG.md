@@ -149,6 +149,18 @@ stable release exists yet.
   covers credential assignments, JSON fields, authorization values, cookies,
   session identifiers, cloud key names, and credentials in connection URLs.
   Existing files are never overwritten and nothing is uploaded.
+- Settings/About shows the runtime version, release channel (`Preview -
+  unsigned`), and platform from the app itself, with a Releases page link.
+- Preview manual-only update check and checksum-verified download in Settings.
+  The app contacts the fixed GitHub release list only on explicit action (no
+  startup, timer, or background checks, no telemetry), offers Windows x86_64
+  (NSIS preferred over MSI) and Linux x86_64 (`.deb`) installers, and reports
+  macOS as unsupported. Downloads stream under `<data dir>/updates/<tag>/`,
+  must match the declared size and the release's `SHA256SUMS`, and are removed
+  on mismatch; a verified download shows its path, digest, unsigned warning, and
+  manual instructions. The app never executes or installs the download, has no
+  signed auto-updater or signed manifest, and a real cross-version install run
+  remains pending.
 
 ### Reliability
 
@@ -343,7 +355,9 @@ stable release exists yet.
   invited a reapplication as the project grows; Windows packages remain
   unsigned.
 - Version-alignment gate across the Cargo workspace, desktop crate, Tauri
-  bundle, frontend and lockfile, and VS Code extension and lockfile.
+  bundle, frontend and lockfile, and VS Code extension and lockfile, plus
+  `tests/version-display.test.mjs` guarding runtime version display, channel
+  labeling, update command wiring, and absence of hardcoded UI SemVer literals.
 - Generated third-party notices from the Rust and npm lockfiles, bundled with
   the application alongside the MIT license.
 - RustSec and npm dependency audits. The desktop shell uses SQLx 0.9.1 with
