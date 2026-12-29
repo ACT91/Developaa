@@ -85,6 +85,26 @@ export interface GitStatus {
   collectedAt: string;
 }
 
+export interface GitDiffSection {
+  kind: string;
+  diff: string;
+  truncated: boolean;
+}
+
+export interface GitFileDiff {
+  path: string;
+  previousPath?: string;
+  sections: GitDiffSection[];
+  binary: boolean;
+  collectedAt: string;
+}
+
+export interface OpenLocationOutcome {
+  mode: string;
+  editorName?: string;
+  message: string;
+}
+
 export interface EditorActivity {
   activeFile?: string;
   languageId?: string;
@@ -156,10 +176,19 @@ export interface EnvironmentRequirement {
   guidance: string;
 }
 
+export interface EnvironmentTask {
+  id: string;
+  label: string;
+  command: string;
+  source: string;
+  runner: string;
+}
+
 export interface EnvironmentSnapshot {
   tools: EnvironmentTool[];
   requirements: EnvironmentRequirement[];
   scripts: EnvironmentScript[];
+  tasks: EnvironmentTask[];
   manifests: string[];
 }
 
@@ -419,6 +448,8 @@ export interface ManagedService {
 
 export interface ServiceLogLine {
   pid: number;
+  workspaceId: string;
+  script?: string;
   stream: "stdout" | "stderr";
   line: string;
   at: string;
@@ -463,6 +494,7 @@ export type ServiceEvent =
       type: "output";
       pid: number;
       workspaceId: string;
+      script?: string;
       stream: "stdout" | "stderr";
       line: string;
     }

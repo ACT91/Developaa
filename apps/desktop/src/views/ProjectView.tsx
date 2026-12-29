@@ -3,6 +3,7 @@ import {
   Check,
   Clock3,
   Copy,
+  ExternalLink,
   Eye,
   FileCode2,
   GitBranch,
@@ -63,8 +64,10 @@ import type {
   ProjectSnapshot,
   Severity,
 } from "../lib/types";
+import { openProjectInEditor } from "../lib/editor";
 import { cn } from "../lib/utils";
 import { useDevelopaa } from "../state/DevelopaaProvider";
+import { useWorkspaceTools } from "../state/WorkspaceToolsProvider";
 import { ProjectDependenciesTab } from "./project/ProjectDependenciesTab";
 import { ProjectSecurityTab } from "./project/ProjectSecurityTab";
 import { ProjectServicesTab } from "./project/ProjectServicesTab";
@@ -105,8 +108,8 @@ const tabTriggerClass =
 
 export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
   const { api, revision, refresh, removeProject } = useDevelopaa();
+  const { environments, loadEnvironment } = useWorkspaceTools();
   const { confirm } = useConfirmDialog();
-  const [environment, setEnvironment] = useState<import("../lib/types").EnvironmentSnapshot | null>(null);
   const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -116,14 +119,17 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
   const [tab, setTab] = useState<Tab>("overview");
   const [severity, setSeverity] = useState<SeverityFilter>("all");
   const [copied, setCopied] = useState(false);
-  const [previewPath, setPreviewPath] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{
+    path: string;
+    mode: "diff" | "source";
+  } | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
   const [reconnectNotice, setReconnectNotice] = useState<string | null>(null);
   const [reconnectError, setReconnectError] = useState<string | null>(null);
 
   useEffect(() => {
     setTab("overview");
-    setPreviewPath(null);
+    setPreview(null);
     setActionError(null);
     setReconnectNotice(null);
     setReconnectError(null);
@@ -160,11 +166,8 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
   }, [api, projectId, revision]);
 
   useEffect(() => {
-    if (!api) return;
-    let cancelled = false;
-    void api.inspectEnvironment(projectId).then((value) => { if (!cancelled) setEnvironment(value); }).catch(() => { if (!cancelled) setEnvironment(null); });
-    return () => { cancelled = true; };
-  }, [api, projectId, revision]);
+    void loadEnvironment(projectId, true);
+  }, [loadEnvironment, projectId, revision]);
 
   const issues = useMemo<PriorityIssue[]>(() => {
     if (!snapshot) {
@@ -240,6 +243,8 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
     ? git.staged + git.modified + git.untracked + git.deleted + git.renamed
     : 0;
   const changedFiles = git ? changedFileDetails(git) : [];
+  const environmentEntry = environments[projectId];
+  const environment = environmentEntry?.data ?? null;
   const environmentRequirements = environment?.requirements ?? [];
   const metRequirements = environmentRequirements.filter(
     (requirement) => requirement.status === "satisfied"
@@ -255,6 +260,20 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
     } catch {
       setCopied(false);
     }
+  };
+
+  const openLocationInEditor = (path: string, line?: number, column?: number) => {
+    if (!api) {
+      return;
+    }
+    void openProjectInEditor({
+      api,
+      projectId: project.id,
+      rootPath: project.rootPath,
+      path,
+      line,
+      column,
+    });
   };
 
   const collectProject = async () => {
@@ -476,19 +495,24 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
           </TabsTrigger>
         </TabsList>
 
-      {previewPath ? (
+      {preview ? (
         <div className="mb-3">
           <Suspense
             fallback={
-              <div className="flex h-[320px] items-center justify-center rounded-lg border border-line bg-surface">
+              <div className="flex h-[360px] items-center justify-center rounded-lg border border-line bg-surface">
                 <LoadingState label="Loading local preview…" />
               </div>
             }
           >
             <SourcePreview
               projectId={project.id}
-              path={previewPath}
-              onClose={() => setPreviewPath(null)}
+              rootPath={project.rootPath}
+              path={preview.path}
+              changedFile={
+                changedFiles.find((file) => file.path === preview.path) ?? null
+              }
+              initialMode={preview.mode}
+              onClose={() => setPreview(null)}
             />
           </Suspense>
         </div>
@@ -670,20 +694,41 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                   {changedFiles.length > 0 ? (
                     <div className="changed-list mt-3 flex flex-col gap-0.5">
                       {changedFiles.slice(0, 4).map((file) => (
-                        <Button
+                        <div
                           key={file.path}
-                          variant="ghost"
-                          size="sm"
-                          className="changed-row h-6 w-full justify-start gap-1.5 rounded-[3px] px-1.5 text-left font-mono text-[10px] font-normal text-muted-foreground"
+                          className="changed-row flex items-center gap-0.5"
                           title={changedFileTitle(file)}
-                          onClick={() => setPreviewPath(file.path)}
                         >
-                          <FileCode2 size={11} className="shrink-0 text-faint" />
-                          <span className="min-w-0 flex-1 truncate">
-                            {shortPath(file.path, 3)}
-                          </span>
-                          <Eye size={11} className="shrink-0 text-faint" />
-                        </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 min-w-0 flex-1 justify-start gap-1.5 rounded-[3px] px-1.5 text-left font-mono text-[10px] font-normal text-muted-foreground"
+                            title={`Open diff for ${file.path}`}
+                            onClick={() =>
+                              setPreview({ path: file.path, mode: "diff" })
+                            }
+                          >
+                            <FileCode2
+                              size={11}
+                              className="shrink-0 text-faint"
+                            />
+                            <span className="min-w-0 flex-1 truncate">
+                              {shortPath(file.path, 3)}
+                            </span>
+                            <Eye size={11} className="shrink-0 text-faint" />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            className="size-6 shrink-0 text-faint hover:text-foreground"
+                            onClick={() => openLocationInEditor(file.path)}
+                            aria-label={`Open ${file.path} in editor`}
+                            title="Open in editor"
+                          >
+                            <ExternalLink size={11} />
+                          </Button>
+                        </div>
                       ))}
                       {changedFiles.length > 4 ? (
                         <div className="changed-more px-1.5 text-[10px] text-faint">
@@ -709,7 +754,9 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                     type="button"
                     variant="secondary"
                     size="xs"
-                    onClick={() => setPreviewPath(activity.activeFile!)}
+                    onClick={() =>
+                      setPreview({ path: activity.activeFile!, mode: "source" })
+                    }
                     title="Open a read-only local preview"
                   >
                     <Eye size={11} />
@@ -946,8 +993,24 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
               </div>
             )}
           </Panel>
-          <Panel title="Project scripts" meta={`${environment?.scripts.length ?? 0}`} flush>
-            {environment?.scripts.length ? <div className="divide-y divide-line">{environment.scripts.map((script) => <div key={script.name} className="flex gap-3 px-3 py-2 text-[11px]"><span className="w-24 shrink-0 font-medium">{script.name}</span><code className="min-w-0 truncate font-mono text-muted-foreground">{script.command}</code></div>)}</div> : <div className="px-3 py-4 text-[11px] text-muted-foreground">No package scripts detected in this project.</div>}
+          <Panel title="Project tasks" meta={`${environment?.tasks.length ?? 0} runnable`} flush>
+            {environment?.tasks.length ? (
+              <div className="divide-y divide-line">
+                {environment.tasks.map((task) => (
+                  <div key={task.id} className="flex items-center gap-3 px-3 py-2 text-[11px]">
+                    <span className="w-32 shrink-0 truncate font-medium" title={task.label}>{task.label}</span>
+                    <span className="shrink-0 rounded-[3px] border border-line bg-raised px-1.5 py-px font-mono text-[9px] text-muted-foreground">{task.source}</span>
+                    <code className="min-w-0 flex-1 truncate font-mono text-muted-foreground" title={task.command}>{task.command}</code>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="px-3 py-4 text-[11px] text-muted-foreground">
+                {environmentEntry?.loading
+                  ? "Reading project manifests…"
+                  : "No runnable tasks detected in package.json, Cargo.toml, go.mod, Makefile, or composer.json."}
+              </div>
+            )}
           </Panel>
           <Panel title="Project manifests" meta={`${environment?.manifests.length ?? 0}`} flush>
             <div className="flex flex-wrap gap-1.5 p-3">{(environment?.manifests ?? []).map((manifest) => <code key={manifest} className="rounded border border-line bg-raised px-2 py-1 text-[10px]">{manifest}</code>)}</div>
@@ -959,10 +1022,7 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
       </TabsContent>
 
       <TabsContent value="services">
-        <ProjectServicesTab
-          projectId={project.id}
-          scripts={environment?.scripts ?? []}
-        />
+        <ProjectServicesTab projectId={project.id} />
       </TabsContent>
 
       <TabsContent value="security">
@@ -1036,6 +1096,13 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                 showProject={false}
                 emptyTitle={diagnosticsEmpty.title}
                 emptyDescription={diagnosticsEmpty.description}
+                onOpenInEditor={(issue) =>
+                  openLocationInEditor(
+                    issue.diagnostic.file,
+                    issue.diagnostic.line,
+                    issue.diagnostic.column
+                  )
+                }
               />
             </Panel>
           )}
@@ -1109,8 +1176,9 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                     workspace's git binary.
                   </p>
                   <p className={cn(panelNote, "mt-1")}>
-                    Read-only: staging and committing stay in your IDE or
-                    terminal.
+                    Inspection only: Developaa shows diffs and never stages,
+                    commits, switches branches, or pushes. Make Git changes in
+                    your IDE or terminal.
                   </p>
                 </Panel>
 
@@ -1136,6 +1204,12 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                             >
                               Inspect
                             </TableHead>
+                            <TableHead
+                              scope="col"
+                              className="w-[64px] text-right"
+                            >
+                              Editor
+                            </TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -1145,14 +1219,16 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                               className="row-clickable cursor-pointer"
                               tabIndex={0}
                               title={changedFileTitle(file)}
-                              onClick={() => setPreviewPath(file.path)}
+                              onClick={() =>
+                                setPreview({ path: file.path, mode: "diff" })
+                              }
                               onKeyDown={(event) => {
                                 if (
                                   event.key === "Enter" ||
                                   event.key === " "
                                 ) {
                                   event.preventDefault();
-                                  setPreviewPath(file.path);
+                                  setPreview({ path: file.path, mode: "diff" });
                                 }
                               }}
                             >
@@ -1183,8 +1259,25 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                               <TableCell className="text-right">
                                 <span className="inline-flex items-center gap-1 text-[9.5px] text-info">
                                   <Eye size={11} />
-                                  Preview
+                                  Diff
                                 </span>
+                              </TableCell>
+                              <TableCell className="text-right">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-xs"
+                                  className="size-6 text-faint hover:text-foreground"
+                                  aria-label={`Open ${file.path} in editor`}
+                                  title="Open in editor"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    openLocationInEditor(file.path);
+                                  }}
+                                  onKeyDown={(event) => event.stopPropagation()}
+                                >
+                                  <ExternalLink size={11} />
+                                </Button>
                               </TableCell>
                             </TableRow>
                           ))}

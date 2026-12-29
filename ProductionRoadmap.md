@@ -61,7 +61,7 @@ A developer on a supported machine can:
 | Install and updates | Unsigned Windows/Linux preview; macOS signing/notarization unavailable (Gatekeeper blocks); no auto-updater; Settings hardcodes `0.1.0`. | Users hit OS warnings, cannot update normally, and see a stale version string. | P1 (signing externally blocked) |
 | Services and tasks | Only root `package.json` scripts; always launched with `npm run` even for pnpm/yarn/bun projects; no Cargo/Python/Go/Make/custom commands; no global service visibility; logs are local component state. | The dev loop cannot be run from the app, and pnpm/yarn/bun projects may fail to launch. | P1 |
 | Editor and Git loop | Git is a read-only snapshot (branch/counts/recent commits, no diff, no stage/commit); file preview is read-only single-file; no "open in editor at file:line". | Users cannot inspect what changed or move from a finding to the code. | P1 |
-| Search expectations | "Cross-Project Search" indexes metadata, diagnostics, dependencies, ports, and actions only; it never reads source files. | A developer expects file/text search from a developer tool and finds nothing. | P1 |
+| Search expectations | "Metadata Search" (renamed from "Cross-Project Search" in P4.5) indexes metadata, diagnostics, dependencies, ports, and actions only; it never reads source files, and the UI states that source files are not indexed. | A developer expects file/text search from a developer tool and finds nothing. | P1 (P4.5 resolved) |
 | Environment and dependencies | Environment reports PATH tools and requirement mismatches but cannot install/switch anything; dependency inventory is root-level with manual advisory/outdated checks and no upgrade actions. | Diagnoses problems without closing the loop; misleading completeness for monorepos. | P2 |
 | Reliability proof | CI covers Rust crates, IPC/CLI smoke, build matrices, and installed-app smoke, but there is no UI-level end-to-end suite driving real user flows, and no recorded manual cross-platform validation. | Passing CI does not prove the first-run journey works for a person. | P1 |
 | Product identity | The app is too shallow to replace an IDE and too disconnected to smoothly complement one. | Scope decisions stay ambiguous and features remain snapshots. | P0 decision |
@@ -311,87 +311,234 @@ inside the app without losing data.
 
 ### Milestone P3 - Run the project
 
-**Status:** Not started
+**Status:** Implemented in the working tree on `main` (pending commit/merge);
+real-UI verified on Windows for npm, pnpm, Yarn, Bun, Cargo, Go, Make, and
+Composer tasks, including stop, project-removal, and app-exit process cleanup.
+All P3 Definition-of-done items are checked; cross-OS real-UI verification
+remains unrun.
 **Goal:** The service runner works with the project's actual package manager
 and the app can run more than root npm scripts.
 
+> **Implementation note (2026-12-29):** `EnvironmentTask` discovery in
+> `crates/developaa-environment` detects the package manager from
+> `packageManager` then lockfiles (`pnpm-lock.yaml`, `yarn.lock`,
+> `bun.lock`/`bun.lockb`, `package-lock.json`) with npm fallback, and discovers
+> tasks from `package.json`, `Cargo.toml`, `go.mod`, `Makefile`, and
+> `composer.json`. `apps/desktop/src-tauri/src/service_runner.rs` validates the
+> requested task id against a freshly discovered catalog and builds a
+> fixed-argument `CommandSpec` (no shell interpolation) for npm/pnpm/Yarn/Bun,
+> Cargo, Go, validated Make targets, and validated Composer scripts. The
+> desktop adds a global Services view, status-bar running/failed indicator,
+> session log retention across navigation (with the existing opt-in local
+> persistence), restart/stop and failure banners, and ancestor-PID port
+> attribution with Open-in-browser. Stop, project removal, and app shutdown
+> terminate managed process trees.
+
+> **Verification note (2026-12-29):** A debug desktop build on `main` was driven
+> through the real Tauri WebView via CDP against an isolated app-data directory
+> and a fixture Node+Cargo Git repository. It verified the task catalog (npm
+> scripts and Cargo tasks), `npm run dev` start, descendant-process port
+> attribution, the `Open :<port>` button, session logs surviving navigation,
+> status-bar "1 running" and "1 failed · 1 running", Restart replacing the PID
+> while retaining logs and reattributing the port, a failing script with exit
+> code 3 and stderr, `cargo run` completion with exit 0 and output, and Stop,
+> project removal, and graceful app shutdown each terminating the process tree
+> and freeing the port. `cargo test -p developaa-environment --locked` and
+> desktop tests cover task discovery, package-manager command specs/shim launch
+> (pnpm/Yarn/Bun shims invoked without npm), Cargo smoke, Make target/Composer
+> validation, multi-workspace stop isolation, and partial-stop failure.
+
+> **Toolchain verification note (2026-12-29):** Real pnpm 12.31.0, Yarn
+> 1.22.22, Bun 1.5.0, Go 1.27.5, GNU Make 4.4.1, PHP 8.6.1, and Composer 2.11.4
+> were installed locally under the user profile. Desktop service-runner tests
+> launched real npm/pnpm/Yarn/Bun scripts and real Go/Make/Composer tasks with
+> marker output and exit 0 (each tool is skipped if absent from PATH). A second
+> real-UI CDP run verified the project Environment tab and global Services
+> catalog for Go/Make/Composer and real lockfile-detected pnpm/Yarn/Bun projects
+> (`pnpm-lock.yaml`, `yarn.lock`, `bun.lock`): each manager's smoke script exited
+> 0 with marker output and a Recent exit row, each manager's long-running HTTP
+> task started, attributed its port, stopped via Services, and freed the port,
+> and Go/Make/Composer tasks exited 0 with marker output. That rerun used a
+> separately identified debug build to avoid the concurrently running dev app's
+> single-instance lock and skipped only the external named-pipe diagnostics
+> publish subtest because the dev app held the fixed pipe; the earlier run on
+> the same day covered that subtest and the dashboard and Diagnostics
+> open-in-editor actions. Non-Windows real-UI runs were not run.
+
 #### Work
 
-- [ ] **P3.1 - Make scripts package-manager aware.** Detect the manager from
+- [x] **P3.1 - Make scripts package-manager aware.** Detect the manager from
       `packageManager` and lockfiles (`pnpm-lock.yaml`, `yarn.lock`,
       `bun.lock`/`bun.lockb`, `package-lock.json`), fall back to npm, and
       invoke the correct tool on Windows and Unix. Replace the hardcoded
       `npm`/`npm.cmd` in `script_command` in
       `apps/desktop/src-tauri/src/lib.rs`.
-- [ ] **P3.2 - Test with pnpm, yarn, and bun fixtures.** At minimum verify the
+      *Command construction and shim launch are tested; real npm, pnpm, Yarn,
+      and Bun launches were verified through the desktop UI and direct smoke
+      tests.*
+- [x] **P3.2 - Test with pnpm, yarn, and bun fixtures.** At minimum verify the
       command construction and one real launch/smoke path where the tool is
       available in CI.
-- [ ] **P3.3 - Add non-Node task support or custom commands.** Support common
+      *Shim tests launch pnpm/Yarn/Bun shims with fixed arguments without npm;
+      real pnpm/Yarn/Bun smoke and long-running tasks were verified in the
+      desktop UI from real lockfiles, available-manager/Cargo/Go/Make/Composer
+      smoke tests run when tools are present, and real npm/Cargo launches were
+      verified through the desktop UI.*
+- [x] **P3.3 - Add non-Node task support or custom commands.** Support common
       project tasks detected from existing manifests (for example Cargo,
       Python, Go, Make, Composer), and/or validated user-defined commands
       scoped to a project. Keep argument handling consistent with the existing
       security model.
-- [ ] **P3.4 - Make service output reliable across navigation.** Ensure logs
+      *Native adapters cover Cargo, Go, Make, and Composer; Cargo, Go, Make,
+      and Composer tasks were verified in the real UI with marker output and
+      exit 0. Custom commands are deferred per D4.*
+- [x] **P3.4 - Make service output reliable across navigation.** Ensure logs
       survive switching tabs and have a clear/retention story; add a global
       running-services indicator and surface non-zero exits/errors visibly.
-- [ ] **P3.5 - Verify process cleanup.** Confirm stop, project removal, and
+      *Real UI verified logs across navigation, the global Services view and
+      status-bar counts, and non-zero exit/stderr banners; clear controls are
+      present in the session output/exit lists, and opt-in local persistence
+      remains off by default with its existing redaction/bounds.*
+- [x] **P3.5 - Verify process cleanup.** Confirm stop, project removal, and
       app exit always terminate the process tree on supported OSes; keep and
       extend the existing supervision tests.
-- [ ] **P3.6 - Link ports to services where practical.** When a started script
+      *Verified through the Windows real UI for stop, project removal, and app
+      exit (port freed each time), with desktop supervision/isolation/partial-
+      failure tests extended; non-Windows real-UI verification was not run.*
+- [x] **P3.6 - Link ports to services where practical.** When a started script
       owns a detected port, surface it next to the service with an optional
       open-in-browser action.
+      *Real UI verified descendant-process attribution and the Open button;
+      URL validation/open behavior is covered by Rust tests and mocked UI
+      smoke rather than opening the user's browser during verification.*
 
 #### Definition of done
 
-- [ ] pnpm, yarn, and bun projects launch scripts successfully (or a clearly
+- [x] pnpm, yarn, and bun projects launch scripts successfully (or a clearly
       tested fallback exists) without calling npm.
-- [ ] At least one non-Node project type can run a task from the app.
-- [ ] Running services and their logs remain visible while navigating; exit
+      *Verified in the real desktop UI on Windows with real pnpm 12.31.0, Yarn
+      1.22.22, and Bun 1.5.0 detected from `pnpm-lock.yaml`, `yarn.lock`, and
+      `bun.lock`: each ran a smoke script to exit 0 and a long-running HTTP task
+      that was stopped and freed its port without invoking npm. Fixed-argument
+      command specs and shim launches also pass.*
+- [x] At least one non-Node project type can run a task from the app.
+      *`cargo run`, Go, Make, and Composer tasks executed and completed in the
+      real UI.*
+- [x] Running services and their logs remain visible while navigating; exit
       failures are obvious.
-- [ ] No managed process remains after stop, project removal, or app exit in a
+- [x] No managed process remains after stop, project removal, or app exit in a
       tested run.
+      *Verified in the Windows real-UI run for all three paths; Rust tests
+      cover workspace isolation and partial-stop failure.*
 
 ---
 
 ### Milestone P4 - Close the editor and Git loop
 
-**Status:** Not started
+**Status:** Implemented in the working tree on `main` (pending commit/merge);
+real-UI verified on Windows for open-in-editor at `file:line:column`, diffs,
+inspection-only Git, metadata search naming, and the OS file-manager fallback.
+The final copy-path-on-failure fallback is covered by Rust tests and the
+mocked-IPC Chromium UI smoke, not by forcing both OS launches to fail in the
+real app; the clean-machine part of the first DoD item remains open (P6).
 **Goal:** From any finding or changed file, the user can see what changed and
 open the exact location in their editor.
 
+> **Decisions recorded (2026-12-29):** D1 companion dashboard, D2
+> connector-first diagnostics with truthful empty states, D4 native manifest
+> task adapters with custom commands deferred, D5 read-only Git, D6 rename
+> existing search to metadata search and state source files are not indexed.
+> See section 5.
+
+> **Implementation note (2026-12-29):** `open_project_location` validates the
+> relative path inside the registered project root (allowing deleted files via
+> the nearest existing ancestor, rejecting absolute/traversal/NUL paths,
+> symlink escapes, and sensitive files), launches a detected VS Code-family CLI
+> with fixed arguments (`--reuse-window --goto <abs>:line:column` when a line is
+> present, `--reuse-window <abs>` otherwise), falls back to revealing the
+> location in the OS file manager, and returns a clear error so the frontend
+> copies `path:line:column` to the clipboard with a toast. On-demand
+> `read_project_diff` returns bounded staged, unstaged, and untracked unified
+> diff sections (256 KiB per section, binary and truncation flags, timeout and
+> sensitive/escaping path rejection). The preview defaults to diff for changed
+> files, exposes a read-only Monaco source toggle, shows staged/unstaged badges
+> and Open in editor, and has Back/Close; diagnostics, overview, Git, and
+> preview surfaces expose open-in-editor. Search labels/copy now read
+> Metadata Search / Workspace metadata search and state that source files are
+> not indexed.
+
+> **Verification note (2026-12-29):** The debug desktop build on Windows was
+> driven through the real Tauri WebView via CDP with an isolated app-data
+> directory, a fixture Git repository, and a fake `code.cmd` PATH shim. It
+> verified exact editor args `--reuse-window --goto <abs>:2:7` from dashboard and
+> Diagnostics (diagnostic file/line/column) and `--reuse-window <abs>` from
+> preview and Git rows, success toasts, staged+unstaged sections with both
+> markers, preview header `staged modified`/`unstaged modified` badges,
+> read-only Monaco toggle, Back and Close, untracked/binary/truncated (256 KB)
+> diffs, inspection-only Git copy with no mutating action buttons, and
+> Metadata Search title/scope/input labels with old naming absent. A second
+> launch with PATH and ProgramFiles sanitized and no editor CLI verified the
+> real file-manager fallback toast and opened Explorer on the fixture (only the
+> test window was closed). Mocked-IPC Chromium smoke covers the clipboard
+> copy-path fallback, binary/empty states, and error toasts; Rust tests cover
+> path containment, sensitive/escaping rejection, diff bounds/timeout/binary
+> detection, editor selection/args, file-manager fallback, and both-fail
+> messages.
+
 #### Work
 
-- [ ] **P4.1 - Record the product identity decision.** Decide "companion
+- [x] **P4.1 - Record the product identity decision.** Decide "companion
       dashboard" vs "standalone workspace" (D1 below). All items in this
       milestone assume the recommended companion first; adjust if the decision
       differs.
-- [ ] **P4.2 - Add open-in-editor at file and line.** On diagnostics, changed
+      *D1 recorded 2026-12-29: companion dashboard.*
+- [x] **P4.2 - Add open-in-editor at file and line.** On diagnostics, changed
       files, and file preview, add an action that opens the editor at
       `path:line` (VS Code family CLI, then OS default/open-folder fallback,
       then copy path). Validate paths remain inside the registered project
       root.
-- [ ] **P4.3 - Show real Git diffs.** Clicking a changed file should show a
+      *Real UI verified CLI at file:line:column and file-only opens plus the
+      file-manager fallback; copy-path fallback and both-fail errors are covered
+      by mocked-IPC UI smoke and Rust tests.*
+- [x] **P4.3 - Show real Git diffs.** Clicking a changed file should show a
       diff (staged and unstaged) instead of only the full file. Keep it
       read-only if staging/committing stays out of scope.
-- [ ] **P4.4 - Decide Git write scope.** Either add stage/commit/branch
+      *Real UI verified staged, unstaged, untracked, binary, and truncated
+      diff display.*
+- [x] **P4.4 - Decide Git write scope.** Either add stage/commit/branch
       actions with confirmations or document clearly that Git is inspection
       only and rely on P4.2/P4.3. Do not leave the UI half-promising both.
-- [ ] **P4.5 - Resolve the search expectation.** Either implement local source
+      *D5 recorded 2026-12-29: inspection only; real UI verified the explicit
+      read-only copy and no stage/commit/branch/push action buttons.*
+- [x] **P4.5 - Resolve the search expectation.** Either implement local source
       text/file search or rename "Cross-Project Search" to match what it
       actually indexes, and state the scope in the UI. If source search is
       added, keep it local, bounded, and gitignore-aware.
-- [ ] **P4.6 - Improve file preview navigation.** Add open-in-editor and a
+      *D6 recorded 2026-12-29: renamed to Metadata Search / Workspace metadata
+      search with "Source files are not indexed; this is not full-text source
+      search." Real UI verified the labels and scope copy; local source search
+      remains deferred.*
+- [x] **P4.6 - Improve file preview navigation.** Add open-in-editor and a
       clear back path from the preview; show whether a changed file is staged
       or unstaged in the preview header.
+      *Real UI verified preview default diff, staged/unstaged header badges,
+      read-only Source toggle, Open in editor, Back, and Close.*
 
 #### Definition of done
 
 - [ ] A diagnostic and a changed file both offer one-click open in the editor
       at the right file/line on a fresh machine.
-- [ ] Changed files display an actual diff for staged and unstaged changes.
-- [ ] The search label and UI copy match the real scope; adding or renaming
+      *Real-UI verified on Windows with isolated app data and a fake editor CLI
+      shim: diagnostics opened at `file:line:column`, preview/Git rows opened
+      the file, and the file-manager fallback ran when no CLI existed; the final
+      clipboard copy-path fallback is covered by mocked-IPC UI smoke and Rust
+      tests. Clean-machine verification remains pending (P6).*
+- [x] Changed files display an actual diff for staged and unstaged changes.
+- [x] The search label and UI copy match the real scope; adding or renaming
       source search is tested.
-- [ ] The Git tab never implies editing actions it does not support.
+      *Renaming is covered by the mocked-IPC smoke assertions and real-UI
+      checks; source search was not added.*
+- [x] The Git tab never implies editing actions it does not support.
 
 ---
 
@@ -486,11 +633,16 @@ Do not start these until P0-P4 are usable by an outside developer:
 
 Check one box per decision before starting the dependent work.
 
-- [ ] **D1 - Product identity.** Companion dashboard (recommended first) vs
-      standalone workspace. *Blocks P4 scope and deferred list.*
-- [ ] **D2 - First-party diagnostics fallback.** Connector-first with truthful
+- [x] **D1 - Product identity.** Companion dashboard (recommended first) vs
+      standalone workspace. *Blocks P4 scope and deferred list.* Decision
+      2026-12-29: companion dashboard. Developaa runs tasks, inspects state,
+      and hands off to the IDE/terminal rather than replacing an editor or
+      owning Git writes in v1.
+- [x] **D2 - First-party diagnostics fallback.** Connector-first with truthful
       empty states (recommended), or built-in linters/type-checkers in v1.
-      *Affects P0 and P1.*
+      *Affects P0 and P1.* Decision 2026-12-29: connector-first with truthful
+      not-collected/stale/not-scored states; built-in linters and
+      type-checkers remain out of scope for v1.
 - [x] **D3 - Signing path.** Pursue paid certificate/SignPath reapplication,
       or stay a clearly labeled unsigned preview. *Affects P2 and supported-OS
       claims.* Decision 2026-12-28: stay a clearly labeled unsigned preview
@@ -498,12 +650,22 @@ Check one box per decision before starting the dependent work.
       invited reapplication, and paid Windows/Apple certificates are out of
       budget. The app shows `Preview - unsigned` and never claims signed or
       auto-installing updates.
-- [ ] **D4 - Non-Node task runner scope.** Native adapters, generic validated
-      custom commands, or defer to a later release. *Affects P3.*
-- [ ] **D5 - Git scope.** Read-only diff only, or add stage/commit/branch
-      operations. *Affects P4.*
-- [ ] **D6 - Source search scope.** Implement local source search or rename the
-      existing search and document its scope. *Affects P4.*
+- [x] **D4 - Non-Node task runner scope.** Native adapters, generic validated
+      custom commands, or defer to a later release. *Affects P3.* Decision
+      2026-12-29: native manifest adapters for package scripts (via detected
+      npm/pnpm/Yarn/Bun), Cargo, Go, Make, and Composer with fixed validated
+      arguments and no shell; generic user-defined command execution is
+      deferred to a later release.
+- [x] **D5 - Git scope.** Read-only diff only, or add stage/commit/branch
+      operations. *Affects P4.* Decision 2026-12-29: read-only inspection only.
+      Developaa shows status, history, and staged/unstaged/untracked diffs;
+      stage, commit, branch, push, pull, and discard stay in the IDE or
+      terminal, and the Git tab states this explicitly.
+- [x] **D6 - Source search scope.** Implement local source search or rename the
+      existing search and document its scope. *Affects P4.* Decision
+      2026-12-29: keep metadata/index search only and rename the UI to
+      "Metadata Search" / "Workspace metadata search" with explicit copy that
+      source files are not indexed; local source search is deferred.
 - [x] **D7 - Supported OS matrix for the first usable release.** Which targets
       are actually claimed as supported given signing and packaging limits?
       *Affects P2 and P6.* Decision 2026-12-28: claim Windows x86_64 and Linux
@@ -549,6 +711,8 @@ Add a row for every merged PR; keep the newest rows at the bottom.
 | 2026-12-27 | P0.1-P0.6 merged (PR #48) and fresh-data real-UI verified | `d1e698f` (merge of #48) | Real debug Tauri UI via CDP on isolated fresh `LOCALAPPDATA` with real VS Code CLI/extension: Not collected/Not scored → Installed → Connected 100/100 → Stale/Not scored after editor close; CI green; workspace/desktop fmt, Clippy, tests, IPC smoke, browser UI smoke, and conformance | P0 work and DoD checked; verification was Windows dev machine with real installed VS Code, not a clean OS |
 | 2026-12-27 | P1.1-P1.6 merged (PR #49) and fresh-data real-UI verified; clean-machine DoD item remains open | `9f4b395` (merge of #49), `ed94ef1` (test portability fix) | CI green on Linux/macOS/Windows incl. Rust, desktop packages, install smoke; `node tests/connector-conformance.mjs` passed locally with Neovim 0.13.0 and Temurin JDK 21; real debug Tauri UI + real VS Code CLI/extension verified bundled v0.1.0, app Install → Installed, live connected extension 0.1.0, connected clean 100/100, stale/reconnect after closing VS Code, and no-CLI bundled-path instructions; mocked-IPC Chromium smoke covers all states | P1.1-P1.6 and DoD items 2-4 checked; clean-machine/new-user proof and app-initiated workspace open/reconnect remain open, and published `v0.1.0-preview.1` predates the flow |
 | 2026-12-28 | P2.1, P2.4, P2.5 done; P2.2/P2.3 partial; P2.6/P2.7 and signed auto-install open (PR #51) | `feature/p2-install-update-trust` | Desktop/storage/update Rust tests incl. tampered-artifact and migration preservation; `node --test tests/coverage-state.test.mjs tests/connector-packaging.test.mjs tests/version-display.test.mjs`; `node tests/connector-ui-smoke.mjs`; desktop `npm run build`; real debug Tauri UI via CDP with isolated fresh `LOCALAPPDATA` and loopback release fixture on Windows verified About runtime version/channel/platform, no requests before explicit check, up-to-date, available notes/size/SHA-256/links, download progress, SHA-256-verified ready state with manual instructions and no execution, file-manager reveal, tampered payload rejection with leftover cleanup, HTTP 500 error state, and restored ready state | Manual-only update check + checksum-verified download implemented; no signed auto-install, no published update run, no installer-over-installer data-preservation run, no per-OS clean-install record; published `v0.1.0-preview.1` predates the UI. Decisions D3 (unsigned preview), D7 (Windows x86_64 + Linux x86_64 only; exclude macOS), D8 (manual-only check) recorded. |
+| 2026-12-29 | P3.1-P3.6 and P4.1-P4.6 implemented in source (P3/P4 remaining DoD items open; pending commit/merge) | `main` working tree (uncommitted) | `cargo fmt --all -- --check`; workspace and desktop `cargo clippy ... -D warnings`; `cargo test --workspace --locked`; desktop `cargo test --locked` (98 passed, 2 ignored); `node --test tests/coverage-state.test.mjs tests/connector-packaging.test.mjs tests/version-display.test.mjs`; `node tests/connector-ui-smoke.mjs`; `node tests/ipc-smoke.mjs`; `node tests/cli-e2e.mjs`; `node tests/connector-conformance.mjs`; `node tests/plugin-schema-smoke.mjs`; desktop `npm run build`/`tsc --noEmit`; debug desktop build; real debug Tauri UI via CDP on Windows verified task catalog (npm/Cargo), npm start/port attribution/Open-in-browser/status bar/log persistence/restart/failure exit 3/Cargo run exit 0/global Services/Stop/project-removal port cleanup/app-shutdown cleanup, open-in-editor fixed arguments from dashboard/diagnostics/preview/Git, file-manager fallback when editor CLIs hidden, staged/unstaged/untracked/binary/truncated diffs, read-only Monaco toggle, Back/Close, inspection-only Git copy, and Metadata Search labels/scope | Implemented: fresh-catalog task validation with fixed-argument adapters (package manager detection; Cargo/Go/Make/Composer), global services UI/status bar/session logs, descendant-PID port attribution, validated loopback Open-in-browser, bounded per-file Git diffs, validated editor handoff with file-manager fallback and clipboard copy, inspection-only Git, Metadata Search renaming/scope copy. Caveats: real pnpm/Yarn/Bun/Go/Make/Composer toolchains and cross-OS real-UI runs unverified locally; clipboard-on-both-launch-failure covered by unit/mocked-IPC tests only; P3 package-manager DoD and P4 clean-machine DoD remain open; P2 signed/auto-install and published-update gaps remain parked. |
+| 2026-12-29 | P3 package-manager DoD closed with real local toolchains; P4 clean-machine item still open | `main` working tree (uncommitted) | Installed pnpm 12.31.0, Yarn 1.22.22, Bun 1.5.0, Go 1.27.5, GNU Make 4.4.1, PHP 8.6.1, Composer 2.11.4 locally; `cargo fmt --all -- --check`; workspace/desktop `cargo clippy ... -D warnings`; `cargo test --workspace --locked`; desktop `cargo test --locked` (99 passed, 2 ignored; real npm/pnpm/Yarn/Bun/Go/Make/Composer smoke exercised); `node --test tests/coverage-state.test.mjs tests/connector-packaging.test.mjs tests/version-display.test.mjs`; `node tests/ipc-smoke.mjs`; `node tests/cli-e2e.mjs`; `node tests/connector-conformance.mjs`; `node tests/plugin-schema-smoke.mjs`; `node tests/plugin-cli-e2e.mjs`; `node tests/connector-ui-smoke.mjs`; desktop `npm run build`; second real debug Tauri UI via CDP on Windows verified real pnpm/Yarn/Bun/Go/Make/Composer task catalogs, smoke tasks exiting 0 with marker output and Recent exit rows, long-running pnpm/Yarn/Bun HTTP tasks with port attribution and Stop freeing the port, and clean project removal | P3 DoD now checked: pnpm/Yarn/Bun projects launch without npm and non-Node tasks run from the app. Latest real-UI rerun used a separately identified debug build to avoid the concurrently running dev app's single-instance lock and skipped only the external named-pipe diagnostics publish subtest because the dev app held the fixed pipe (covered by the earlier same-day real-UI run). Still open: P4 clean-machine proof, clipboard copy-path on both launch failures (mocked-IPC/unit tested), non-Windows real-UI runs, and parked P2 signed/auto-install and published-update gaps. |
 
 ---
 

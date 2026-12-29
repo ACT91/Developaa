@@ -1,10 +1,11 @@
-import { GitBranch, LockKeyhole, TriangleAlert } from "lucide-react";
+import { Activity, GitBranch, LockKeyhole, TriangleAlert } from "lucide-react";
 
 import { countDiagnosticCoverage } from "../lib/coverage";
 import { relativeTime } from "../lib/format";
 import type { DashboardSnapshot, RuntimeStatus, View } from "../lib/types";
 import { cn } from "../lib/utils";
 import { collectIdeBridges, focusProject } from "../lib/workspace";
+import { useWorkspaceTools } from "../state/WorkspaceToolsProvider";
 import { Button } from "./ui/button";
 import { Separator } from "./ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -17,6 +18,7 @@ interface StatusBarProps {
   lastUpdated: string | null;
   onOpenGit: () => void;
   onOpenDiagnostics: () => void;
+  onOpenServices: () => void;
   onOpenSettings: () => void;
 }
 
@@ -28,8 +30,33 @@ export function StatusBar({
   lastUpdated,
   onOpenGit,
   onOpenDiagnostics,
+  onOpenServices,
   onOpenSettings,
 }: StatusBarProps) {
+  const { services, serviceExits } = useWorkspaceTools();
+  const runningServices = services.filter(
+    (service) => service.state === "running"
+  ).length;
+  const orphanedServices = services.filter(
+    (service) => service.state === "orphaned"
+  ).length;
+  const failedServices = serviceExits.filter(
+    (serviceExit) => !serviceExit.success
+  ).length;
+  const servicesLabel =
+    failedServices > 0
+      ? `${failedServices} failed${
+          runningServices > 0 ? ` · ${runningServices} running` : ""
+        }`
+      : runningServices > 0
+        ? `${runningServices} running`
+        : orphanedServices > 0
+          ? `${orphanedServices} orphaned`
+          : "0 running";
+  const servicesNote =
+    services.length === 0 && serviceExits.length === 0
+      ? "No managed processes started this session"
+      : `${runningServices} running · ${orphanedServices} orphaned · ${serviceExits.length} recent exits${failedServices > 0 ? ` (${failedServices} failed)` : ""}`;
   const projects = dashboard?.projects ?? [];
   const repository = focusProject(projects, view);
   const git = repository?.git?.isRepository ? repository.git : undefined;
@@ -127,6 +154,30 @@ export function StatusBar({
             </Button>
           </TooltipTrigger>
           <TooltipContent>{`Open diagnostics · ${coverageNote}`}</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="sm"
+              className={cn(
+                "status-action status-services h-6 rounded-[3px] px-1.5 text-[10.5px]",
+                failedServices > 0
+                  ? "text-destructive"
+                  : runningServices > 0
+                    ? "text-success"
+                    : "text-muted-foreground"
+              )}
+              onClick={onOpenServices}
+            >
+              <span className="contents">
+                <Activity size={11} />
+              </span>
+              <span className="status-services-label">{servicesLabel}</span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>{`Open services · ${servicesNote}`}</TooltipContent>
         </Tooltip>
       </div>
 

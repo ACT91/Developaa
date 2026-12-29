@@ -1,4 +1,5 @@
-//! Bounded cross-project search index over local metadata.
+//! Bounded metadata search index over local metadata (labeled "Metadata
+//! Search" in the UI).
 //!
 //! The index is assembled on explicit request from the core's in-memory
 //! workspace metadata and diagnostics, the bounded dependency inventory

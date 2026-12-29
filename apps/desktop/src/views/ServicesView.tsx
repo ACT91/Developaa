@@ -1,7 +1,9 @@
 import {
   Activity,
+  AlertTriangle,
   Box,
   CircleStop,
+  ExternalLink,
   Play,
   RefreshCw,
   RotateCcw,
@@ -24,6 +26,13 @@ import { Label } from "../components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
 import { relativeTime } from "../lib/format";
+import {
+  exitDetail,
+  portOpenLabel,
+  portsForService,
+  uniqueServicePorts,
+} from "../lib/services";
+import type { ServicePort } from "../lib/services";
 import type {
   ContainerAction,
   ContainerInfo,
@@ -62,6 +71,7 @@ export function ServicesView({
     stopService,
     dismissOrphanedService,
     clearLogs,
+    clearServiceExits,
     refreshServices,
     ports,
     portsError,
@@ -349,30 +359,41 @@ export function ServicesView({
     });
   }, [containers, normalized, projectNames]);
 
-  const scripts = useMemo(
+  const taskGroups = useMemo(
     () =>
       projects
         .map((project) => {
           const entry = environments[project.id];
-          const available = entry?.data?.scripts ?? [];
+          const available = entry?.data?.tasks ?? [];
           const visible = normalized
-            ? available.filter((script) =>
-                [project.name, project.language, project.framework, script.name, script.command]
+            ? available.filter((task) =>
+                [
+                  project.name,
+                  project.language,
+                  project.framework,
+                  task.id,
+                  task.label,
+                  task.command,
+                  task.source,
+                  task.runner,
+                ]
                   .filter(Boolean)
                   .some((value) => value!.toLowerCase().includes(normalized))
               )
             : available;
-          return { project, entry, scripts: visible, total: available.length };
+          return { project, entry, tasks: visible, total: available.length };
         })
         .filter((group) => group.total > 0 || group.entry?.loading),
     [projects, environments, normalized]
   );
 
-  const scriptCount = projects.reduce(
+  const taskCount = projects.reduce(
     (sum, project) =>
-      sum + (environments[project.id]?.data?.scripts.length ?? 0),
+      sum + (environments[project.id]?.data?.tasks.length ?? 0),
     0
   );
+  const failedExits = serviceExits.filter((serviceExit) => !serviceExit.success);
+  const latestFailure = failedExits[0];
   const runningProjectCount = new Set(services.map((service) => service.workspaceId))
     .size;
   const visibleLogs =
@@ -418,12 +439,28 @@ export function ServicesView({
     );
   }, [services, serviceExits, logs]);
 
-  const start = async (workspaceId: string, script: string) => {
-    const key = `${workspaceId}:${script}`;
+  const start = async (workspaceId: string, taskId: string) => {
+    const key = `${workspaceId}:${taskId}`;
     setBusy(key);
     setError(null);
     try {
-      await startService(workspaceId, script);
+      await startService(workspaceId, taskId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const openPort = async (port: ServicePort) => {
+    if (!api?.live) {
+      return;
+    }
+    const key = `port:${port.address}:${port.port}`;
+    setBusy(key);
+    setError(null);
+    try {
+      await api.openServiceUrl(port.address, port.port);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
@@ -493,9 +530,11 @@ export function ServicesView({
             Services and process output
           </h1>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
-            Start declared project scripts, monitor or restart managed
-            processes, read session or opt-in persisted output, run explicit
-            HTTP health probes, and inspect or control containers with
+            Start discovered project tasks with their detected package manager
+            or manifest adapter (npm, pnpm, Yarn, Bun, Cargo, Go, Make,
+            Composer), monitor or restart managed processes, open attributed
+            local listeners, read session or opt-in persisted output, run
+            explicit HTTP health probes, and inspect or control containers with
             confirmation.
           </p>
         </div>
@@ -535,9 +574,9 @@ export function ServicesView({
             }`,
           },
           {
-            label: "Declared scripts",
-            value: scriptCount,
-            detail: "package.json",
+            label: "Runnable tasks",
+            value: taskCount,
+            detail: "manifests",
           },
           {
             label: "Managed by",
@@ -559,6 +598,32 @@ export function ServicesView({
         </Alert>
       ) : null}
 
+      {latestFailure ? (
+        <Alert variant="destructive">
+          <AlertTriangle size={13} className="shrink-0" />
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <strong className="font-medium">{latestFailure.script}</strong> in{" "}
+              {projectNames.get(latestFailure.workspaceId) ??
+                latestFailure.workspaceId}{" "}
+              {exitDetail(latestFailure)}
+              {failedExits.length > 1
+                ? ` · ${failedExits.length} task failures this session`
+                : " · session log retained below"}
+              .
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-6"
+              onClick={() => clearServiceExits()}
+            >
+              Dismiss failures
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
       <div className="grid grid-cols-[minmax(320px,0.85fr)_minmax(0,1.4fr)] gap-3 max-[1180px]:grid-cols-1">
         <Panel
           title="Managed processes"
@@ -569,7 +634,7 @@ export function ServicesView({
             <EmptyState
               icon={Activity}
               title="No managed process is running for the current filter."
-              description="Start a script from the catalog to create one."
+              description="Start a task from the catalog to create one."
             />
           ) : (
             <ul className="divide-y divide-line">
@@ -578,9 +643,10 @@ export function ServicesView({
                 const outputCount = logs.filter(
                   (line) => line.pid === service.pid
                 ).length;
-                const listening = ports
-                  .filter((port) => port.pid === service.pid)
-                  .map((port) => port.port);
+                const servicePorts = uniqueServicePorts(
+                  portsForService(ports, service)
+                );
+                const listening = servicePorts.map((port) => port.port);
                 const health = orphaned
                   ? {
                       label: "Health unknown",
@@ -602,13 +668,13 @@ export function ServicesView({
                           className:
                             "border-success/30 bg-success/10 text-success",
                           title:
-                            "Process is tracked and an exact-PID local TCP listener was observed in the latest port refresh.",
+                            "Process is tracked and a local TCP listener owned by this managed process tree was observed in the latest port refresh.",
                         }
                       : {
                           label: "No listener observed",
                           className: "border-line bg-raised text-muted-foreground",
                           title:
-                            "Process is alive. No local TCP listener matched this exact PID in the latest refresh; child processes with other PIDs are not attributed.",
+                            "Process is alive. No local TCP listener matched this managed process or its descendants in the latest refresh.",
                         };
                 return (
                   <li
@@ -643,6 +709,26 @@ export function ServicesView({
                         >
                           {health.label}
                         </span>
+                        {!orphaned
+                          ? servicePorts.map((entry) => (
+                              <Button
+                                key={entry.port}
+                                variant="outline"
+                                size="sm"
+                                className="h-5 gap-1 px-1.5 text-[9.5px]"
+                                disabled={
+                                  !api?.live ||
+                                  busy ===
+                                    `port:${entry.address}:${entry.port}`
+                                }
+                                title={`Open ${portOpenLabel(entry)} in the default browser`}
+                                onClick={() => void openPort(entry)}
+                              >
+                                <ExternalLink size={9} />
+                                Open :{entry.port}
+                              </Button>
+                            ))
+                          : null}
                       </div>
                       <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] text-faint">
                         <Button
@@ -673,7 +759,7 @@ export function ServicesView({
                           className="h-6"
                           disabled={busy === `pid:${service.pid}` || !api?.live}
                           onClick={() => void restart(service.pid)}
-                          title="Stop this process tree and launch the same declared script again."
+                          title="Stop this process tree and launch the same declared task again."
                         >
                           <RotateCcw size={11} />
                           Restart
@@ -710,17 +796,21 @@ export function ServicesView({
             <div className="border-t border-line">
               <div className="flex items-center justify-between bg-raised/40 px-3 py-1.5 text-[9.5px] font-medium tracking-[0.06em] text-faint uppercase">
                 <span>Recent exits · this session</span>
-                <span>{serviceExits.length}</span>
+                <span className="flex items-center gap-2">
+                  {serviceExits.length}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-5 px-1.5 text-[9.5px]"
+                    onClick={() => clearServiceExits()}
+                  >
+                    Clear exits
+                  </Button>
+                </span>
               </div>
               <ul className="divide-y divide-line/70">
-                {serviceExits.slice(0, 5).map((exit, index) => {
-                  const detail = exit.success
-                    ? "exited 0"
-                    : exit.code !== null
-                      ? `exit code ${exit.code}`
-                      : exit.signal !== null
-                        ? `signal ${exit.signal}`
-                        : "failed";
+                {serviceExits.slice(0, 8).map((exit, index) => {
+                  const detail = exitDetail(exit);
                   return (
                     <li
                       key={`${exit.pid}-${exit.finishedAt}-${index}`}
@@ -734,6 +824,12 @@ export function ServicesView({
                       />
                       <span className="min-w-0 truncate font-medium">
                         {exit.script}
+                      </span>
+                      <span
+                        className="min-w-0 shrink truncate text-[9px] text-faint"
+                        title={projectNames.get(exit.workspaceId) ?? exit.workspaceId}
+                      >
+                        {projectNames.get(exit.workspaceId) ?? exit.workspaceId}
                       </span>
                       <span className="shrink-0 font-mono text-[9px] text-faint">
                         PID {exit.pid}
@@ -758,19 +854,19 @@ export function ServicesView({
         </Panel>
 
         <Panel
-          title="Declared scripts"
+          title="Runnable tasks"
           meta={`${projects.length} workspaces`}
           flush
         >
-          {scripts.length === 0 ? (
+          {taskGroups.length === 0 ? (
             <EmptyState
               icon={Terminal}
-              title="No package scripts match this view."
-              description="Service launch currently supports npm scripts declared in package.json."
+              title="No project tasks match this view."
+              description="Tasks are discovered at each project root from package.json (with the detected npm, pnpm, Yarn, or Bun manager), Cargo.toml, go.mod, Makefile, and composer.json."
             />
           ) : (
             <div className="divide-y divide-line">
-              {scripts.map(({ project, entry, scripts: projectScripts, total }) => (
+              {taskGroups.map(({ project, entry, tasks: projectTasks, total }) => (
                 <section key={project.id}>
                   <Button
                     variant="ghost"
@@ -779,48 +875,56 @@ export function ServicesView({
                   >
                     <span className="min-w-0 truncate text-[10.5px] font-medium">{project.name}</span>
                     <span className="shrink-0 text-[9.5px] text-faint">{project.framework ?? project.language}</span>
-                    <span className="ml-auto shrink-0 text-[9.5px] text-faint">{total} {total === 1 ? "script" : "scripts"}</span>
+                    <span className="ml-auto shrink-0 text-[9.5px] text-faint">{total} {total === 1 ? "task" : "tasks"}</span>
                   </Button>
-                  {entry?.loading && projectScripts.length === 0 ? (
+                  {entry?.loading && projectTasks.length === 0 ? (
                     <p className="px-3 py-2 text-[10.5px] text-muted-foreground">
-                      Reading package scripts…
+                      Reading project manifests…
                     </p>
-                  ) : projectScripts.length === 0 ? (
+                  ) : projectTasks.length === 0 ? (
                     <p className="px-3 py-2 text-[10.5px] text-muted-foreground">
-                      No matching scripts.
+                      No matching tasks.
                     </p>
                   ) : (
                     <ul className="divide-y divide-line/70">
-                      {projectScripts.map((script) => {
+                      {projectTasks.map((task) => {
                         const running = services.some(
                           (service) =>
                             service.workspaceId === project.id &&
-                            service.script === script.name
+                            service.script === task.id
                         );
-                        const key = `${project.id}:${script.name}`;
+                        const key = `${project.id}:${task.id}`;
                         return (
                           <li
-                            key={script.name}
+                            key={task.id}
                             className="flex items-center gap-3 px-3 py-2"
                           >
-                            <span className="w-24 shrink-0 truncate font-mono text-[10px] text-foreground">
-                              {script.name}
+                            <span
+                              className="w-28 shrink-0 truncate font-mono text-[10px] text-foreground"
+                              title={task.label}
+                            >
+                              {task.label}
+                            </span>
+                            <span className="shrink-0 rounded-[3px] border border-line bg-raised px-1.5 py-px font-mono text-[9px] text-muted-foreground">
+                              {task.source}
                             </span>
                             <code
                               className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground"
-                              title={script.command}
+                              title={task.command}
                             >
-                              {script.command}
+                              {task.command}
                             </code>
                             <Button
                               size="sm"
                               variant={running ? "outline" : "default"}
                               className={cn("h-6 shrink-0", running && "border-success/30 bg-success/10 text-success hover:bg-success/20")}
                               disabled={running || busy === key || !api?.live}
-                              onClick={() => void start(project.id, script.name)}
-                              title={running ? "This script already has a managed process." : `Start ${script.name}`}
+                              onClick={() => void start(project.id, task.id)}
+                              title={running ? "This task already has a managed process." : `Start ${task.label}`}
                             >
-                              {running ? (
+                              {busy === key ? (
+                                <Spinner className="size-3" />
+                              ) : running ? (
                                 <><span className="size-1 rounded-full bg-success" />Running</>
                               ) : (
                                 <><Play size={10} />Start</>
@@ -937,7 +1041,7 @@ export function ServicesView({
                     ))}
                   </SelectContent>
                 </Select>
-                <Button variant="ghost" size="sm" className="h-6" disabled={logs.length === 0} onClick={clearLogs}>
+                <Button variant="ghost" size="sm" className="h-6" disabled={logs.length === 0} onClick={() => clearLogs()}>
                   Clear
                 </Button>
               </>

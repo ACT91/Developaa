@@ -13,6 +13,7 @@ import {
   countDiagnosticCoverage,
   diagnosticsEmptyState,
 } from "../lib/coverage";
+import { openProjectInEditor } from "../lib/editor";
 import type { DiagnosticsFilter } from "../lib/filters";
 import type { PriorityIssue, ProjectSnapshot, Severity } from "../lib/types";
 import { useDevelopaa } from "../state/DevelopaaProvider";
@@ -139,6 +140,26 @@ export function DiagnosticsView({
     severity !== "all" || projectFilter !== "all" || query.trim().length > 0;
   const emptyCopy = diagnosticsEmptyState(snapshots);
 
+  const openIssueInEditor = (issue: PriorityIssue) => {
+    if (!api) {
+      return;
+    }
+    const snapshot = snapshots.find(
+      (item) => item.project.id === issue.workspaceId
+    );
+    if (!snapshot) {
+      return;
+    }
+    void openProjectInEditor({
+      api,
+      projectId: snapshot.project.id,
+      rootPath: snapshot.project.rootPath,
+      path: issue.diagnostic.file,
+      line: issue.diagnostic.line,
+      column: issue.diagnostic.column,
+    });
+  };
+
   return (
     <div className="page page-fill mx-auto flex min-h-full w-full max-w-[1800px] flex-col px-[18px] pt-[14px] pb-[22px]">
       <div className="toolbar mb-3 flex min-h-[26px] flex-wrap items-center gap-2">
@@ -223,7 +244,11 @@ export function DiagnosticsView({
         </Panel>
       ) : (
         <Panel flush>
-          <IssuesTable issues={issues} onOpenProject={onOpenProject} />
+          <IssuesTable
+            issues={issues}
+            onOpenProject={onOpenProject}
+            onOpenInEditor={openIssueInEditor}
+          />
         </Panel>
       )}
     </div>

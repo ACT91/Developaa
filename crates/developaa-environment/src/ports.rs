@@ -5,7 +5,6 @@
 //! output. It performs no writes and contacts no network. Results are
 //! session-only and carry no service attribution by themselves.
 
-#[cfg(windows)]
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
@@ -248,6 +247,95 @@ fn parse_socket_address(value: &str) -> Option<(String, u16)> {
     ))
 }
 
+/// Read the parent-process relation for local processes so listener
+/// attribution can follow the process tree started by a managed task (for
+/// example `cmd -> npm -> node`). Fixed arguments only; failures return an
+/// empty map and leave attribution at exact-PID matching.
+pub fn collect_process_parents() -> HashMap<u32, u32> {
+    #[cfg(windows)]
+    let output = command_stdout_with_timeout(
+        "powershell",
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId)\" }",
+        ],
+        std::time::Duration::from_secs(4),
+    );
+    #[cfg(not(windows))]
+    let output = command_stdout_with_timeout(
+        "ps",
+        &["-eo", "pid=,ppid="],
+        std::time::Duration::from_secs(4),
+    );
+    output
+        .as_deref()
+        .map(parse_process_parents)
+        .unwrap_or_default()
+}
+
+fn parse_process_parents(output: &str) -> HashMap<u32, u32> {
+    let mut parents = HashMap::new();
+    for line in output.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(pid), Some(ppid)) = (fields.next(), fields.next()) else {
+            continue;
+        };
+        if let (Ok(pid), Ok(ppid)) = (pid.parse::<u32>(), ppid.parse::<u32>()) {
+            if pid != ppid && ppid != 0 {
+                parents.insert(pid, ppid);
+            }
+        }
+    }
+    parents
+}
+
+fn command_stdout_with_timeout(
+    program: &str,
+    args: &[&str],
+    timeout: std::time::Duration,
+) -> Option<String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command.spawn().ok()?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return None;
+                }
+                let mut stdout = Vec::new();
+                child.stdout.take()?.read_to_end(&mut stdout).ok()?;
+                return Some(String::from_utf8_lossy(&stdout).into_owned());
+            }
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
 pub fn sort_ports(mut ports: Vec<ListeningPort>) -> Vec<ListeningPort> {
     ports.sort_by(|left, right| {
         left.port
@@ -367,5 +455,16 @@ mod tests {
         assert!(ss
             .iter()
             .any(|item| item.address == "::1" && item.port == 5173));
+    }
+
+    #[test]
+    fn parses_parent_process_pairs() {
+        let parents = parse_process_parents(
+            "  123   1\r\n  456   123\r\nnot a pair\r\n  789 789\r\n  790 0\r\n",
+        );
+        assert_eq!(parents.get(&123), Some(&1));
+        assert_eq!(parents.get(&456), Some(&123));
+        assert!(!parents.contains_key(&789));
+        assert!(!parents.contains_key(&790));
     }
 }

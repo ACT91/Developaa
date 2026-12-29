@@ -22,6 +22,8 @@ import type {
   InstalledReport,
   HttpHealthResult,
   ListeningPort,
+  GitFileDiff,
+  OpenLocationOutcome,
   OutdatedReport,
   SecurityFinding,
   DatabaseCancelOutcome,
@@ -95,6 +97,7 @@ export interface ApiClient {
   restartScript(pid: number): Promise<number>;
   stopScript(pid: number): Promise<void>;
   dismissOrphanedService(pid: number): Promise<void>;
+  openServiceUrl(address: string, port: number): Promise<void>;
   listManagedServices(): Promise<ManagedService[]>;
   getServiceLogSettings(): Promise<ServiceLogSettings>;
   setServiceLogPersistence(enabled: boolean): Promise<ServiceLogSettings>;
@@ -140,6 +143,14 @@ export interface ApiClient {
   revealDownloadedUpdate(): Promise<void>;
   openReleaseLink(url: string): Promise<void>;
   readSource(projectId: string, path: string): Promise<SourceFile>;
+  readGitDiff(projectId: string, path: string): Promise<GitFileDiff>;
+  openInEditor(
+    projectId: string,
+    path: string,
+    line?: number,
+    column?: number,
+    preferredEditorName?: string
+  ): Promise<OpenLocationOutcome>;
   subscribe(handler: (event: CoreEventPayload) => void): () => void;
   subscribeUpdateProgress(handler: (progress: UpdateProgress) => void): () => void;
   dispose(): void;
@@ -181,6 +192,7 @@ class BrowserApi implements ApiClient {
   async restartScript(): Promise<number> { throw new Error("Service management requires the desktop application."); }
   async stopScript(): Promise<void> { throw new Error("Service management requires the desktop application."); }
   async dismissOrphanedService(): Promise<void> { throw new Error("Service management requires the desktop application."); }
+  async openServiceUrl(): Promise<void> { throw new Error("Opening local service URLs requires the desktop application."); }
   async listManagedServices(): Promise<ManagedService[]> { return []; }
   async getServiceLogSettings(): Promise<ServiceLogSettings> {
     return {
@@ -265,7 +277,7 @@ class BrowserApi implements ApiClient {
 
   async buildWorkspaceIndex(): Promise<WorkspaceIndex> {
     throw new Error(
-      "Cross-project search is available in the desktop application."
+      "Metadata search is available in the desktop application."
     );
   }
 
@@ -338,6 +350,18 @@ class BrowserApi implements ApiClient {
   async readSource(_projectId: string, _path: string): Promise<SourceFile> {
     throw new Error(
       "Source preview is available in the desktop application only."
+    );
+  }
+
+  async readGitDiff(_projectId: string, _path: string): Promise<GitFileDiff> {
+    throw new Error(
+      "Git diffs are available in the desktop application only."
+    );
+  }
+
+  async openInEditor(): Promise<OpenLocationOutcome> {
+    throw new Error(
+      "Opening locations in your editor is available in the desktop application only."
     );
   }
 
@@ -566,6 +590,11 @@ class TauriApi implements ApiClient {
   async dismissOrphanedService(pid: number): Promise<void> {
     const { invoke } = await import("@tauri-apps/api/core");
     await invoke("dismiss_orphaned_service", { pid });
+  }
+
+  async openServiceUrl(address: string, port: number): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("open_service_url", { address, port });
   }
 
   async listManagedServices(): Promise<ManagedService[]> {
@@ -840,6 +869,31 @@ class TauriApi implements ApiClient {
     return invoke<SourceFile>("read_project_source", {
       workspaceId: projectId,
       path,
+    });
+  }
+
+  async readGitDiff(projectId: string, path: string): Promise<GitFileDiff> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<GitFileDiff>("read_project_diff", {
+      workspaceId: projectId,
+      path,
+    });
+  }
+
+  async openInEditor(
+    projectId: string,
+    path: string,
+    line?: number,
+    column?: number,
+    preferredEditorName?: string
+  ): Promise<OpenLocationOutcome> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<OpenLocationOutcome>("open_project_location", {
+      workspaceId: projectId,
+      path,
+      line: line ?? null,
+      column: column ?? null,
+      preferredEditorName: preferredEditorName ?? null,
     });
   }
 

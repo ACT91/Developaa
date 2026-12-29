@@ -8,6 +8,9 @@ pub enum Error {
     #[error("could not parse git output: {0}")]
     Parse(String),
 
+    #[error("invalid git path: {0}")]
+    InvalidPath(String),
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }

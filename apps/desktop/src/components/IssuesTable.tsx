@@ -1,8 +1,11 @@
+import { ExternalLink } from "lucide-react";
+
 import { shortPath } from "../lib/format";
 import type { PriorityIssue } from "../lib/types";
 import { cn } from "../lib/utils";
 import { EmptyState } from "./EmptyState";
 import { SeverityBadge } from "./SeverityBadge";
+import { Button } from "./ui/button";
 import {
   Table,
   TableBody,
@@ -16,6 +19,7 @@ interface IssuesTableProps {
   issues: PriorityIssue[];
   showProject?: boolean;
   onOpenProject?: (id: string) => void;
+  onOpenInEditor?: (issue: PriorityIssue) => void;
   emptyTitle?: string;
   emptyDescription?: string;
 }
@@ -24,6 +28,7 @@ export function IssuesTable({
   issues,
   showProject = true,
   onOpenProject,
+  onOpenInEditor,
   emptyTitle = "No diagnostics to show",
   emptyDescription = "No issues match the current filters.",
 }: IssuesTableProps) {
@@ -57,6 +62,11 @@ export function IssuesTable({
                 className="w-[130px] max-[860px]:hidden"
               >
                 Project
+              </TableHead>
+            ) : null}
+            {onOpenInEditor ? (
+              <TableHead scope="col" className="w-[54px] text-right">
+                <span className="sr-only">Open in editor</span>
               </TableHead>
             ) : null}
           </TableRow>
@@ -129,6 +139,29 @@ export function IssuesTable({
                     <span className="project-link text-[10px] text-muted-foreground">
                       {issue.projectName}
                     </span>
+                  </TableCell>
+                ) : null}
+                {onOpenInEditor ? (
+                  <TableCell className="text-right">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      className="size-7 text-faint hover:text-foreground"
+                      aria-label={`Open ${diagnostic.file}:${diagnostic.line}:${diagnostic.column} in editor`}
+                      title="Open in editor at this line"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onOpenInEditor(issue);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.stopPropagation();
+                        }
+                      }}
+                    >
+                      <ExternalLink size={12} />
+                    </Button>
                   </TableCell>
                 ) : null}
               </TableRow>

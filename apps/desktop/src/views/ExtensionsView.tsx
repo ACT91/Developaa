@@ -83,7 +83,7 @@ const CAPABILITIES: Capability[] = [
     id: "environment",
     name: "Environment inspection",
     summary:
-      "Installed toolchains, package managers, manifests, and declared scripts per workspace.",
+      "Installed toolchains, package managers, manifests, and discovered runnable tasks per workspace.",
     icon: Boxes,
     action: { name: "environment" },
     actionLabel: "Inspect environment",
@@ -93,7 +93,7 @@ const CAPABILITIES: Capability[] = [
     id: "services",
     name: "Service management",
     summary:
-      "Run declared npm scripts, track managed processes, and read local stdout and stderr.",
+      "Run discovered project tasks through the project's package manager or native manifest adapters, track managed processes, and read local stdout and stderr.",
     icon: Play,
     action: { name: "services" },
     actionLabel: "Open services",

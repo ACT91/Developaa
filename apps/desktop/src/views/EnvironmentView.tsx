@@ -85,7 +85,7 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
   const environment = entry?.data ?? null;
   const tools = environment?.tools ?? [];
   const available = tools.filter((tool) => tool.available).length;
-  const scripts = environment?.scripts ?? [];
+  const tasks = environment?.tasks ?? [];
   const manifests = environment?.manifests ?? [];
   const projectNames = useMemo(
     () => new Map(projects.map((project) => [project.id, project.name])),
@@ -101,7 +101,7 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
             Development environment
           </h1>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
-            Toolchains, manifests, and runnable scripts for a registered
+            Toolchains, manifests, and runnable tasks for a registered
             workspace. Inspection runs on this machine.
           </p>
         </div>
@@ -161,9 +161,9 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
                   : "partial",
           },
           {
-            label: "Package scripts",
-            value: scripts.length,
-            detail: scripts.length === 0 ? "none declared" : "runnable",
+            label: "Runnable tasks",
+            value: tasks.length,
+            detail: tasks.length === 0 ? "none discovered" : "ready to start",
           },
           {
             label: "Manifests",
@@ -238,8 +238,8 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
           </Panel>
 
           <Panel
-            title="Package scripts"
-            meta={`${scripts.length} declared`}
+            title="Runnable tasks"
+            meta={`${tasks.length} discovered`}
             action={
               <Button variant="link" size="sm" className="p-0 h-auto text-[10px] text-info" onClick={() => onNavigate({ name: "services" })}>
                 Open service manager
@@ -247,29 +247,31 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
             }
             flush
           >
-            {scripts.length === 0 ? (
+            {tasks.length === 0 ? (
               <p className="p-4 text-[11px] text-muted-foreground">
-                No package.json scripts were found. Service launch currently
-                uses scripts declared by the project.
+                No runnable tasks were found. Developaa discovers tasks from
+                package.json (using the detected npm, pnpm, Yarn, or Bun
+                package manager), Cargo.toml, go.mod, Makefile, and
+                composer.json at the project root.
               </p>
             ) : (
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Script</TableHead>
+                    <TableHead>Task</TableHead>
+                    <TableHead>Source</TableHead>
                     <TableHead>Command</TableHead>
-                    <TableHead>Managed</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {scripts.map((script) => (
-                    <TableRow key={script.name}>
-                      <TableCell className="font-medium">{script.name}</TableCell>
-                      <TableCell className="max-w-[520px] truncate font-mono text-[10px] text-muted-foreground">
-                        {script.command}
+                  {tasks.map((task) => (
+                    <TableRow key={task.id}>
+                      <TableCell className="font-medium">{task.label}</TableCell>
+                      <TableCell className="font-mono text-[10px] text-muted-foreground">
+                        {task.source}
                       </TableCell>
-                      <TableCell className="text-muted-foreground">
-                        npm run script
+                      <TableCell className="max-w-[520px] truncate font-mono text-[10px] text-muted-foreground">
+                        {task.command}
                       </TableCell>
                     </TableRow>
                   ))}

@@ -28,8 +28,22 @@ stable release exists yet.
   installers predate it.
 - Dashboard with project health, diagnostics, Git state, and editor activity.
 - Git view with branch synchronization, file-level staged and worktree states,
-  and a bounded recent-commit sample. Git remains read-only; staging and
-  committing stay in the IDE or terminal.
+  a bounded recent-commit sample, and on-demand unified diffs for staged,
+  unstaged, and untracked files (bounded to 256 KiB per section with binary and
+  truncation indicators). Diff and source previews are read-only, default to
+  diff for changed files, show staged/unstaged badges, and offer a read-only
+  Source toggle, Back/Close navigation, and Open in editor. Git is
+  inspection-only and says so; staging, committing, branch switching, and
+  history changes stay in the IDE or terminal.
+- Open diagnostics, previews, changed files, and Git rows in a detected
+  VS Code-family editor with fixed arguments: diagnostics use
+  `--reuse-window --goto <abs>:line:column` and file-only opens use
+  `--reuse-window <abs>`. Paths are validated inside the registered project root
+  (including deleted files via an existing ancestor; traversal, symlink escapes,
+  and sensitive paths are rejected). If no editor CLI launches, the app falls
+  back to revealing the location in the OS file manager; if that also fails, the
+  frontend copies the absolute `path:line:column` (or path) to the clipboard and
+  shows an error toast.
 - Environment profiles compare declared Node.js, npm, pnpm/Yarn/Bun, Python,
   Rust, Go, and Docker requirements with locally installed versions. Results
   are advisory; no installation, upgrade, or version switching is performed.
@@ -105,11 +119,18 @@ stable release exists yet.
   Result snapshots can be exported as CSV or versioned
   `developaa.database.result` v1 JSON to a new file without connection or query
   metadata. Writes and migrations are not implemented.
-- Service lifecycle reliability: one managed process per project script,
-  restart that stops the previous process tree before relaunching the declared
-  script, 8 KiB output line bounds with a truncation marker, session-only recent
-  exits with exit code or signal, and listener health derived from tracked
-  process liveness plus exact-PID local TCP listener correlation. Service output
+- Runnable task discovery and service lifecycle reliability: detect the
+  package manager from `packageManager` or lockfiles and discover package
+  scripts, Cargo, Go, Make, and Composer tasks. Task ids are revalidated against
+  a freshly discovered catalog and launched with fixed argument lists and no
+  shell. One managed process per project task, restart stops the previous
+  process tree before relaunching the same task, 8 KiB output line bounds with a
+  truncation marker, session-only recent exits with exit code or signal, a
+  global Services view with a running/failed status-bar indicator, and listener
+  health derived from tracked process liveness plus descendant-process TCP
+  listener attribution (falling back to exact-PID when parent data is
+  unavailable). Stop, project removal, and app exit terminate managed process
+  trees. Service output
   remains in memory by default; opt-in local persistence stores sanitized output
   as bounded per-workspace JSONL files (500 lines and 256 KiB retained per
   workspace, compacted at twice the limit, 8 KiB line cap) in local app data,
@@ -130,19 +151,21 @@ stable release exists yet.
   results session-only. Listing and controls contact the configured Docker
   daemon/context, which may be remote. Container logs, `exec`/`rm`, and Compose
   launch remain unimplemented.
-- Cross-project search over registered project metadata, bounded diagnostics,
-  declared and resolved dependencies, local TCP listening ports, and desktop
-  actions. The index is assembled on demand in the desktop host with project,
-  diagnostic, dependency, port, and field-size limits; truncation, unavailable
-  projects, and inspection failures are reported instead of hidden. Source
-  files are not indexed, nothing is uploaded or persisted, and results link
-  back to registered projects or run existing desktop actions.
+- Metadata search (labeled "Metadata Search"; formerly "Cross-Project Search")
+  over registered project metadata, bounded diagnostics, declared and resolved
+  dependencies, local TCP listening ports, and desktop actions. The index is
+  assembled on demand in the desktop host with project, diagnostic, dependency,
+  port, and field-size limits; truncation, unavailable projects, and inspection
+  failures are reported instead of hidden. Source files are not indexed, the UI
+  states that source files are not indexed and this is not full-text source
+  search, nothing is uploaded or persisted, and results link back to registered
+  projects or run existing desktop actions.
 - IDE diagnostics through the authenticated VS Code connector, normalized and
   grouped by project, severity, file, and rule.
-- Environment, dependency, npm script, service, listening-port, and HTTP
+- Environment, dependency, project task, service, listening-port, and HTTP
   inspection.
-- Read-only source preview scoped to registered project roots, with a sensitive
-  and build-output deny list.
+- Read-only source and diff preview scoped to registered project roots, with a
+  sensitive and build-output deny list.
 - Bounded local security scan for private keys, likely credentials, cloud
   credential markers, and disabled TLS verification.
 - Local application logs with a sanitized, review-before-save export. Redaction

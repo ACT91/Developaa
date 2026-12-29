@@ -160,10 +160,12 @@ registered workspace and does not read installed packages or contact registries.
 `dependencies/installed` additionally runs the local npm-only installed-state
 metadata check under the canonical registered root: bounded
 `node_modules/<package>/package.json` reads, symlink/reparse-point rejection, no
-network, and no writes. `environment/inspect` reads root-level manifests and
-version files and runs fixed version probes against the engine host's ambient
-`PATH`; `environment/tools` runs only the default fixed version probes. Neither
-installs or switches tools. `ports/list` collects local TCP listeners with
+network, and no writes. `environment/inspect` reads root-level manifests,
+discovers runnable project tasks (package scripts with the package manager
+detected from `packageManager`/lockfiles, Cargo, Go, Make, and Composer
+metadata without executing them), and runs fixed version probes against the
+engine host's ambient `PATH`; `environment/tools` runs only the default fixed
+version probes. Neither installs, switches, or launches tools. `ports/list` collects local TCP listeners with
 `netstat`/`tasklist` or `lsof`/`ss` and returns them sorted by port, address, and
 PID. The raw IPC result contains no desktop managed-service annotations
 (`workspaceId` and `script`); those are added only inside the desktop host.
@@ -174,9 +176,11 @@ credential-store values. `database/get` returns the workspace's saved
 connection profiles (without passwords) and bounded query history, including
 the stored SQL text; errors are redacted, and no result rows or resolved
 connection URLs are returned. `services/list` returns the set of desktop-managed
-npm script processes currently tracked by the engine host as sorted
+project task processes currently tracked by the engine host as sorted
 `ManagedServiceInfo` entries (`pid`, `workspaceId`, `script`, `startedAt`,
-`state`). The desktop provides this in-memory session snapshot; a headless
+`state`), where `script` carries the validated task id (for example a package
+script name or a `cargo:run`/`go:test`-style native task id). The desktop
+provides this in-memory session snapshot; a headless
 `developaa-daemon` has no service map and returns an empty list. It does not
 reap processes, refresh service state, capture output, or emit service events.
 All eight methods are read-only and make no network requests; none can mutate

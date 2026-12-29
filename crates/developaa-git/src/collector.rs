@@ -1,10 +1,18 @@
 use std::collections::BTreeMap;
-use std::path::Path;
-use std::process::Command;
+use std::io::Read;
+use std::path::{Component, Path};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
-use developaa_protocol::types::{now, GitChangedFile, GitCommit, GitStatus};
+use developaa_protocol::types::{
+    now, GitChangedFile, GitCommit, GitDiffSection, GitFileDiff, GitStatus,
+};
 
 use crate::error::{Error, Result};
+
+/// Upper bound for each staged, unstaged, or untracked diff section.
+pub const MAX_DIFF_BYTES: usize = 256 * 1024;
+const DIFF_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Collect git status using the developer's installed git binary. This keeps
 /// Developaa aligned with the repository state the developer actually sees
@@ -225,6 +233,280 @@ fn changed_path(kind: &str, fields: &[&str], line: &str) -> Option<String> {
     }
 }
 
+/// Normalize and validate a relative path inside a repository before passing
+/// it to git or exposing it to the UI. Paths with parent traversal, absolute
+/// prefixes, drive prefixes, or NUL bytes are rejected.
+pub fn validate_diff_path(relative: &str) -> Result<String> {
+    let trimmed = relative.trim();
+    let invalid = || Error::InvalidPath("path must stay inside the repository root".into());
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err(invalid());
+    }
+    let path = Path::new(trimmed);
+    if path.is_absolute() {
+        return Err(invalid());
+    }
+    for component in path.components() {
+        if !matches!(component, Component::Normal(_)) {
+            return Err(invalid());
+        }
+    }
+    Ok(trimmed.replace('\\', "/"))
+}
+
+fn ensure_contained(root: &Path, relative: &str) -> Result<()> {
+    let canonical_root = root.canonicalize()?;
+    let candidate = canonical_root.join(relative);
+    let mut existing = Some(candidate.as_path());
+    while let Some(path) = existing {
+        if path.exists() {
+            let canonical = path.canonicalize()?;
+            if !canonical.starts_with(&canonical_root) {
+                return Err(Error::InvalidPath(
+                    "path resolves outside the repository root".into(),
+                ));
+            }
+            return Ok(());
+        }
+        if path == canonical_root {
+            break;
+        }
+        existing = path.parent();
+    }
+    Err(Error::InvalidPath(
+        "path could not be resolved inside the repository root".into(),
+    ))
+}
+
+struct GitProcessOutput {
+    code: Option<i32>,
+    success: bool,
+    stdout: Vec<u8>,
+    stdout_truncated: bool,
+    stderr: Vec<u8>,
+    timed_out: bool,
+}
+
+fn run_git_bounded(root: &Path, args: &[&str], limit: usize) -> Result<GitProcessOutput> {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(root)
+        .arg("--no-pager")
+        .arg("--literal-pathspecs")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    let mut stdout_pipe = child
+        .stdout
+        .take()
+        .ok_or_else(|| Error::Command("git did not expose stdout".into()))?;
+    let stderr_pipe = child
+        .stderr
+        .take()
+        .ok_or_else(|| Error::Command("git did not expose stderr".into()))?;
+
+    let (stdout_tx, stdout_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buffer = Vec::new();
+        let mut truncated = false;
+        let mut chunk = [0u8; 8192];
+        loop {
+            match stdout_pipe.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => {
+                    let remaining = limit.saturating_sub(buffer.len());
+                    if read > remaining {
+                        buffer.extend_from_slice(&chunk[..remaining]);
+                        truncated = true;
+                        break;
+                    }
+                    buffer.extend_from_slice(&chunk[..read]);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        let _ = stdout_tx.send((buffer, truncated));
+    });
+    let (stderr_tx, stderr_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buffer = Vec::new();
+        let _ = stderr_pipe.take(64 * 1024).read_to_end(&mut buffer);
+        let _ = stderr_tx.send(buffer);
+    });
+
+    let deadline = Instant::now() + DIFF_TIMEOUT;
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    timed_out = true;
+                    break None;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let (stdout, stdout_truncated) = stdout_rx
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap_or_default();
+    let stderr = stderr_rx
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap_or_default();
+    Ok(GitProcessOutput {
+        code: status.and_then(|status| status.code()),
+        success: status.is_some_and(|status| status.success()),
+        stdout,
+        stdout_truncated,
+        stderr,
+        timed_out,
+    })
+}
+
+fn git_diff_output(root: &Path, args: &[&str], allow_diff_exit: bool) -> Result<(String, bool)> {
+    let output = run_git_bounded(root, args, MAX_DIFF_BYTES)?;
+    if output.timed_out {
+        return Err(Error::Command(
+            "git timed out while collecting a diff".into(),
+        ));
+    }
+    let accepted = output.success || (allow_diff_exit && output.code == Some(1));
+    if !accepted && !output.stdout_truncated {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim();
+        return Err(Error::Command(if detail.is_empty() {
+            format!("git diff exited with status {:?}", output.code)
+        } else {
+            detail.to_string()
+        }));
+    }
+    Ok((
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        output.stdout_truncated,
+    ))
+}
+
+fn diff_looks_binary(text: &str) -> bool {
+    text.lines()
+        .any(|line| line.starts_with("Binary files ") || line == "GIT binary patch")
+}
+
+/// Collect bounded read-only unified diffs for one changed file. Staged and
+/// unstaged changes are collected separately, and untracked files are compared
+/// against the platform null device. Only fixed git arguments are used and
+/// paths are validated and confined to the repository root.
+pub fn collect_file_diff(root: &Path, relative: &str) -> Result<GitFileDiff> {
+    let path = validate_diff_path(relative)?;
+    ensure_contained(root, &path)?;
+    let status = collect_status(root)?;
+    if !status.is_repository {
+        return Err(Error::Command(
+            "this workspace is not a git repository".into(),
+        ));
+    }
+    let detail = status
+        .changed_file_details
+        .iter()
+        .find(|file| file.path == path)
+        .cloned();
+    let previous_path = detail.as_ref().and_then(|file| file.previous_path.clone());
+    let mut sections = Vec::new();
+    let mut binary = false;
+
+    if let Some(detail) = detail.as_ref() {
+        if detail.untracked {
+            let null_device = if cfg!(windows) { "NUL" } else { "/dev/null" };
+            let args = [
+                "diff",
+                "--no-index",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--unified=3",
+                "--",
+                null_device,
+                path.as_str(),
+            ];
+            let (diff, truncated) = git_diff_output(root, &args, true)?;
+            binary |= diff_looks_binary(&diff);
+            sections.push(GitDiffSection {
+                kind: "untracked".into(),
+                diff,
+                truncated,
+            });
+        } else {
+            let previous = previous_path.as_deref().filter(|value| !value.is_empty());
+            if detail.index_status != "." {
+                let mut args = vec![
+                    "diff",
+                    "--cached",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--unified=3",
+                    "--",
+                ];
+                if let Some(previous) = previous {
+                    if previous != path {
+                        args.push(previous);
+                    }
+                }
+                args.push(path.as_str());
+                let (diff, truncated) = git_diff_output(root, &args, false)?;
+                binary |= diff_looks_binary(&diff);
+                sections.push(GitDiffSection {
+                    kind: "staged".into(),
+                    diff,
+                    truncated,
+                });
+            }
+            if detail.worktree_status != "." {
+                let mut args = vec![
+                    "diff",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--unified=3",
+                    "--",
+                ];
+                if let Some(previous) = previous {
+                    if previous != path {
+                        args.push(previous);
+                    }
+                }
+                args.push(path.as_str());
+                let (diff, truncated) = git_diff_output(root, &args, false)?;
+                binary |= diff_looks_binary(&diff);
+                sections.push(GitDiffSection {
+                    kind: "unstaged".into(),
+                    diff,
+                    truncated,
+                });
+            }
+        }
+    }
+
+    Ok(GitFileDiff {
+        path,
+        previous_path,
+        sections,
+        binary,
+        collected_at: now(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,5 +588,145 @@ mod tests {
     fn handles_detached_head() {
         let status = parse_status("# branch.head (detached)\n");
         assert!(status.branch.is_none());
+    }
+
+    fn git_available() -> bool {
+        Command::new("git")
+            .arg("--version")
+            .output()
+            .map(|output| output.status.success())
+            .unwrap_or(false)
+    }
+
+    fn run_git(root: &Path, args: &[&str]) -> bool {
+        Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .output()
+            .map(|output| output.status.success())
+            .unwrap_or(false)
+    }
+
+    fn init_repo(root: &Path) {
+        assert!(run_git(root, &["init", "-q"]));
+        assert!(run_git(root, &["config", "user.email", "test@example.com"]));
+        assert!(run_git(root, &["config", "user.name", "Developaa Test"]));
+        assert!(run_git(root, &["config", "core.autocrlf", "false"]));
+    }
+
+    #[test]
+    fn validates_relative_diff_paths() {
+        assert!(validate_diff_path("").is_err());
+        assert!(validate_diff_path("../outside.txt").is_err());
+        assert!(validate_diff_path("src/../escape.ts").is_err());
+        assert!(validate_diff_path("src/\0bad.ts").is_err());
+        assert!(validate_diff_path("/etc/passwd").is_err());
+        assert_eq!(validate_diff_path("src/app.ts").unwrap(), "src/app.ts");
+        assert_eq!(validate_diff_path("src\\app.ts").unwrap(), "src/app.ts");
+        #[cfg(windows)]
+        assert!(validate_diff_path("C:\\Windows\\win.ini").is_err());
+    }
+
+    #[test]
+    fn collects_staged_and_unstaged_diffs() {
+        if !git_available() {
+            return;
+        }
+        let directory = tempfile::tempdir().expect("tempdir");
+        let root = directory.path();
+        init_repo(root);
+        std::fs::create_dir_all(root.join("src")).expect("create src");
+        std::fs::write(
+            root.join("src/app.ts"),
+            "const value = 1;\nconst other = 2;\n",
+        )
+        .expect("write base file");
+        assert!(run_git(root, &["add", "."]));
+        assert!(run_git(root, &["commit", "-qm", "initial"]));
+
+        std::fs::write(
+            root.join("src/app.ts"),
+            "const value = 10;\nconst other = 2;\n",
+        )
+        .expect("write staged change");
+        assert!(run_git(root, &["add", "src/app.ts"]));
+        std::fs::write(
+            root.join("src/app.ts"),
+            "const value = 10;\nconst other = 20;\n",
+        )
+        .expect("write unstaged change");
+
+        let diff = collect_file_diff(root, "src/app.ts").expect("collect diff");
+        assert_eq!(diff.path, "src/app.ts");
+        assert!(!diff.binary);
+        assert_eq!(diff.sections.len(), 2);
+        let staged = diff
+            .sections
+            .iter()
+            .find(|section| section.kind == "staged")
+            .expect("staged section");
+        assert!(staged.diff.contains("-const value = 1;"));
+        assert!(staged.diff.contains("+const value = 10;"));
+        assert!(!staged.truncated);
+        let unstaged = diff
+            .sections
+            .iter()
+            .find(|section| section.kind == "unstaged")
+            .expect("unstaged section");
+        assert!(unstaged.diff.contains("-const other = 2;"));
+        assert!(unstaged.diff.contains("+const other = 20;"));
+        assert!(!unstaged.truncated);
+
+        for unsafe_path in ["../outside.txt", "/etc/passwd", "src/../../escape.ts"] {
+            assert!(
+                collect_file_diff(root, unsafe_path).is_err(),
+                "unsafe path should be rejected: {unsafe_path}"
+            );
+        }
+    }
+
+    #[test]
+    fn collects_untracked_and_binary_diffs() {
+        if !git_available() {
+            return;
+        }
+        let directory = tempfile::tempdir().expect("tempdir");
+        let root = directory.path();
+        init_repo(root);
+        std::fs::write(root.join("notes.txt"), "hello\nworld\n").expect("write untracked");
+        let diff = collect_file_diff(root, "notes.txt").expect("untracked diff");
+        assert_eq!(diff.sections.len(), 1);
+        assert_eq!(diff.sections[0].kind, "untracked");
+        assert!(diff.sections[0].diff.contains("+hello"));
+        assert!(diff.sections[0].diff.contains("+world"));
+        assert!(!diff.sections[0].truncated);
+        assert!(!diff.binary);
+
+        std::fs::write(root.join("image.bin"), b"\0\x01\x02binary").expect("write binary");
+        let binary = collect_file_diff(root, "image.bin").expect("binary diff");
+        assert!(binary.binary);
+        assert_eq!(binary.sections.len(), 1);
+        assert_eq!(binary.sections[0].kind, "untracked");
+    }
+
+    #[test]
+    fn truncates_large_diffs_at_the_section_limit() {
+        if !git_available() {
+            return;
+        }
+        let directory = tempfile::tempdir().expect("tempdir");
+        let root = directory.path();
+        init_repo(root);
+        let mut content = String::with_capacity(MAX_DIFF_BYTES + 4_096);
+        while content.len() < MAX_DIFF_BYTES + 4_096 {
+            content.push_str("0123456789abcdef0123456789abcdef\n");
+        }
+        std::fs::write(root.join("large.txt"), content).expect("write large file");
+        let diff = collect_file_diff(root, "large.txt").expect("large diff");
+        let section = &diff.sections[0];
+        assert!(section.truncated);
+        assert!(!section.diff.is_empty());
+        assert!(section.diff.len() <= MAX_DIFF_BYTES);
     }
 }

@@ -364,10 +364,10 @@ export default function App() {
     },
     {
       id: "go.search",
-      label: "Open Cross-Project Search",
+      label: "Open Metadata Search",
       detail: "Search",
       keywords:
-        "find global metadata diagnostics dependencies packages ports actions",
+        "find workspace metadata diagnostics dependencies packages ports actions index",
       run: () => navigate({ name: "search" }),
     },
     {
@@ -689,6 +689,7 @@ export default function App() {
         lastUpdated={lastUpdated}
         onOpenGit={() => navigate({ name: "git" })}
         onOpenDiagnostics={() => navigate({ name: "diagnostics" })}
+        onOpenServices={() => navigate({ name: "services" })}
         onOpenSettings={() => navigate({ name: "settings" })}
       />
 

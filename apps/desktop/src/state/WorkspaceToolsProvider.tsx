@@ -38,7 +38,8 @@ interface WorkspaceToolsValue {
   restartService: (pid: number) => Promise<number>;
   stopService: (pid: number) => Promise<void>;
   dismissOrphanedService: (pid: number) => Promise<void>;
-  clearLogs: () => void;
+  clearLogs: (workspaceId?: string) => void;
+  clearServiceExits: (workspaceId?: string) => void;
   refreshServices: () => Promise<void>;
   ports: ListeningPort[];
   portsLoading: boolean;
@@ -220,6 +221,7 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
             setServiceExits((current) =>
               [exit, ...current].slice(0, MAX_SERVICE_EXITS)
             );
+            void refreshPorts();
             return;
           }
           setLogs((current) => {
@@ -227,6 +229,8 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
               ...current,
               {
                 pid: payload.pid,
+                workspaceId: payload.workspaceId,
+                script: payload.script,
                 stream: payload.stream,
                 line: payload.line,
                 at: new Date().toISOString(),
@@ -250,7 +254,7 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
       disposed = true;
       unlisten?.();
     };
-  }, [api]);
+  }, [api, refreshPorts]);
 
   const startService = useCallback(
     async (workspaceId: string, script: string) => {
@@ -323,7 +327,21 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
     [api]
   );
 
-  const clearLogs = useCallback(() => setLogs([]), []);
+  const clearLogs = useCallback((workspaceId?: string) => {
+    setLogs((current) =>
+      workspaceId
+        ? current.filter((line) => line.workspaceId !== workspaceId)
+        : []
+    );
+  }, []);
+
+  const clearServiceExits = useCallback((workspaceId?: string) => {
+    setServiceExits((current) =>
+      workspaceId
+        ? current.filter((exit) => exit.workspaceId !== workspaceId)
+        : []
+    );
+  }, []);
 
   const value = useMemo<WorkspaceToolsValue>(
     () => ({
@@ -339,6 +357,7 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
       stopService,
       dismissOrphanedService,
       clearLogs,
+      clearServiceExits,
       refreshServices,
       ports,
       portsLoading,
@@ -358,6 +377,7 @@ export function WorkspaceToolsProvider({ children }: { children: ReactNode }) {
       stopService,
       dismissOrphanedService,
       clearLogs,
+      clearServiceExits,
       refreshServices,
       ports,
       portsLoading,
