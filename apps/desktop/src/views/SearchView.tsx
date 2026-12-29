@@ -391,12 +391,12 @@ export function SearchView({
       <header className="mb-3 flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-[15px] font-semibold tracking-tight">
-            Cross-project search
+            Workspace metadata search
           </h1>
           <p className="mt-0.5 max-w-3xl text-[11px] leading-relaxed text-muted-foreground">
-            Find project metadata, diagnostics, declared and resolved
+            Search project metadata, diagnostics, declared and resolved
             dependencies, listening ports, and actions in one place. Source
-            files are not indexed.
+            files are not indexed; this is not full-text source search.
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -510,7 +510,7 @@ export function SearchView({
             value={query}
             onChange={(event) => onQuery(event.target.value)}
             placeholder="Filter projects, diagnostics, dependencies, ports, and actions…"
-            aria-label="Filter cross-project index"
+            aria-label="Filter metadata index"
             autoFocus
             className="h-full min-w-0 flex-1 px-0 text-[11px] text-foreground placeholder:text-faint"
           />
@@ -577,7 +577,7 @@ export function SearchView({
 
       {loading && !index ? (
         <Panel>
-          <LoadingState label="Building the local cross-project index…" />
+          <LoadingState label="Building the local metadata index…" />
         </Panel>
       ) : !index ? (
         <Panel>
@@ -587,7 +587,7 @@ export function SearchView({
             description={
               live
                 ? "Use Refresh index to try again."
-                : "Cross-project search runs in the desktop application using local project data."
+                : "Metadata search runs in the desktop application using local project data. Source files are not indexed."
             }
           />
         </Panel>

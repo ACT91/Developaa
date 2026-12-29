@@ -166,6 +166,29 @@ pub struct GitStatus {
     pub collected_at: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitDiffSection {
+    /// `staged`, `unstaged`, or `untracked`.
+    pub kind: String,
+    pub diff: String,
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitFileDiff {
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_path: Option<String>,
+    #[serde(default)]
+    pub sections: Vec<GitDiffSection>,
+    #[serde(default)]
+    pub binary: bool,
+    pub collected_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct EditorActivity {
@@ -309,7 +332,7 @@ pub enum ManagedServiceState {
     Orphaned,
 }
 
-/// Session-scoped desktop-managed project script process metadata.
+/// Session-scoped desktop-managed project task process metadata.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ManagedServiceInfo {

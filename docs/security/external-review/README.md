@@ -23,7 +23,8 @@ The hardening roadmap in the [product direction](../../product/vision.md)
 requires an independent security review before Developaa can call its release
 baseline complete. The current [review record](../review.md) is a maintainer
 self-review. The project is a local-first desktop application that reads project
-files, runs project scripts, opens local network connections, inspects
+files, runs discovered project tasks, opens validated locations in an editor CLI
+or file manager, opens local network connections, inspects
 PostgreSQL, MySQL, and SQLite databases, and hosts local WebAssembly plugins, so
 the review should focus on boundary crossings rather than generic web-application
 checklists.
@@ -43,13 +44,19 @@ In scope:
   negotiation, capability checks, structured error handling, rate-limit retry,
   bounded buffering, and reconnect behavior, plus the local connector
   conformance kit;
-- the source viewer, security scanner, dependency inventory, explicit local npm
-  installed-state metadata check, environment probes, explicit
+- the source viewer, bounded read-only Git diff preview, editor/file-manager
+  location handoff with clipboard fallback, security scanner, dependency
+  inventory, explicit local npm
+  installed-state metadata check, environment probes and project task
+  discovery, explicit
   npm/crates.io/PyPI/Packagist latest-release and OSV.dev dependency lookups,
-  port inspection, HTTP inspector, API collections/environments/history and API
+  port inspection with managed-process-tree attribution and validated loopback
+  open-in-browser, HTTP inspector, API collections/environments/history and API
   and database OS credential-store secret handling, the read-only PostgreSQL,
   MySQL, and SQLite database inspector, and import/export boundaries;
-- managed project-script launch and process-tree termination;
+- managed project-task launch (package-manager scripts and native Cargo/Go/Make/
+  Composer adapters validated against a fresh catalog with fixed arguments and
+  no shell) and process-tree termination;
 - application-log, plugin-audit, dependency-SBOM, API metadata, and database
   result export;
 - local plugin package validation, signing, local signer pinning, explicit
@@ -69,7 +76,7 @@ Out of scope:
   chosen to trust;
 - the intentional ability to send HTTP requests to localhost and private
   networks;
-- running project scripts, which is equivalent to running project code in a
+- running project tasks, which is equivalent to running project code in a
   terminal;
 - the unimplemented auto-updater and marketplace;
 - macOS signing and notarization, which require a paid Apple Developer Program
@@ -103,10 +110,11 @@ Developaa has five trust zones:
 3. **Local IPC peers.** The VS Code connector, the read-only task-oriented CLI,
    and local IPC clients authenticate with a per-run token stored in a user-only
    runtime file.
-4. **Project and plugin content.** Source files, manifests, `package.json`
-   scripts, and `.dap` plugin packages. Project content is untrusted until the
-   developer acts on it; project scripts are explicitly trusted when launched.
-   Plugin guests are untrusted WASM.
+4. **Project and plugin content.** Source files, manifests, project task
+   definitions (`package.json` scripts, `Cargo.toml`, `go.mod`, `Makefile`,
+   `composer.json`), and `.dap` plugin packages. Project content is untrusted
+   until the developer acts on it; project tasks are explicitly trusted when
+   launched. Plugin guests are untrusted WASM.
 5. **Network peers.** HTTP servers and PostgreSQL and MySQL servers. Responses,
    rows, and errors are untrusted input. Local SQLite database files are
    untrusted local input opened read-only.
@@ -163,13 +171,18 @@ after dependency fetching.
 Ranked by expected risk:
 
 1. **Webview-to-Rust boundary.** Can a compromised or buggy webview invoke a
-   command with a path, URL, query, script name, plugin package, or export
-   destination that crosses a boundary? All 57 commands are listed in
-   [attack-surface.md](attack-surface.md). For `build_workspace_index`, check
+   command with a path, URL, query, task id, plugin package, or export
+   destination that crosses a boundary? The Tauri command surface is listed in
+   [attack-surface.md](attack-surface.md). For `build_workspace_index`
+   (Metadata Search), check
    that indexing stays bounded, local, in-memory, and metadata-only with no
-   source file reads or network access, and reports truncation and failures.
-2. **File access and export writes.** `read_project_source` must stay inside a
-   registered root and reject sensitive files. `check_dependency_installed_state`
+   source file reads or network access, reports truncation and failures, and is
+   labeled as not full-text source search.
+2. **File access and export writes.** `read_project_source`, `read_project_diff`,
+   and `open_project_location` must stay inside a registered root and reject
+   sensitive files; diff collection and open-location use fixed arguments
+   without a shell, and open-location only falls back to the OS file manager or
+   clipboard copy of the absolute location. `check_dependency_installed_state`
    must read only `package.json` metadata under the registered root's
    `node_modules` without following symlinks or reparse points, stay within the
    package/file/byte caps, and perform no network access or writes. `export_logs`,
@@ -177,9 +190,14 @@ Ranked by expected risk:
    `export_database_result` must not overwrite existing files or write inside
    application data; `import_api_workspace` reads a bounded 32 MB import file.
    Check symlink/reparse behavior and time-of-check versus time-of-use.
-3. **Command and process execution.** `start_project_script` accepts only a
-   script declared in the project's `package.json`; check argument injection,
-   shell behavior on Windows, process-tree termination, and output handling.
+3. **Command and process execution.** `start_project_script` and
+   `restart_project_script` accept only a task id from a freshly discovered
+   project catalog (package scripts through the detected npm/pnpm/Yarn/Bun
+   manager, plus Cargo, Go, validated Make, and validated Composer adapters);
+   check task revalidation, fixed-argument construction without shell
+   interpolation, Makefile/Composer parsing bounds, process-tree termination on
+   stop/project removal/app exit, port attribution to descendants with exact-PID
+   fallback, `open_service_url` loopback-only validation, and output handling.
    `list_containers` accepts no input; check that its `docker ps` arguments stay
    fixed with no shell, timeout/output bounds hold, listing stays separate from
    lifecycle actions, and Compose attribution requires an exact canonicalized
@@ -224,7 +242,9 @@ Ranked by expected risk:
    managed-service port annotations; check that `api/get`/`database/get` never
    return secret values or passwords, CLI output clears API secret values and
    re-redacts history URLs/errors, `services/list` is empty on a headless daemon
-   and never reaps or streams output, and `open` only launches the OS file
+   and never reaps or streams output (`script` carries the validated task id),
+   `environment/inspect` only discovers task metadata without executing tasks,
+   and `open` only launches the OS file
    manager for an existing registered directory without a shell; plugin
    subcommands must keep their existing local lifecycle behavior and reject
    `--json`.
@@ -281,7 +301,7 @@ treated as new findings unless the reviewer can show a boundary crossing:
   within the registered root; Cargo, Python, and Composer installed state,
   hoisted workspace or pnpm symlink layouts, Yarn Plug'n'Play, declared-range
   compatibility, advisories, and fixes are not checked;
-- project scripts run with the developer's privileges and are not sandboxed;
+- project tasks run with the developer's privileges and are not sandboxed;
 - container inspection and confirmed lifecycle controls contact the Docker
   daemon/context configured in the developer's Docker CLI (which may be remote)
   and display daemon-provided container fields and Compose labels as untrusted

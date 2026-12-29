@@ -84,6 +84,13 @@ export function GitView({ query, onOpenProject }: GitViewProps) {
         ]}
       />
 
+      <div className="git-readonly-note mb-3 rounded-lg border border-line bg-raised/50 px-3 py-2 text-[10.5px] leading-relaxed text-muted-foreground">
+        <span className="font-medium text-foreground">Inspection only.</span>{" "}
+        Open a repository to inspect changed files and their diffs. Staging,
+        committing, switching branches, and pushing stay in your IDE or
+        terminal.
+      </div>
+
       <Panel title="Repositories" meta={`${projects.length} tracked`} flush>
         {projects.length === 0 ? (
           <EmptyState

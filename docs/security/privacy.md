@@ -6,21 +6,25 @@ no background upload of workspace data. Its implemented data paths are:
 1. **IDE metadata collection.** The VS Code, JetBrains, and Neovim connectors
    send project metadata to the local engine over an authenticated local socket.
    They never send source contents.
-2. **Local repository and process inspection.** Git state is collected by
-   running the developer's installed git executable in a registered project
-   root. Dependency inventory reads supported manifests and lockfiles at that
-   root, and an explicit local npm installed-state check reads
+2. **Local repository and process inspection.** Git state and on-demand diffs
+   are collected by running the developer's installed git executable in a
+   registered project root. Dependency inventory reads supported manifests and
+   lockfiles at that root, and an explicit local npm installed-state check reads
    `node_modules/<package>/package.json` metadata at that root. Listening port
    inspection reads the operating system's TCP listener
    and process tables. None of these paths contacts a remote service. Docker
    container inspection and confirmed start/stop/restart controls are separate
    explicit actions that ask the developer's configured Docker CLI/daemon, as
    described below.
-3. **Desktop source viewing.** The read-only Monaco viewer reads one local source
-   file on demand. The file must be inside a registered project root, and its
-   contents are never persisted or uploaded.
+3. **Desktop source viewing and editor handoff.** The read-only Monaco viewer
+   reads one local source file on demand, and an on-demand diff runs the local
+   git executable for one path. Both must stay inside a registered project root,
+   and their contents are never persisted or uploaded. Open-in-editor launches a
+   detected local editor CLI (or the OS file manager as fallback) with fixed
+   arguments for a validated project location; if both launches fail, the
+   desktop frontend copies the absolute location to the local clipboard.
 4. **Desktop and CLI tool actions.** Environment probes, dependency
-   installed-state metadata checks, npm script launch, explicit HTTP health
+   installed-state metadata checks, project task launch, explicit HTTP health
    probes, container inspection and confirmed start/stop/restart controls, HTTP
    requests, PostgreSQL, MySQL, and SQLite schema inspection and queries, and the
    pattern-based security scan run only when the developer explicitly invokes
@@ -48,12 +52,13 @@ no background upload of workspace data. Its implemented data paths are:
    lockfile entries are sent to the fixed `api.osv.dev` endpoint described
    below. Project names, paths, file contents, and the SBOM are not sent, and
    results are session-scoped.
-7. **Cross-project search.** Opening or refreshing the desktop search view
+7. **Metadata search.** Opening or refreshing the desktop Metadata Search view
    assembles a bounded in-memory index from existing project metadata and
    diagnostics, the supported manifests and lockfiles read by the dependency
    inventory for at most 50 available projects, and the local TCP listener
-   table. It never reads source files, never persists the index, and contacts no
-   network service.
+   table. It never reads source files (the UI states source files are not
+   indexed and this is not full-text source search), never persists the index,
+   and contacts no network service.
 8. **Explicit manual update check and download.** Clicking **Check for updates**
    in Settings makes one HTTPS request to the fixed GitHub release list for
    `ACT91/Developaa`; if a newer supported release exists, it also reads that
@@ -114,12 +119,13 @@ no API for reading source buffers and do not receive source text from the
 desktop viewer. The runtime token is used only for the `initialize` handshake
 and is never logged, printed, or persisted by a connector.
 
-## Desktop read-only source viewer
+## Desktop read-only source and diff viewer
 
-The desktop includes a read-only Monaco source viewer. The only path that reads
-source contents is the scoped `read_project_source` Tauri command. The command
-is not exposed over JSON-RPC and is not available to the VS Code, JetBrains, or
-Neovim connectors.
+The desktop includes a read-only Monaco source viewer and diff preview. Source
+contents are read only by the scoped `read_project_source` and
+`read_project_diff` Tauri commands (diff mode runs the local git executable for
+one path). The commands are not exposed over JSON-RPC and are not available to
+the VS Code, JetBrains, or Neovim connectors.
 
 ### Access model
 
@@ -166,6 +172,30 @@ plugin runtime is not a complete process-level sandbox and has not received an
 independent external security review. The
 [reviewer packet](external-review/README.md) is prepared, but no reviewer has
 completed a report.
+
+### Editor handoff and diff previews
+
+Open-in-editor is an explicit local action. The desktop validates the requested
+relative path inside a registered project root, allowing a deleted file through
+its nearest existing ancestor while rejecting absolute paths, `..` traversal,
+NUL bytes, symlink/reparse-point escapes, and sensitive files. It then runs the
+selected VS Code-family CLI (from fixed candidate names and PATH/standard
+locations) with fixed arguments and no shell: `--reuse-window --goto
+<abs>:line:column` when a line is provided, or `--reuse-window <abs>` otherwise.
+If the CLI cannot launch, the desktop falls back to revealing the location in
+the OS file manager; if that also fails it returns an error and the frontend
+copies the absolute `path:line:column` (or path) to the local clipboard. The
+clipboard copy stays on the local machine and is never uploaded or persisted by
+Developaa.
+
+Diff previews run only on explicit request for one validated project path. The
+desktop runs the local git executable without a shell to collect staged
+(`diff --cached`), unstaged, and untracked (`diff --no-index`) unified sections,
+each bounded to 256 KiB with a 15-second timeout and binary/truncation flags.
+Sensitive and escaping paths are rejected using the same containment rules.
+Diff text is returned to the webview only for display and is not written to
+Sled, logs, or any project record; the command performs no Git writes.
+
 ## Desktop local tools
 
 These workflows are separate from IDE metadata collection. Each runs on the
@@ -178,12 +208,16 @@ registered or refreshed.
 ### Environment inspection
 
 For a selected registered workspace, the desktop and the local IPC
-`environment/inspect` method read recognised manifest files and `package.json`
-scripts to report declared tooling. They also execute fixed version probes for
+`environment/inspect` method read recognised manifest files and discover
+runnable tasks (package scripts with the package manager detected from
+`packageManager` or lockfiles, Cargo, Go, Make, and Composer) to report declared
+tooling. They also execute fixed version probes for
 Git, Node.js, npm, Python, Rust, and Docker; the IPC `environment/tools` method
 runs only the default probes. These paths share the read-only
 `developaa-environment` crate with the desktop. They do not read `.env` files or
-credentials, and they do not install or switch runtimes. Probe results are
+credentials, and they do not install or switch runtimes. Task discovery only
+reads manifests and target/script names; launching a task is the separate
+service-management action described below. Probe and task-discovery results are
 session-scoped and are not persisted.
 
 ### Dependency inventory
@@ -313,21 +347,30 @@ The desktop and the local IPC `ports/list` method ask the operating system for
 listening TCP sockets through the shared `developaa-environment` collector:
 `netstat` and `tasklist` on Windows, with `lsof` or `ss` as fallbacks on
 Unix-like systems. They report address, port, process name, and PID for local
-listeners. In the desktop, a PID that exactly matches a service started by
-Developaa in the current session is labeled with that workspace and script; the
-raw IPC/CLI result carries no managed-service annotations. Child processes with
-different PIDs are not attributed. The view does not capture packets, inspect
-traffic, scan remote hosts, or infer port conflicts, and its results are not
-persisted.
+listeners. In the desktop, a PID that matches a service started by Developaa
+in the current session, or a descendant of that PID found through the process
+parent map, is labeled with that workspace and task id; when parent-process
+data is unavailable it falls back to exact-PID matching. The raw IPC/CLI result
+carries no managed-service annotations. The attribution is limited to managed
+process trees and is not a general process-ownership oracle. The view does not
+capture packets, inspect traffic, scan remote hosts, or infer port conflicts,
+and its results are not persisted.
 
 ### Service management
 
-Only scripts declared in the selected project's `package.json` can be launched
-or restarted. Starting or restarting a script executes project-defined code with
-the developer's operating system privileges, exactly as running the same npm
-command in a terminal would. It is not sandboxed. At most one managed process
-per project script is tracked at a time; another start is rejected while that
-script is running or has an orphaned record.
+Only tasks from a freshly discovered catalog for the selected registered
+project can be launched or restarted: `package.json` scripts run through the
+package manager detected from `packageManager`/lockfiles (npm, pnpm, Yarn, or
+Bun), `Cargo.toml` build/check/test/run tasks, `go.mod` build/test/run tasks,
+validated `Makefile` targets, and validated `composer.json` scripts. The
+requested task id is revalidated server-side and commands are rebuilt from a
+fixed allow-list of programs and argument lists with no shell interpolation.
+Starting or restarting a task executes project-defined code with
+the developer's operating system privileges, exactly as running the same
+project task in a terminal would. It is not sandboxed. At most one managed
+process per project task is tracked at a time; another start is rejected while
+that task is running or has an orphaned record. Stop, project removal, and app
+exit terminate the managed process tree.
 
 Managed process metadata, bounded captured stdout/stderr (8 KiB per line, with
 longer lines ending in a truncation marker), and session exit records (exit code
@@ -353,11 +396,12 @@ log export, and are never uploaded. Redaction is pattern-based defense in depth,
 so persisted output can still contain project paths and other non-credential
 text from the process.
 
-Stopping or restarting a managed process terminates its process tree on Windows
-and its process group on Unix-like systems; restart then launches the same
-declared script again. Removing a project first stops every managed process
+Stopping or restarting a managed task terminates its process tree on Windows
+and its process group on Unix-like systems; restart then relaunches the same
+validated task. Removing a project and app shutdown stop managed process trees
 started from that project. Listener health in the service view is derived from
-tracked process liveness and exact-PID local TCP listener correlation, not from
+tracked process liveness and local TCP listener attribution to the managed PID
+or its descendants (exact-PID fallback when parent data is unavailable), not from
 application-level HTTP probes. Application-level HTTP health probes are a
 separate explicit action described below. Container start, stop, and restart are
 separate confirmed actions described under Container inspection and controls.
@@ -423,15 +467,16 @@ invoke it directly within those limits. Docker's own authorization is the real
 boundary for what the CLI can change on the configured daemon, which may be
 remote. Control results are session-only.
 
-### Cross-project search
+### Metadata search
 
-Cross-project search runs in the desktop and reads existing local data on
-request. It assembles an in-memory snapshot from the engine's registered
+Metadata search (labeled "Metadata Search" / "Workspace metadata search";
+formerly "Cross-project search") runs in the desktop and reads existing local
+data on request. It assembles an in-memory snapshot from the engine's registered
 project summaries and diagnostics, the bounded dependency inventory (supported
 manifests and root-level `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`,
 `Cargo.lock`, `poetry.lock`, `Pipfile.lock`, and `composer.lock`) for at most 50
 available projects, and the local TCP listener
-inspection described above. It does not read source files or installed package directories, and it contacts no
+inspection described above. It does not read source files or installed package directories, the UI states that source files are not indexed and this is not full-text source search, and it contacts no
 network service.
 
 The index is bounded to 200 projects, 2,000 diagnostics, 1,500 declared
@@ -734,15 +779,17 @@ the same runtime handshake file and token, sends only documented read-only
 requests, and never prints the token; its engine commands make no network
 request or engine write.
 
-The desktop tools add explicit local surfaces: file reads (source viewer,
-security scan, and local npm installed-state metadata check), process execution
-(npm scripts), explicit HTTP health probes, container inspection and confirmed
-lifecycle controls through the Docker CLI, and outbound connections (API,
+The desktop tools add explicit local surfaces: file reads (source and diff
+preview, security scan, and local npm installed-state metadata check), process
+execution (discovered project tasks), local editor/file-manager launches for
+validated project locations plus clipboard fallback, explicit HTTP health
+probes and validated loopback open-in-browser actions, container inspection and
+confirmed lifecycle controls through the Docker CLI, and outbound connections (API,
 PostgreSQL, MySQL, probed HTTP/HTTPS targets, the configured Docker
 daemon/context, the confirmed registry latest-release check, and the confirmed
 OSV.dev advisory check) as well as local SQLite file reads. Their containment,
-read-only, script allowlist, credential-store, and storage rules are the
-relevant controls. The read-only task-oriented CLI reaches only the documented
+read-only, task allow-list, path-containment, editor/file-manager launch,
+credential-store, and storage rules are the relevant controls. The read-only task-oriented CLI reaches only the documented
 local IPC subset (dependency inventory, local npm installed-state metadata,
 environment inspection/tool probes, raw listening ports, saved API/database
 state metadata and redacted history, and the desktop's managed-service snapshot)
@@ -752,7 +799,7 @@ desktop webview could invoke the registered Tauri commands, so validation must
 be enforced in Rust rather than relying on the React UI. The CSP limits remote
 content but is not a substitute for command-level validation.
 
-Starting a project script is equivalent to running that project's code. The
+Starting a project task is equivalent to running that project's code. The
 developer should treat the project as trusted before launching a service. The
 API inspector can address any HTTP target reachable from the machine, including
 private network services; this is intentional for local development and is not
@@ -794,12 +841,14 @@ below.
 - Developer signing keys created by `plugin keygen` are unencrypted files at the
   path the developer chose. Private key bytes are never copied into `.dap`
   packages or the plugin store.
-- Source-viewer contents, dependency inventory results, installed-state results,
-  latest-release results,
+- Source-viewer and diff-preview contents, dependency inventory results,
+  installed-state results, latest-release results,
   advisory results, listening-port results, container inspection and control
-  results, HTTP health probe results, cross-project search indexes, database
+  results, HTTP health probe results, metadata search indexes, database
   schema snapshots, and database query
-  result snapshots are not stored in the database or in Developaa logs. API request and
+  result snapshots are not stored in the database or in Developaa logs.
+  Open-in-editor outcomes and clipboard-fallback copies are not persisted by
+  Developaa. API request and
   response headers, bodies, and secret values are not stored in Sled or in
   Developaa logs; saved API exports exclude secrets and history. Database query
   history stores the developer's SQL text and redacted errors locally; literal
@@ -826,8 +875,9 @@ git state. The JetBrains plugin is configured in IDE settings and connects only
 for a non-default open project; the Neovim connector is enabled through its
 explicit `setup()` call. Each connector runs one fixed read-only `git status`
 command without a shell and treats git unavailability as non-repository
-metadata. The desktop source viewer is a separate desktop action and is not
-triggered by any connector.
+metadata. The desktop source viewer, diff preview, and open-in-editor/file
+location actions are separate desktop actions and are not triggered by any
+connector.
 
 ## Configuration controls
 
@@ -862,7 +912,14 @@ The desktop command surface is deliberately bounded:
 - `get_dashboard`, `get_project`, `get_runtime_status` — read-only snapshots;
 - `register_project`, `remove_project`, `refresh_project` — registry mutation,
   engine git collection, and removal that stops managed processes first;
-- `read_project_source` — one scoped, read-only file for the viewer;
+- `read_project_source` - one scoped, read-only file for the viewer;
+- `read_project_diff` - bounded read-only staged/unstaged/untracked unified diff
+  for one validated project path (local git CLI without a shell, 256 KiB per
+  section, 15-second timeout, binary/truncation flags, no Git writes);
+- `open_project_location` - validates one relative project path inside the
+  registered root (allowing deleted files via an existing ancestor) and opens a
+  detected VS Code-family CLI with fixed arguments or the OS file manager; the
+  frontend copies the absolute location to the clipboard if both launches fail;
 - `inspect_environment` — version probes and manifest metadata for a registered
   workspace;
 - `inspect_dependencies` — direct declarations from supported manifests plus
@@ -885,9 +942,12 @@ The desktop command surface is deliberately bounded:
   asks for confirmation first, endpoints are fixed, requests and responses are
   bounded, no paths or contents are sent, and results are session-only;
 - `start_project_script`, `restart_project_script`, `stop_project_script`,
-  `dismiss_orphaned_service`, `list_managed_services` — npm script lifecycle
-  and session metadata; output lines are bounded to 8 KiB with a truncation
-  marker and duplicate starts are rejected;
+  `dismiss_orphaned_service`, `list_managed_services` — project task lifecycle
+  and session metadata: the task id is revalidated against a freshly discovered
+  catalog and commands use fixed argument lists without a shell; output lines
+  are bounded to 8 KiB with a truncation marker and duplicate starts are
+  rejected; stop, project removal, and app exit terminate managed process
+  trees;
 - `get_service_log_settings`, `set_service_log_persistence`,
   `list_persisted_service_logs`, `clear_persisted_service_logs` — explicit
   opt-in local persistence of sanitized, bounded service output (off by default,
@@ -895,8 +955,12 @@ The desktop command surface is deliberately bounded:
   writing, retention display and clear controls, project-removal cleanup);
   session output stays in memory when persistence is off, and persisted logs are
   excluded from the application log export;
-- `list_listening_ports` — local TCP listeners with exact-PID managed-service
-  correlation;
+- `list_listening_ports` — local TCP listeners annotated with managed-service
+  correlation for the tracked PID and its descendants (exact-PID fallback when
+  parent data is unavailable);
+- `open_service_url` - explicit open-in-browser action for a listening address
+  and nonzero port, restricted to loopback/unspecified/localhost listeners and
+  launched through the OS default browser with a fixed HTTP URL and no shell;
 - `list_containers` — explicit Docker CLI container listing (latest 100
   containers, fixed read-only arguments, 10-second timeout, bounded output) with
   session-only results and exact Compose working-directory project attribution;
@@ -909,11 +973,11 @@ The desktop command surface is deliberately bounded:
   URL without embedded credentials, no redirect following, 5-second timeout, at
   most 64 KiB discarded body, URL-omitting errors, and session-only status and
   timing output; headers and bodies are not returned, logged, or persisted;
-- `build_workspace_index` — explicit local in-memory cross-project index over
-  existing project metadata, diagnostics, supported manifests/lockfiles (up to
-  50 available projects), and local TCP listeners; bounded and field-clipped,
-  with truncation and failure reporting, no source file reads, no persistence,
-  and no network access;
+- `build_workspace_index` — explicit local in-memory metadata search index
+  over existing project metadata, diagnostics, supported manifests/lockfiles
+  (up to 50 available projects), and local TCP listeners; bounded and
+  field-clipped, with truncation and failure reporting, no source file reads,
+  no persistence, and no network access;
 - `get_api_workspace`, `save_api_workspace`, `clear_api_history` — read and
   persist workspace-scoped collections, environment metadata, and redacted
   history; saves validate bounds and IDs and preserve history;
@@ -969,12 +1033,16 @@ The desktop command surface is deliberately bounded:
 No command provides a general file browser, arbitrary shell execution, or
 unrestricted process control. `read_project_source` enforces the
 registered-root, containment, deny-list, and size/UTF-8/binary checks described
-above. The Tauri capability file grants only the default core permissions; the
+above. `read_project_diff` applies the same containment and sensitive-path
+checks before running bounded read-only git diff commands for one path, and
+`open_project_location` resolves only validated relative paths inside a
+registered root before using fixed editor-CLI or file-manager arguments. The Tauri capability file grants only the default core permissions; the
 custom commands are registered by the desktop shell.
 
-The source viewer is part of the current desktop. Any change to the viewer must
-preserve this boundary; documentation must not describe it as a general-purpose
-editor or a source-analysis feature.
+The source viewer, diff preview, and open-location command are part of the
+current desktop. Any change must preserve these boundaries; documentation must
+not describe them as a general-purpose editor, file browser, or source-analysis
+feature.
 
 ## Review record and release boundary
 

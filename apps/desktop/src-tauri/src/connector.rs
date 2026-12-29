@@ -129,6 +129,17 @@ pub(crate) struct ConnectorReconnectResult {
     pub message: String,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OpenLocationOutcome {
+    /// `editor` when a VS Code-family CLI launched, or `file-manager` when the
+    /// operating system file manager was asked to reveal the location instead.
+    pub mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub editor_name: Option<String>,
+    pub message: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct BundledConnectorDescriptor {
@@ -421,6 +432,25 @@ pub(crate) fn install_extension_args(vsix: &Path) -> Vec<OsString> {
 
 pub(crate) fn open_workspace_args(root: &Path) -> Vec<OsString> {
     vec!["--reuse-window".into(), root.as_os_str().to_os_string()]
+}
+
+pub(crate) fn editor_location_args(
+    path: &Path,
+    line: Option<u32>,
+    column: Option<u32>,
+) -> Vec<OsString> {
+    match line {
+        Some(line) => {
+            let line = line.max(1);
+            let column = column.unwrap_or(1).max(1);
+            vec![
+                OsString::from("--reuse-window"),
+                OsString::from("--goto"),
+                OsString::from(format!("{}:{line}:{column}", path.to_string_lossy())),
+            ]
+        }
+        None => open_workspace_args(path),
+    }
 }
 
 pub(crate) fn parse_installed_extension_version(
@@ -725,7 +755,7 @@ pub(crate) fn opener_launch_spec(
             let folder = vsix_path
                 .parent()
                 .filter(|parent| !parent.as_os_str().is_empty())
-                .ok_or_else(|| "The bundled extension file has no parent folder.".to_string())?
+                .ok_or_else(|| "The file has no parent folder to open.".to_string())?
                 .to_string_lossy()
                 .into_owned();
             Ok(match platform {
@@ -748,7 +778,7 @@ pub(crate) fn opener_launch_spec(
         }
         "package" => {
             if platform == Platform::Windows && vsix.contains('"') {
-                return Err("The bundled extension path cannot be revealed by Explorer.".into());
+                return Err("The path cannot be revealed by Explorer.".into());
             }
             Ok(match platform {
                 Platform::Windows => LaunchSpec {
@@ -767,9 +797,7 @@ pub(crate) fn opener_launch_spec(
                     let folder = vsix_path
                         .parent()
                         .filter(|parent| !parent.as_os_str().is_empty())
-                        .ok_or_else(|| {
-                            "The bundled extension file has no parent folder.".to_string()
-                        })?
+                        .ok_or_else(|| "The file has no parent folder to open.".to_string())?
                         .to_string_lossy()
                         .into_owned();
                     LaunchSpec {
@@ -824,6 +852,127 @@ pub(crate) fn open_location(resource_dir: &Path, kind: &str) -> Result<(), Strin
     let path = Path::new(bundled.path.as_deref().ok_or_else(missing_bundled_error)?);
     let spec = opener_launch_spec(Platform::current(), kind, path)?;
     spawn_detached(&spec)
+}
+
+fn select_located_editor<'a>(
+    editors: &'a [LocatedEditor],
+    preferred_name: Option<&str>,
+) -> Option<&'a LocatedEditor> {
+    if let Some(preferred) = preferred_name {
+        let preferred = preferred.trim();
+        if !preferred.is_empty() {
+            if let Some(found) = editors
+                .iter()
+                .find(|editor| editor.spec.name.eq_ignore_ascii_case(preferred))
+            {
+                return Some(found);
+            }
+        }
+    }
+    editors.first()
+}
+
+struct OpenLocationTarget<'a> {
+    absolute: &'a Path,
+    relative: &'a str,
+    line: Option<u32>,
+    column: Option<u32>,
+    preferred_editor_name: Option<&'a str>,
+}
+
+fn open_location_with<F>(
+    platform: Platform,
+    target: &OpenLocationTarget<'_>,
+    located: &[LocatedEditor],
+    mut launch: F,
+) -> Result<OpenLocationOutcome, String>
+where
+    F: FnMut(&LaunchSpec) -> Result<(), String>,
+{
+    let mut editor_failure: Option<String> = None;
+    if let Some(editor) = select_located_editor(located, target.preferred_editor_name) {
+        let args = editor_location_args(target.absolute, target.line, target.column);
+        let spec = LaunchSpec {
+            program: editor.cli.to_string_lossy().into_owned(),
+            args: args
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect(),
+            raw_args: false,
+        };
+        match launch(&spec) {
+            Ok(()) => {
+                let location = match target.line {
+                    Some(line) => format!(
+                        "{}:{}:{}",
+                        target.relative,
+                        line.max(1),
+                        target.column.unwrap_or(1).max(1)
+                    ),
+                    None => target.relative.to_string(),
+                };
+                return Ok(OpenLocationOutcome {
+                    mode: "editor".to_string(),
+                    editor_name: Some(editor.spec.name.to_string()),
+                    message: format!("Opened {location} in {}.", editor.spec.name),
+                });
+            }
+            Err(error) => {
+                editor_failure = Some(format!(
+                    "Could not open {} in {}: {error}",
+                    target.relative, editor.spec.name
+                ));
+            }
+        }
+    }
+
+    // No editor CLI was available, or its launch failed. Fall back to revealing
+    // the location with the operating system file manager. The frontend copies
+    // the absolute path:line:column to the clipboard if this also fails.
+    let spec = opener_launch_spec(platform, "package", target.absolute)?;
+    match launch(&spec) {
+        Ok(()) => Ok(OpenLocationOutcome {
+            mode: "file-manager".to_string(),
+            editor_name: None,
+            message: match editor_failure {
+                Some(reason) => format!(
+                    "{reason} Opened the location of {} in your system file manager instead.",
+                    target.relative
+                ),
+                None => format!(
+                    "No supported VS Code-family editor CLI was detected. Opened the location of {} in your system file manager.",
+                    target.relative
+                ),
+            },
+        }),
+        Err(fallback_error) => Err(match editor_failure {
+            Some(reason) => format!(
+                "{reason} The file manager fallback also failed: {fallback_error}"
+            ),
+            None => format!(
+                "Could not open the location in your system file manager: {fallback_error}"
+            ),
+        }),
+    }
+}
+
+pub(crate) fn open_location_in_editor(
+    absolute: &Path,
+    relative: &str,
+    line: Option<u32>,
+    column: Option<u32>,
+    preferred_editor_name: Option<&str>,
+) -> Result<OpenLocationOutcome, String> {
+    let platform = Platform::current();
+    let located = locate_editors(platform);
+    let target = OpenLocationTarget {
+        absolute,
+        relative,
+        line,
+        column,
+        preferred_editor_name,
+    };
+    open_location_with(platform, &target, &located, spawn_detached)
 }
 
 pub(crate) fn reconnect(
@@ -1238,5 +1387,229 @@ mod tests {
         assert!(refreshed.installed);
         assert_eq!(refreshed.installed_version.as_deref(), Some("0.1.0"));
         assert!(result.message.contains("Installed Developaa 0.1.0 in Visual Studio Code"));
+    }
+
+    #[test]
+    fn constructs_fixed_editor_location_arguments() {
+        let file = Path::new(r"D:\Work\Project With Spaces\src\main.ts");
+        assert_eq!(
+            editor_location_args(file, Some(12), Some(4)),
+            vec![
+                OsString::from("--reuse-window"),
+                OsString::from("--goto"),
+                OsString::from(r"D:\Work\Project With Spaces\src\main.ts:12:4"),
+            ]
+        );
+        assert_eq!(
+            editor_location_args(file, Some(0), Some(0)),
+            vec![
+                OsString::from("--reuse-window"),
+                OsString::from("--goto"),
+                OsString::from(r"D:\Work\Project With Spaces\src\main.ts:1:1"),
+            ]
+        );
+        assert_eq!(
+            editor_location_args(file, None, None),
+            vec![
+                OsString::from("--reuse-window"),
+                OsString::from(r"D:\Work\Project With Spaces\src\main.ts"),
+            ]
+        );
+    }
+
+    #[test]
+    fn selects_preferred_editor_and_falls_back_to_file_manager() {
+        let directory = tempdir().expect("temp dir");
+        let file = directory.path().join("Project With Spaces").join("src").join("main.ts");
+        let located = vec![
+            LocatedEditor {
+                spec: &EDITORS[0],
+                cli: PathBuf::from("/bin/code"),
+            },
+            LocatedEditor {
+                spec: &EDITORS[2],
+                cli: PathBuf::from("/bin/cursor"),
+            },
+        ];
+        assert_eq!(
+            select_located_editor(&located, Some("cursor"))
+                .expect("cursor selected")
+                .spec
+                .id,
+            "cursor"
+        );
+        assert_eq!(
+            select_located_editor(&located, Some("Unknown Editor"))
+                .expect("first editor selected")
+                .spec
+                .id,
+            "vscode"
+        );
+        assert!(select_located_editor(&[], Some("Visual Studio Code")).is_none());
+
+        let mut launched = Vec::new();
+        let outcome = open_location_with(
+            Platform::Windows,
+            &OpenLocationTarget {
+                absolute: &file,
+                relative: "src/main.ts",
+                line: Some(12),
+                column: Some(4),
+                preferred_editor_name: Some("Cursor"),
+            },
+            &located,
+            |spec| {
+                launched.push(spec.clone());
+                Ok(())
+            },
+        )
+        .expect("open in editor");
+        assert_eq!(outcome.mode, "editor");
+        assert_eq!(outcome.editor_name.as_deref(), Some("Cursor"));
+        assert!(outcome.message.contains("src/main.ts:12:4"));
+        assert!(outcome.message.contains("Cursor"));
+        assert_eq!(launched.len(), 1);
+        assert_eq!(launched[0].program, "/bin/cursor");
+        assert_eq!(
+            launched[0].args,
+            vec![
+                "--reuse-window".to_string(),
+                "--goto".to_string(),
+                format!("{}:12:4", file.to_string_lossy()),
+            ]
+        );
+        assert!(!launched[0].raw_args);
+
+        let mut fallback = Vec::new();
+        let outcome = open_location_with(
+            Platform::Windows,
+            &OpenLocationTarget {
+                absolute: &file,
+                relative: "src/main.ts",
+                line: Some(12),
+                column: Some(4),
+                preferred_editor_name: Some("Visual Studio Code"),
+            },
+            &[],
+            |spec| {
+                fallback.push(spec.clone());
+                Ok(())
+            },
+        )
+        .expect("file manager fallback");
+        assert_eq!(outcome.mode, "file-manager");
+        assert!(outcome.editor_name.is_none());
+        assert!(outcome.message.contains("No supported VS Code-family editor CLI"));
+        assert_eq!(fallback.len(), 1);
+        assert_eq!(fallback[0].program, "explorer.exe");
+        assert!(fallback[0].raw_args);
+        assert!(fallback[0].args[0].starts_with("/select,\""));
+
+        let mut attempts = Vec::new();
+        let recovered = open_location_with(
+            Platform::Windows,
+            &OpenLocationTarget {
+                absolute: &file,
+                relative: "src/main.ts",
+                line: Some(12),
+                column: Some(4),
+                preferred_editor_name: Some("Cursor"),
+            },
+            &located,
+            |spec| {
+                attempts.push(spec.program.clone());
+                if spec.program == "/bin/cursor" {
+                    Err("launch refused".to_string())
+                } else {
+                    Ok(())
+                }
+            },
+        )
+        .expect("file manager fallback after editor failure");
+        assert_eq!(recovered.mode, "file-manager");
+        assert!(recovered
+            .message
+            .contains("Could not open src/main.ts in Cursor: launch refused"));
+        assert!(recovered.message.contains("file manager instead"));
+        assert_eq!(attempts, vec!["/bin/cursor", "explorer.exe"]);
+
+        let failure = open_location_with(
+            Platform::Linux,
+            &OpenLocationTarget {
+                absolute: &file,
+                relative: "src/main.ts",
+                line: None,
+                column: None,
+                preferred_editor_name: None,
+            },
+            &located,
+            |_| Err("launch refused".to_string()),
+        )
+        .expect_err("launch error");
+        assert!(failure.contains("Could not open src/main.ts in Visual Studio Code: launch refused"));
+        assert!(failure.contains("file manager fallback also failed: launch refused"));
+    }
+
+    #[test]
+    fn launches_editor_fixture_with_location_arguments() {
+        let directory = tempdir().expect("temp dir");
+        let root = directory.path().join("Project With Spaces");
+        let source = root.join("src");
+        std::fs::create_dir_all(&source).expect("create source directory");
+        let file = source.join("main.ts");
+        write_file(&file, "export const value = 1;\n");
+        let seen = directory.path().join("seen.txt");
+        #[cfg(windows)]
+        let cli = {
+            let path = directory.path().join("fake-code.cmd");
+            write_file(
+                &path,
+                "@echo off\r\n>\"%~dp0seen.txt\" echo %*\r\n",
+            );
+            path
+        };
+        #[cfg(not(windows))]
+        let cli = {
+            let path = directory.path().join("fake-code");
+            write_file(
+                &path,
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$(dirname \"$0\")/seen.txt\"\n",
+            );
+            path
+        };
+        let located = vec![LocatedEditor {
+            spec: &EDITORS[0],
+            cli,
+        }];
+        let outcome = open_location_with(
+            Platform::current(),
+            &OpenLocationTarget {
+                absolute: &file,
+                relative: "src/main.ts",
+                line: Some(7),
+                column: Some(3),
+                preferred_editor_name: None,
+            },
+            &located,
+            spawn_detached,
+        )
+        .expect("launch fixture editor");
+        assert_eq!(outcome.mode, "editor");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut contents = String::new();
+        while Instant::now() < deadline {
+            if let Ok(text) = std::fs::read_to_string(&seen) {
+                if !text.trim().is_empty() {
+                    contents = text;
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(contents.contains("--reuse-window"), "args: {contents}");
+        assert!(contents.contains("--goto"), "args: {contents}");
+        assert!(contents.contains(":7:3"), "args: {contents}");
+        assert!(contents.contains("main.ts"), "args: {contents}");
     }
 }

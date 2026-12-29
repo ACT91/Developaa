@@ -5,9 +5,11 @@
 >
 > **Current baseline:** the local desktop application, embedded Rust engine,
 > read-only task-oriented CLI, VS Code, JetBrains, and Neovim connectors, project
-> intelligence, environment and dependency inspection, service management, local
-> port inspection, API and database inspectors, security scan, source viewer, and
-> headless daemon are implemented.
+> intelligence, environment and dependency inspection, task-oriented service
+> management (package-manager detection and native manifest adapters), local
+> port attribution, read-only Git diffs and open-in-editor, metadata search, API
+> and database inspectors, security scan, source viewer, and headless daemon are
+> implemented.
 >
 > **Related documents:**
 > [Product direction](docs/product/vision.md),
@@ -85,15 +87,15 @@ offline without an account.
 | Headless mode | `developaa-daemon` |
 | Project lifecycle | Stable path-derived identity, duplicate reuse, refresh, removal |
 | Diagnostics | Normalization, deduplication, severity filtering, coverage states (`not_collected`, `connected`, `collected`, `stale`), health score only when diagnostics are current, priority queue |
-| Git | Engine-side status collection with local git; connector publications |
-| Environment | Git, Node.js, npm, Python, Rust, and Docker probes; declared-requirement comparison; manifests; npm scripts |
+| Git | Engine-side status collection with local git; connector publications; read-only on-demand staged/unstaged/untracked diffs; inspection-only Git tab (no staging/committing/branching) |
+| Environment | Git, Node.js, npm, Python, Rust, and Docker probes; declared-requirement comparison; manifests; discovered project tasks (package scripts with detected manager, Cargo, Go, Make, Composer) |
 | Dependencies | Direct declarations from seven manifest formats; resolved versions from `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`, `poetry.lock`, `Pipfile.lock`, and `composer.lock`; explicit local npm-only installed-state check; CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup; explicit npm/crates.io/PyPI/Packagist latest-release comparison |
-| Services | Declared npm scripts, duplicate-start guard, bounded session output, restart, process-tree stop, session exit status, and liveness/exact-PID listener display |
-| Ports | Local TCP listeners with process metadata and exact-PID service correlation |
+| Services | Discovered package-manager/Cargo/Go/Make/Composer tasks validated against a fresh catalog with fixed-argument commands, duplicate-start guard, global Services view and status-bar indicator, bounded session output, failure/exit visibility, restart, and process-tree stop on stop/project removal/app exit |
+| Ports | Local TCP listeners with process metadata and managed-service correlation for the tracked PID and its descendants (exact-PID fallback when parent data is unavailable), with validated open-in-browser action |
 | API inspector | HTTP/HTTPS requests, collections, environments, redacted history, keyring secrets, import/export |
 | Databases | PostgreSQL, MySQL, and SQLite: keyring-backed read-only profiles (SQLite local files opened read-only), schema tree, bounded history, explicit query cancellation, and CSV/JSON result export |
 | Security | Bounded local pattern scan |
-| Source | Read-only Monaco viewer scoped to registered project roots |
+| Source and editor | Read-only Monaco viewer and on-demand staged/unstaged/untracked diff preview scoped to registered project roots; open-in-editor at validated `file:line:column` (VS Code-family CLI, OS file-manager fallback, clipboard copy of absolute location on both-launch failure) |
 | IDE integration | VS Code, JetBrains, and Neovim metadata connectors; desktop bundles a deterministic VS Code-family VSIX with in-app detection, installation, status, and reconnect controls (fresh-data real-UI verification on Windows; clean-machine validation pending) |
 | Release and updates | Runtime version/channel/platform display in Settings/About; manual-only preview update check and SHA-256-verified installer download for Windows x86_64 and Linux x86_64 (never auto-installed; macOS unsupported for updates; signed auto-update not implemented) |
 | Extensions view | Local `.dap` install, permission grants, run, enable/disable, uninstall |
@@ -166,11 +168,21 @@ These are not hidden defects; they are the remaining scope.
   results session-only. Container logs, `exec`/`rm`, and Compose launch are not
   implemented; a Docker context pointing at a remote daemon means these explicit
   actions contact that daemon. Service health shows tracked process liveness plus
-  exact-PID local TCP listener correlation. Explicit HTTP health probes send one
+  local TCP listener attribution to the managed PID or its descendants (falling
+  back to exact-PID matching when parent data is unavailable). Explicit HTTP
+  health probes send one
   GET to a validated HTTP/HTTPS URL without embedded credentials, disable
   redirects, time out after 5 seconds, discard at most 64 KiB of response body,
   omit the URL from errors, and report only session status/timing metadata
-  without changing listener health.
+  without changing listener health. Runnable tasks are discovered from package
+  scripts (launched through the detected npm, pnpm, Yarn, or Bun manager),
+  Cargo, Go, Make, and Composer; task ids are validated against a freshly
+  discovered catalog and commands use fixed argument lists without a shell. Stop,
+  project removal, and app exit terminate managed process trees. Session output
+  survives navigation in a global Services view with a status-bar running/failed
+  indicator; real pnpm/Yarn/Bun binaries and Go/Make/Composer toolchains were
+  real-UI verified on Windows (smoke and long-running tasks), non-Windows
+  real-UI verification remains unrun, and generic custom commands are deferred.
 - Environment inspection does not install, switch, or pin runtimes.
 - Dependency inventory reads direct declarations and resolved versions from
   root-level `package-lock.json`, `pnpm-lock.yaml` (`packages` section),
@@ -192,13 +204,23 @@ These are not hidden defects; they are the remaining scope.
   resolved snapshot), or automatic advisory feeds. Custom-registry, git,
   direct-URL, and unconfirmed lockfile entries are parsed but not treated as
   public registry identities.
-- Git is read-only. Staging, committing, branch switching, and full history
-  views are not implemented.
-- Listening-port correlation is exact-PID only. Child processes may listen under
-  a different PID.
-- Cross-project search covers local project metadata, diagnostics, declared and
-  resolved dependencies, listening ports, and actions only. It does not index
-  source files, and its bounded index reports truncation and inspection
+- Git remains inspection-only (D5): staging, committing, branch switching, and
+  full history views are not implemented, and the Git tab says so. Changed files
+  show on-demand read-only staged/unstaged/untracked unified diffs bounded to
+  256 KiB per section with binary/truncation indicators. Diagnostics, previews,
+  and Git rows open validated project locations in a detected VS Code-family
+  CLI (`--reuse-window --goto <abs>:line:column` or `--reuse-window <abs>`),
+  fall back to the OS file manager, then copy the absolute location to the
+  clipboard on failure.
+- Listening-port attribution follows the managed process and its descendants
+  through the process-parent map, falling back to exact-PID matching when parent
+  data is unavailable; it is not a general ownership oracle for unrelated
+  processes.
+- Metadata Search (labeled "Metadata Search" and "Workspace metadata search";
+  formerly "Cross-project search"; D6) covers local project metadata,
+  diagnostics, declared and resolved dependencies, listening ports, and actions
+  only. It does not index source files, the UI states this is not full-text
+  source search, and its bounded index reports truncation and inspection
   failures; dependency inspection is capped at 50 available projects per
   refresh.
 - The CLI provides plugin development and lifecycle commands plus read-only
@@ -237,7 +259,7 @@ These are not hidden defects; they are the remaining scope.
 | Data safety | Additional ordered migrations; broader corruption recovery | M1 |
 | Runtime reliability | Cross-platform process-tree verification, performance budgets | M1 |
 | Release engineering | Hosted CI and clean-install smoke confirmed; publish signed packages; updater; independent security review | M2 |
-| Daily workflows | Remaining dependency intelligence; runtime profiles, database drivers/profiles/schema/history/export/cancellation, first-run onboarding, API persistence, service restart/lifecycle/listener reliability, persisted service logs, explicit HTTP health probes, container inspection and confirmed lifecycle controls, and cross-project search are complete | M3 |
+| Daily workflows | Remaining dependency intelligence; runtime profiles, database drivers/profiles/schema/history/export/cancellation, first-run onboarding, API persistence, service restart/lifecycle/listener reliability, persisted service logs, explicit HTTP health probes, container inspection and confirmed lifecycle controls, and metadata search are complete | M3 |
 | Reach | Read-only task-oriented CLI, connector protocol hardening, conformance kit, connector guide, and JetBrains and Neovim connectors implemented; M4 release distribution remains tied to M2 gates | M4 |
 | Plugin contracts | ADRs, v1 manifest/capability schemas, per-capability host request/response payload validation, and a sanitized `git.status.read` response exist; external threat-model review remains | M5 |
 | Plugin runtime | WASM host, capability router with request/response schema validation, package validation, resource limits (including the per-invocation host-call quota), guest wall-clock timeout, host-handler deadlines, same-user worker-process containment for CLI/desktop invocations, local lifecycle, permission UI, local signatures, distinct local publisher trust roots/rotation/revocation, audit log, update/rollback, and in-process adversarial runtime fixtures; public publisher identity, an OS-level sandbox, individual live-process handler cancellation, and external review remain | M6 |
@@ -476,8 +498,8 @@ surfaces land before credential-backed persistence and new network actions.
 | 4 | Dependency intelligence: declared, installed, and resolved state; explicit advisory check; SBOM export | 5 | Complete — resolved versions for npm, Cargo, Python, and Composer lockfiles, CycloneDX 1.5 SBOM export, the explicit OSV.dev advisory check, the explicit npm/crates.io/PyPI/Packagist latest-release comparison for direct resolved versions, and the explicit local npm-only installed-state check for direct registry-identified entries are complete; Cargo, Python, and Composer installed state, declared-range compatibility, and `go.sum` parsing are not checked |
 | 5 | API inspector persistence: collections, environments, history, keyring secrets, import/export, and redaction | 1 | Complete |
 | 6 | Database inspector depth: keyring profiles, schema tree, history, cancellation, result export, and additional drivers | 2 | Complete — PostgreSQL, MySQL, and SQLite drivers with keyring profiles, schema tree, bounded history, explicit query cancellation, and CSV/JSON result export |
-| 7 | Services reliability: opt-in persisted logs with retention, restart, health checks, and bounded container integration | 3 | Complete — duplicate-start guard, bounded output lines, restart controls, session exit status, liveness/exact-PID listener display, opt-in persisted logs with bounded retention, explicit HTTP health probes, and Docker inspection plus confirmed start/stop/restart controls are implemented; container logs, `exec`/`rm`, and Compose launch are out of scope |
-| 8 | Cross-project search and commands over metadata, diagnostics, dependencies, ports, and actions; source indexing stays out of scope | 8 | Complete — bounded in-memory desktop index with local filtering, project links, and runnable commands; no source indexing, persistence, or network access |
+| 7 | Services reliability: opt-in persisted logs with retention, restart, health checks, and bounded container integration | 3 | Complete — duplicate-start guard, bounded output lines, restart controls, session exit status, liveness and managed PID/descendant listener attribution (exact-PID fallback), opt-in persisted logs with bounded retention, explicit HTTP health probes, and Docker inspection plus confirmed start/stop/restart controls are implemented; container logs, `exec`/`rm`, and Compose launch are out of scope |
+| 8 | Metadata search and commands over metadata, diagnostics, dependencies, ports, and actions; source indexing stays out of scope | 8 | Complete — bounded in-memory desktop index with local filtering, project links, and runnable commands; no source indexing, persistence, or network access; UI labeled Metadata Search and states source files are not indexed |
 
 #### Work
 
@@ -503,12 +525,18 @@ surfaces land before credential-backed persistence and new network actions.
    Add opt-in persisted logs with retention, restart controls, basic health
    checks, and bounded container inspection. Keep arbitrary command execution
    behind explicit trust and permission.
-   Implemented: backend duplicate-start guard (one managed process per project
-   script), bounded 8 KiB output lines with a truncation marker, restart that
-   stops the previous process tree before relaunching the declared script,
-   session-only recent exit status with exit code or signal, health labels
-   derived from tracked process liveness plus exact-PID local TCP listener
-   correlation, and opt-in persisted local service logs that are off by default,
+   Implemented: package-manager-aware task discovery (package scripts using the
+   detected npm/pnpm/Yarn/Bun manager, Cargo, Go, Make, and Composer tasks
+   validated against a freshly discovered catalog with fixed-argument commands
+   and no shell), backend duplicate-start guard (one managed process per
+   project task), bounded 8 KiB output lines with a truncation marker, restart
+   that stops the previous process tree before relaunching the validated task,
+   session-only recent exit status with exit code or signal, global Services
+   view and status-bar running/failed indicator, health labels derived from
+   tracked process liveness plus local TCP listener attribution to the managed
+   PID or its descendants (exact-PID fallback when parent data is unavailable),
+   process-tree termination on stop/project removal/app exit, and opt-in
+   persisted local service logs that are off by default,
    redact credential-like values before writing, keep bounded per-workspace
    retention (500 lines / 256 KiB retained, compacted at twice the limit), expose
    retention and clear controls, are removed with their project, and remain
@@ -551,14 +579,19 @@ surfaces land before credential-backed persistence and new network actions.
 6. **Git workspace depth.**
    Add commit history, changed-file details, and branch visibility. Decide
    deliberately whether staging and committing belong in Developaa or remain an
-   IDE responsibility. Do not drift into rebuilding an editor.
+   IDE responsibility. Do not drift into rebuilding an editor. Implemented:
+   branch/upstream/file states, bounded recent commits, read-only staged,
+   unstaged, and untracked diffs, and open-in-editor at validated project
+   locations; Git is inspection-only (no staging, committing, or branch
+   switching), and a changed file opens its diff by default with a read-only
+   source toggle and Back/Close navigation.
 
 7. **Onboarding and first-run experience.**
    A new installation should explain the local-first model, help the developer
    register a project, show how to install the VS Code connector, and provide a
    truthful empty state with no sample project.
 
-8. **Cross-project search and commands.**
+8. **Metadata search and commands (formerly Cross-project search).**
    Search project metadata, diagnostics, dependencies, ports, and actions from
    one place. Keep source indexing out of scope unless it receives its own
    explicit consent and containment design. Implemented: a local desktop view
@@ -567,7 +600,9 @@ surfaces land before credential-backed persistence and new network actions.
    dependency inspection for at most 50 available projects, and 512-character
    field clipping), filters locally, reports truncation and inspection
    failures, links hits to registered projects, and runs existing desktop
-   actions. Nothing is persisted or uploaded; source files are not indexed.
+   actions. Nothing is persisted or uploaded; source files are not indexed, the
+   UI is labeled Metadata Search / Workspace metadata search and states this is
+   not full-text source search.
 
 #### Definition of done
 

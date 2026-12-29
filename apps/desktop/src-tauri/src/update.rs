@@ -1031,6 +1031,57 @@ pub(crate) fn open_release_link(raw: &str) -> Result<(), String> {
     spawn_detached(&spec)
 }
 
+/// Build an HTTP URL for a local TCP listener. Only loopback and unspecified
+/// bind addresses are accepted; wildcard binds are opened through loopback.
+fn local_service_url(address: &str, port: u16) -> Result<String, String> {
+    if port == 0 {
+        return Err("Only listening ports can be opened in the browser.".into());
+    }
+    let address = address
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    let host = if address.eq_ignore_ascii_case("localhost") || address == "*" {
+        "127.0.0.1".to_string()
+    } else {
+        match address.parse::<std::net::IpAddr>() {
+            Ok(ip) if ip.is_loopback() => match ip {
+                std::net::IpAddr::V6(_) => format!("[{ip}]"),
+                std::net::IpAddr::V4(_) => ip.to_string(),
+            },
+            Ok(ip) if ip.is_unspecified() => "127.0.0.1".to_string(),
+            _ => {
+                return Err(
+                    "Only local loopback listener addresses can be opened in the browser.".into(),
+                )
+            }
+        }
+    };
+    Ok(format!("http://{host}:{port}/"))
+}
+
+pub(crate) fn open_local_service_url(address: &str, port: u16) -> Result<(), String> {
+    let url = local_service_url(address, port)?;
+    let spec = match UpdatePlatform::current() {
+        UpdatePlatform::WindowsX64 => LaunchSpec {
+            program: "explorer.exe".into(),
+            args: vec![url],
+            raw_args: false,
+        },
+        UpdatePlatform::MacOs => LaunchSpec {
+            program: "open".into(),
+            args: vec![url],
+            raw_args: false,
+        },
+        _ => LaunchSpec {
+            program: "xdg-open".into(),
+            args: vec![url],
+            raw_args: false,
+        },
+    };
+    spawn_detached(&spec)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1175,6 +1226,34 @@ mod tests {
         assert!(validate_release_link("https://github.com/other/repo/releases").is_err());
         assert!(validate_release_link("file:///tmp/evil").is_err());
         assert!(validate_release_link("https://github.com@evil.example/releases").is_err());
+
+        assert_eq!(
+            local_service_url("127.0.0.1", 3000).as_deref(),
+            Ok("http://127.0.0.1:3000/")
+        );
+        assert_eq!(
+            local_service_url("localhost", 5173).as_deref(),
+            Ok("http://127.0.0.1:5173/")
+        );
+        assert_eq!(
+            local_service_url("*", 8080).as_deref(),
+            Ok("http://127.0.0.1:8080/")
+        );
+        assert_eq!(
+            local_service_url("0.0.0.0", 8080).as_deref(),
+            Ok("http://127.0.0.1:8080/")
+        );
+        assert_eq!(
+            local_service_url("::1", 4173).as_deref(),
+            Ok("http://[::1]:4173/")
+        );
+        assert_eq!(
+            local_service_url("::", 4173).as_deref(),
+            Ok("http://127.0.0.1:4173/")
+        );
+        assert!(local_service_url("192.168.1.20", 3000).is_err());
+        assert!(local_service_url("example.com", 3000).is_err());
+        assert!(local_service_url("127.0.0.1", 0).is_err());
     }
 
     #[test]

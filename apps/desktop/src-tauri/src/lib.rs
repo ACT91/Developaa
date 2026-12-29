@@ -18,8 +18,10 @@ use developaa_core::advisory::{self, AdvisoryDetail, AdvisoryReport};
 use developaa_core::installed::InstalledReport;
 use developaa_core::outdated::{self, OutdatedFailure, OutdatedPackage, OutdatedReport};
 use developaa_core::{open_core, Core, DependencyInventory};
-use developaa_environment::environment::{self, EnvironmentSnapshot};
-use developaa_environment::ports::{collect_listening_ports, ListeningPort};
+use developaa_environment::environment::{self, EnvironmentSnapshot, EnvironmentTask};
+use developaa_environment::ports::{
+    collect_listening_ports, collect_process_parents, ListeningPort,
+};
 use developaa_ipc::{IpcListener, IpcServer, IpcServerConfig};
 use developaa_plugins::{
     append_audit_event, default_publisher_trust_store_path, git_status_payload,
@@ -33,7 +35,8 @@ use developaa_plugins::{
 };
 use developaa_protocol::runtime::RuntimeInfo;
 use developaa_protocol::types::{
-    now, DashboardSnapshot, ManagedServiceInfo, ManagedServiceState, ProjectSnapshot, WorkspaceId,
+    now, DashboardSnapshot, GitFileDiff, ManagedServiceInfo, ManagedServiceState, ProjectSnapshot,
+    WorkspaceId,
 };
 use futures_util::{stream, StreamExt};
 use serde::Serialize;
@@ -49,6 +52,7 @@ mod health_probe;
 mod log_redaction;
 mod search;
 mod service_logs;
+mod service_runner;
 mod update;
 
 use service_logs::{PersistedServiceLogLine, ServiceLogSettings, ServiceLogStore};
@@ -298,6 +302,72 @@ fn read_source_file(root: &Path, relative: &str) -> Result<SourceFile, String> {
     })
 }
 
+fn normalize_project_path(relative: &str) -> Result<String, String> {
+    if relative.is_empty() || relative.contains('\0') {
+        return Err("Choose a relative path inside the registered project.".into());
+    }
+    let normalized = relative.replace('\\', "/");
+    let path = Path::new(&normalized);
+    if path.is_absolute()
+        || path
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err("That path must stay inside the registered project.".into());
+    }
+    Ok(normalized)
+}
+
+/// Resolve a project-relative path to an absolute location while guaranteeing
+/// it stays inside the registered root. Deleted files are allowed: the nearest
+/// existing ancestor is canonicalized so symlinked directories cannot escape.
+fn resolve_project_location(root: &Path, relative: &str) -> Result<(PathBuf, String), String> {
+    let normalized = normalize_project_path(relative)?;
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|_| "The registered project root is no longer available.".to_string())?;
+    let candidate = canonical_root.join(Path::new(&normalized));
+
+    if candidate.exists() {
+        let canonical = candidate
+            .canonicalize()
+            .map_err(|_| "That location could not be resolved inside the registered project.".to_string())?;
+        if !canonical.starts_with(&canonical_root) {
+            return Err("That path resolves outside the registered project.".into());
+        }
+        return Ok((canonical, normalized));
+    }
+
+    let mut ancestor: Option<&Path> = Some(candidate.as_path());
+    let mut contained = false;
+    while let Some(path) = ancestor {
+        if path.exists() {
+            let canonical = path.canonicalize().map_err(|_| {
+                "That location could not be resolved inside the registered project.".to_string()
+            })?;
+            contained = canonical.starts_with(&canonical_root);
+            break;
+        }
+        if path == canonical_root.as_path() {
+            contained = true;
+            break;
+        }
+        ancestor = path.parent();
+    }
+    if !contained {
+        return Err("That path resolves outside the registered project.".into());
+    }
+    Ok((candidate, normalized))
+}
+
+fn collect_project_diff(root: &Path, relative: &str) -> Result<GitFileDiff, String> {
+    let normalized = developaa_git::validate_diff_path(relative).map_err(|error| error.to_string())?;
+    if is_sensitive(Path::new(&normalized)) {
+        return Err("That path is blocked because it can contain secrets, credentials, dependencies, or build output.".into());
+    }
+    developaa_git::collect_file_diff(root, &normalized).map_err(|error| error.to_string())
+}
+
 impl DesktopState {
     fn runtime_status(&self) -> RuntimeStatus {
         RuntimeStatus {
@@ -356,23 +426,12 @@ async fn remove_project(
     // Stop managed process trees before removing their workspace metadata. Keep
     // the project registered if a process cannot be stopped so the developer
     // can retry from the service manager.
-    let pids: Vec<u32> = {
-        let services = state
-            .services
-            .lock()
-            .map_err(|_| "Service manager is unavailable.".to_string())?;
-        services
-            .iter()
-            .filter(|(_, service)| service.workspace_id == workspace_id)
-            .map(|(pid, _)| *pid)
-            .collect()
-    };
-    for pid in pids {
+    {
         let mut services = state
             .services
             .lock()
             .map_err(|_| "Service manager is unavailable.".to_string())?;
-        stop_managed_service_with(&mut services, pid, terminate_service)?;
+        stop_workspace_services_with(&mut services, &workspace_id, terminate_service)?;
     }
 
     let _api_guard = state.api_ops.lock().await;
@@ -780,13 +839,33 @@ fn managed_service_snapshot(
     infos
 }
 
+fn find_managed_owner<'a>(
+    pid: u32,
+    managed: &'a HashMap<u32, (String, String)>,
+    parents: &HashMap<u32, u32>,
+) -> Option<&'a (String, String)> {
+    let mut current = pid;
+    let mut visited = BTreeSet::new();
+    while visited.insert(current) && visited.len() <= 64 {
+        if let Some(owner) = managed.get(&current) {
+            return Some(owner);
+        }
+        match parents.get(&current) {
+            Some(parent) if *parent != 0 && *parent != current => current = *parent,
+            _ => return None,
+        }
+    }
+    None
+}
+
 fn annotate_managed_ports(
     ports: &mut [ListeningPort],
     managed: &HashMap<u32, (String, String)>,
+    parents: &HashMap<u32, u32>,
 ) {
     for port in ports {
         if let Some(pid) = port.pid {
-            if let Some((workspace_id, script)) = managed.get(&pid) {
+            if let Some((workspace_id, script)) = find_managed_owner(pid, managed, parents) {
                 port.workspace_id = Some(workspace_id.clone());
                 port.script = Some(script.clone());
             }
@@ -811,11 +890,16 @@ async fn collect_annotated_ports(state: &DesktopState) -> Result<Vec<ListeningPo
             .collect()
     };
 
-    let mut ports = tokio::task::spawn_blocking(collect_listening_ports)
-        .await
-        .map_err(|error| format!("Port inspection task failed: {error}"))??;
-    annotate_managed_ports(&mut ports, &managed);
-    Ok(ports)
+    tokio::task::spawn_blocking(move || {
+        let mut ports = collect_listening_ports()?;
+        if !managed.is_empty() {
+            let parents = collect_process_parents();
+            annotate_managed_ports(&mut ports, &managed, &parents);
+        }
+        Ok::<Vec<ListeningPort>, String>(ports)
+    })
+    .await
+    .map_err(|error| format!("Port inspection task failed: {error}"))?
 }
 
 #[tauri::command]
@@ -825,7 +909,7 @@ async fn list_listening_ports(
     collect_annotated_ports(&state).await
 }
 
-/// Build a bounded, local-only cross-project search index on explicit request.
+/// Build a bounded, local-only metadata search index on explicit request.
 /// It reads in-memory metadata and diagnostics, supported root manifests and
 /// lockfiles, and the local TCP listener table. No source files are indexed,
 /// nothing is persisted by this command, and no network is contacted.
@@ -1243,13 +1327,6 @@ async fn export_api_workspace(
     })
 }
 
-fn is_valid_script_name(script: &str) -> bool {
-    !script.is_empty()
-        && script
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || "_:-.".contains(character))
-}
-
 fn ensure_script_not_running(
     services: &HashMap<u32, ManagedService>,
     workspace_id: &str,
@@ -1270,32 +1347,26 @@ fn ensure_script_not_running(
     Ok(())
 }
 
-fn script_command(root: &Path, script: &str) -> Command {
-    #[cfg(windows)]
-    let mut command = {
-        let mut command = Command::new("cmd");
-        command.args(["/C", "npm.cmd", "run", "--", script]);
-        command
-    };
-    #[cfg(not(windows))]
-    let mut command = {
-        let mut command = Command::new("npm");
-        command.args(["run", "--", script]);
-        command
-    };
+fn task_command(root: &Path, task: &EnvironmentTask) -> Result<Command, String> {
+    let spec = service_runner::task_command_spec(task, cfg!(windows))?;
+    let mut command = Command::new(&spec.program);
+    command.args(&spec.args);
     command
         .current_dir(root)
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     configure_managed_process_tree(&mut command);
-    command
+    Ok(command)
 }
 
-async fn resolve_script_root(
+/// Resolve a task id against the project's freshly discovered manifest catalog
+/// and return the canonical root, validated task, and fixed-argument command.
+async fn resolve_task_command(
     state: &DesktopState,
     workspace_id: &str,
-    script: &str,
-) -> Result<PathBuf, String> {
+    task_id: &str,
+) -> Result<(EnvironmentTask, Command), String> {
     let id = WorkspaceId::from_string(workspace_id.to_owned());
     let snapshot = state
         .core
@@ -1305,22 +1376,9 @@ async fn resolve_script_root(
     let root = Path::new(&snapshot.project.root_path)
         .canonicalize()
         .map_err(|error| error.to_string())?;
-    let package_path = root.join("package.json");
-    let package: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(package_path)
-            .map_err(|_| "Project has no readable package.json scripts.".to_string())?,
-    )
-    .map_err(|_| "Project package.json is invalid.".to_string())?;
-    if !is_valid_script_name(script)
-        || package
-            .get("scripts")
-            .and_then(|scripts| scripts.get(script))
-            .and_then(serde_json::Value::as_str)
-            .is_none()
-    {
-        return Err("That script is not defined in this project's package.json.".into());
-    }
-    Ok(root)
+    let task = service_runner::resolve_task(&root, task_id)?;
+    let command = task_command(&root, &task)?;
+    Ok((task, command))
 }
 
 fn emit_service_exited(app: &tauri::AppHandle, exit: ManagedServiceExit) {
@@ -1370,8 +1428,8 @@ async fn start_project_script(
     workspace_id: String,
     script: String,
 ) -> Result<u32, String> {
-    let root = resolve_script_root(&state, &workspace_id, &script).await?;
-    let mut command = script_command(&root, &script);
+    let (task, mut command) = resolve_task_command(&state, &workspace_id, &script).await?;
+    let script = task.id;
     let mut services = state
         .services
         .lock()
@@ -1383,7 +1441,7 @@ async fn start_project_script(
     ensure_script_not_running(&services, &workspace_id, &script)?;
     let mut child = command
         .spawn()
-        .map_err(|error| format!("Could not start script: {error}"))?;
+        .map_err(|error| format!("Could not start task \"{script}\": {error}"))?;
     let pid = child.id();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -1481,20 +1539,20 @@ async fn restart_project_script(
             .map_err(|_| "Service manager is unavailable.".to_string())?;
         restart_target(&services, pid)?
     };
-    let root = resolve_script_root(&state, &workspace_id, &script).await?;
-    let mut command = script_command(&root, &script);
+    let (task, mut command) = resolve_task_command(&state, &workspace_id, &script).await?;
+    let script = task.id;
     let mut services = state
         .services
         .lock()
         .map_err(|_| "Service manager is unavailable.".to_string())?;
     let current = restart_target(&services, pid)?;
-    if current != (workspace_id, script) {
+    if current.0 != workspace_id || current.1 != script {
         return Err("The managed process changed before it could be restarted.".into());
     }
     let mut service = prepare_managed_service_restart(&mut services, pid, terminate_service, || {
         command
             .spawn()
-            .map_err(|error| format!("Could not start script: {error}"))
+            .map_err(|error| format!("Could not start task \"{script}\": {error}"))
     })?;
     let new_pid = service.child.id();
     let stdout = service.child.stdout.take();
@@ -1594,6 +1652,7 @@ fn spawn_service_reader<R: Read + Send + 'static>(
                 "type": "output",
                 "pid": pid,
                 "workspaceId": workspace_id.as_str(),
+                "script": script.as_str(),
                 "stream": label,
                 "line": line
             }));
@@ -1619,6 +1678,39 @@ async fn stop_project_script(state: State<'_, DesktopState>, pid: u32) -> Result
 async fn dismiss_orphaned_service(state: State<'_, DesktopState>, pid: u32) -> Result<(), String> {
     let mut services = state.services.lock().map_err(|_| "Service manager is unavailable.".to_string())?;
     forget_orphaned_service(&mut services, pid)
+}
+
+/// Stop every managed process belonging to one workspace (used by project
+/// removal). Other workspaces are left untouched. If any process cannot be
+/// stopped it is marked orphaned and the first error is returned after
+/// attempting the remaining processes.
+fn stop_workspace_services_with<F>(
+    services: &mut HashMap<u32, ManagedService>,
+    workspace_id: &str,
+    mut terminate: F,
+) -> Result<(), String>
+where
+    F: FnMut(&mut ManagedService) -> Result<(), String>,
+{
+    let pids: Vec<u32> = services
+        .iter()
+        .filter(|(_, service)| service.workspace_id == workspace_id)
+        .map(|(pid, _)| *pid)
+        .collect();
+    let mut first_error = None;
+    for pid in pids {
+        if let Err(error) =
+            stop_managed_service_with(services, pid, |service| terminate(service))
+        {
+            if first_error.is_none() {
+                first_error = Some(error);
+            }
+        }
+    }
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
 }
 
 fn stop_managed_service_with<F>(
@@ -2749,6 +2841,56 @@ async fn read_project_source(
 }
 
 #[tauri::command]
+async fn read_project_diff(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+    path: String,
+) -> Result<GitFileDiff, String> {
+    let id = WorkspaceId::from_string(workspace_id);
+    let snapshot = state
+        .core
+        .snapshot(&id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let root = PathBuf::from(&snapshot.project.root_path);
+    tauri::async_runtime::spawn_blocking(move || collect_project_diff(&root, &path))
+        .await
+        .map_err(|error| format!("Diff collection task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn open_project_location(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+    path: String,
+    line: Option<u32>,
+    column: Option<u32>,
+    preferred_editor_name: Option<String>,
+) -> Result<connector::OpenLocationOutcome, String> {
+    let id = WorkspaceId::from_string(workspace_id);
+    let snapshot = state
+        .core
+        .snapshot(&id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let root = PathBuf::from(&snapshot.project.root_path);
+    let line = line.map(|value| value.clamp(1, 10_000_000));
+    let column = column.map(|value| value.clamp(1, 1_000_000));
+    tauri::async_runtime::spawn_blocking(move || {
+        let (absolute, relative) = resolve_project_location(&root, &path)?;
+        connector::open_location_in_editor(
+            &absolute,
+            &relative,
+            line,
+            column,
+            preferred_editor_name.as_deref(),
+        )
+    })
+    .await
+    .map_err(|error| format!("Open location task failed: {error}"))?
+}
+
+#[tauri::command]
 fn get_app_info(app: tauri::AppHandle) -> AppInfo {
     AppInfo {
         version: app.package_info().version.to_string(),
@@ -2819,6 +2961,11 @@ async fn reveal_downloaded_update(state: State<'_, DesktopState>) -> Result<(), 
 #[tauri::command]
 fn open_release_link(url: String) -> Result<(), String> {
     update::open_release_link(&url)
+}
+
+#[tauri::command]
+fn open_service_url(address: String, port: u16) -> Result<(), String> {
+    update::open_local_service_url(&address, port)
 }
 
 fn remove_own_runtime_file(state: &DesktopState) {
@@ -2913,12 +3060,15 @@ pub fn run() {
             export_plugin_audit,
             run_plugin,
             read_project_source,
+            read_project_diff,
+            open_project_location,
             get_app_info,
             get_update_state,
             check_for_updates,
             download_update,
             reveal_downloaded_update,
-            open_release_link
+            open_release_link,
+            open_service_url
         ])
         .setup(|app| {
             paths::ensure_directories()?;
@@ -3053,6 +3203,7 @@ pub fn run() {
 #[cfg(test)]
 mod source_tests {
     use super::*;
+    use developaa_environment::environment::is_valid_script_name;
     use std::net::{TcpListener, TcpStream};
     use std::time::Duration;
 
@@ -3360,13 +3511,65 @@ mod source_tests {
             },
         ];
         let managed = HashMap::from([(42, ("ws-1".to_string(), "dev".to_string()))]);
+        let parents = HashMap::new();
 
-        annotate_managed_ports(&mut ports, &managed);
+        annotate_managed_ports(&mut ports, &managed, &parents);
 
         assert_eq!(ports[0].workspace_id.as_deref(), Some("ws-1"));
         assert_eq!(ports[0].script.as_deref(), Some("dev"));
         assert_eq!(ports[1].workspace_id, None);
         assert_eq!(ports[1].script, None);
+    }
+
+    #[test]
+    fn attributes_descendant_listeners_to_their_managed_root() {
+        let mut ports = vec![
+            ListeningPort {
+                address: "127.0.0.1".to_string(),
+                port: 3000,
+                pid: Some(300),
+                process: Some("node".to_string()),
+                workspace_id: None,
+                script: None,
+            },
+            ListeningPort {
+                address: "127.0.0.1".to_string(),
+                port: 3001,
+                pid: Some(404),
+                process: None,
+                workspace_id: None,
+                script: None,
+            },
+            ListeningPort {
+                address: "127.0.0.1".to_string(),
+                port: 3002,
+                pid: Some(500),
+                process: None,
+                workspace_id: None,
+                script: None,
+            },
+        ];
+        let managed = HashMap::from([
+            (100, ("ws-1".to_string(), "dev".to_string())),
+            (200, ("ws-2".to_string(), "cargo:run".to_string())),
+        ]);
+        let parents = HashMap::from([
+            (300, 250),
+            (250, 150),
+            (150, 100),
+            (404, 200),
+            (500, 501),
+            (501, 500),
+        ]);
+
+        annotate_managed_ports(&mut ports, &managed, &parents);
+
+        assert_eq!(ports[0].workspace_id.as_deref(), Some("ws-1"));
+        assert_eq!(ports[0].script.as_deref(), Some("dev"));
+        assert_eq!(ports[1].workspace_id.as_deref(), Some("ws-2"));
+        assert_eq!(ports[1].script.as_deref(), Some("cargo:run"));
+        assert_eq!(ports[2].workspace_id, None);
+        assert_eq!(ports[2].script, None);
     }
 
     #[test]
@@ -3451,6 +3654,127 @@ mod source_tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         std::fs::remove_dir_all(directory).expect("remove fixture directory");
+    }
+
+    #[test]
+    fn stops_only_the_removed_workspaces_managed_processes() {
+        let first = spawn_managed_service_fixture("hold");
+        let second = spawn_managed_service_fixture("hold");
+        let other = spawn_managed_service_fixture("hold");
+        let first_pid = first.id();
+        let second_pid = second.id();
+        let other_pid = other.id();
+        let mut services = HashMap::from([
+            (
+                first_pid,
+                ManagedService {
+                    child: first,
+                    workspace_id: "fixture-a".to_string(),
+                    script: "first".to_string(),
+                    started_at: now(),
+                    state: ManagedServiceState::Running,
+                },
+            ),
+            (
+                second_pid,
+                ManagedService {
+                    child: second,
+                    workspace_id: "fixture-a".to_string(),
+                    script: "second".to_string(),
+                    started_at: now(),
+                    state: ManagedServiceState::Running,
+                },
+            ),
+            (
+                other_pid,
+                ManagedService {
+                    child: other,
+                    workspace_id: "fixture-b".to_string(),
+                    script: "other".to_string(),
+                    started_at: now(),
+                    state: ManagedServiceState::Running,
+                },
+            ),
+        ]);
+
+        stop_workspace_services_with(&mut services, "fixture-a", terminate_service)
+            .expect("remove workspace services");
+
+        assert!(!services.contains_key(&first_pid));
+        assert!(!services.contains_key(&second_pid));
+        assert!(services.contains_key(&other_pid));
+
+        stop_managed_service_with(&mut services, other_pid, terminate_service)
+            .expect("clean up other workspace fixture");
+        assert!(services.is_empty());
+    }
+
+    #[test]
+    fn workspace_removal_keeps_other_processes_running_when_one_stop_fails() {
+        let failing = spawn_managed_service_fixture("hold");
+        let removable = spawn_managed_service_fixture("hold");
+        let other = spawn_managed_service_fixture("hold");
+        let failing_pid = failing.id();
+        let removable_pid = removable.id();
+        let other_pid = other.id();
+        let mut services = HashMap::from([
+            (
+                failing_pid,
+                ManagedService {
+                    child: failing,
+                    workspace_id: "fixture-a".to_string(),
+                    script: "failing".to_string(),
+                    started_at: now(),
+                    state: ManagedServiceState::Running,
+                },
+            ),
+            (
+                removable_pid,
+                ManagedService {
+                    child: removable,
+                    workspace_id: "fixture-a".to_string(),
+                    script: "removable".to_string(),
+                    started_at: now(),
+                    state: ManagedServiceState::Running,
+                },
+            ),
+            (
+                other_pid,
+                ManagedService {
+                    child: other,
+                    workspace_id: "fixture-b".to_string(),
+                    script: "other".to_string(),
+                    started_at: now(),
+                    state: ManagedServiceState::Running,
+                },
+            ),
+        ]);
+
+        let error = stop_workspace_services_with(&mut services, "fixture-a", |service| {
+            if service.script == "failing" {
+                Err("controlled termination failure".to_string())
+            } else {
+                terminate_service(service)
+            }
+        })
+        .expect_err("failed stop must keep removal from succeeding");
+
+        assert!(error.contains("remains listed as orphaned"));
+        assert_eq!(
+            services
+                .get(&failing_pid)
+                .expect("failed process remains tracked")
+                .state,
+            ManagedServiceState::Orphaned
+        );
+        assert!(!services.contains_key(&removable_pid));
+        assert!(services.contains_key(&other_pid));
+
+        stop_managed_service_with(&mut services, failing_pid, terminate_service)
+            .expect("retry orphan stop");
+        stop_managed_service_with(&mut services, other_pid, terminate_service)
+            .expect("clean up other workspace fixture");
+        assert!(services.is_empty());
     }
 
     #[test]
@@ -3595,6 +3919,103 @@ mod source_tests {
 
         std::fs::remove_dir_all(root).expect("remove project fixture");
         std::fs::remove_dir_all(outside).expect("remove external fixture");
+    }
+
+    #[test]
+    fn resolves_open_locations_inside_the_project_root_only() {
+        let root = temp_root();
+        std::fs::create_dir_all(root.join("src")).expect("create fixture");
+        std::fs::write(root.join("src/main.ts"), "export const value = 1;\n")
+            .expect("write fixture");
+
+        let (absolute, relative) =
+            resolve_project_location(&root, "src/main.ts").expect("resolve existing file");
+        assert_eq!(relative, "src/main.ts");
+        assert!(absolute.ends_with(Path::new("src").join("main.ts")));
+
+        let (deleted, relative) =
+            resolve_project_location(&root, "src/deleted.ts").expect("resolve deleted file path");
+        assert_eq!(relative, "src/deleted.ts");
+        assert!(deleted.ends_with(Path::new("src").join("deleted.ts")));
+
+        for unsafe_path in [
+            "",
+            "../outside.txt",
+            "src/../../escape.ts",
+            "/etc/passwd",
+            "src/\0bad.ts",
+        ] {
+            assert!(
+                resolve_project_location(&root, unsafe_path).is_err(),
+                "unsafe location should be rejected: {unsafe_path:?}"
+            );
+        }
+        #[cfg(windows)]
+        assert!(resolve_project_location(&root, "C:\\Windows\\win.ini").is_err());
+
+        let outside = temp_root();
+        std::fs::create_dir_all(&outside).expect("create outside fixture");
+        create_directory_link(&root.join("linked"), &outside).expect("create external link");
+        assert!(resolve_project_location(&root, "linked/file.ts").is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn blocks_sensitive_and_escaping_diff_paths() {
+        let root = temp_root();
+        std::fs::create_dir_all(root.join("src")).expect("create fixture");
+        std::fs::write(root.join(".env"), "TOKEN=secret\n").expect("write fixture");
+        std::fs::write(root.join("src/main.ts"), "export const value = 1;\n")
+            .expect("write fixture");
+
+        assert!(collect_project_diff(&root, ".env").is_err());
+        assert!(collect_project_diff(&root, "node_modules/pkg/index.js").is_err());
+        assert!(collect_project_diff(&root, "../outside.txt").is_err());
+        assert!(collect_project_diff(&root, "/etc/passwd").is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn collects_a_diff_for_a_project_repository() {
+        let available = Command::new("git")
+            .arg("--version")
+            .output()
+            .map(|output| output.status.success())
+            .unwrap_or(false);
+        if !available {
+            return;
+        }
+        let root = temp_root();
+        std::fs::create_dir_all(root.join("src")).expect("create fixture");
+        let run = |args: &[&str]| {
+            assert!(Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(args)
+                .output()
+                .expect("run git fixture")
+                .status
+                .success());
+        };
+        run(&["init", "-q"]);
+        run(&["config", "user.email", "test@example.com"]);
+        run(&["config", "user.name", "Developaa Test"]);
+        run(&["config", "core.autocrlf", "false"]);
+        std::fs::write(root.join("src/main.ts"), "const value = 1;\n").expect("write base");
+        run(&["add", "."]);
+        run(&["commit", "-qm", "initial"]);
+        std::fs::write(root.join("src/main.ts"), "const value = 2;\n").expect("write change");
+
+        let diff = collect_project_diff(&root, "src/main.ts").expect("collect diff");
+        assert_eq!(diff.path, "src/main.ts");
+        assert_eq!(diff.sections.len(), 1);
+        assert_eq!(diff.sections[0].kind, "unstaged");
+        assert!(diff.sections[0].diff.contains("+const value = 2;"));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(unix)]

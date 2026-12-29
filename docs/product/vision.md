@@ -109,8 +109,9 @@ not touched.
 ### Step 2 — Understand the environment
 
 The desktop probes installed Git, Node.js, npm, Python, Rust, and Docker versions
-for a selected workspace. It lists manifests at the project root and scripts
-declared in `package.json`. A dependency inventory reads direct declarations
+for a selected workspace. It lists manifests at the project root and discovers
+runnable tasks from `package.json` (using the detected npm, pnpm, Yarn, or Bun
+manager), `Cargo.toml`, `go.mod`, `Makefile`, and `composer.json`. A dependency inventory reads direct declarations
 from supported manifests and resolved versions from root-level
 `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`, `poetry.lock`,
 `Pipfile.lock`, and `composer.lock`, and shows package, requirement, scope,
@@ -134,15 +135,23 @@ resolved snapshot.
 
 ### Step 3 — Run and monitor services
 
-Declared npm scripts can be started, restarted, and stopped from the desktop.
-Developaa associates each process with its project, allows one managed process
-per project script at a time, shows PID and start time, captures stdout and
-stderr with an 8 KiB per-line bound and truncation marker, records recent
-session exits with exit code or signal, and can stop the process tree. A local
-port view lists TCP listeners and labels exact PID matches to managed services;
-the service view derives listener health from that exact-PID correlation.
+Discovered project tasks can be started, restarted, and stopped from the
+desktop, using the detected package manager for package scripts and fixed
+command adapters for Cargo, Go, Make, and Composer. Developaa associates each
+process with its project, allows one managed process per project task at a
+time, shows PID and start time, captures stdout and stderr with an 8 KiB
+per-line bound and truncation marker, records recent session exits with exit
+code or signal, and can stop the process tree. A global Services view and a
+status-bar indicator keep running and failed tasks visible across navigation.
+A local port view lists TCP listeners and attributes listeners owned by a
+managed process or its descendants (falling back to exact-PID matching when
+parent data is unavailable); the service view derives listener health from that
+correlation and offers an Open-in-browser action after URL validation.
 
-**Current:** npm scripts only. Output stays in memory by default, with optional
+**Current:** package scripts (npm, pnpm, Yarn, or Bun), Cargo, Go, Make targets,
+and Composer scripts are discovered; task ids are validated against a freshly
+discovered catalog and launched with fixed arguments and no shell. Generic
+user-defined custom commands remain out of scope. Output stays in memory by default, with optional
 local persistence that is off by default, stores sanitized bounded logs per
 workspace, and is clearable and removed with the project. Process-exit records
 remain session-only. Docker containers can be inspected on explicit action
@@ -157,9 +166,9 @@ out after 5 seconds, discard at most 64 KiB of body, and show only session
 status/timing metadata without changing listener health. Container logs,
 `exec`/`rm`, Compose launch, arbitrary commands, and cross-session exit history
 are not implemented. A Docker context pointing at a remote daemon means explicit
-listing and control actions contact that daemon. A broken script
+listing and control actions contact that daemon. A broken task
 can be investigated beside its output, its listeners, and project metadata.
-Child processes that listen under a different PID are not attributed.
+Stop, project removal, and app exit terminate managed process trees.
 
 ### Step 4 — Inspect APIs
 
@@ -185,9 +194,15 @@ implemented. Writes and migrations are not implemented.
 
 IDE connectors publish diagnostics, git status, workspace metadata, and active
 file identity over authenticated local IPC. The desktop consolidates this into a
-dashboard, project views, diagnostics, and git activity.
+dashboard, project views, diagnostics, and git activity. Changed files open a
+read-only staged/unstaged/untracked diff (bounded to 256 KiB per section with
+binary and truncation indicators), and diagnostics, previews, and Git rows can
+open the validated location in a detected VS Code-family editor CLI, falling
+back to the OS file manager and then clipboard copy on failure.
 
-**Current:** VS Code, JetBrains, and Neovim connectors; metadata only.
+**Current:** VS Code, JetBrains, and Neovim connectors; metadata only. Git stays
+inspection-only: staging, committing, branch switching, and history writes remain
+in the IDE or terminal. Source files are not indexed for search.
 
 ### Step 7 — Inspect security problems
 
@@ -211,14 +226,14 @@ planned.
 | Area | Status | Current scope |
 | --- | --- | --- |
 | Project Intelligence | Available | Dashboard, diagnostics, engine-collected git state, activity, health score, project views |
-| Environment Inspector | Available | Toolchain probes with declared-requirement comparison, manifests, npm scripts per workspace; no install or switch |
+| Environment Inspector | Available | Toolchain probes with declared-requirement comparison, manifests, and discovered project tasks (package scripts with detected manager, Cargo, Go, Make, Composer) per workspace; no install or switch |
 | Dependency Inventory | Available | Direct declarations from seven manifest formats plus resolved versions from `package-lock.json`, `pnpm-lock.yaml` (`packages` section), `yarn.lock` (Classic and Berry), `Cargo.lock`, `poetry.lock`, `Pipfile.lock`, and `composer.lock`; direct, local, and transitive markers; explicit local npm-only installed-state check for direct registry-identified entries (no network or writes); CycloneDX 1.5 SBOM export; explicit OSV.dev advisory lookup; explicit npm/crates.io/PyPI/Packagist latest-release comparison for direct resolved versions; Cargo, Python, and Composer installed state, declared-range compatibility, `go.sum` parsing, and fix data not checked |
-| Services & Process Output | Available | Declared npm scripts, duplicate-start guard, process metadata, bounded session stdout/stderr, opt-in bounded local persisted logs with retention/clear controls, restart, exit status, exact-PID listener health display, explicit HTTP health probes, and Docker container inspection with confirmed start/stop/restart controls and exact Compose working-directory attribution; no container logs, `exec`/`rm`, or Compose launch |
-| Cross-project Search | Available | Bounded local in-memory index over project metadata, diagnostics, declared and resolved dependencies, local TCP listeners, and desktop actions, with truncation/failure reporting and project links; source files are not indexed |
-| Local Ports | Available | TCP listeners with process metadata and exact-PID managed-service correlation |
+| Services & Process Output | Available | Discovered package-manager/Cargo/Go/Make/Composer tasks, duplicate-start guard, process metadata, global Services view and status-bar indicator, bounded session stdout/stderr, opt-in bounded local persisted logs with retention/clear controls, restart, exit/failure status, descendant-process port attribution and open-in-browser, cleanup on stop/project removal/app exit, explicit HTTP health probes, and Docker container inspection with confirmed start/stop/restart controls and exact Compose working-directory attribution; no container logs, `exec`/`rm`, or Compose launch |
+| Metadata Search | Available | Bounded local in-memory index over project metadata, diagnostics, declared and resolved dependencies, local TCP listeners, and desktop actions, with truncation/failure reporting and project links; source files are not indexed and the UI states this is not full-text source search |
+| Local Ports | Available | TCP listeners with process metadata and managed-service correlation by exact PID or descendant process tree (exact-PID fallback when parent data is unavailable) |
 | API Inspector | Available | HTTP/HTTPS requests, collections, environments, keyring secrets, redacted history, import/export |
 | Database Inspector | Available | Keyring-backed PostgreSQL and MySQL profiles, path-based read-only SQLite profiles, schema tree, bounded history, read-only queries with explicit cancellation, CSV/JSON result export |
-| Git Workspace | Partial | Branch, upstream, file states, and a bounded commit sample; staging, committing, and branch switching remain in the IDE |
+| Git Workspace | Partial | Branch, upstream, file states, a bounded commit sample, read-only staged/unstaged/untracked diffs with binary/truncation indicators, and open-in-editor at validated project locations; the Git tab is inspection-only, so staging, committing, and branch switching remain in the IDE |
 | Security Inspection | Partial | Local pattern scan only; advisory lookup is a separate dependency action; broader advisory intelligence is planned |
 | Extension Platform | Planned | Plugin host, SDK, permissions, signing, sandbox, marketplace |
 | AI Integration | Planned | No provider or context assembly surface |
@@ -241,10 +256,13 @@ the evidence behind a summary, not a score in isolation.
 The environment surface answers a narrow, concrete question: what does this
 workspace expect, and what is actually installed?
 
-It reports fixed tool probes, manifests, and declared scripts, and compares
-declared requirements with versions on `PATH`. It does not install, switch, or
-pin runtimes. Runtime installation and version switching remain future work and
-should be introduced only with clear versioning and rollback.
+It reports fixed tool probes, manifests, and discovered runnable tasks, and
+compares declared requirements with versions on `PATH`. Package scripts use the
+manager detected from `packageManager` or lockfiles (npm, pnpm, Yarn, or Bun);
+Cargo, Go, Make, and Composer tasks are discovered from their manifests. It
+does not install, switch, or pin runtimes. Runtime installation and version
+switching remain future work and should be introduced only with clear
+versioning and rollback.
 
 The dependency inventory is a declaration and lockfile view, not a package
 manager. It reads direct declarations from supported manifests, labels their
@@ -278,9 +296,12 @@ feeds, reachability, and fix guidance remain future work.
 
 ### 5.3 Services and logs
 
-Service management currently targets declared npm scripts. It is deliberately
-bounded: the desktop will not run arbitrary shell commands or attach to unknown
-processes.
+Service management targets discovered project tasks: package scripts run
+through the detected npm, pnpm, Yarn, or Bun manager, and Cargo, Go, Make, and
+Composer tasks run through fixed native adapters. The requested task id is
+revalidated against a freshly discovered catalog, and commands use fixed
+argument lists with no shell interpolation. It is deliberately bounded: the
+desktop will not run arbitrary shell commands or attach to unknown processes.
 
 The service view shows managed process state, allows restart, and captures
 stdout/stderr for the current session with an 8 KiB per-line bound; longer lines
@@ -311,15 +332,17 @@ status/timing metadata without changing the listener health below. The CLI
 script, start time, running/orphaned state) read-only and returns an empty list
 on a headless engine; it does not control processes or read captured output.
 
-Listener health in the service view is derived only from tracked process
-liveness and the local port inspection exact-PID correlation below; when port
-inspection is unavailable, the view says so instead of guessing. Explicit HTTP
-health probes are point-in-time checks and do not change those labels. Local
-port
-inspection complements the service list with the operating system's listening
-TCP sockets. It reports address, port, process name, and PID, and labels a
-listener only when its PID exactly matches a service started by Developaa. It
-does not capture traffic, scan remote hosts, or infer conflicts.
+Listener health in the service view is derived from tracked process liveness
+and local port attribution below; when port inspection is unavailable, the view
+says so instead of guessing. Explicit HTTP health probes are point-in-time
+checks and do not change those labels. Local port inspection complements the
+service list with the operating system's listening TCP sockets. It reports
+address, port, process name, and PID, and attributes a listener to a managed
+service when its PID matches the tracked process or a descendant found through
+the process-parent map (falling back to exact-PID matching when parent data is
+unavailable). Attributed ports appear next to the service with an Open action
+that validates the loopback/address and port before opening the system browser.
+It does not capture traffic, scan remote hosts, or infer conflicts.
 
 ### 5.4 API inspector
 
@@ -386,14 +409,37 @@ No AI provider or assistant surface exists today. A future integration should
 consume explicitly selected local context, show what is being shared, and never
 silently upload source, diagnostics, credentials, or runtime state.
 
-### 5.8 Cross-project search
+### 5.8 Metadata search
 
-The search view brings project metadata, diagnostics, declared and resolved
-dependencies, listening ports, and desktop actions into one place. It builds a
-bounded local in-memory index on demand, filters in the desktop, reports
-truncation and inspection failures, links results back to registered projects,
-and can run existing desktop actions. Source file contents are not indexed, and
+The view is labeled **Metadata Search** (formerly "Cross-Project Search") and
+brings project metadata, diagnostics, declared and resolved dependencies,
+listening ports, and desktop actions into one place. It builds a bounded local
+in-memory index on demand, filters in the desktop, reports truncation and
+inspection failures, links results back to registered projects, and can run
+existing desktop actions. Source file contents are not indexed, the UI states
+that source files are not indexed and this is not full-text source search, and
 no index is persisted or uploaded.
+
+### 5.9 Editor and Git loop
+
+Diagnostics, changed-file rows, and previews open the matching location in a
+detected VS Code-family editor CLI using fixed arguments without a shell:
+`--reuse-window --goto <abs>:line:column` when a line is known and
+`--reuse-window <abs>` otherwise. Requested paths resolve inside the registered
+project root (deleted files are allowed through their nearest existing
+ancestor; absolute, traversal, NUL, symlink-escaping, and sensitive paths are
+rejected). If no editor CLI launches, the app reveals the location in the OS
+file manager; if that also fails, it copies the absolute location to the
+clipboard and reports the error.
+
+Changed files open a read-only unified diff with staged, unstaged, and
+untracked sections collected locally on demand through the installed git CLI,
+bounded to 256 KiB per section with binary and truncation indicators. The
+preview defaults to diff for changed files, shows staged/unstaged badges,
+toggles to read-only Monaco source, and provides Back and Close. Git remains
+inspection-only: no staging, committing, branch switching, or history writes are
+performed, and the Git tab states that explicitly. Generic custom task commands
+and local source-text search remain deferred decisions.
 
 ## 6. Connected context
 
@@ -484,9 +530,13 @@ OS file manager for the validated folder.
   never persisted.
 - API requests and database connections or file opens are explicit developer
   actions. They are made directly from the local machine without a proxy.
-- Cross-project search assembles a bounded session-only index from local
-  project metadata, diagnostics, supported dependency files, and TCP listeners;
-  it does not read source files, persist, or contact the network.
+- Metadata search assembles a bounded session-only index from local project
+  metadata, diagnostics, supported dependency files, and TCP listeners; it does
+  not read source files, persist, or contact the network.
+- Diff previews run the installed git CLI read-only on explicit request and are
+  session-only; open-in-editor validates the location inside the registered root
+  and launches a local editor CLI or OS file manager with fixed arguments, while
+  clipboard copy happens in the desktop frontend if both fail.
 - The task-oriented CLI connects only to the authenticated local engine, sends
   documented read-only requests (including saved API/database metadata and
   redacted history and the desktop managed-service snapshot), never prints the
@@ -512,10 +562,12 @@ No dates or delivery commitments are implied.
 
 1. **Foundation — current.** Project intelligence, VS Code, JetBrains, and
    Neovim connectors, environment
-   and dependency inspection, npm service management, local port inspection,
-   explicit HTTP health probes, API and database inspectors, container
-   inspection and confirmed lifecycle controls, local security scan, source
-   preview, and headless engine.
+   and dependency inspection, task-oriented service management with package
+   manager detection and native manifest adapters, local port attribution,
+   read-only Git diffs and open-in-editor, metadata search, explicit HTTP health
+   probes, API and database inspectors, container inspection and confirmed
+   lifecycle controls, local security scan, source preview, and headless
+   engine.
 2. **Hardening — in progress.** Process lifecycle tests, network and database
    limits, packaging, accessibility, and documentation accuracy.
 3. **Reach.** Read-only task-oriented CLI and the JetBrains and Neovim

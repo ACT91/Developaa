@@ -54,9 +54,22 @@ projects and does not include sample workspaces or fabricated results.
   minutes, restart and legacy stored diagnostics restore as stale, and
   Developaa does not scan source files for diagnostics on its own.
 - Read local Git branch, upstream, ahead/behind counts, file-level staged and
-  worktree states, and a bounded recent-commit sample. Git is read-only:
-  staging, committing, checkout, and history changes remain in the IDE or
-  terminal.
+  worktree states, a bounded recent-commit sample, and on-demand unified diffs
+  for staged, unstaged, and untracked files (bounded to 256 KiB per section with
+  binary and truncation indicators). Diff and source previews are read-only,
+  default to diff for changed files, show staged/unstaged badges, and offer a
+  Source toggle and Back/Close navigation. Git is inspection-only: staging,
+  committing, checkout, and history changes remain in the IDE or terminal, and
+  the Git tab says so explicitly.
+- Open files, findings, previews, and Git rows in a detected VS Code-family
+  editor CLI using fixed arguments (no shell): diagnostics open at
+  `file:line:column` via `--reuse-window --goto`, while files without a line
+  open with `--reuse-window`; locations are validated inside the registered
+  project root (including deleted files via an existing ancestor, with
+  traversal, symlink escapes, and sensitive paths rejected). If no editor CLI
+  launches, the app falls back to revealing the location in the OS file
+  manager; if that also fails, it copies the absolute `path:line:column` (or
+  path) to the clipboard and shows an error toast.
 - Inspect direct dependencies from `package.json`, `Cargo.toml`, `pyproject.toml`,
   `requirements.txt`, `Pipfile`, `go.mod`, and `composer.json`, and resolved
   versions from root-level `package-lock.json`, `pnpm-lock.yaml` (packages
@@ -94,14 +107,20 @@ projects and does not include sample workspaces or fabricated results.
   stay in the session, and the advisory check does not prove installed state,
   reachability, or fixes.
 - Preview one source file on demand inside a registered project root. The
-  viewer is read-only and checks path containment, symlinks, sensitive files,
-  encoding, binary content, and size.
-- Search across registered project metadata, bounded diagnostics, declared and
+  viewer is read-only, checks path containment, symlinks, sensitive files,
+  encoding, binary content, and size, shows changed-file badges, toggles
+  between diff and read-only Monaco source, and offers Open in editor, Back, and
+  Close actions. Diff mode is on demand, shows staged, unstaged, and untracked
+  sections, and flags binary content and diffs truncated at 256 KiB per section;
+  it performs no staging, committing, or other Git writes.
+- Workspace metadata search (labeled "Metadata Search" in navigation) searches
+  across registered project metadata, bounded diagnostics, declared and
   resolved dependencies, local TCP listening ports, and desktop actions from one
   local view. Results link to registered projects, and matching actions can be
-  run directly. The bounded index is built on demand in the desktop host,
-  reports truncation and unavailable stages, never indexes source files, never
-  persists, and never contacts the network.
+  run directly. The UI states that source files are not indexed and that this is
+  not full-text source search. The bounded index is built on demand in the
+  desktop host, reports truncation and unavailable stages, never indexes source
+  files, never persists, and never contacts the network.
 
 ## IDE connector protocol
 
@@ -169,28 +188,38 @@ cargo run -p developaa-daemon --bin developaa -- doctor
 - A running desktop or headless engine is required; the CLI is not a second
   engine implementation. Local `developaa plugin` commands remain unchanged and
   do not use the engine connection.
-- Shared read-only environment requirement evaluation/probes and listening-port
-  collection live in `crates/developaa-environment`, used by both the desktop
-  and the IPC server.
+- Shared read-only environment requirement evaluation/probes, project task
+  discovery, and listening-port collection live in
+  `crates/developaa-environment`, used by both the desktop and the IPC server.
 
 ## Developer tools
 
 - Inspect installed Git, Node.js, npm, Python, Rust, and Docker versions, plus
   pnpm/Yarn/Bun/Go when a project declares them; compare declared requirements
   in package.json, version files, and project manifests; and list project
-  manifests and declared npm scripts. Comparison is advisory: Developaa never
-  installs, upgrades, or switches tools.
-- Start, restart, and stop project-declared npm scripts. Only one managed
-  process per project script is allowed at a time; restart stops the previous
-  process tree before relaunching the same declared script. View process IDs,
-  live output bounded to 8 KiB per line with a truncation marker, and recent
-  session exits with exit code or signal. Output stays in memory for the current
+  manifests and discovered runnable tasks from package.json scripts (with the
+  detected npm, pnpm, Yarn, or Bun manager from `packageManager` or lockfiles),
+  Cargo.toml (build, check, test, run), go.mod (build, test, run), Makefile
+  (discovered targets with validated names), and composer.json scripts.
+  Comparison is advisory: Developaa never installs, upgrades, or switches tools.
+- Start, restart, and stop project tasks through the package manager or native
+  manifest adapter selected above. Task ids are validated server-side against a
+  freshly discovered catalog, and commands use fixed argument lists with no
+  shell interpolation. Only one managed process per project task is allowed at
+  a time; restart stops the previous process tree before relaunching the same
+  task, and Stop removes the tree and frees its port. View process IDs, live
+  session output bounded to 8 KiB per line with a truncation marker, and recent
+  session exits with exit code or signal; failures surface a banner and
+  status-bar count, and logs/status survive switching tabs and views. A global
+  Services view lists managed processes, runnable tasks, recent exits, and
+  session output across projects. Output stays in memory for the current
   session by default. Optional local persistence is off by default; when
   enabled, credential-like values are redacted before sanitized output is
   written to bounded per-workspace local files (up to 500 lines and 256 KiB
   retained per workspace, compacted at twice the limit), with visible retention
   and clear controls and cleanup when a project is removed. Exit records remain
-  session-only.
+  session-only. Stop, project removal, and app shutdown terminate managed
+  process trees.
 - Run an explicit HTTP health probe from the service view. The URL must be an
   absolute HTTP/HTTPS URL without embedded credentials; the probe sends one GET,
   does not follow redirects, times out after 5 seconds, reads and discards at
@@ -208,10 +237,14 @@ cargo run -p developaa-daemon --bin developaa -- doctor
   session-only. Developaa does not read container logs, run `exec`/`rm`, or run
   Compose files; listing and controls contact the configured Docker daemon,
   which may be remote.
-- Inspect local TCP listeners and correlate services by exact process ID. The
-  service view reports listener state only from exact-PID local TCP
-  correlation and shows when listener inspection is unavailable; explicit HTTP
-  health probes are separate point-in-time checks.
+- Inspect local TCP listeners and correlate services by managed process ID and
+  descendant process tree (falling back to exact-PID matching when parent data
+  is unavailable), surfacing attributed ports next to the service with an
+  Open-in-browser action that validates the address/port before opening the
+  system default browser. The service view reports `Listening on :<port>` or
+  `No listener observed` from local listener correlation and shows when listener
+  inspection is unavailable; explicit HTTP health probes are separate
+  point-in-time checks.
 - Save API requests in collections and folders, define environments with
   non-secret variables and secret variable names, and inspect a bounded request
   history of redacted URLs, status, timing, and redacted errors. Secret values
@@ -376,6 +409,29 @@ release fixture (up-to-date, available, download progress, verified download,
 restored ready state, file-manager reveal, tampered payload rejection, HTTP
 error, and ready state clearing); a real update across two published builds and
 clean-machine verification remain pending.
+
+The task catalog and service runner were exercised through the same real debug
+Tauri UI on Windows with a fixture Node+Cargo Git repository: npm and Cargo task
+discovery, dev server start, descendant-process port attribution and the
+Open-in-browser button, logs across navigation, status-bar running/failed
+indicators, restart with a new PID, failing script exit code/stderr, Cargo
+output, Stop, project removal, and app shutdown (each freeing the port). The
+editor loop was exercised in the same real UI with a fake editor CLI shim and
+fixture diffs: `--reuse-window --goto <path>:line:column` from diagnostics,
+`--reuse-window <path>` from preview/Git rows, staged/unstaged/untracked,
+binary, and truncated (256 KiB) diffs, preview staged/unstaged badges,
+read-only Monaco source toggle, Back/Close, inspection-only Git copy, and
+Metadata Search labels/scope; a second launch with editor CLIs hidden verified
+the OS file-manager fallback. With locally installed real pnpm 12.31.0, Yarn
+1.22.22, Bun 1.5.0, Go 1.27.5, GNU Make 4.4.1, PHP 8.6.1, and Composer 2.11.4,
+a second real-UI run verified lockfile-detected pnpm/Yarn/Bun task catalogs,
+smoke scripts exiting 0, long-running pnpm/Yarn/Bun HTTP tasks with port
+attribution and Stop freeing the port, and Go/Make/Composer tasks exiting 0
+with marker output; desktop service-runner smoke tests launched all seven real
+toolchains when on PATH. Copy-path-on-failure fallback is covered by the
+mocked-IPC Chromium UI smoke and Rust tests rather than by forcing both OS
+launches to fail in the real app. Non-Windows real-UI runs and clean-machine
+verification remain unverified.
 
 The tag-driven release workflow is configured to add Windows Authenticode
 signing, macOS Developer ID signing and notarization, SHA-256 checksums, and

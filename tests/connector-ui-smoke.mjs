@@ -9,6 +9,11 @@
  * - stale coverage shown with reconnect actions in Extensions and Project view
  * - no supported editor CLI: manual VSIX path and reveal/open actions
  * - missing bundled VSIX: honest missing-package state with disabled actions
+ * - managed tasks: catalog start/stop/restart, attributed ports, retained logs,
+ *   failure visibility, status bar indicator, and global Services view
+ * - editor loop: staged/unstaged/untracked/binary/truncated diffs, read-only
+ *   Git copy, open-in-editor success/file-manager fallback/clipboard fallback,
+ *   and metadata-search labeling/scope
  *
  * Run `npm run build` in apps/desktop first, then `node tests/connector-ui-smoke.mjs`.
  */
@@ -261,6 +266,338 @@ const UPDATE_DOWNLOAD_ERROR =
   "The downloaded update did not match the SHA-256 checksum in SHA256SUMS. The download was discarded.";
 const NO_UPDATE_STATE = { latest: null, ready: null };
 
+const P3_ENVIRONMENT = {
+  tools: [
+    { name: "Node.js", version: "v22.0.0", available: true },
+    { name: "npm", version: "10.0.0", available: true },
+  ],
+  requirements: [],
+  scripts: [
+    { name: "dev", command: "vite" },
+    { name: "test", command: "vitest run" },
+  ],
+  tasks: [
+    {
+      id: "dev",
+      label: "dev",
+      command: "npm run dev",
+      source: "package.json",
+      runner: "npm",
+      target: "dev",
+    },
+    {
+      id: "test",
+      label: "test",
+      command: "npm run test",
+      source: "package.json",
+      runner: "npm",
+      target: "test",
+    },
+    {
+      id: "cargo:test",
+      label: "cargo test",
+      command: "cargo test",
+      source: "Cargo.toml",
+      runner: "cargo",
+      target: "test",
+    },
+  ],
+  manifests: ["package.json", "Cargo.toml"],
+};
+const EMPTY_ENVIRONMENT = {
+  tools: [],
+  requirements: [],
+  scripts: [],
+  tasks: [],
+  manifests: [],
+};
+const SEEDED_SERVICE = {
+  pid: 4100,
+  workspaceId: "workspace-1",
+  script: "cargo:test",
+  startedAt: NOW,
+  state: "running",
+};
+const SEEDED_PORT = {
+  address: "127.0.0.1",
+  port: 5173,
+  pid: 4100,
+  process: "cargo",
+  workspaceId: "workspace-1",
+  script: "cargo:test",
+};
+
+const P4_GIT_STATUS = {
+  isRepository: true,
+  branch: "feature/editor-loop",
+  upstream: "origin/feature/editor-loop",
+  ahead: 1,
+  behind: 0,
+  staged: 2,
+  modified: 2,
+  untracked: 1,
+  deleted: 0,
+  renamed: 0,
+  changedFiles: [
+    "assets/logo.png",
+    "docs/notes.md",
+    "src/App.tsx",
+    "src/large.ts",
+  ],
+  changedFileDetails: [
+    {
+      path: "assets/logo.png",
+      indexStatus: "A",
+      worktreeStatus: ".",
+      untracked: false,
+      conflicted: false,
+    },
+    {
+      path: "docs/notes.md",
+      indexStatus: "?",
+      worktreeStatus: "?",
+      untracked: true,
+      conflicted: false,
+    },
+    {
+      path: "src/App.tsx",
+      indexStatus: "M",
+      worktreeStatus: "M",
+      untracked: false,
+      conflicted: false,
+    },
+    {
+      path: "src/large.ts",
+      indexStatus: ".",
+      worktreeStatus: "M",
+      untracked: false,
+      conflicted: false,
+    },
+  ],
+  recentCommits: [
+    {
+      hash: "abc1234567890",
+      shortHash: "abc1234",
+      author: "Ada Lovelace",
+      authoredAt: "2026-12-27T11:00:00.000Z",
+      summary: "Wire editor loop",
+    },
+  ],
+  collectedAt: NOW,
+};
+const P4_DIAGNOSTICS = [
+  {
+    file: "src/App.tsx",
+    severity: "error",
+    code: "TS2322",
+    source: "typescript",
+    message: "Type 'string' is not assignable to type 'number'.",
+    line: 12,
+    column: 4,
+  },
+  {
+    file: "src/large.ts",
+    severity: "warning",
+    code: "TS6133",
+    source: "typescript",
+    message: "Type 'number' is not assignable to type 'string'.",
+    line: 8,
+    column: 2,
+  },
+];
+const P4_PRIORITY_ISSUES = P4_DIAGNOSTICS.map((diagnostic) => ({
+  workspaceId: "workspace-1",
+  projectName: "demo-project",
+  diagnostic,
+}));
+const P4_ANALYSIS = {
+  totalDiagnostics: P4_DIAGNOSTICS.length,
+  errors: 1,
+  warnings: 1,
+  information: 0,
+  hints: 0,
+  affectedFiles: 2,
+  healthScore: 82,
+  topFiles: [
+    { file: "src/App.tsx", count: 1 },
+    { file: "src/large.ts", count: 1 },
+  ],
+  topRules: [
+    { rule: "TS2322", count: 1 },
+    { rule: "TS6133", count: 1 },
+  ],
+  generatedAt: NOW,
+};
+const P4_PROJECT_SUMMARY = {
+  ...projectSummary(CONNECTED_COVERAGE, 82),
+  analysis: P4_ANALYSIS,
+  git: P4_GIT_STATUS,
+};
+const P4_PROJECT_SNAPSHOT = {
+  ...projectSnapshot(CONNECTED_COVERAGE, 82),
+  diagnostics: P4_DIAGNOSTICS,
+  analysis: P4_ANALYSIS,
+  git: P4_GIT_STATUS,
+};
+const P4_DASHBOARD = {
+  projects: [P4_PROJECT_SUMMARY],
+  totalProjects: 1,
+  totalErrors: 1,
+  totalWarnings: 1,
+  averageHealth: 82,
+  diagnosticsCoveredProjects: 1,
+  priorityIssues: P4_PRIORITY_ISSUES,
+  generatedAt: NOW,
+};
+const P4_DIFFS = {
+  "src/App.tsx": {
+    path: "src/App.tsx",
+    sections: [
+      {
+        kind: "staged",
+        diff: [
+          "diff --git a/src/App.tsx b/src/App.tsx",
+          "index 1111111..2222222 100644",
+          "--- a/src/App.tsx",
+          "+++ b/src/App.tsx",
+          "@@ -10,7 +10,7 @@ export function App() {",
+          " const keep = true;",
+          '-const label = "dev";',
+          '+const label = "preview";',
+          " return <main>{label}</main>;",
+          "",
+        ].join("\n"),
+        truncated: false,
+      },
+      {
+        kind: "unstaged",
+        diff: [
+          "diff --git a/src/App.tsx b/src/App.tsx",
+          "index 2222222..3333333 100644",
+          "--- a/src/App.tsx",
+          "+++ b/src/App.tsx",
+          "@@ -12,7 +12,7 @@ export function App() {",
+          ' const label = "preview";',
+          "-const count = 1;",
+          "+const count = 2;",
+          " return <main>{label}{count}</main>;",
+          "",
+        ].join("\n"),
+        truncated: false,
+      },
+    ],
+    binary: false,
+  },
+  "src/large.ts": {
+    path: "src/large.ts",
+    sections: [
+      {
+        kind: "unstaged",
+        diff:
+          "diff --git a/src/large.ts b/src/large.ts\nindex 4444444..5555555 100644\n--- a/src/large.ts\n+++ b/src/large.ts\n@@ -1,3 +1,3 @@\n-const large = 1;\n+const large = 2;\n",
+        truncated: true,
+      },
+    ],
+    binary: false,
+  },
+  "docs/notes.md": {
+    path: "docs/notes.md",
+    sections: [
+      {
+        kind: "untracked",
+        diff: [
+          "diff --git a/docs/notes.md b/docs/notes.md",
+          "new file mode 100644",
+          "--- /dev/null",
+          "+++ b/docs/notes.md",
+          "@@ -0,0 +1,2 @@",
+          "+# Notes",
+          "+",
+          "",
+        ].join("\n"),
+        truncated: false,
+      },
+    ],
+    binary: false,
+  },
+  "assets/logo.png": {
+    path: "assets/logo.png",
+    sections: [
+      {
+        kind: "staged",
+        diff: [
+          "diff --git a/assets/logo.png b/assets/logo.png",
+          "new file mode 100644",
+          "index 0000000..1111111",
+          "Binary files /dev/null and b/assets/logo.png differ",
+          "",
+        ].join("\n"),
+        truncated: false,
+      },
+    ],
+    binary: true,
+  },
+};
+const P4_SOURCES = {
+  "src/App.tsx": {
+    path: "src/App.tsx",
+    content: [
+      "export function App() {",
+      '  const label = "preview";',
+      "  return <main>{label}</main>;",
+      "}",
+      "",
+    ].join("\n"),
+    size: 86,
+  },
+};
+const P4_WORKSPACE_INDEX = {
+  generatedAt: NOW,
+  projects: [
+    {
+      id: "workspace-1",
+      name: "demo-project",
+      rootPath: ROOT_PATH,
+      language: "TypeScript",
+      framework: "Vite",
+      ideName: "Visual Studio Code",
+      ideVersion: "1.96.0",
+      available: true,
+      branch: "feature/editor-loop",
+      healthScore: 82,
+      diagnosticCoverage: CONNECTED_COVERAGE,
+      errors: 1,
+      warnings: 1,
+      lastSeenAt: NOW,
+    },
+  ],
+  diagnostics: P4_DIAGNOSTICS.map((diagnostic) => ({
+    workspaceId: "workspace-1",
+    projectName: "demo-project",
+    ...diagnostic,
+  })),
+  declaredDependencies: [],
+  resolvedDependencies: [],
+  ports: [],
+  totalProjects: 1,
+  unavailableProjects: 0,
+  snapshotFailures: 0,
+  totalDiagnostics: P4_DIAGNOSTICS.length,
+  totalDeclaredDependencies: 0,
+  totalResolvedDependencies: 0,
+  totalPorts: 0,
+  dependencyProjectsSkipped: 0,
+  dependencyFailures: 0,
+  truncated: {
+    projects: false,
+    diagnostics: false,
+    declaredDependencies: false,
+    resolvedDependencies: false,
+    dependencyInventories: false,
+    ports: false,
+  },
+};
+
 function settingsScenario(extra = {}) {
   return {
     dashboard: dashboardFor(NOT_COLLECTED_COVERAGE, undefined),
@@ -336,6 +673,64 @@ const scenarios = {
     updateState: { latest: UPDATE_RELEASE, ready: UPDATE_DOWNLOADED },
   }),
   "settings-unsupported": settingsScenario({ appInfo: MAC_APP_INFO }),
+  "services-run": {
+    dashboard: dashboardFor(CONNECTED_COVERAGE, 100),
+    project: projectSnapshot(CONNECTED_COVERAGE, 100),
+    runtime: runtimeStatus(1),
+    status: INSTALLED_STATUS,
+    environment: P3_ENVIRONMENT,
+    services: [SEEDED_SERVICE],
+    ports: [SEEDED_PORT],
+    nextPid: 4101,
+    portOnStart: {
+      dev: { address: "127.0.0.1", port: 5174, process: "node" },
+    },
+    serviceEventsOnStart: {
+      dev: [
+        {
+          delay: 20,
+          payload: {
+            type: "output",
+            stream: "stdout",
+            line: "VITE ready on http://localhost:5174",
+          },
+        },
+      ],
+      test: [
+        {
+          delay: 20,
+          payload: {
+            type: "output",
+            stream: "stderr",
+            line: "FAIL src/app.test.ts",
+          },
+        },
+        {
+          delay: 60,
+          payload: {
+            type: "exited",
+            startedAt: NOW,
+            finishedAt: NOW,
+            success: false,
+            code: 2,
+            signal: null,
+          },
+        },
+      ],
+    },
+  },
+  "p4-editor-loop": {
+    dashboard: P4_DASHBOARD,
+    project: P4_PROJECT_SNAPSHOT,
+    runtime: runtimeStatus(1),
+    status: INSTALLED_STATUS,
+    diffs: P4_DIFFS,
+    sources: P4_SOURCES,
+    workspaceIndex: P4_WORKSPACE_INDEX,
+    openErrorPaths: ["docs/notes.md", "src/large.ts"],
+    openErrorMessage: "Could not launch code.cmd: spawn ENOENT",
+    fileManagerPaths: ["assets/logo.png"],
+  },
 };
 
 function mockDocumentScript(allScenarios, defaultAppInfo) {
@@ -350,11 +745,45 @@ function mockDocumentScript(allScenarios, defaultAppInfo) {
   };
   const clone = (value) => JSON.parse(JSON.stringify(value));
   let currentStatus = clone(scenario.status);
+  let currentServices = clone(scenario.services || []);
+  let currentPorts = clone(scenario.ports || []);
+  let nextPid = scenario.nextPid || 5000;
   const callbacks = new Map();
   const eventHandlers = new Map();
   let nextCallback = 1;
   const log = [];
-  window.__TAURI_MOCK__ = { log };
+  const emitServiceEvent = (payload) => {
+    if (payload.type === "exited") {
+      currentServices = currentServices.filter((service) => service.pid !== payload.pid);
+      currentPorts = currentPorts.filter((port) => port.pid !== payload.pid);
+    }
+    const handlers = eventHandlers.get("developaa://service");
+    if (!handlers) return;
+    for (const handlerId of Array.from(handlers)) {
+      const entry = callbacks.get(handlerId);
+      if (entry) {
+        entry.callback({
+          event: "developaa://service",
+          id: 0,
+          payload: clone(payload),
+        });
+      }
+    }
+  };
+  const mock = { log, emitServiceEvent, copiedText: "" };
+  window.__TAURI_MOCK__ = mock;
+  try {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        async writeText(text) {
+          mock.copiedText = String(text);
+        },
+      },
+    });
+  } catch {
+    // The hidden-copy fallback still runs when clipboard override is blocked.
+  }
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
     unregisterListener() {},
   };
@@ -392,8 +821,131 @@ function mockDocumentScript(allScenarios, defaultAppInfo) {
           return clone(currentStatus);
         case "get_project":
           return clone(scenario.project);
+        case "read_project_source": {
+          const source = scenario.sources && scenario.sources[args.path];
+          if (!source) {
+            throw new Error("Source preview is not available for this path in the mock.");
+          }
+          return clone(source);
+        }
+        case "read_project_diff": {
+          const diff = scenario.diffs && scenario.diffs[args.path];
+          if (!diff) {
+            return {
+              path: args.path,
+              sections: [],
+              binary: false,
+              collectedAt: new Date().toISOString(),
+            };
+          }
+          return clone({
+            path: args.path,
+            binary: false,
+            collectedAt: new Date().toISOString(),
+            ...diff,
+          });
+        }
+        case "open_project_location": {
+          if ((scenario.openErrorPaths || []).includes(args.path)) {
+            throw new Error(scenario.openErrorMessage || "The editor could not be launched.");
+          }
+          if ((scenario.fileManagerPaths || []).includes(args.path)) {
+            return {
+              mode: "file-manager",
+              message: "No supported VS Code-family editor CLI was detected. Opened the location of " + args.path + " in your system file manager.",
+            };
+          }
+          const location = args.line == null ? args.path : args.path + ":" + args.line + ":" + (args.column ?? 1);
+          return {
+            mode: "editor",
+            editorName: "Visual Studio Code",
+            message: "Opened " + location + " in Visual Studio Code.",
+          };
+        }
+        case "build_workspace_index":
+          return clone(scenario.workspaceIndex || null);
         case "inspect_environment":
-          return { tools: [], requirements: [], scripts: [], manifests: [] };
+          return clone(scenario.environment || ${JSON.stringify(EMPTY_ENVIRONMENT)});
+        case "list_managed_services":
+          return clone(currentServices);
+        case "list_listening_ports":
+          return clone(currentPorts);
+        case "start_project_script": {
+          const available = (scenario.environment || ${JSON.stringify(EMPTY_ENVIRONMENT)}).tasks || [];
+          if (!available.some((task) => task.id === args.script)) {
+            throw new Error("That task is not defined by this project's manifests.");
+          }
+          if (currentServices.some((service) => service.workspaceId === args.workspaceId && service.script === args.script)) {
+            throw new Error("That task already has a managed process.");
+          }
+          const pid = nextPid++;
+          currentServices.push({
+            pid,
+            workspaceId: args.workspaceId,
+            script: args.script,
+            startedAt: new Date().toISOString(),
+            state: "running",
+          });
+          const startedPort = scenario.portOnStart && scenario.portOnStart[args.script];
+          if (startedPort) {
+            currentPorts.push({
+              ...startedPort,
+              pid,
+              workspaceId: args.workspaceId,
+              script: args.script,
+            });
+          }
+          const events = (scenario.serviceEventsOnStart && scenario.serviceEventsOnStart[args.script]) || [];
+          for (const event of events) {
+            setTimeout(() => {
+              emitServiceEvent({
+                pid,
+                workspaceId: args.workspaceId,
+                script: args.script,
+                ...event.payload,
+              });
+            }, event.delay);
+          }
+          return pid;
+        }
+        case "restart_project_script": {
+          const index = currentServices.findIndex((service) => service.pid === args.pid);
+          if (index < 0) {
+            throw new Error("That managed process is no longer running.");
+          }
+          const previous = currentServices[index];
+          const pid = nextPid++;
+          currentServices[index] = { ...previous, pid, startedAt: new Date().toISOString(), state: "running" };
+          for (const port of currentPorts) {
+            if (port.pid === args.pid) port.pid = pid;
+          }
+          return pid;
+        }
+        case "stop_project_script":
+          currentServices = currentServices.filter((service) => service.pid !== args.pid);
+          currentPorts = currentPorts.filter((port) => port.pid !== args.pid);
+          return null;
+        case "dismiss_orphaned_service":
+          currentServices = currentServices.filter((service) => service.pid !== args.pid);
+          return null;
+        case "open_service_url":
+          return null;
+        case "get_service_log_settings":
+          return {
+            enabled: false,
+            maxLinesPerWorkspace: 500,
+            maxBytesPerWorkspace: 262144,
+            maxLineBytes: 8192,
+          };
+        case "list_persisted_service_logs":
+          return [];
+        case "set_service_log_persistence":
+          return {
+            enabled: Boolean(args.enabled),
+            maxLinesPerWorkspace: 500,
+            maxBytesPerWorkspace: 262144,
+            maxLineBytes: 8192,
+          };
         case "list_installed_plugins":
         case "list_plugin_audit":
         case "list_publisher_trust":
@@ -783,6 +1335,97 @@ async function clickButton(cdp, label) {
     })()`
   );
   assert.equal(outcome, "clicked", `click button ${JSON.stringify(label)}`);
+}
+
+async function clickTab(cdp, label) {
+  const outcome = await evaluate(
+    cdp,
+    `(() => {
+      const target = ${JSON.stringify(label)};
+      const normalize = (value) => String(value || "").replace(/\\s+/g, " ").trim();
+      const tab = Array.from(document.querySelectorAll('[role="tab"]')).find(
+        (candidate) => normalize(candidate.innerText).startsWith(target)
+      );
+      if (!tab) return "missing";
+      if (tab.disabled) return "disabled";
+      tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+      return "clicked";
+    })()`
+  );
+  assert.equal(outcome, "clicked", `click tab ${JSON.stringify(label)}`);
+}
+
+async function clickButtonByTitle(cdp, title) {
+  const outcome = await evaluate(
+    cdp,
+    `(() => {
+      const target = ${JSON.stringify(title)};
+      const button = Array.from(document.querySelectorAll("button")).find(
+        (candidate) => candidate.getAttribute("title") === target
+      );
+      if (!button) return "missing";
+      if (button.disabled) return "disabled";
+      button.click();
+      return "clicked";
+    })()`
+  );
+  assert.equal(outcome, "clicked", `click button titled ${JSON.stringify(title)}`);
+}
+
+async function clickByAriaLabel(cdp, label) {
+  await waitFor(
+    cdp,
+    `Boolean(document.querySelector('button[aria-label=' + ${JSON.stringify(JSON.stringify(label))} + ']'))`,
+    `button labelled ${label}`
+  );
+  const outcome = await evaluate(
+    cdp,
+    `(() => {
+      const button = document.querySelector('button[aria-label=' + ${JSON.stringify(JSON.stringify(label))} + ']');
+      if (!button) return "missing";
+      if (button.disabled) return "disabled";
+      button.click();
+      return "clicked";
+    })()`
+  );
+  assert.equal(outcome, "clicked", `click button labelled ${JSON.stringify(label)}`);
+}
+
+async function clickButtonInRow(cdp, rowText, label) {
+  const outcome = await evaluate(
+    cdp,
+    `(() => {
+      const normalize = (value) => String(value || "").replace(/\\s+/g, " ").trim();
+      const row = normalize(${JSON.stringify(rowText)});
+      const label = normalize(${JSON.stringify(label)});
+      const buttons = Array.from(document.querySelectorAll("button")).filter(
+        (candidate) => normalize(candidate.innerText) === label
+      );
+      let best = null;
+      for (const button of buttons) {
+        let node = button.parentElement;
+        while (node && node !== document.body) {
+          const text = normalize(node.innerText);
+          if (text.includes(row)) {
+            if (!best || text.length < best.length) {
+              best = { button, length: text.length };
+            }
+            break;
+          }
+          node = node.parentElement;
+        }
+      }
+      if (!best) return "missing";
+      if (best.button.disabled) return "disabled";
+      best.button.click();
+      return "clicked";
+    })()`
+  );
+  assert.equal(
+    outcome,
+    "clicked",
+    `click ${JSON.stringify(label)} in row containing ${JSON.stringify(rowText)}`
+  );
 }
 
 async function clickActivity(cdp, selector, label) {
@@ -1263,13 +1906,344 @@ try {
   assert.ok(linkCalls.length >= 1, "open_release_link invoked for releases page");
   assert.deepEqual(linkCalls.at(-1).args, { url: APP_INFO.releasesUrl });
 
+  // 12. P3: managed task catalog, attributed port, retained logs, failures,
+  // stop/restart, status bar indicators, and global Services view.
+  await openScenario({ cdp, origin, name: "services-run" });
+  await clickExtensions(cdp);
+  await waitForButton(cdp, "Open project");
+  await clickButton(cdp, "Open project");
+  await waitForText(cdp, "Editor activity");
+  await clickTab(cdp, "Services");
+  await waitForText(cdp, "Project tasks");
+  await waitForText(cdp, "npm run dev");
+  text = await bodyText(cdp);
+  assertIncludes(text, "cargo test");
+  assertIncludes(text, "Cargo.toml");
+  assertIncludes(text, "3 runnable");
+  assertIncludes(text, "PID 4100");
+  await waitForButton(cdp, ":5173");
+  await clickButton(cdp, ":5173");
+  log = await mockLog(cdp);
+  let serviceUrlCalls = callsFor(log, "open_service_url");
+  assert.ok(serviceUrlCalls.length >= 1, "open_service_url invoked from project task port");
+  assert.deepEqual(serviceUrlCalls.at(-1).args, {
+    address: "127.0.0.1",
+    port: 5173,
+  });
+
+  await clickButtonByTitle(cdp, "Start dev");
+  await waitForText(cdp, "VITE ready on http://localhost:5174");
+  await waitForText(cdp, "PID 4101");
+  await waitForText(cdp, ":5174");
+  log = await mockLog(cdp);
+  let startCalls = callsFor(log, "start_project_script");
+  assert.ok(startCalls.length >= 1, "start_project_script invoked");
+  assert.deepEqual(startCalls.at(-1).args, {
+    workspaceId: "workspace-1",
+    script: "dev",
+  });
+  await waitFor(
+    cdp,
+    `(document.querySelector(".status-services-label")?.innerText || "").includes("2 running")`,
+    "status bar 2 running"
+  );
+
+  // Logs survive switching tabs and show a clear action.
+  await clickTab(cdp, "Overview");
+  await waitForText(cdp, "Editor activity");
+  await clickTab(cdp, "Services");
+  await waitForText(cdp, "Project tasks");
+  text = await bodyText(cdp);
+  assertIncludes(text, "VITE ready on http://localhost:5174");
+
+  // Non-zero exit is visible in the failure alert, exit list, and status bar.
+  await clickButtonByTitle(cdp, "Start test");
+  await waitForText(cdp, "FAIL src/app.test.ts");
+  await waitForText(cdp, "Output remains in the session log below.");
+  await waitForText(cdp, "exit code 2");
+  await waitFor(
+    cdp,
+    `(() => {
+      const label = document.querySelector(".status-services-label")?.innerText || "";
+      return label.includes("1 failed") && label.includes("2 running");
+    })()`,
+    "status bar failure and running indicators"
+  );
+
+  await clickButtonInRow(cdp, "PID 4101", "Stop");
+  log = await mockLog(cdp);
+  const stopCalls = callsFor(log, "stop_project_script");
+  assert.ok(stopCalls.length >= 1, "stop_project_script invoked");
+  assert.deepEqual(stopCalls.at(-1).args, { pid: 4101 });
+  await waitFor(
+    cdp,
+    `(() => {
+      const label = document.querySelector(".status-services-label")?.innerText || "";
+      return label.includes("1 failed") && label.includes("1 running");
+    })()`,
+    "status bar after stopping dev task"
+  );
+
+  await clickButtonInRow(cdp, "PID 4100", "Restart");
+  log = await mockLog(cdp);
+  const restartCalls = callsFor(log, "restart_project_script");
+  assert.ok(restartCalls.length >= 1, "restart_project_script invoked");
+  assert.deepEqual(restartCalls.at(-1).args, { pid: 4100 });
+  await waitForText(cdp, "PID 4103");
+
+  await clickButton(cdp, "Dismiss");
+  await waitFor(
+    cdp,
+    `!(document.querySelector(".status-services-label")?.innerText || "").includes("failed")`,
+    "status bar failure dismissed"
+  );
+  await clickButton(cdp, "Clear");
+  await waitForText(cdp, "Process output appears here when a task starts.");
+  text = await bodyText(cdp);
+  assertExcludes(text, "VITE ready on http://localhost:5174");
+  assertExcludes(text, "FAIL src/app.test.ts");
+
+  // Global Services view aggregates task catalog, managed process, ports.
+  await clickActivity(
+    cdp,
+    'button[aria-label="Services & Logs"]',
+    "Services"
+  );
+  await waitForText(cdp, "Services and process output");
+  await waitForText(cdp, "npm run dev");
+  await waitForText(cdp, "cargo test");
+  text = await bodyText(cdp);
+  assertIncludes(text, "PID 4103");
+  assertIncludes(text, "Open :5173");
+  await clickButton(cdp, "Open :5173");
+  log = await mockLog(cdp);
+  serviceUrlCalls = callsFor(log, "open_service_url");
+  assert.ok(serviceUrlCalls.length >= 2, "open_service_url invoked from global services");
+  assert.deepEqual(serviceUrlCalls.at(-1).args, {
+    address: "127.0.0.1",
+    port: 5173,
+  });
+
+  await clickActivity(cdp, 'button[aria-label="Environment"]', "Environment");
+  await waitForText(cdp, "Development environment");
+  await waitForText(cdp, "npm run dev");
+  text = await bodyText(cdp);
+  assertIncludes(text, "cargo test");
+  assertIncludes(text, "Cargo.toml");
+  assertIncludes(text, "Runnable tasks");
+
+  // 13. P4: staged/unstaged/untracked/binary/truncated diffs, open-in-editor
+  // success, file-manager fallback, clipboard fallback, Git read-only copy,
+  // and metadata-search scope.
+  await openScenario({ cdp, origin, name: "p4-editor-loop" });
+  await waitForText(cdp, "Type 'string' is not assignable to type 'number'.");
+  await waitForText(cdp, "Type 'number' is not assignable to type 'string'.");
+  text = await bodyText(cdp);
+  assertExcludes(text, "Cross-Project Search");
+  assertExcludes(text, "Cross-project");
+  await waitFor(
+    cdp,
+    `Boolean(document.querySelector('button[aria-label="Metadata Search"]'))`,
+    "metadata search activity label"
+  );
+
+  await clickByAriaLabel(cdp, "Open src/App.tsx:12:4 in editor");
+  await waitForText(cdp, "Opened src/App.tsx:12:4 in Visual Studio Code.");
+  log = await mockLog(cdp);
+  let openEditorCalls = callsFor(log, "open_project_location");
+  assert.deepEqual(openEditorCalls.at(-1).args, {
+    workspaceId: "workspace-1",
+    path: "src/App.tsx",
+    line: 12,
+    column: 4,
+    preferredEditorName: null,
+  });
+
+  await clickActivity(cdp, 'button[aria-label="Metadata Search"]', "Metadata Search");
+  await waitForText(cdp, "Workspace metadata search");
+  await waitForText(
+    cdp,
+    "Source files are not indexed; this is not full-text source search."
+  );
+  await waitForText(cdp, "Type 'string' is not assignable to type 'number'.");
+  text = await bodyText(cdp);
+  assertIncludes(text, "Local-only snapshot.");
+  assertIncludes(text, "demo-project");
+  assertExcludes(text, "Cross-Project");
+  assertExcludes(text, "cross-project");
+
+  await clickActivity(cdp, 'button[aria-label="Git Activity"]', "Git Activity");
+  await waitForText(cdp, "Inspection only.");
+  text = await bodyText(cdp);
+  assertIncludes(
+    text,
+    "Open a repository to inspect changed files and their diffs. Staging, committing, switching branches, and pushing stay in your IDE or terminal."
+  );
+  assertIncludes(text, "feature/editor-loop");
+
+  await clickExtensions(cdp);
+  await waitForButton(cdp, "Open project");
+  await clickButton(cdp, "Open project");
+  await waitForText(cdp, "Editor activity");
+
+  await waitFor(
+    cdp,
+    `Boolean(document.querySelector('button[title="Open diff for src/App.tsx"]'))`,
+    "overview changed row"
+  );
+  await clickButtonByTitle(cdp, "Open diff for src/App.tsx");
+  await waitForText(cdp, "Staged changes (index)");
+  await waitForText(cdp, "Unstaged changes (working tree)");
+  const diffLines = await evaluate(
+    cdp,
+    `Array.from(document.querySelectorAll('.diff-line-text')).map((node) => node.innerText)`
+  );
+  assert.ok(
+    diffLines.includes('const label = "preview";'),
+    "staged added line rendered in diff"
+  );
+  assert.ok(
+    diffLines.includes("const count = 2;"),
+    "unstaged added line rendered in diff"
+  );
+  text = await bodyText(cdp);
+  assertIncludes(text, "staged modified");
+  assertIncludes(text, "unstaged modified");
+  assertIncludes(text, "Diffs are read-only and collected locally on demand.");
+  log = await mockLog(cdp);
+  let diffCalls = callsFor(log, "read_project_diff");
+  assert.deepEqual(diffCalls.at(-1).args, {
+    workspaceId: "workspace-1",
+    path: "src/App.tsx",
+  });
+
+  await clickButton(cdp, "Source");
+  await waitFor(
+    cdp,
+    `Boolean(document.querySelector('.monaco-editor'))`,
+    "read-only source preview"
+  );
+  log = await mockLog(cdp);
+  let sourceCalls = callsFor(log, "read_project_source");
+  assert.deepEqual(sourceCalls.at(-1).args, {
+    workspaceId: "workspace-1",
+    path: "src/App.tsx",
+  });
+  await clickButton(cdp, "Back");
+  await waitFor(
+    cdp,
+    `!document.querySelector('.source-preview')`,
+    "preview closed from Back"
+  );
+
+  await clickButtonByTitle(cdp, "Open diff for src/App.tsx");
+  await waitForText(cdp, "Staged changes (index)");
+  await clickButton(cdp, "Open in editor");
+  await waitForText(cdp, "Opened src/App.tsx in Visual Studio Code.");
+  log = await mockLog(cdp);
+  openEditorCalls = callsFor(log, "open_project_location");
+  assert.deepEqual(openEditorCalls.at(-1).args, {
+    workspaceId: "workspace-1",
+    path: "src/App.tsx",
+    line: null,
+    column: null,
+    preferredEditorName: null,
+  });
+  await clickButton(cdp, "Back");
+  await waitFor(
+    cdp,
+    `!document.querySelector('.source-preview')`,
+    "preview closed after editor action"
+  );
+
+  await clickButtonByTitle(cdp, "Open diff for assets/logo.png");
+  await waitForText(cdp, "Binary diff");
+  await waitForText(cdp, "Binary files /dev/null and b/assets/logo.png differ");
+  await waitForText(cdp, "Staged changes (index)");
+  await clickButton(cdp, "Back");
+  await waitFor(
+    cdp,
+    `!document.querySelector('.source-preview')`,
+    "binary preview closed"
+  );
+
+  await clickButtonByTitle(cdp, "Open diff for src/large.ts");
+  await waitForText(cdp, "Truncated at 256 KB");
+  await waitForText(cdp, "Unstaged changes (working tree)");
+  await clickButton(cdp, "Back");
+  await waitFor(
+    cdp,
+    `!document.querySelector('.source-preview')`,
+    "truncated preview closed"
+  );
+  diffCalls = callsFor(await mockLog(cdp), "read_project_diff");
+  assert.deepEqual(
+    diffCalls.slice(-3).map((call) => call.args.path),
+    ["src/App.tsx", "assets/logo.png", "src/large.ts"]
+  );
+
+  await clickTab(cdp, "Git state");
+  await waitForText(cdp, "Changed paths");
+  text = await bodyText(cdp);
+  assertIncludes(
+    text,
+    "Inspection only: Developaa shows diffs and never stages, commits, switches branches, or pushes."
+  );
+  assertIncludes(text, "staged added");
+  assertIncludes(text, "staged modified");
+  assertIncludes(text, "unstaged modified");
+  assertIncludes(text, "untracked");
+
+  await clickByAriaLabel(cdp, "Open assets/logo.png in editor");
+  await waitForText(
+    cdp,
+    "No supported VS Code-family editor CLI was detected. Opened the location of assets/logo.png in your system file manager."
+  );
+  log = await mockLog(cdp);
+  openEditorCalls = callsFor(log, "open_project_location");
+  assert.deepEqual(openEditorCalls.at(-1).args, {
+    workspaceId: "workspace-1",
+    path: "assets/logo.png",
+    line: null,
+    column: null,
+    preferredEditorName: null,
+  });
+
+  await clickByAriaLabel(cdp, "Open docs/notes.md in editor");
+  await waitForText(cdp, "Could not open in editor");
+  await waitForText(
+    cdp,
+    "Copied C:\\work\\demo-project\\docs\\notes.md to the clipboard."
+  );
+  let copiedText = await evaluate(cdp, "window.__TAURI_MOCK__.copiedText");
+  assert.equal(copiedText, "C:\\work\\demo-project\\docs\\notes.md");
+
+  await clickTab(cdp, "Diagnostics");
+  await waitForText(cdp, "Type 'number' is not assignable to type 'string'.");
+  await clickByAriaLabel(cdp, "Open src/large.ts:8:2 in editor");
+  await waitForText(
+    cdp,
+    "Copied C:\\work\\demo-project\\src\\large.ts:8:2 to the clipboard."
+  );
+  copiedText = await evaluate(cdp, "window.__TAURI_MOCK__.copiedText");
+  assert.equal(copiedText, "C:\\work\\demo-project\\src\\large.ts:8:2");
+  log = await mockLog(cdp);
+  openEditorCalls = callsFor(log, "open_project_location");
+  assert.deepEqual(openEditorCalls.at(-1).args, {
+    workspaceId: "workspace-1",
+    path: "src/large.ts",
+    line: 8,
+    column: 2,
+    preferredEditorName: null,
+  });
+
   assert.deepEqual(
     runtimeExceptions,
     [],
     `Uncaught runtime exceptions during UI smoke:\n${runtimeExceptions.join("\n")}`
   );
   console.log(
-    "\u2713 Connector and update UI smoke passed (onboarding install, installed/live, install failed, stale reconnect, no editor CLI, missing bundle, settings version/updates, checksum failure, restored ready state, unsupported platform)"
+    "\u2713 Connector, P3 services, P4 editor loop, and update UI smoke passed (onboarding install, installed/live, install failed, stale reconnect, no editor CLI, missing bundle, settings version/updates, checksum failure, restored ready state, unsupported platform, task catalog/start/stop/restart/ports/logs/failures/status bar/global services, diffs/open-in-editor/fallbacks/Git read-only/metadata search scope)"
   );
 } finally {
   if (cdp) {

@@ -1,6 +1,7 @@
 import {
   ChevronRight,
   CircleAlert,
+  ExternalLink,
   Info,
   Lightbulb,
   LockKeyhole,
@@ -14,6 +15,7 @@ import { StatStrip } from "../components/StatStrip";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Progress } from "../components/ui/progress";
+import { openProjectInEditor } from "../lib/editor";
 import { healthTone, relativeTime, shortPath } from "../lib/format";
 import {
   countDiagnosticCoverage,
@@ -143,6 +145,23 @@ export function DashboardView({
         .slice(0, 3),
     [filteredProjects]
   );
+
+  const openIssueInEditor = (issue: PriorityIssue) => {
+    const project = dashboard?.projects.find(
+      (item) => item.id === issue.workspaceId
+    );
+    if (!api || !project) {
+      return;
+    }
+    void openProjectInEditor({
+      api,
+      projectId: project.id,
+      rootPath: project.rootPath,
+      path: issue.diagnostic.file,
+      line: issue.diagnostic.line,
+      column: issue.diagnostic.column,
+    });
+  };
 
   if (loading && !dashboard) {
     return (
@@ -328,12 +347,13 @@ export function DashboardView({
                 {filteredIssues.slice(0, 5).map((issue, index) => (
                   <li
                     key={`${issue.workspaceId}-${issue.diagnostic.file}-${issue.diagnostic.line}-${index}`}
+                    className="flex items-start gap-0.5 pr-2"
                   >
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
-                      className="dashboard-diagnostic flex h-auto w-full items-start justify-start gap-2 rounded-none px-3 py-2 text-left text-[11px] font-normal whitespace-normal transition-colors hover:bg-raised/60"
+                      className="dashboard-diagnostic flex h-auto min-w-0 flex-1 items-start justify-start gap-2 rounded-none px-3 py-2 text-left text-[11px] font-normal whitespace-normal transition-colors hover:bg-raised/60"
                       onClick={() => onOpenProject(issue.workspaceId)}
                       title={`Open ${issue.projectName}`}
                     >
@@ -360,6 +380,18 @@ export function DashboardView({
                           issue.diagnostic.source ??
                           "diagnostic"}
                       </code>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      className="mt-2 size-6 shrink-0 text-faint hover:text-foreground"
+                      aria-label={`Open ${issue.diagnostic.file}:${issue.diagnostic.line}:${issue.diagnostic.column} in editor`}
+                      title="Open in editor"
+                      disabled={!api}
+                      onClick={() => openIssueInEditor(issue)}
+                    >
+                      <ExternalLink size={12} />
                     </Button>
                   </li>
                 ))}

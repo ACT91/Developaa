@@ -52,7 +52,302 @@ pub struct EnvironmentSnapshot {
     pub tools: Vec<EnvironmentTool>,
     pub requirements: Vec<EnvironmentRequirement>,
     pub scripts: Vec<EnvironmentScript>,
+    pub tasks: Vec<EnvironmentTask>,
     pub manifests: Vec<String>,
+}
+
+/// A runnable project task discovered from a supported manifest or from
+/// `package.json` scripts. The `id` is the only value accepted by the service
+/// runner; the command is rebuilt server-side from the freshly discovered
+/// catalog and never taken from the webview.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvironmentTask {
+    pub id: String,
+    pub label: String,
+    pub command: String,
+    pub source: String,
+    pub runner: String,
+    /// Fixed argument/target validated again when building the process command.
+    #[serde(skip)]
+    pub target: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NodePackageManager {
+    Npm,
+    Pnpm,
+    Yarn,
+    Bun,
+}
+
+impl NodePackageManager {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Npm => "npm",
+            Self::Pnpm => "pnpm",
+            Self::Yarn => "yarn",
+            Self::Bun => "bun",
+        }
+    }
+}
+
+const NODE_LOCKFILES: &[(&str, NodePackageManager)] = &[
+    ("pnpm-lock.yaml", NodePackageManager::Pnpm),
+    ("yarn.lock", NodePackageManager::Yarn),
+    ("bun.lock", NodePackageManager::Bun),
+    ("bun.lockb", NodePackageManager::Bun),
+    ("package-lock.json", NodePackageManager::Npm),
+];
+
+/// Detect the Node package manager declared by `package.json` or lockfiles.
+/// `packageManager` wins over lockfiles, lockfiles follow a fixed priority,
+/// and npm is the fallback. Read-only; never invokes a package manager.
+pub fn detect_node_package_manager(root: &Path) -> NodePackageManager {
+    if let Ok(text) = std::fs::read_to_string(root.join("package.json")) {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Some(declared) = value.get("packageManager").and_then(|v| v.as_str()) {
+                let name = declared.split('@').next().unwrap_or(declared).trim();
+                match name {
+                    "npm" => return NodePackageManager::Npm,
+                    "pnpm" => return NodePackageManager::Pnpm,
+                    "yarn" => return NodePackageManager::Yarn,
+                    "bun" => return NodePackageManager::Bun,
+                    _ => {}
+                }
+            }
+        }
+    }
+    for (file, manager) in NODE_LOCKFILES {
+        if root.join(file).is_file() {
+            return *manager;
+        }
+    }
+    NodePackageManager::Npm
+}
+
+/// Script names are passed as fixed arguments, never through a shell string.
+/// Leading dashes are rejected so a script name cannot be parsed as a flag.
+pub fn is_valid_script_name(script: &str) -> bool {
+    !script.is_empty()
+        && script.len() <= 128
+        && !script.starts_with('-')
+        && script
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "_:-.".contains(character))
+}
+
+fn valid_make_target(target: &str) -> bool {
+    let mut chars = target.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    target.len() <= 64
+        && (first.is_ascii_alphanumeric() || first == '_')
+        && chars.all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.')
+        })
+}
+
+fn valid_composer_script(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('-')
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "_:-.".contains(character))
+}
+
+fn push_task(
+    tasks: &mut Vec<EnvironmentTask>,
+    base_id: &str,
+    label: String,
+    command: String,
+    source: &str,
+    runner: &str,
+    target: &str,
+) {
+    let mut id = base_id.to_string();
+    let mut suffix = 2;
+    while tasks.iter().any(|task| task.id == id) {
+        id = format!("{base_id}.{suffix}");
+        suffix += 1;
+    }
+    tasks.push(EnvironmentTask {
+        id,
+        label,
+        command,
+        source: source.to_string(),
+        runner: runner.to_string(),
+        target: target.to_string(),
+    });
+}
+
+fn package_scripts(root: &Path) -> Vec<(String, String)> {
+    std::fs::read(root.join("package.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|json| {
+            json.get("scripts")
+                .and_then(serde_json::Value::as_object)
+                .cloned()
+        })
+        .map(|items| {
+            items
+                .into_iter()
+                .map(|(name, command)| (name, command.as_str().unwrap_or("").to_string()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn parse_make_targets(text: &str) -> Vec<String> {
+    const KEYWORDS: &[&str] = &[
+        "include", "-include", "sinclude", "export", "unexport", "override", "define", "endef",
+        "ifeq", "ifneq", "ifdef", "ifndef", "else", "endif", "vpath",
+    ];
+    let mut targets = Vec::new();
+    for raw_line in text.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        if line.is_empty()
+            || line.starts_with(|character: char| character.is_whitespace())
+            || line.starts_with('#')
+        {
+            continue;
+        }
+        let Some(colon) = line.find(':') else {
+            continue;
+        };
+        let right = &line[colon + 1..];
+        if right.starts_with('=') || right.starts_with(':') {
+            continue;
+        }
+        for token in line[..colon].split_whitespace() {
+            if KEYWORDS.contains(&token) {
+                continue;
+            }
+            if valid_make_target(token) && !targets.iter().any(|existing| existing == token) {
+                targets.push(token.to_string());
+            }
+            if targets.len() >= 30 {
+                return targets;
+            }
+        }
+    }
+    targets
+}
+
+/// Discover runnable tasks from supported project manifests. Detection is
+/// read-only and offline: npm-family scripts follow the detected package
+/// manager; Cargo, Go, Make, and Composer tasks use fixed executables and
+/// validated arguments with no shell interpolation.
+pub fn discover_tasks(root: &Path) -> Vec<EnvironmentTask> {
+    let mut tasks = Vec::new();
+    let manager = detect_node_package_manager(root);
+    for (name, _) in package_scripts(root) {
+        if !is_valid_script_name(&name) {
+            continue;
+        }
+        push_task(
+            &mut tasks,
+            &name,
+            name.clone(),
+            format!("{} run {}", manager.name(), name),
+            "package.json",
+            manager.name(),
+            &name,
+        );
+    }
+
+    if let Ok(text) = std::fs::read_to_string(root.join("Cargo.toml")) {
+        if let Ok(value) = text.parse::<toml::Value>() {
+            let has_package = value.get("package").is_some();
+            let has_workspace = value.get("workspace").is_some();
+            if has_package || has_workspace {
+                for action in ["build", "check", "test"] {
+                    push_task(
+                        &mut tasks,
+                        &format!("cargo:{action}"),
+                        format!("cargo {action}"),
+                        format!("cargo {action}"),
+                        "Cargo.toml",
+                        "cargo",
+                        action,
+                    );
+                }
+                if has_package {
+                    push_task(
+                        &mut tasks,
+                        "cargo:run",
+                        "cargo run".to_string(),
+                        "cargo run".to_string(),
+                        "Cargo.toml",
+                        "cargo",
+                        "run",
+                    );
+                }
+            }
+        }
+    }
+
+    if root.join("go.mod").is_file() {
+        for (action, display, target) in [
+            ("build", "go build ./...", "build"),
+            ("test", "go test ./...", "test"),
+            ("vet", "go vet ./...", "vet"),
+            ("run", "go run .", "run"),
+        ] {
+            push_task(
+                &mut tasks,
+                &format!("go:{action}"),
+                display.to_string(),
+                display.to_string(),
+                "go.mod",
+                "go",
+                target,
+            );
+        }
+    }
+
+    for makefile in ["Makefile", "makefile", "GNUmakefile"] {
+        if let Ok(text) = std::fs::read_to_string(root.join(makefile)) {
+            for target in parse_make_targets(&text) {
+                push_task(
+                    &mut tasks,
+                    &format!("make:{target}"),
+                    format!("make {target}"),
+                    format!("make {target}"),
+                    makefile,
+                    "make",
+                    &target,
+                );
+            }
+            break;
+        }
+    }
+
+    if let Ok(text) = std::fs::read_to_string(root.join("composer.json")) {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Some(scripts) = value.get("scripts").and_then(|v| v.as_object()) {
+                for name in scripts.keys() {
+                    if valid_composer_script(name) {
+                        push_task(
+                            &mut tasks,
+                            &format!("composer:{name}"),
+                            format!("composer run-script {name}"),
+                            format!("composer run-script {name}"),
+                            "composer.json",
+                            "composer",
+                            name,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    tasks
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,7 +493,7 @@ pub fn default_tools() -> Vec<EnvironmentTool> {
 }
 
 /// Inspect one registered project root: list recognized manifests, read
-/// declared npm scripts and tool requirements, and compare them with locally
+/// discovered project tasks and tool requirements, and compare them with locally
 /// available tool versions. This action is read-only and offline.
 pub fn inspect_project(root: &Path) -> EnvironmentSnapshot {
     let mut manifests = Vec::new();
@@ -220,24 +515,11 @@ pub fn inspect_project(root: &Path) -> EnvironmentSnapshot {
             manifests.push(name.to_string());
         }
     }
-    let scripts = std::fs::read(root.join("package.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|json| {
-            json.get("scripts")
-                .and_then(serde_json::Value::as_object)
-                .cloned()
-        })
-        .map(|items| {
-            items
-                .into_iter()
-                .map(|(name, command)| EnvironmentScript {
-                    name,
-                    command: command.as_str().unwrap_or("").to_string(),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let scripts = package_scripts(root)
+        .into_iter()
+        .map(|(name, command)| EnvironmentScript { name, command })
+        .collect();
+    let tasks = discover_tasks(root);
 
     let expected = collect_requirements(root);
     let mut probes = DEFAULT_ENVIRONMENT_PROBES.to_vec();
@@ -279,6 +561,7 @@ pub fn inspect_project(root: &Path) -> EnvironmentSnapshot {
         tools,
         requirements,
         scripts,
+        tasks,
         manifests,
     }
 }
@@ -984,5 +1267,151 @@ mod tests {
     fn ignores_missing_metadata() {
         let directory = tempfile::tempdir().expect("temp dir");
         assert!(collect_requirements(directory.path()).is_empty());
+    }
+
+    #[test]
+    fn detects_package_manager_from_field_then_lockfiles() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        assert_eq!(
+            detect_node_package_manager(directory.path()),
+            NodePackageManager::Npm
+        );
+
+        std::fs::write(directory.path().join("yarn.lock"), "").expect("yarn lock");
+        assert_eq!(
+            detect_node_package_manager(directory.path()),
+            NodePackageManager::Yarn
+        );
+        std::fs::write(directory.path().join("pnpm-lock.yaml"), "").expect("pnpm lock");
+        assert_eq!(
+            detect_node_package_manager(directory.path()),
+            NodePackageManager::Pnpm
+        );
+        std::fs::write(directory.path().join("bun.lock"), "").expect("bun lock");
+        assert_eq!(
+            detect_node_package_manager(directory.path()),
+            NodePackageManager::Pnpm
+        );
+
+        std::fs::write(
+            directory.path().join("package.json"),
+            r#"{"packageManager":"bun@1.1.0+sha512.abc","scripts":{"dev":"bun --watch"}}"#,
+        )
+        .expect("package.json");
+        assert_eq!(
+            detect_node_package_manager(directory.path()),
+            NodePackageManager::Bun
+        );
+
+        std::fs::write(
+            directory.path().join("package.json"),
+            r#"{"packageManager":"yarn@4.5.0"}"#,
+        )
+        .expect("package.json");
+        assert_eq!(
+            detect_node_package_manager(directory.path()),
+            NodePackageManager::Yarn
+        );
+    }
+
+    #[test]
+    fn discovers_tasks_without_a_node_project() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            directory.path().join("Cargo.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        )
+        .expect("Cargo.toml");
+        std::fs::write(directory.path().join("go.mod"), "module demo\n").expect("go.mod");
+        std::fs::write(
+            directory.path().join("Makefile"),
+            ".PHONY: test\nCFLAGS := -O2\nall: build test\nbuild:\n\techo build\ntest:\n\techo test\n$(BIN): main.o\n",
+        )
+        .expect("Makefile");
+        std::fs::write(
+            directory.path().join("composer.json"),
+            r#"{"scripts":{"test":"phpunit","lint-staged":"echo ok"}}"#,
+        )
+        .expect("composer.json");
+
+        let tasks = discover_tasks(directory.path());
+        let find = |id: &str| tasks.iter().find(|task| task.id == id);
+        assert_eq!(
+            find("cargo:test").map(|task| task.command.as_str()),
+            Some("cargo test")
+        );
+        assert_eq!(
+            find("cargo:run").map(|task| task.runner.as_str()),
+            Some("cargo")
+        );
+        assert_eq!(
+            find("go:vet").map(|task| task.command.as_str()),
+            Some("go vet ./...")
+        );
+        assert_eq!(
+            find("make:all").map(|task| task.command.as_str()),
+            Some("make all")
+        );
+        assert!(find("make:test").is_some());
+        assert!(find("make:.PHONY").is_none());
+        assert!(find("make:CFLAGS").is_none());
+        assert_eq!(
+            find("composer:test").map(|task| task.command.as_str()),
+            Some("composer run-script test")
+        );
+        assert!(find("composer:lint-staged").is_some());
+    }
+
+    #[test]
+    fn discovers_package_scripts_with_detected_manager() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            directory.path().join("package.json"),
+            r#"{"scripts":{"dev":"vite","test":"vitest","bad name":"echo nope"}}"#,
+        )
+        .expect("package.json");
+        std::fs::write(directory.path().join("pnpm-lock.yaml"), "").expect("pnpm lock");
+
+        let tasks = discover_tasks(directory.path());
+        let dev = tasks
+            .iter()
+            .find(|task| task.id == "dev")
+            .expect("dev task");
+        assert_eq!(dev.command, "pnpm run dev");
+        assert_eq!(dev.runner, "pnpm");
+        assert_eq!(dev.target, "dev");
+        assert_eq!(dev.source, "package.json");
+        assert!(tasks.iter().all(|task| task.id != "bad name"));
+
+        let snapshot = inspect_project(directory.path());
+        assert_eq!(snapshot.scripts.len(), 3);
+        assert!(snapshot.tasks.iter().any(|task| task.id == "dev"));
+    }
+
+    #[test]
+    fn keeps_task_ids_unique_when_package_script_names_collide() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            directory.path().join("package.json"),
+            r#"{"scripts":{"cargo:test":"echo custom"}}"#,
+        )
+        .expect("package.json");
+        std::fs::write(
+            directory.path().join("Cargo.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        )
+        .expect("Cargo.toml");
+
+        let tasks = discover_tasks(directory.path());
+        assert_eq!(
+            tasks
+                .iter()
+                .find(|task| task.id == "cargo:test")
+                .map(|task| task.runner.as_str()),
+            Some("npm")
+        );
+        assert!(tasks
+            .iter()
+            .any(|task| task.runner == "cargo" && task.target == "test"));
     }
 }

@@ -155,7 +155,7 @@ export function TopNav({
       ...projectItems.map((entry, index) => ({ ...entry, separatorBefore: index === 0 })),
     ],
     search: [
-      { id: "cross-project-search", label: "Cross-Project Search", detail: "Metadata, diagnostics, deps, ports, actions (Ctrl+Shift+F)", icon: Search, run: () => onNavigate({ name: "search" }) },
+      { id: "metadata-search", label: "Metadata Search", detail: "Project metadata, diagnostics, deps, ports, actions (Ctrl+Shift+F)", icon: Search, run: () => onNavigate({ name: "search" }) },
       { id: "search-palette", label: "Command Palette", detail: "Run commands and jump to views", icon: Command, separatorBefore: true, run: onOpenPalette },
     ],
     diagnostics: [
@@ -164,7 +164,7 @@ export function TopNav({
     ],
     tools: [
       { id: "environment", label: "Development Environment", detail: "Toolchains, manifests, and scripts", icon: Boxes, run: () => onNavigate({ name: "environment" }) },
-      { id: "services", label: "Services & Process Output", detail: "Run scripts and inspect managed processes", icon: CirclePlay, run: () => onNavigate({ name: "services" }) },
+      { id: "services", label: "Services & Process Output", detail: "Run tasks and inspect managed processes", icon: CirclePlay, run: () => onNavigate({ name: "services" }) },
       { id: "api", label: "API Inspector", detail: "HTTP requests and responses", icon: Globe, separatorBefore: true, run: () => onNavigate({ name: "api" }) },
       { id: "database", label: "Database Inspector", detail: "PostgreSQL, MySQL, and SQLite read-only queries", icon: Database, run: () => onNavigate({ name: "database" }) },
       { id: "security", label: "Security Inspection", detail: "Local credential and TLS pattern scan", icon: ShieldCheck, run: () => onNavigate({ name: "security" }) },

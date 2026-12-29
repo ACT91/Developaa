@@ -9,7 +9,10 @@ every control is perfect.
 
 Developaa is a local-first desktop workspace built with Rust, Tauri 2, React,
 and a local WebAssembly plugin host. It inspects registered project folders,
-displays IDE diagnostics and Git state, runs declared npm scripts, saves API
+displays IDE diagnostics and read-only Git state/diffs, runs discovered project
+tasks (package scripts through the detected package manager and fixed native
+Cargo/Go/Make/Composer adapters), opens validated locations in a local editor
+CLI or file manager, saves API
 collections and environments and database connection profiles, sends HTTP
 requests using OS credential-store secrets, runs explicit HTTP health probes,
 queries saved PostgreSQL and MySQL profiles in read-only transactions or local
@@ -138,17 +141,28 @@ validated directory without a shell.
 ### Project content
 
 Project files, manifests, and `package.json` scripts are untrusted input. The
-source viewer canonicalizes the root and candidate, rejects absolute paths,
-traversal, symlink/reparse escapes, sensitive names and suffixes, non-regular
-files, oversized files, binary data, and dependency/build directories. The
+source viewer and per-file diff collection canonicalize the root and candidate,
+rejects absolute paths, traversal, symlink/reparse escapes, sensitive names and
+suffixes, non-regular files, oversized files, binary data, and dependency/build
+directories; deleted diff paths are allowed only through a nearest existing
+ancestor inside the root, and diff commands use fixed git arguments without a
+shell, 256 KiB per section, and a 15-second timeout. `open_project_location`
+validates a relative path inside the registered root (allowing deleted files
+through an existing ancestor and rejecting absolute/traversal/NUL/symlink/
+sensitive paths) and launches a detected VS Code-family CLI with fixed
+arguments or the OS file manager as fallback; if both launches fail, the
+frontend copies the absolute location to the clipboard. No project file is
+modified by diff or open-location actions. The
 security scan reads bounded text files but returns only rule, file, line, and a
 description, never the matched value.
 
-Launching or restarting a declared project script is an explicit trust
+Launching or restarting a project task is an explicit trust
 decision. It runs the project's code with the developer's privileges, exactly
-like a terminal. It is not sandboxed. The command only accepts a script name
-that exists in the project's `package.json`, restricts the name to a safe
-character set, and allows one managed process per project script at a time.
+like a terminal. It is not sandboxed. The command only accepts a task id from a
+freshly discovered catalog (package scripts with the detected package manager,
+Cargo, Go, Make, and Composer tasks), revalidates it server-side, rebuilds
+fixed arguments from an allow-list without shell interpolation, and allows one
+managed process per project task at a time.
 Captured output lines are bounded to 8 KiB with a truncation marker, and
 process metadata, session output, and exit status stay in memory for the
 session by default. Opt-in persisted service logs are off by default (missing
@@ -203,11 +217,14 @@ effects on a non-idempotent endpoint. Errors use generic categories and never
 echo the URL or query string; results are session-only and are never logged or
 persisted.
 
-Cross-project search (`build_workspace_index`) accepts no input and assembles a
+Metadata search (`build_workspace_index`; labeled "Metadata Search" /
+"Workspace metadata search") accepts no input and assembles a
 bounded, session-only index from existing project summaries and diagnostics, the
 existing dependency inventory of supported root manifests and lockfiles for at
 most 50 available projects, and the local TCP listener snapshot. It never reads
-source files, persists the index, or contacts the network. Caps are 200
+source files, persists the index, or contacts the network; the UI states that
+source files are not indexed and this is not full-text source search. Caps are
+200
 projects, 2,000 diagnostics, 1,500 declared and 2,500 resolved dependency
 entries, and 500 ports; text fields are clipped to 512 characters, dependency
 scans run at concurrency 4, and truncation, unavailable projects, snapshot and
@@ -386,13 +403,16 @@ commit SHA, which is a supply-chain hardening opportunity.
    registry-identified package names only, and the confirmed OSV.dev advisory
    check, which sends registry-identified package names, versions, and
    ecosystems.
-2. The source viewer cannot read outside a registered project root, and
-   sensitive files are denied even inside it.
+2. The source viewer, per-file diff collection, and open-location action cannot
+   read or target outside a registered project root, sensitive files are denied
+   even inside it, and diff/open-location use fixed arguments without a shell.
 3. Exports write only new files outside application data and never overwrite
    existing files.
-4. Only declared project scripts can be launched or restarted, they run in the
-   project root with explicit user action, and only one managed process per
-   project script is tracked at a time.
+4. Only tasks from a freshly discovered project catalog can be launched or
+   restarted, with fixed arguments rebuilt server-side and no shell; they run in
+   the project root with explicit user action, only one managed process per
+   project task is tracked at a time, and stop/project removal/app exit
+   terminate managed process trees.
 5. The HTTP and database inspectors enforce their documented methods, schemes,
    limits, timeouts, read-only transactions or read-only SQLite opens, and
    credential-store boundaries, and secret values remain in the OS credential
@@ -430,10 +450,11 @@ commit SHA, which is a supply-chain hardening opportunity.
     connect time and discarded body bytes, return only status/timing metadata,
     omit URLs from errors, persist nothing, and never alter managed-service
     health labels.
-13. Cross-project search indexes only local metadata, diagnostics, supported
+13. Metadata search indexes only local metadata, diagnostics, supported
     dependency files, and local TCP listeners, stays bounded, reports partial
-    results and failures, never indexes source contents, never persists its
-    index, and contacts no network service.
+    results and failures, never indexes source contents, labels the scope in the
+    UI as not full-text source search, never persists its index, and contacts no
+    network service.
 14. Registry latest-release checks use fixed npm/crates.io/PyPI/Packagist
     endpoints, validate package names, send only direct registry-identified
     package names, disable redirects, stay bounded, report attempted, skipped,
@@ -506,7 +527,7 @@ unless the reviewer can show a higher-impact consequence:
   private networks, and remote hosts; a health probe is a single GET that may
   have side effects on a non-idempotent endpoint, and a compromised webview can
   invoke it without UI confirmation;
-- project scripts run with the developer's privileges and are not sandboxed;
+- project tasks run with the developer's privileges and are not sandboxed;
 - container inspection and confirmed lifecycle controls contact the Docker
   daemon/context configured in the developer's Docker CLI, which may be remote;
   container names, images, state, status, ports, and Compose labels are
@@ -541,10 +562,12 @@ unless the reviewer can show a higher-impact consequence:
 
 1. Can a compromised webview turn any command into arbitrary file read, write,
    or execution beyond the documented UI action?
-2. Can a malicious project make the source viewer, security scan, or dependency
-   inventory read outside the registered root or follow a symlink/reparse point?
-3. Can a malicious `package.json` influence the script name, working directory,
-   shell, or process tree in a way the command does not intend?
+2. Can a malicious project make the source viewer, diff collection, security
+   scan, dependency inventory, or open-location action read outside the
+   registered root or follow a symlink/reparse point?
+3. Can a malicious manifest (`package.json`, `Cargo.toml`, `go.mod`, `Makefile`,
+   `composer.json`) influence the task id, program, arguments, working
+   directory, shell, or process tree in a way the command does not intend?
 4. Can the HTTP inspector or API secret handling be made to leak data, bypass
    its limits, resolve unexpected variables, or follow a redirect into an
    unintended scheme or credential scope?
@@ -577,8 +600,9 @@ unless the reviewer can show a higher-impact consequence:
     timeout bounds, or affect anything beyond the confirmed start/stop/restart
     action? Do listing and lifecycle actions contact only the configured Docker
     daemon/context?
-12. Can cross-project search read source contents or arbitrary files, exceed its
-    item or field bounds, persist its index, contact the network, or run an
+12. Can metadata search read source contents or arbitrary files, exceed its
+    item or field bounds, persist its index, contact the network, present
+    metadata-only results as full-text source search, or run an
     action without the same boundary as the existing desktop commands? Are
     truncation, unavailable projects, and inspection failures reported
     honestly?
@@ -602,7 +626,7 @@ unless the reviewer can show a higher-impact consequence:
 - attacks that require control of the user's OS account, unless the finding
   crosses an additional boundary;
 - the intentional local-network reachability of the HTTP inspector;
-- arbitrary code execution through a project script the developer explicitly
+- arbitrary code execution through a project task the developer explicitly
   launched;
 - the unimplemented auto-updater and marketplace;
 - macOS signing and notarization, which require a paid Apple Developer Program

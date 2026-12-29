@@ -129,7 +129,7 @@ enum Command {
         /// Workspace ID, unique name, or path.
         workspace: String,
     },
-    /// List desktop-managed project scripts (empty when connected to a headless engine).
+    /// List desktop-managed project tasks (empty when connected to a headless engine).
     Services,
     /// Open a registered project folder in the local system file manager.
     Open {

@@ -15,7 +15,7 @@ model.
 | --- | --- | --- | --- |
 | `get_dashboard` | none | Reads the local dashboard snapshot. No path or network input. | desktop unit tests |
 | `register_project` | `path` | Canonicalizes the path and requires a directory. It does not require a project marker, so a webview that can call it could register a broad directory. | `source_tests`; manual review |
-| `remove_project` | `workspace_id` | Stops managed services for the workspace before unregistering and deletes its persisted service log file. | `failed_stop_keeps_the_service_visible_and_retryable`; `service_logs` tests |
+| `remove_project` | `workspace_id` | Stops managed process trees for the workspace before unregistering and deletes its persisted service log file. | `failed_stop_keeps_the_service_visible_and_retryable`; `shutdown_stops_managed_service_fixtures`; `service_logs` tests |
 | `get_project` | `workspace_id` | Reads stored project metadata. | desktop tests |
 | `refresh_project` | `workspace_id` | Runs local Git status in the registered root. | core/Git tests |
 | `inspect_dependencies` | `workspace_id` | Reads supported manifests and root-level `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`, `poetry.lock`, `Pipfile.lock`, and `composer.lock`; bounded file sizes and entry counts. Python names use PEP 503 normalization, Composer names are lowercase, custom-registry/git/URL/unconfirmed sources are not treated as public registry identities, and `go.sum` is reported without parsing because checksum entries are not a resolved snapshot. No registry, installed-package, or advisory access; installed-state checking is the separate local command below. | core tests |
@@ -23,8 +23,9 @@ model.
 | `export_dependency_sbom` | `workspace_id`, destination | Re-reads the resolved dependency inventory and writes CycloneDX 1.5 JSON only to a new file outside application data; never overwrites; syncs before success and removes partial output on failure. Package URLs are derived conservatively from lockfile entries, and unparsed or truncated lockfiles are marked. No network, license, hash, installed-state, or advisory access. | `sbom` tests; `sbom_export_writes_new_cyclonedx_json_and_refuses_reuse` |
 | `check_dependency_updates` | `workspace_id` | Re-reads the resolved inventory and selects at most 100 distinct direct package versions with confirmed npm, crates.io, PyPI, or Packagist registry identities; transitive entries are not requested and direct local, git, custom-registry, direct-URL, unconfirmed, and rejected-name entries are skipped. Validates package names (and PEP 503-normalizes Python names) and sends only the package name to fixed `registry.npmjs.org/{name}/latest` (scoped npm slash encoded), `crates.io/api/v1/crates/{name}`, `pypi.org/pypi/{name}/json`, and `repo.packagist.org/p2/{vendor}/{package}.json` endpoints. Redirects disabled; 10 s per-request timeout, 30 s total budget, concurrency 4, 4 MB response cap. Parses strict semantic versions for npm/crates.io and conservative numeric release versions for PyPI/Packagist (pre-release, post-release, dev, local, and branch forms are marked cannot compare unless exact string equality), reports attempted and skipped counts, truncation, and per-package failure identities (lookup failed or not attempted within the time budget), and keeps results session-only. Does not send versions, project metadata, or lockfile contents. The Rust command does not enforce UI confirmation. | `outdated` tests; desktop HTTP response-cap test |
 | `check_dependency_advisories` | `workspace_id` | Re-reads the resolved inventory and queries fixed OSV.dev endpoints only for entries with confirmed npm, crates.io, PyPI, or Packagist registry identities (OSV ecosystems `npm`, `crates.io`, `PyPI`, `Packagist`); local, git, custom-registry, direct-URL, and unconfirmed entries are skipped. Caps at 500 queries, 40 detail IDs, and 6 concurrent detail requests; 20 s batch timeout, 8 s per-detail timeout, 30 s detail budget; 4 MB batch and 512 KB detail response caps. Sends only package name, version, and ecosystem; no path, lockfile contents, or SBOM. Reports advisory IDs, summaries, aliases, and severity only when OSV supplies it; results are session-only. The Rust command does not enforce the UI confirmation step. | `advisory` tests; desktop HTTP response-cap test |
-| `inspect_environment` | `workspace_id` | Reads root-level manifests and version files, then runs fixed version probes for Git, Node, npm, Python, Rust, Docker, plus pnpm/Yarn/Bun/Go when declared. Comparisons are advisory and never install or switch tools. Uses the shared `developaa-environment` crate. | `developaa-environment` `environment` tests |
-| `list_listening_ports` | none | Runs `netstat`/`tasklist` or `lsof`/`ss` through the shared `developaa-environment` collector; parses local TCP listeners and labels only exact-PID matches to tracked managed services; never attributes child PIDs. | `developaa-environment` `ports` tests (`parses_socket_addresses`, `finds_a_live_loopback_listener_within_the_port_refresh_budget`, platform parser tests); `attributes_ports_only_to_exact_managed_pid` |
+| `inspect_environment` | `workspace_id` | Reads root-level manifests and version files, discovers runnable project tasks without executing them (package scripts with the detected npm/pnpm/Yarn/Bun manager, Cargo, Go, validated Make targets, validated Composer scripts), then runs fixed version probes for Git, Node, npm, Python, Rust, Docker, plus pnpm/Yarn/Bun/Go when declared. Comparisons are advisory and never install, switch, or launch tools. Uses the shared `developaa-environment` crate. | `developaa-environment` `environment` tests |
+| `list_listening_ports` | none | Runs `netstat`/`tasklist` or `lsof`/`ss` through the shared `developaa-environment` collector; parses local TCP listeners and labels listeners belonging to a tracked managed-service PID or its descendants via the process-parent map, falling back to exact-PID matching when parent data is unavailable. | `developaa-environment` `ports` tests (`parses_socket_addresses`, `finds_a_live_loopback_listener_within_the_port_refresh_budget`, platform parser tests); `attributes_ports_only_to_exact_managed_pid`; `attributes_descendant_listeners_to_their_managed_root` |
+| `open_service_url` | host, port | Validates a loopback/unspecified/`localhost` listener address with a nonzero port and launches the OS default browser for the fixed HTTP URL without a shell; rejects non-loopback addresses. | `update` unit tests; real-UI open-button check |
 | `list_containers` | none | Runs fixed `docker ps --last 100 --format <tab-separated Go template>` through the Docker CLI on PATH, without a shell; 10-second timeout, 1 MiB stdout cap, 16 KiB stderr cap, and 512-character field clipping. Skips malformed lines and empty or non-hex IDs; never modifies containers, reads container logs, or runs Compose. Workspace attribution is only a canonicalized exact match between the Compose working-directory label and a registered project root (case-insensitive on Windows); results are session-only. Contacts the Docker daemon/context configured in the developer's Docker CLI, which may be remote. | `containers` tests (`parses_containers_and_maps_compose_working_directory`, `bounded_runner_reports_success_failure_truncation_and_timeout`, `container_runner_fixture`) |
 | `control_container` | `action`, `container_id` | Accepts only `start`, `stop`, or `restart` and a trimmed 12–64-character ASCII hexadecimal container ID. Runs fixed `docker start <id>`, `docker stop --time 10 <id>`, or `docker restart --time 10 <id>` arguments through the Docker CLI on PATH without a shell; 20-second timeout, 16 KiB stdout cap, 8 KiB stderr cap, and 512-character clipped error detail. The UI asks for confirmation (not enforced in Rust) and refreshes the snapshot; never reads container logs, runs `exec`/`rm`, or runs Compose. Results are session-only. Contacts the configured Docker daemon/context, which may be remote; timeout reports that the daemon may have accepted the action. | `validates_container_ids_and_builds_fixed_lifecycle_arguments`; `container_runner_fixture` |
 | `probe_service_http` | `url` | Requires a non-empty trimmed `http`/`https` URL of at most 2,048 characters with a host and no embedded username/password credentials. Sends one GET with redirects disabled, 5-second total timeout, 3-second connect timeout, and fixed Developaa user agent; drains and discards at most 64 KiB of body. Returns only status, reason phrase, 2xx `healthy` flag, duration, and timestamp; generic error categories do not echo the URL; results are session-only and not persisted or logged. The Rust command does not enforce a UI confirmation step, and the URL can target localhost, private networks, or remote hosts. | `health_probe` tests (`sends_one_get_and_reports_status_without_returning_the_body`, `reports_non_success_status_and_does_not_follow_redirects`, `rejects_unsupported_targets_and_embedded_credentials`, `timeout_errors_omit_the_target_url`) |
@@ -37,8 +38,8 @@ model.
 | `clear_api_history` | `workspace_id` | Clears the workspace's redacted request history while preserving collections and environments. | core API tests |
 | `import_api_workspace` | `workspace_id`, path | Reads at most 32 MB from the chosen file, parses a versioned `developaa.api.export` v1 document, rejects duplicate IDs, and merges atomically without overwriting existing state. Imports contain collections and environment metadata only; secret values and history are never imported. | `api_model` tests; core import tests; `bounded_api_import_reader_rejects_directories_and_missing_files` |
 | `export_api_workspace` | `workspace_id`, destination | Exports collections and environment metadata as versioned JSON without secret values or history. Writes only to a new file outside application data using the exclusive create/sync/remove-partial writer. | `api_model` tests; export writer tests |
-| `start_project_script` | `workspace_id`, `script` | Requires the script to exist in the project's `package.json`; restricts the name to ASCII alphanumerics and `_:-.`; rejects a second start while the same project script is tracked as running or orphaned; runs `npm run -- <script>` in the canonical root; pipes output to the session with an 8 KiB per-line cap and truncation marker. | `rejects_duplicate_script_while_process_is_tracked`; `bounds_service_output_lines_and_reports_truncation`; process-tree tests |
-| `restart_project_script` | `pid` | Requires a tracked non-orphaned PID, re-validates the declared script and canonical root before stopping anything, then terminates the tracked process tree and launches the same script again with a new PID. Validation failure leaves the old process untouched; termination failure leaves it orphaned and does not spawn a replacement. | `restarts_a_tracked_service_with_a_new_process`; `keeps_old_service_when_restart_termination_fails`; `refuses_to_restart_an_orphaned_service` |
+| `start_project_script` | `workspace_id`, `script` (task id) | Discovers the current task catalog for the project and requires `script` to be a task id in it (package scripts run through the detected package manager; Cargo, Go, Make, and Composer tasks use validated native adapters). Commands are rebuilt from a fixed allow-list of programs and argument lists with no shell interpolation. Rejects a second start while the same project task is tracked as running or orphaned; runs in the canonical root; pipes output to the session with an 8 KiB per-line cap and truncation marker. `script` is kept as the field name for compatibility. | `rejects_duplicate_script_while_process_is_tracked`; `bounds_service_output_lines_and_reports_truncation`; `service_runner` tests; process-tree tests |
+| `restart_project_script` | `pid` | Requires a tracked non-orphaned PID, re-discovers and re-validates the task id and canonical root before stopping anything, then terminates the tracked process tree and launches the same validated task again with a new PID. Validation failure leaves the old process untouched; termination failure leaves it orphaned and does not spawn a replacement. | `restarts_a_tracked_service_with_a_new_process`; `keeps_old_service_when_restart_termination_fails`; `refuses_to_restart_an_orphaned_service` |
 | `stop_project_script` | `pid` | Stops a managed process tree on Windows or process group on Unix-like systems; returns orphan state on failure. | process-tree tests |
 | `dismiss_orphaned_service` | `pid` | Verifies the PID is no longer running before forgetting it. | orphan tests |
 | `list_managed_services` | none | Returns session-scoped managed process state, reaps exited processes, and emits session-only exit status events (exit code or signal). | `reaps_a_service_after_its_fixture_exits`; `reports_nonzero_exit_status_for_finished_fixture` |
@@ -60,7 +61,7 @@ model.
 | `run_database_query` | `workspace_id`, `profile_id`, query | Loads a saved profile and optional keyring password in memory; validates a bounded query (16,384 chars) whose first word after leading SQL comments is `SELECT`, `WITH`, or `EXPLAIN`, then applies a dialect-aware single-statement check that rejects multiple statements, unterminated literals/comments, MySQL executable comments, and MySQL `SELECT ... INTO OUTFILE`/`DUMPFILE`. PostgreSQL reads `pg_backend_pid()` and MySQL reads `CONNECTION_ID()` before the read-only transaction; SQLite opens the validated absolute path read-only with `SQLITE_OPEN_READONLY` semantics and no URL-parsing fallback. 10 s connect timeout and 15 s query timeout; fetches 501/returns 500 rows, rejects results over 256 columns, and bounds cells to 32K characters plus a truncation marker; fails closed on timeout. MySQL user queries use the text protocol (`raw_sql`), and binary/blob columns are rendered as hex by column type. Records bounded local history with the SQL text, metadata, status, and redacted error or cancellation; result stays in memory. The DB user's grants or SQLite file permissions are the real write boundary. | `developaa-database` tests; desktop `postgres_adapter_reads_metadata_and_rows_without_writes`, `mysql_adapter_reads_metadata_rows_and_cancels_without_writes`, and SQLite tests |
 | `cancel_database_query` | `workspace_id`, `profile_id` | Targets only the active read-only query matching the workspace and profile; records cancellation intent immediately, returns `requested: false` when no matching query is active, and aborts before query submission when no server target is known. PostgreSQL and MySQL open a separate short-lived same-profile connection (10 s connect timeout, 5 s cancel timeout), re-check that the query is still active after connecting, then run bound `SELECT pg_cancel_backend($1)` with the recorded backend PID or numeric `KILL QUERY {connection_id}`; SQLite sets a shared atomic flag watched by its progress handler. Errors redact stored passwords and embedded URLs. Does not wait on the query mutex and cannot target schema inspection, another workspace/profile, or an arbitrary PID/connection ID. User-cancelled attempts are recorded as `cancelled` history entries with no row count or error. | desktop cancellation and SQLite tests; hosted PostgreSQL and MySQL e2e cancellation in `postgres_adapter_reads_metadata_and_rows_without_writes` and `mysql_adapter_reads_metadata_rows_and_cancels_without_writes` |
 | `export_database_result` | destination, format, result snapshot | Accepts only `csv` or `json`; validates result row/column bounds and serializes CSV or versioned `developaa.database.result` v1 JSON capped at 32 MB. Excludes connection details and query text, and writes only to a new file outside application data using the shared exclusive create/sync/remove-partial writer. | desktop `prepares_bounded_result_exports_without_connection_metadata`; export writer tests |
-| `build_workspace_index` | none | Assembles a bounded in-memory index from existing project summaries and diagnostics, the existing dependency inventory (supported root manifests and `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`, `poetry.lock`, `Pipfile.lock`, and `composer.lock`) for at most 50 available projects, and the local TCP listener snapshot. Caps: 200 projects, 2,000 diagnostics, 1,500 declared and 2,500 resolved dependency entries, 500 ports; dependency scans run at concurrency 4 and fields are clipped to 512 characters. Truncation, unavailable projects, snapshot failures, dependency failures, skipped projects, and port errors are reported. Reads no source files, persists nothing, and contacts no network. | `search` tests (`compiles_metadata_diagnostics_dependencies_and_ports_honestly`, `reports_port_collection_failures_without_failing_the_index`, `enforces_index_limits_and_clips_oversized_fields`) |
+| `build_workspace_index` | none | Metadata Search (labeled "Metadata Search" / "Workspace metadata search"; formerly Cross-Project Search). Assembles a bounded in-memory index from existing project summaries and diagnostics, the existing dependency inventory (supported root manifests and `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.lock`, `poetry.lock`, `Pipfile.lock`, and `composer.lock`) for at most 50 available projects, and the local TCP listener snapshot. Caps: 200 projects, 2,000 diagnostics, 1,500 declared and 2,500 resolved dependency entries, 500 ports; dependency scans run at concurrency 4 and fields are clipped to 512 characters. Truncation, unavailable projects, snapshot failures, dependency failures, skipped projects, and port errors are reported. Reads no source files, persists nothing, contacts no network, and the UI states that source files are not indexed and this is not full-text source search. | `search` tests (`compiles_metadata_diagnostics_dependencies_and_ports_honestly`, `reports_port_collection_failures_without_failing_the_index`, `enforces_index_limits_and_clips_oversized_fields`) |
 | `get_runtime_status` | none | Returns endpoint, versions, data directory, connection counts. The IPC token is not included. | desktop tests |
 | `inspect_plugin_package` | package path | Validates manifest, hashes, signature status, and local publisher trust state; does not install. | plugin validation and publisher-trust tests |
 | `list_installed_plugins` | none | Lists local plugin versions, grants, and evaluated local publisher trust state. | plugin tests; publisher-trust validation |
@@ -73,6 +74,8 @@ model.
 | `list_publisher_trust` | none | Reads local publisher trust entries and key-chain summaries; no private keys, no network, no writes. | publisher-trust tests |
 | `run_plugin` | id, version | Validates the installed package, applies execution publisher trust policy (rejecting untrusted, mismatched, and revoked keys while allowing rotated predecessors for already-installed packages), and checks grants; builds a capability router with a 64-call default host capability quota; validates per-capability request payload schemas before dispatch and successful handler responses before returning them (empty object for reads, exact bounded `title`/`message` for notifications, strict documented response shapes, no host calls to manifest-only `ui.panel`/`ui.command`); sanitizes `git.status.read` to documented Git fields without `changedFileDetails` or `recentCommits`; runs the guest with fuel, memory, output, and wall-clock limits; runs host handlers on worker threads with a two-second default deadline and returns audited failures for invalid request/response shapes, timeouts, or panics; rejects over-quota calls before handler dispatch and audits only the first excess call; records audit events. | plugin runtime, router, and publisher-trust tests |
 | `read_project_source` | `workspace_id`, relative path | Rejects absolute paths, traversal, symlink/reparse escapes, sensitive names/suffixes, non-regular files, files over 1 MB, binary/non-UTF-8 data, and dependency/build directories. | `source_tests` |
+| `read_project_diff` | `workspace_id`, relative path | Applies registered-root containment and sensitive-path checks (allowing deleted files only via a nearest existing ancestor inside the root), then runs bounded read-only local `git diff --cached`, `git diff`, and untracked `git diff --no-index` commands with fixed arguments and no shell for that one path. Caps each section at 256 KiB with a 15-second timeout and binary/truncation flags; returns display-only content and performs no Git writes. | `developaa-git` diff tests; `blocks_sensitive_and_escaping_diff_paths`; `collects_a_diff_for_a_project_repository` |
+| `open_project_location` | `workspace_id`, relative path, optional line/column | Validates the relative path inside the registered root (rejecting absolute/traversal/NUL/symlink-escaping/sensitive paths; deleted files allowed via a nearest existing ancestor), selects a detected VS Code-family CLI, and launches fixed arguments (`--reuse-window --goto <abs>:line:column` when a line is present, `--reuse-window <abs>` otherwise), falling back to the OS file manager. If both launches fail it returns an error; the frontend copies the absolute location to the clipboard. | `resolves_open_locations_inside_the_project_root_only`; connector `open_location_*` and editor/fallback tests |
 
 ### Command surface risks to trace
 
@@ -151,7 +154,32 @@ model.
   available projects, and the local TCP listener snapshot. Check that it never
   reads source files, persists nothing, contacts no network, enforces the item
   and field caps, and reports truncation and failures. The React view filters
-  the returned snapshot locally; it does not add a backend query endpoint.
+  the returned snapshot locally; it does not add a backend query endpoint. The
+  UI must keep labeling it Metadata Search and stating that source files are
+  not indexed, not full-text source search.
+- `read_project_diff` accepts one relative path and runs bounded read-only git
+  diff commands without a shell. Check root containment and sensitive-path
+  checks, deletion/ancestor handling, the 256 KiB per-section cap, the 15-second
+  timeout, binary/truncation flags, and that no Git write operation, arbitrary
+  pathspec, or shell is reachable through the path input.
+- `open_project_location` accepts one relative path plus optional line/column
+  and launches a detected editor CLI or the OS file manager. Check root
+  containment, sensitive-path rejection, deletion/ancestor handling, fixed
+  editor arguments (`--reuse-window --goto <abs>:line:column` or
+  `--reuse-window <abs>`), no shell, and that the fallback error does not leak
+  unrelated data. A compromised webview can trigger an editor/file-manager
+  launch for a validated path inside a registered root; the frontend clipboard
+  fallback runs only when both launches fail.
+- `open_service_url` accepts a host and port and launches the OS default
+  browser. Check that only loopback/unspecified/`localhost` hosts and nonzero
+  ports are accepted, the URL is built as a fixed HTTP URL, and no shell or
+  arbitrary URL is reachable.
+- `start_project_script` and `restart_project_script` accept a task id from a
+  freshly discovered catalog (the field remains `script`). Check that the task
+  is revalidated server-side, programs/arguments are rebuilt from a fixed
+  allow-list without shell interpolation, package-manager detection is bounded,
+  Makefile/Composer parsing rejects unsafe names or duplicate/ambiguous targets,
+  and process-tree termination covers descendants.
 
 ## Local IPC
 
@@ -173,11 +201,11 @@ named pipe or a Unix domain socket; there is no TCP listener.
 | `dependencies/get` | workspace ID | Reads supported root manifests and root-level lockfiles for a registered workspace; bounded, with no registry access or writes. |
 | `dependencies/installed` | workspace ID | Runs the local npm-only installed-state metadata check under the canonical registered root with the same package/file/byte caps and symlink/reparse rejection as the desktop command; no network or writes; returns match, mismatch, missing, or unverified plus checked/skipped counts and truncation. |
 | `ports/list` | none | Runs the shared listener collector (`netstat`/`tasklist` or `lsof`/`ss`) in a blocking task and returns raw sorted `ListeningPort[]`; no desktop managed-service annotations. |
-| `environment/inspect` | workspace ID | Reads root-level manifests/version files and runs fixed version probes on the engine host's ambient PATH; advisory only, no install or switch. |
+| `environment/inspect` | workspace ID | Reads root-level manifests/version files, discovers runnable project tasks (package scripts with detected package manager, Cargo, Go, Make, Composer) without executing them, and runs fixed version probes on the engine host's ambient PATH; advisory only, no install, switch, or launch. |
 | `environment/tools` | none | Runs the default fixed version probes only. |
 | `api/get` | workspace ID | Reads the workspace's saved API collections, environment metadata, and bounded redacted request history; secret variables carry no value and credential-store entries are never read; unknown workspace returns `NOT_FOUND`; read-only, no request execution or mutations. |
 | `database/get` | workspace ID | Reads the workspace's saved profile metadata (name, driver, password-free URL) and bounded query history with redacted errors and stored SQL text; never returns passwords, resolved URLs, or result rows; unknown workspace returns `NOT_FOUND`; no query execution, cancellation, export, or mutations. |
-| `services/list` | none | Returns the desktop host's recorded in-memory managed-service metadata sorted by PID (PID, workspace ID, script, start time, running/orphaned state); empty list on the headless daemon; no output/exit history, no process reaping, no state refresh, no events. |
+| `services/list` | none | Returns the desktop host's recorded in-memory managed-service metadata sorted by PID (PID, workspace ID, script carrying the validated task id, start time, running/orphaned state); empty list on the headless daemon; no output/exit history, no process reaping, no state refresh, no events. |
 
 Relevant code:
 
@@ -243,11 +271,17 @@ local caller.
 - Environment probes: `inspect_environment` in the desktop and
   `environment/inspect` / `environment/tools` over IPC use the shared
   `developaa-environment` crate to run fixed commands with fixed arguments
-  (`git --version`, `node --version`, etc.) and the ambient PATH. They never
-  install, upgrade, or switch a tool.
+  (`git --version`, `node --version`, etc.) and the ambient PATH, and to read
+  root manifests for project task discovery without executing tasks. They never
+  install, upgrade, switch, or launch a tool.
 - Port inspection: the desktop `list_listening_ports` and IPC `ports/list` use
   the shared `developaa-environment` collector, which runs `netstat`/`tasklist`
-  on Windows and `lsof`/`ss` on Unix-like systems.
+  on Windows and `lsof`/`ss` on Unix-like systems, and collects a process-parent
+  map. The desktop adds managed-service annotations for a tracked PID and its
+  descendants (exact-PID fallback); the raw IPC result stays annotation-free.
+  `open_service_url` launches the default browser only for a validated
+  loopback/unspecified/`localhost` listener URL and nonzero port, without a
+  shell.
 - Task-oriented CLI: engine commands run no local commands themselves except
   `open`, which spawns the platform file manager with one validated directory
   path and no shell after read-only IPC resolution; other engine commands ask the
@@ -255,10 +289,22 @@ local caller.
   probe, installed-state, port, API/database state, or service-snapshot methods.
   Plugin subcommands keep their existing local lifecycle behavior.
 - Git: registration and refresh run the developer's `git` executable with fixed
-  status arguments in the project root.
-- Project scripts: `start_project_script` and `restart_project_script` run
-  `npm run -- <script>`; this is arbitrary project code by design. One managed
-  process per project script is enforced in the backend.
+  status arguments in the project root. `read_project_diff` runs fixed read-only
+  `git diff --cached`, `git diff`, and untracked `git diff --no-index` arguments
+  for one validated path, without a shell, with 256 KiB per-section and
+  15-second bounds; it never stages, commits, checks out, or rewrites history.
+- Project tasks: `start_project_script` and `restart_project_script` run a task
+  revalidated against a freshly discovered catalog. Package scripts use the
+  detected package manager (`npm run`, `pnpm run`, `yarn run`, `bun run`) and
+  native adapters use fixed Cargo/Go/Make/Composer argument lists; this is
+  arbitrary project code by design. No shell interpolation is used, and one
+  managed process per project task is enforced in the backend.
+- Editor and file-manager handoff: `open_project_location` validates a relative
+  path inside a registered root and launches a detected VS Code-family CLI with
+  fixed arguments (`--reuse-window --goto <abs>:line:column` when a line is
+  present, `--reuse-window <abs>` otherwise), falling back to the OS file
+  manager. No shell is used; if both launches fail the frontend copies the
+  absolute location to the clipboard.
 - Container listing: `list_containers` runs only `docker ps --last 100
   --format <fixed template>`, with no shell and fixed arguments. It is read-only,
   never modifies containers or runs `exec`/`logs`/Compose, and keeps results in
@@ -270,15 +316,17 @@ local caller.
   restart --time 10 <id>` with no shell, a 20-second timeout, and bounded output.
   It never reads logs, runs `exec`/`rm`/Compose, or persists results, and
   contacts the configured Docker daemon/context, which may be remote.
-- Process termination: `stop_project_script`, `restart_project_script`, and
-  shutdown terminate the managed process tree on Windows and the process group
-  on Unix-like systems. Restart re-validates the declared script before stopping
-  the old process.
+- Process termination: `stop_project_script`, `restart_project_script`,
+  project removal, and app shutdown terminate the managed process tree on
+  Windows and the process group on Unix-like systems. Restart re-discovers and
+  re-validates the task before stopping the old process.
 
 Relevant code: `apps/desktop/src-tauri/src/lib.rs`,
+`apps/desktop/src-tauri/src/service_runner.rs`,
+`apps/desktop/src-tauri/src/connector.rs`,
 `apps/desktop/src-tauri/src/health_probe.rs`,
 `apps/desktop/src-tauri/src/containers.rs`, `crates/developaa-git`,
-`crates/developaa-core`.
+`crates/developaa-environment`, `crates/developaa-core`.
 
 ## Plugin host
 

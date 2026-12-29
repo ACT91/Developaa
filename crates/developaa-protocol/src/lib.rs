@@ -12,7 +12,7 @@ pub use message::{
 pub use runtime::RuntimeInfo;
 pub use types::{
     AnalysisSummary, DashboardSnapshot, Diagnostic, DiagnosticCoverage, DiagnosticCoverageState,
-    EditorActivity, FileIssueCount, GitChangedFile, GitCommit, GitStatus, IdeInfo,
-    ManagedServiceInfo, ManagedServiceState, PriorityIssue, ProjectInfo, ProjectSnapshot,
-    ProjectSummary, RuleIssueCount, Severity, WorkspaceId,
+    EditorActivity, FileIssueCount, GitChangedFile, GitCommit, GitDiffSection, GitFileDiff,
+    GitStatus, IdeInfo, ManagedServiceInfo, ManagedServiceState, PriorityIssue, ProjectInfo,
+    ProjectSnapshot, ProjectSummary, RuleIssueCount, Severity, WorkspaceId,
 };

@@ -146,22 +146,44 @@ when installer tooling (WiX/NSIS) is not installed. The Tauri build invokes
 `npm run build` through its `beforeBuildCommand`, so the same type-check runs
 there too.
 
-### Source viewer notes
+### Source viewer and editor notes
 
-The read-only source viewer reads one file on demand through the desktop's
-scoped Tauri command. Only files inside a registered project root are eligible,
-and sensitive/dependency/build files are denied. The viewer is not a general
-file browser. See [security/privacy.md](../security/privacy.md).
+The read-only source viewer and diff preview read one file or collect one
+per-file diff on demand through scoped desktop commands. Only paths inside a
+registered project root are eligible, and sensitive/dependency/build files are
+denied; diffs are bounded to 256 KiB per staged/unstaged/untracked section with
+binary and truncation indicators. The viewer is not a general file browser.
+Changed files default to read-only diff with a Source toggle, staged/unstaged
+badges, Back/Close, and Open in editor. Open in editor and diagnostic links
+validate the location inside the registered root and launch a detected
+VS Code-family editor CLI with fixed arguments (`--reuse-window --goto
+<path>:line:column` when a line is known, otherwise `--reuse-window <path>`),
+falling back to the OS file manager and then copying the absolute location to
+the clipboard if both fail. Git is inspection-only: staging, committing, branch
+switching, and history changes stay in your IDE or terminal. See
+[security/privacy.md](../security/privacy.md).
 
 ### Local tool notes
 
 The environment, services, API, database, and security views require the desktop
 runtime. They are not available in the browser preview.
 
-- **Environment** runs fixed version probes and reads manifests at the project
-  root. No runtime installation is performed.
-- **Services** can launch only npm scripts declared by the project. Starting one
-  executes that project's code with your user privileges.
+- **Environment** runs fixed version probes, reads manifests at the project
+  root, and discovers runnable tasks (package scripts with the detected npm,
+  pnpm, Yarn, or Bun manager, plus Cargo, Go, Make, and Composer tasks). No
+  runtime installation is performed.
+- **Services** can launch only tasks from the freshly discovered project
+  catalog. Package scripts run through the detected package manager and native
+  Cargo, Go, Make, and validated Composer targets use fixed argument lists with
+  no shell interpolation; the task id is revalidated server-side. Starting a
+  task executes that project's code with your user privileges. A global
+  Services view and status bar keep running/failed tasks visible across
+  navigation, attributed listening ports offer Open in browser, and Stop,
+  project removal, and app exit terminate managed process trees. Output stays
+  in memory for the session unless opt-in local persistence is enabled.
+- **Metadata Search** (formerly Cross-project Search) filters local metadata,
+  diagnostics, dependencies, ports, and actions only; source files are not
+  indexed and it is not full-text source search.
 - **API inspector** saves workspace-scoped collections, folders, requests,
   environments, and redacted history in the local engine. Secret variables are
   stored in the operating system credential store and resolved only when you
