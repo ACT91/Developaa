@@ -203,11 +203,18 @@ runtime. They are not available in the browser preview.
   without rows or error text; existing read-only limits and timeouts are
   unchanged. Result exports write CSV or versioned JSON to a new file without
   connection details or query text. Writes and migrations are not implemented.
-- **Security inspection** reads bounded files only when a scan is started and
-  never displays the matched value.
+- **Security inspection** reads bounded local files only when a scan is started:
+  built-in credential/TLS rules never display matched values, and installed
+  active security extensions receive only the bounded scan file list and
+  bounded UTF-8 reads in an isolated scan worker. Findings are validated and
+  attributed to declared rule metadata, deduplicated, and capped at 500 with
+  truncation reported; the Security view/project tab and `developaa security
+  scan <workspace>` share this report. Missing grants/disabled sources are
+  opt-outs; failed/skipped/truncated sources are coverage gaps, not clean.
 
 The existing VS Code connector documents are unrelated to these desktop tool
-surfaces. It remains a metadata-only collector.
+surfaces. It remains a metadata-only collector; security scanning is not exposed
+through connectors or the IPC surface.
 
 ## 3. Build and run the VS Code connector
 

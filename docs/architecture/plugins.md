@@ -4,10 +4,12 @@ Developaa includes a local plugin host for Rust WebAssembly components. The
 host, local package installer, capability permission checks, CLI, desktop
 lifecycle UI, local Ed25519 package signatures, explicit local publisher trust
 roots with signed key rotation and revocation records, active-version rollback,
-local audit log, adversarial runtime fixtures, worker-process containment, and
-two internal plugins are implemented. External distribution is not ready:
-public publisher identity and registry verification, an external security
-review, and an external Developer Preview remain open.
+local audit log, adversarial runtime fixtures, worker-process containment, a
+shared unified security scan report, and three internal plugins
+(`workspace-overview`, `git-hygiene`, and `security-xss`) are implemented.
+External distribution is not ready: public publisher identity and registry
+verification, an external security review, and an external Developer Preview
+remain open.
 
 The binding decisions are in [plugin ADRs](plugin-adrs.md). The public contracts
 for this implementation are the [manifest schema](../../schemas/plugins/manifest-v1.schema.json),
@@ -21,9 +23,12 @@ A `.dap` package is a ZIP containing `manifest.json`, one WASM component
 entrypoint, and optional declared static assets. A signed package also contains
 the reserved `signature.json` entry. The manifest includes a reverse DNS ID,
 SemVer version, API version, requested capability IDs, and SHA-256 file hashes.
+It may also declare UI contributions and an optional `security.rules` catalog.
 The validator rejects malformed manifests, unsupported capabilities, undeclared
 files, path traversal, duplicate paths, symlinks, excessive package size, and
-hash mismatches. `plugin pack` and `plugin build` write deterministic archives:
+hash mismatches. A security contribution requires all four `security.*`
+capabilities, and requesting any `security.*` capability without a contribution
+is rejected; rule IDs are unique, bounded, and cannot reuse a built-in rule ID. `plugin pack` and `plugin build` write deterministic archives:
 `manifest.json` first (canonical pretty-printed JSON with sorted file hashes),
 declared payload files in sorted path order, fixed 1980-01-01 ZIP timestamps,
 Deflated level 6, and Unix mode `0644`; source modification times and undeclared
@@ -87,7 +92,8 @@ decision when the plugin ID already has a pin).
 
 ## Runtime and host boundary
 
-Components run with Wasmtime and WASI Preview 2. The host configures:
+Components run with Wasmtime and WASI Preview 2. A normal `run` invocation
+uses:
 
 - default fuel budget of 10 million instructions;
 - five-second guest wall-clock timeout via Wasmtime epoch interruption;
@@ -100,6 +106,16 @@ Components run with Wasmtime and WASI Preview 2. The host configures:
 - no filesystem preopens, inherited standard streams, environment variables,
   arguments, TCP, or UDP;
 - no direct core, storage, Tauri, source-viewer, or IPC-token access.
+
+Security scan mode is a distinct invocation with its own limits: 100 million
+fuel, a 30-second guest wall-clock timeout, a 60-second parent worker deadline,
+`min(files * 2 + 256, 20000)` capability calls, and at most 1,000 finding events.
+It grants and registers only the four security capabilities (metadata reads,
+notifications, and UI contributions are unavailable), validates the plugin's
+security rule contribution, and exposes only a bounded file list and bounded
+reads of listed files. The four security capabilities are still declared in the
+manifest, approved per version, and checked on every call like other
+capabilities.
 
 The CLI and desktop do not execute a plugin inside the host process. Each
 invocation re-executes the current executable in an internal worker mode with a
@@ -152,6 +168,10 @@ Current capability IDs are:
 - `notifications.create`
 - `ui.panel`
 - `ui.command`
+- `security.scan.context`
+- `security.files.list`
+- `security.file.read`
+- `security.findings.report`
 
 Fuel and memory limits constrain the guest, and the epoch-based timeout stops
 runaway guest code. The guest timeout does not cover package validation or
@@ -176,6 +196,40 @@ Git fields, defaulting counts to zero and `changedFiles` to `[]`; it omits
 definitions for requests and responses are in `$defs.hostCallPayloads` and
 `$defs.hostCallResponses`.
 
+### Security scan orchestration
+
+The shared `developaa-security` crate defines security categories, severities,
+built-in rules (`private-key`, `aws-key-marker`, `credential-assignment`,
+`weak-transport-config`), fingerprints, bounded file collection, strict and
+lossy file readers, finding/rule validation, the built-in scanner, and unified
+report assembly. The desktop command `scan_project_security` and CLI
+`security scan <workspace>` both canonicalize the project root, collect files
+(5,000 files, 1 MiB each, depth 12, skipping symlinks and ignored dependency or
+build directories, including `.git`, `.hg`, `.svn`, `node_modules`, `target`,
+`dist`, `build`, `vendor`, `.next`, and `.cache`), run the built-in scanner, run
+`scan_security_extensions` off the desktop UI thread (in `spawn_blocking` for
+the desktop), and assemble the report. The CLI resolves the workspace through a
+reachable engine first and falls back to local Core storage, reusing the shared
+scan orchestration and local plugin/trust stores.
+
+Each installed active-version plugin with a security contribution (or raw
+manifest requesting security capabilities) is evaluated as an independent
+source; inactive rollback versions are not scan sources. Valid packages are
+checked for enabled state, saved-grant consistency, all four granted security
+capabilities, publisher trust for execution, and then invoked in a scan-mode
+worker. Missing grants report `not-granted`, disabled versions report
+`disabled`, and package/validation/trust/worker failures report `failed`;
+non-active valid packages report `skipped`. Findings are validated in both the
+worker and parent, attributed to the extension rule metadata and source, and
+deduplicated by fingerprint across sources. The report caps findings at 500,
+flags truncation when a file, built-in, worker, or finding bound was hit, and
+lists rules only for built-in and sources that actually `ran`. Extension failures
+never fail the whole scan. Scan audit events record only the action `scan`,
+outcome `success` or `failed`, and a bounded error detail; scan payloads, file
+contents, and findings are not written to the audit log. The desktop UI treats
+failed, skipped, or truncated sources as a partial coverage gap, while disabled
+and not-granted sources are shown as opt-outs.
+
 Runtime tests use in-process WAT components that cross the real host import and
 WASI linking boundary. They cover denied and failed capability calls with audit
 events, timed-out and panicking host handlers, malformed capability payloads and
@@ -187,8 +241,11 @@ re-executed scripted-worker test covers parent kill and reap on timeout,
 malformed, oversized, and extra output, callback failure, abnormal exit,
 notification forwarding, and request serialization. The CLI end-to-end test
 runs real compiled guests through the worker process, including notification
-forwarding and worker-mode dispatch. These fixtures demonstrate the configured
-controls; they are not an external security review or a substitute for one.
+forwarding, the XSS security extension scan, and worker-mode dispatch. The
+isolated security worker tests and crate tests cover scan-mode context, guarded
+file reads, finding/rule/file validation, scan limits, and per-source report
+statuses. These fixtures demonstrate the configured controls; they are not an
+external security review or a substitute for one.
 
 ## Permissions and UI
 
@@ -234,15 +291,17 @@ node tests/plugin-cli-e2e.mjs
 ```
 
 The internal plugins exercise project and diagnostic reads, Git status,
-notifications, and host-rendered panel/command contributions. The local
-end-to-end check covers package validation, key generation, signing, verified
-signed install, execution, enable/disable, update, grant preservation across
-updates, local signer pinning, mismatch rejection, explicit signer replacement,
-rollback, audit export, uninstall, building, installing, running, and removing
-a newly scaffolded plugin, explicit local publisher root trust, publisher
-mismatch and untrusted-package rejection, dual-signed rotation and signed
-revocation record creation and import, revoked-key rejection for run and update,
-malformed trust-store fail-closed behavior, and trust audit events.
+notifications, host-rendered panel/command contributions, and the five XSS
+security rules over bounded scan file reads. The local end-to-end check covers
+package validation, key generation, signing, verified signed install, execution,
+enable/disable, update, grant preservation across updates, local signer pinning,
+mismatch rejection, explicit signer replacement, rollback, audit export,
+uninstall, building, installing, running, and removing a newly scaffolded
+plugin, explicit local publisher root trust, publisher mismatch and
+untrusted-package rejection, dual-signed rotation and signed revocation record
+creation and import, revoked-key rejection for run and update, malformed
+trust-store fail-closed behavior, trust audit events, and security scan
+findings/audit output (including disabled and missing-grant source statuses).
 
 ## External preview gates
 

@@ -167,7 +167,7 @@ export function TopNav({
       { id: "services", label: "Services & Process Output", detail: "Run tasks and inspect managed processes", icon: CirclePlay, run: () => onNavigate({ name: "services" }) },
       { id: "api", label: "API Inspector", detail: "HTTP requests and responses", icon: Globe, separatorBefore: true, run: () => onNavigate({ name: "api" }) },
       { id: "database", label: "Database Inspector", detail: "PostgreSQL, MySQL, and SQLite read-only queries", icon: Database, run: () => onNavigate({ name: "database" }) },
-      { id: "security", label: "Security Inspection", detail: "Local credential and TLS pattern scan", icon: ShieldCheck, run: () => onNavigate({ name: "security" }) },
+      { id: "security", label: "Security Inspection", detail: "Built-in and extension rule scan", icon: ShieldCheck, run: () => onNavigate({ name: "security" }) },
     ],
     git: [
       { id: "git", label: "Git Activity", detail: `${totalGitChanges(projects)} changed path${totalGitChanges(projects) === 1 ? "" : "s"}`, icon: GitBranch, run: () => onNavigate({ name: "git" }) },
@@ -175,7 +175,7 @@ export function TopNav({
     ],
     extensions: [
       { id: "extensions", label: "Extensions & Integrations", detail: "Connectors, built-in capabilities, platform status", icon: Puzzle, run: () => onNavigate({ name: "extensions" }) },
-      { id: "plugin-platform", label: "Plugin Platform Status", detail: "Design stage · not installable", icon: ShieldCheck, separatorBefore: true, run: () => onNavigate({ name: "extensions" }) },
+      { id: "plugin-platform", label: "Local Plugins & Trust", detail: "Install, grant, and audit local WASM plugins", icon: ShieldCheck, separatorBefore: true, run: () => onNavigate({ name: "extensions" }) },
     ],
     settings: [
       { id: "settings", label: "Settings", detail: "Appearance, local core, and privacy", icon: Settings, run: () => onNavigate({ name: "settings" }) },

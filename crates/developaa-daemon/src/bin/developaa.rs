@@ -24,9 +24,10 @@ use developaa_plugins::{
     is_plugin_active, is_plugin_enabled, is_plugin_worker_process, list_installed, pack_directory,
     plan_update_grants, project_metadata_payload, publisher_trust_status,
     publisher_trust_summaries, read_active_version, read_audit_log, read_permissions,
-    read_publisher_trust_record, remove_trusted_publisher, run_plugin_worker, set_active_version,
-    set_plugin_enabled, sign_package, trust_plugin_signer, trust_publisher_root, uninstall_package,
-    valid_plugin_id, valid_publisher_id, validate_installed_package, validate_package,
+    read_publisher_trust_record, remove_trusted_publisher, run_plugin_worker,
+    scan_security_extensions, set_active_version, set_plugin_enabled, sign_package,
+    trust_plugin_signer, trust_publisher_root, uninstall_package, valid_plugin_id,
+    valid_publisher_id, validate_installed_package, validate_package,
     verify_publisher_for_execution, verify_publisher_for_install, write_publisher_trust_record,
     AuditEvent, PluginManifest, PluginPayloads, PluginPermissions, PublisherTrustRecord,
     PublisherTrustState, PublisherTrustStatus, ValidatedPackage,
@@ -37,6 +38,10 @@ use developaa_protocol::runtime::RuntimeInfo;
 use developaa_protocol::types::{
     DashboardSnapshot, DiagnosticCoverage, DiagnosticCoverageState, ManagedServiceInfo,
     ManagedServiceState, ProjectSnapshot, ProjectSummary, Severity,
+};
+use developaa_security::{
+    assemble_security_report, collect_scan_files, scan_builtin, SecurityScanReport,
+    SecuritySeverity, SecuritySourceStatus,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -89,6 +94,11 @@ enum Command {
     Plugin {
         #[command(subcommand)]
         command: PluginCommand,
+    },
+    /// Run local project security scans.
+    Security {
+        #[command(subcommand)]
+        command: SecurityCommand,
     },
     /// Show engine and registered-project summary.
     Status,
@@ -205,6 +215,17 @@ enum PublisherTrustCommand {
     },
     /// Verify and import a signed rotation or revocation record.
     Import { record: PathBuf },
+}
+
+#[derive(Debug, Subcommand)]
+enum SecurityCommand {
+    /// Scan one registered workspace with the built-in scanner and active,
+    /// granted security extensions. Resolves the workspace through the running
+    /// engine when reachable, otherwise through local Core storage.
+    Scan {
+        /// Workspace ID, unique name, or path.
+        workspace: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -351,6 +372,17 @@ async fn run(args: Args) -> std::result::Result<ExitCode, CliFailure> {
                 .await
                 .map_err(CliFailure::Failed)?;
             Ok(ExitCode::SUCCESS)
+        }
+        Command::Security { command } => {
+            run_security_command(
+                command,
+                json,
+                runtime_file,
+                &data_dir,
+                &store,
+                &publisher_trust_store,
+            )
+            .await
         }
         command => run_engine_command(command, json, runtime_file).await,
     }
@@ -570,9 +602,158 @@ async fn run_engine_command(
             Ok(ExitCode::SUCCESS)
         }
         Command::Doctor => doctor_command(runtime_file, json_output).await,
-        Command::Plugin { .. } => Err(CliFailure::Usage(
-            "plugin commands do not use the engine connection".to_string(),
+        Command::Plugin { .. } | Command::Security { .. } => Err(CliFailure::Usage(
+            "local commands do not use the engine connection".to_string(),
         )),
+    }
+}
+
+async fn run_security_command(
+    command: SecurityCommand,
+    json_output: bool,
+    runtime_file: Option<PathBuf>,
+    data_dir: &Path,
+    store: &Path,
+    publisher_trust_store: &Path,
+) -> std::result::Result<ExitCode, CliFailure> {
+    match command {
+        SecurityCommand::Scan { workspace } => {
+            let project = match connect_engine(runtime_file).await {
+                Ok(mut engine) => resolve_workspace(&mut engine, &workspace).await?,
+                Err(engine_error) => {
+                    let core = Core::open(data_dir).map_err(|error| {
+                        CliFailure::Failed(anyhow!(error).context(format!(
+                            "could not open Developaa data at {} and no running engine was reachable ({engine_error})",
+                            data_dir.display()
+                        )))
+                    })?;
+                    let dashboard = core.dashboard().await;
+                    select_workspace(&dashboard.projects, &workspace)?
+                }
+            };
+            let root = Path::new(&project.root_path)
+                .canonicalize()
+                .map_err(|error| {
+                    CliFailure::Failed(anyhow!(
+                        "could not resolve project root {}: {error}",
+                        project.root_path
+                    ))
+                })?;
+            let collection =
+                collect_scan_files(&root).map_err(|error| CliFailure::Failed(anyhow!(error)))?;
+            let builtin = scan_builtin(&collection);
+            let extensions = scan_security_extensions(
+                store,
+                publisher_trust_store,
+                project.id.as_str(),
+                &project.name,
+                &collection.root,
+                &collection.files,
+                collection.truncated,
+            );
+            let report =
+                assemble_security_report(project.id.to_string(), &collection, builtin, extensions);
+            if json_output {
+                print_json(&report)?;
+            } else {
+                print_security_report(&report, &project.name);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+fn severity_label(severity: SecuritySeverity) -> &'static str {
+    match severity {
+        SecuritySeverity::Critical => "critical",
+        SecuritySeverity::High => "high",
+        SecuritySeverity::Medium => "medium",
+        SecuritySeverity::Low => "low",
+    }
+}
+
+fn print_security_report(report: &SecurityScanReport, workspace_name: &str) {
+    println!(
+        "Security scan: {} ({})",
+        workspace_name, report.workspace_id
+    );
+    println!(
+        "Scanned {} file(s); {} finding(s)",
+        report.scanned_files,
+        report.findings.len()
+    );
+    let mut gaps = Vec::new();
+    if report.truncated {
+        gaps.push("results truncated".to_string());
+    }
+    let failed = report
+        .sources
+        .iter()
+        .filter(|source| source.status == SecuritySourceStatus::Failed)
+        .count();
+    if failed > 0 {
+        gaps.push(format!(
+            "{failed} source{} failed",
+            if failed == 1 { "" } else { "s" }
+        ));
+    }
+    let skipped = report
+        .sources
+        .iter()
+        .filter(|source| source.status == SecuritySourceStatus::Skipped)
+        .count();
+    if skipped > 0 {
+        gaps.push(format!(
+            "{skipped} source{} skipped",
+            if skipped == 1 { "" } else { "s" }
+        ));
+    }
+    if gaps.is_empty() {
+        println!("Coverage: complete");
+    } else {
+        println!("Coverage: partial ({})", gaps.join("; "));
+    }
+    for source in &report.sources {
+        let version = source
+            .version
+            .as_deref()
+            .map(|version| format!(" {version}"))
+            .unwrap_or_default();
+        let message = source
+            .message
+            .as_deref()
+            .map(|message| format!(" - {message}"))
+            .unwrap_or_default();
+        println!(
+            "  {}{}: {} - {} finding(s){}{}",
+            source.id,
+            version,
+            source.status.as_str(),
+            source.findings,
+            message,
+            if source.truncated { " (truncated)" } else { "" }
+        );
+    }
+    if report.findings.is_empty() {
+        println!("No findings.");
+        return;
+    }
+    for finding in &report.findings {
+        println!(
+            "[{}] {} ({}) {}:{}:{}",
+            severity_label(finding.severity),
+            finding.title,
+            finding.rule,
+            finding.file,
+            finding.line,
+            finding.column
+        );
+        println!("  {}", finding.message);
+        if let Some(evidence) = &finding.evidence {
+            println!("  evidence: {evidence}");
+        }
+        println!("  remediation: {}", finding.remediation);
+        println!("  source: {}", finding.source);
     }
 }
 
@@ -588,6 +769,13 @@ async fn resolve_workspace(
     selector: &str,
 ) -> std::result::Result<ProjectSummary, CliFailure> {
     let projects: Vec<ProjectSummary> = engine.request(method::PROJECT_LIST, json!({})).await?;
+    select_workspace(&projects, selector)
+}
+
+fn select_workspace(
+    projects: &[ProjectSummary],
+    selector: &str,
+) -> std::result::Result<ProjectSummary, CliFailure> {
     if let Some(project) = projects
         .iter()
         .find(|project| project.id.as_str() == selector)

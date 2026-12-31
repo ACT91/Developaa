@@ -2,6 +2,7 @@
 members = [
   "workspace-overview",
   "git-hygiene",
+  "security-xss",
 ]
 resolver = "2"
 

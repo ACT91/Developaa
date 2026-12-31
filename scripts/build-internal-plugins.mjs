@@ -14,11 +14,12 @@ function run(command, args, cwd = root) {
 }
 
 run("cargo", ["build", "--locked", "--release", "--workspace", "--target", "wasm32-wasip2", "--manifest-path", manifest, "-j", "1"]);
-run("cargo", ["build", "--locked", "--bin", "developaa", "-j", "1"]);
+run("cargo", ["build", "--locked", "-p", "developaa-daemon", "--bins", "-j", "1"]);
 
 for (const plugin of [
   { package: "workspace-overview", library: "workspace_overview", file: "workspace-overview-0.1.0.dap" },
   { package: "git-hygiene", library: "git_hygiene", file: "git-hygiene-0.1.0.dap" },
+  { package: "security-xss", library: "security_xss", file: "security-xss-0.1.0.dap" },
 ]) {
   const packageDirectory = path.join(internal, plugin.package, "package");
   const component = path.join(targetRoot, `${plugin.library}.wasm`);
@@ -31,4 +32,4 @@ for (const plugin of [
   run(binary, ["plugin", "validate", outputPackage]);
 }
 
-console.log("Built and validated both internal WASM plugin packages.");
+console.log("Built and validated all internal WASM plugin packages.");

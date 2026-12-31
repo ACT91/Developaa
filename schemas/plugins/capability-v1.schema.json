@@ -8,7 +8,7 @@
       "additionalProperties": false,
       "required": ["id", "version"],
       "properties": {
-        "id": { "enum": ["workspace.projects.read", "diagnostics.read", "git.status.read", "ui.panel", "ui.command", "notifications.create"] },
+        "id": { "enum": ["workspace.projects.read", "diagnostics.read", "git.status.read", "ui.panel", "ui.command", "notifications.create", "security.scan.context", "security.files.list", "security.file.read", "security.findings.report"] },
         "version": { "const": "1" },
         "reason": { "type": "string", "maxLength": 240 }
       }
@@ -29,16 +29,123 @@
         "message": { "type": "string", "maxLength": 500 }
       }
     },
+    "scanPath": {
+      "description": "Normalized relative scan path: forward slashes only, no leading slash, no empty, dot, or parent segments, no drive or colon, no control characters, at most 512 bytes.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^(?!/)(?!.*//)(?!.*/$)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*[:\\\\])[^\\u0000-\\u001f]+$"
+    },
+    "securityRuleId": {
+      "description": "Extension security rule identifier. Built-in rule IDs are reserved and rejected by the host.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,79}$",
+      "not": { "enum": ["private-key", "aws-key-marker", "credential-assignment", "weak-transport-config"] }
+    },
+    "securityRuleDefinition": {
+      "description": "One security rule declared in a plugin manifest. Rules are reported with host-attributed source and remediation.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "category", "severity", "description", "remediation"],
+      "properties": {
+        "id": { "$ref": "#/$defs/securityRuleId" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "\\S" },
+        "category": { "enum": ["secret", "injection", "transport", "authentication", "configuration"] },
+        "severity": { "enum": ["critical", "high", "medium", "low"] },
+        "description": { "type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S" },
+        "remediation": { "type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S" }
+      }
+    },
+    "securityScanContextResponse": {
+      "description": "Response for security.scan.context. Active is true only in scan mode, where workspaceId and workspaceName are present; normal runs return active false.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["active"],
+      "properties": {
+        "active": { "type": "boolean" },
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "\\S" },
+        "workspaceName": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "\\S" }
+      }
+    },
+    "securityFileListResponse": {
+      "description": "Response for security.files.list: the host-collected, bounded scan file list. Paths are unique normalized relative paths.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files", "truncated"],
+      "properties": {
+        "files": { "type": "array", "maxItems": 5000, "uniqueItems": true, "items": { "$ref": "#/$defs/scanPath" } },
+        "truncated": { "type": "boolean" }
+      }
+    },
+    "securityFileReadPayload": {
+      "description": "Request payload for security.file.read. The host accepts only a path from the current scan file list.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": { "$ref": "#/$defs/scanPath" }
+      }
+    },
+    "securityFileReadResponse": {
+      "description": "Response for security.file.read: bounded UTF-8 text content from one allowed scan file.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "content", "bytes"],
+      "properties": {
+        "path": { "$ref": "#/$defs/scanPath" },
+        "content": { "type": "string", "maxLength": 1048576 },
+        "bytes": { "type": "integer", "minimum": 0, "maximum": 1048576 }
+      }
+    },
+    "securityFindingInput": {
+      "description": "Finding candidate reported by a security extension. The host validates it against the extension rule catalog and allowed scan file list.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule", "file", "line", "message"],
+      "properties": {
+        "rule": { "$ref": "#/$defs/securityRuleId" },
+        "file": { "$ref": "#/$defs/scanPath" },
+        "line": { "type": "integer", "minimum": 1, "maximum": 10000000 },
+        "column": { "type": "integer", "minimum": 1, "maximum": 10000, "default": 1 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S" },
+        "evidence": { "type": "string", "minLength": 1, "maxLength": 240, "pattern": "\\S" }
+      }
+    },
+    "securityFindingsReportPayload": {
+      "description": "Request payload for security.findings.report. At most 500 findings are accepted per call; truncated signals that the extension stopped early.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["findings"],
+      "properties": {
+        "findings": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/securityFindingInput" } },
+        "truncated": { "type": "boolean", "default": false }
+      }
+    },
+    "securityFindingsReportResponse": {
+      "description": "Response for security.findings.report.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accepted"],
+      "properties": {
+        "accepted": { "type": "integer", "minimum": 0, "maximum": 500 }
+      }
+    },
     "hostCallPayloads": {
       "description": "Request payload schemas keyed by host-callable capability ID. ui.panel and ui.command are manifest UI contributions and are not host-callable.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["workspace.projects.read", "diagnostics.read", "git.status.read", "notifications.create"],
+      "required": ["workspace.projects.read", "diagnostics.read", "git.status.read", "notifications.create", "security.scan.context", "security.files.list", "security.file.read", "security.findings.report"],
       "properties": {
         "workspace.projects.read": { "$ref": "#/$defs/emptyHostCallPayload" },
         "diagnostics.read": { "$ref": "#/$defs/emptyHostCallPayload" },
         "git.status.read": { "$ref": "#/$defs/emptyHostCallPayload" },
-        "notifications.create": { "$ref": "#/$defs/notificationCreatePayload" }
+        "notifications.create": { "$ref": "#/$defs/notificationCreatePayload" },
+        "security.scan.context": { "$ref": "#/$defs/emptyHostCallPayload" },
+        "security.files.list": { "$ref": "#/$defs/emptyHostCallPayload" },
+        "security.file.read": { "$ref": "#/$defs/securityFileReadPayload" },
+        "security.findings.report": { "$ref": "#/$defs/securityFindingsReportPayload" }
       }
     },
     "projectMetadata": {
@@ -154,12 +261,16 @@
       "description": "Success response schemas keyed by host-callable capability ID. The host validates handler responses before returning them to the guest; ui.panel and ui.command are manifest UI contributions and are not host-callable.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["workspace.projects.read", "diagnostics.read", "git.status.read", "notifications.create"],
+      "required": ["workspace.projects.read", "diagnostics.read", "git.status.read", "notifications.create", "security.scan.context", "security.files.list", "security.file.read", "security.findings.report"],
       "properties": {
         "workspace.projects.read": { "$ref": "#/$defs/workspaceProjectsReadResponse" },
         "diagnostics.read": { "$ref": "#/$defs/diagnosticsReadResponse" },
         "git.status.read": { "$ref": "#/$defs/gitStatusReadResponse" },
-        "notifications.create": { "$ref": "#/$defs/notificationCreateResponse" }
+        "notifications.create": { "$ref": "#/$defs/notificationCreateResponse" },
+        "security.scan.context": { "$ref": "#/$defs/securityScanContextResponse" },
+        "security.files.list": { "$ref": "#/$defs/securityFileListResponse" },
+        "security.file.read": { "$ref": "#/$defs/securityFileReadResponse" },
+        "security.findings.report": { "$ref": "#/$defs/securityFindingsReportResponse" }
       }
     },
     "uiContribution": {

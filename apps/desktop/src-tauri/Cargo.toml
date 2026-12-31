@@ -44,6 +44,7 @@ developaa-git = { path = "../../../crates/developaa-git" }
 developaa-ipc = { path = "../../../crates/developaa-ipc" }
 developaa-protocol = { path = "../../../crates/developaa-protocol" }
 developaa-plugins = { path = "../../../crates/developaa-plugins" }
+developaa-security = { path = "../../../crates/developaa-security" }
 
 [dev-dependencies]
 tempfile = "3"

@@ -1,16 +1,21 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use developaa_security::{
+    read_scan_file_strict, validate_finding_input, validate_scan_request, SecurityFileContent,
+    SecurityFindingInput, SecurityRuleDefinition, SecurityScanRequest,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    is_plugin_enabled, notification_content, read_permissions, validate_installed_package,
+    is_plugin_active, is_plugin_enabled, notification_content, read_permissions,
+    security_file_read_path, security_findings_report, validate_installed_package,
     CapabilityRouter, InstalledPackage, PluginError, PluginManifest, PluginPermissions,
-    PluginSignature, Result, WasmPluginHost, MAX_CAPABILITY_PAYLOAD_BYTES,
+    PluginSignature, Result, WasmPluginHost, MAX_CAPABILITY_PAYLOAD_BYTES, SECURITY_CAPABILITIES,
 };
 
 /// Internal environment marker used to re-exec the host executable as a
@@ -21,6 +26,8 @@ pub const PLUGIN_WORKER_ENV: &str = "DEVELOPAA_INTERNAL_PLUGIN_WORKER";
 pub const WORKER_PROTOCOL_VERSION: &str = "1";
 /// Default hard deadline for one isolated plugin invocation.
 pub const DEFAULT_WORKER_TIMEOUT: Duration = Duration::from_secs(30);
+/// Default hard deadline for one isolated security scan invocation.
+pub const DEFAULT_SCAN_WORKER_TIMEOUT: Duration = Duration::from_secs(60);
 /// Maximum serialized invocation request accepted by a worker.
 pub const MAX_WORKER_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 /// Maximum length of one worker NDJSON event line (excluding newline).
@@ -31,9 +38,15 @@ pub const MAX_WORKER_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_WORKER_STDERR_BYTES: usize = 64 * 1024;
 /// Maximum notification events accepted from one worker invocation.
 pub const MAX_WORKER_NOTIFICATION_EVENTS: usize = 64;
+/// Maximum finding events accepted from one worker scan invocation.
+pub const MAX_WORKER_FINDING_EVENTS: usize = 1_000;
 /// Maximum UTF-8 byte length of a worker error event message.
 pub const MAX_WORKER_ERROR_BYTES: usize = 64 * 1024;
-const MAX_WORKER_EVENTS: usize = MAX_WORKER_NOTIFICATION_EVENTS + 1;
+const MAX_WORKER_EVENTS: usize = MAX_WORKER_NOTIFICATION_EVENTS + MAX_WORKER_FINDING_EVENTS + 3;
+/// Fuel budget for one isolated extension scan invocation.
+const SCAN_FUEL_LIMIT: u64 = 100_000_000;
+/// Guest wall-clock deadline for one isolated extension scan invocation.
+const SCAN_WALL_CLOCK_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Sanitized snapshot payloads sent from the host to a plugin worker.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -63,6 +76,13 @@ impl Default for IsolatedWorkerOptions {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum WorkerInvocationMode {
+    Run,
+    Scan,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct WorkerInvocationRequest {
@@ -73,7 +93,22 @@ struct WorkerInvocationRequest {
     signature: Option<PluginSignature>,
     permissions: PluginPermissions,
     enabled: bool,
+    mode: WorkerInvocationMode,
+    #[serde(default)]
+    scan: Option<SecurityScanRequest>,
     payloads: PluginPayloads,
+}
+
+/// Outcome of one isolated security scan worker invocation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IsolatedScanOutcome {
+    pub output: String,
+    pub truncated: bool,
+}
+
+struct WorkerOutcome {
+    output: String,
+    scan_truncated: bool,
 }
 
 #[derive(Serialize)]
@@ -87,11 +122,15 @@ struct OutgoingWorkerEvent<'a> {
     title: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    finding: Option<&'a SecurityFindingInput>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum WorkerEvent {
     Notification { title: String, message: String },
+    Finding { finding: SecurityFindingInput },
+    ScanTruncated,
     Result { output: String },
     Error { message: String },
 }
@@ -109,6 +148,8 @@ enum FinalEvent {
 struct WorkerEventWriterInner<W: Write> {
     writer: W,
     notifications: usize,
+    findings: usize,
+    scan_truncated: bool,
     total_bytes: usize,
     finished: bool,
 }
@@ -136,6 +177,8 @@ impl<W: Write> WorkerEventWriter<W> {
             inner: Arc::new(Mutex::new(WorkerEventWriterInner {
                 writer,
                 notifications: 0,
+                findings: 0,
+                scan_truncated: false,
                 total_bytes: 0,
                 finished: false,
             })),
@@ -158,9 +201,50 @@ impl<W: Write> WorkerEventWriter<W> {
             output: None,
             title: Some(title),
             message: Some(message),
+            finding: None,
         })?;
         inner.write_event_line(&encoded)?;
         inner.notifications += 1;
+        Ok(())
+    }
+
+    fn emit_finding(&self, finding: &SecurityFindingInput) -> Result<()> {
+        validate_finding_input(finding)
+            .map_err(|detail| worker_failed(format!("invalid finding event: {detail}")))?;
+        let mut inner = lock_writer(&self.inner);
+        inner.ensure_open()?;
+        if inner.findings >= MAX_WORKER_FINDING_EVENTS {
+            return Err(worker_failed("plugin worker finding event limit exceeded"));
+        }
+        let encoded = encode_worker_event(&OutgoingWorkerEvent {
+            protocol_version: WORKER_PROTOCOL_VERSION,
+            event: "finding",
+            output: None,
+            title: None,
+            message: None,
+            finding: Some(finding),
+        })?;
+        inner.write_event_line(&encoded)?;
+        inner.findings += 1;
+        Ok(())
+    }
+
+    fn emit_scan_truncated(&self) -> Result<()> {
+        let mut inner = lock_writer(&self.inner);
+        inner.ensure_open()?;
+        if inner.scan_truncated {
+            return Ok(());
+        }
+        let encoded = encode_worker_event(&OutgoingWorkerEvent {
+            protocol_version: WORKER_PROTOCOL_VERSION,
+            event: "scan-truncated",
+            output: None,
+            title: None,
+            message: None,
+            finding: None,
+        })?;
+        inner.write_event_line(&encoded)?;
+        inner.scan_truncated = true;
         Ok(())
     }
 
@@ -179,6 +263,7 @@ impl<W: Write> WorkerEventWriter<W> {
             output: Some(output),
             title: None,
             message: None,
+            finding: None,
         })?;
         inner.write_event_line(&encoded)?;
         inner.finished = true;
@@ -195,6 +280,7 @@ impl<W: Write> WorkerEventWriter<W> {
             output: None,
             title: None,
             message: Some(&message),
+            finding: None,
         })?;
         inner.write_event_line(&encoded)?;
         inner.finished = true;
@@ -401,6 +487,17 @@ fn validate_worker_request(
             verified.manifest.id, verified.manifest.version
         )));
     }
+    if request.mode == WorkerInvocationMode::Scan {
+        let active =
+            is_plugin_active(&verified.install_path, &request.store_path).map_err(|error| {
+                worker_failed(format!(
+                    "could not read active plugin version in worker: {error}"
+                ))
+            })?;
+        if !active {
+            return Err(worker_failed("plugin is not the active installed version"));
+        }
+    }
     Ok((verified, permissions))
 }
 
@@ -412,32 +509,176 @@ fn run_worker_invocation<W: Write + Send + 'static>(
     let WorkerInvocationRequest {
         store_path,
         payloads,
+        mode,
+        scan,
         ..
     } = request;
-    let mut router = CapabilityRouter::new();
-    for capability in &permissions.granted_capabilities {
-        router.grant(&package.manifest.id, capability)?;
-    }
-    let PluginPayloads {
-        projects,
-        diagnostics,
-        git_status,
-    } = payloads;
-    router.register_handler("workspace.projects.read", move |_| Ok(projects.clone()))?;
-    router.register_handler("diagnostics.read", move |_| Ok(diagnostics.clone()))?;
-    router.register_handler("git.status.read", move |_| Ok(git_status.clone()))?;
-    router.register_handler("notifications.create", move |payload| {
-        let (title, message) = notification_content(payload)?;
-        events.emit_notification(title, message)?;
-        Ok(serde_json::json!({ "delivered": true }))
-    })?;
+    let grant_capabilities = |router: &mut CapabilityRouter, security_only: bool| -> Result<()> {
+        for capability in &permissions.granted_capabilities {
+            if security_only && !SECURITY_CAPABILITIES.contains(&capability.as_str()) {
+                continue;
+            }
+            router.grant(&package.manifest.id, capability)?;
+        }
+        Ok(())
+    };
+    let (mut router, scan_mode) = match mode {
+        WorkerInvocationMode::Run => {
+            if scan.is_some() {
+                return Err(worker_failed(
+                    "plugin worker run invocation must not include scan context",
+                ));
+            }
+            let mut router = CapabilityRouter::new();
+            grant_capabilities(&mut router, false)?;
+            let PluginPayloads {
+                projects,
+                diagnostics,
+                git_status,
+            } = payloads;
+            router.register_handler("workspace.projects.read", move |_| Ok(projects.clone()))?;
+            router.register_handler("diagnostics.read", move |_| Ok(diagnostics.clone()))?;
+            router.register_handler("git.status.read", move |_| Ok(git_status.clone()))?;
+            let notification_events = events.clone();
+            router.register_handler("notifications.create", move |payload| {
+                let (title, message) = notification_content(payload)?;
+                notification_events.emit_notification(title, message)?;
+                Ok(serde_json::json!({ "delivered": true }))
+            })?;
+            router.register_handler("security.scan.context", |_| {
+                Ok(serde_json::json!({ "active": false }))
+            })?;
+            (router, false)
+        }
+        WorkerInvocationMode::Scan => {
+            let scan = scan.ok_or_else(|| {
+                worker_failed("plugin worker scan invocation requires scan context")
+            })?;
+            validate_scan_request(&scan).map_err(worker_failed)?;
+            let root = scan
+                .workspace_root
+                .canonicalize()
+                .map_err(|error| worker_failed(format!("could not resolve scan root: {error}")))?;
+            if !root.is_dir() {
+                return Err(worker_failed("scan root is not a directory"));
+            }
+            let security = package.manifest.security.as_ref().ok_or_else(|| {
+                worker_failed("plugin does not declare a security rule contribution")
+            })?;
+            let rules: BTreeMap<String, SecurityRuleDefinition> = security
+                .rules
+                .iter()
+                .map(|rule| (rule.id.clone(), rule.clone()))
+                .collect();
+            let allowed: BTreeSet<String> = scan.files.iter().cloned().collect();
+            let call_limit = scan
+                .files
+                .len()
+                .saturating_mul(2)
+                .saturating_add(256)
+                .min(20_000);
+            let mut router = CapabilityRouter::with_call_limit(call_limit)?;
+            grant_capabilities(&mut router, true)?;
+
+            let context_workspace_id = scan.workspace_id.clone();
+            let context_workspace_name = scan.workspace_name.clone();
+            router.register_handler("security.scan.context", move |_| {
+                Ok(serde_json::json!({
+                    "active": true,
+                    "workspaceId": context_workspace_id,
+                    "workspaceName": context_workspace_name,
+                }))
+            })?;
+
+            let listed_files = scan.files.clone();
+            let files_truncated = scan.files_truncated;
+            router.register_handler("security.files.list", move |_| {
+                Ok(serde_json::json!({
+                    "files": listed_files,
+                    "truncated": files_truncated,
+                }))
+            })?;
+
+            let read_root = root.clone();
+            let allowed_read = allowed.clone();
+            router.register_handler("security.file.read", move |payload| {
+                let path = security_file_read_path(payload)?;
+                if !allowed_read.contains(&path) {
+                    return Err(PluginError::HandlerFailed {
+                        capability: "security.file.read".into(),
+                        detail: "file is not in the allowed scan file list".into(),
+                    });
+                }
+                let content = read_scan_file_strict(&read_root, &path).map_err(|detail| {
+                    PluginError::HandlerFailed {
+                        capability: "security.file.read".into(),
+                        detail,
+                    }
+                })?;
+                let bytes = content.len();
+                let response = SecurityFileContent {
+                    path,
+                    content,
+                    bytes,
+                };
+                let encoded = serde_json::to_vec(&response)
+                    .map_err(|error| PluginError::InvalidPackage(error.to_string()))?;
+                if encoded.len() > MAX_CAPABILITY_PAYLOAD_BYTES {
+                    return Err(PluginError::HandlerFailed {
+                        capability: "security.file.read".into(),
+                        detail: "file is too large for one capability response".into(),
+                    });
+                }
+                serde_json::to_value(&response)
+                    .map_err(|error| PluginError::InvalidPackage(error.to_string()))
+            })?;
+
+            let finding_events = events.clone();
+            let allowed_report = allowed;
+            router.register_handler("security.findings.report", move |payload| {
+                let report = security_findings_report(payload)?;
+                let accepted = report.findings.len();
+                for finding in &report.findings {
+                    if !rules.contains_key(&finding.rule) {
+                        return Err(PluginError::HandlerFailed {
+                            capability: "security.findings.report".into(),
+                            detail: format!(
+                                "finding references a rule not declared by this extension: {}",
+                                finding.rule
+                            ),
+                        });
+                    }
+                    if !allowed_report.contains(&finding.file) {
+                        return Err(PluginError::HandlerFailed {
+                            capability: "security.findings.report".into(),
+                            detail: format!(
+                                "finding references a file outside the allowed scan list: {}",
+                                finding.file
+                            ),
+                        });
+                    }
+                    finding_events.emit_finding(finding)?;
+                }
+                if report.truncated {
+                    finding_events.emit_scan_truncated()?;
+                }
+                Ok(serde_json::json!({ "accepted": accepted }))
+            })?;
+            (router, true)
+        }
+    };
     router.enable_audit(
         &store_path,
         &package.manifest.id,
         &package.manifest.version,
         &package.manifest.publisher,
     );
-    WasmPluginHost::new()?.invoke_installed(&package, router, "run")
+    let host = if scan_mode {
+        WasmPluginHost::with_limits(SCAN_FUEL_LIMIT, SCAN_WALL_CLOCK_TIMEOUT)?
+    } else {
+        WasmPluginHost::new()?
+    };
+    host.invoke_installed(&package, router, "run")
 }
 
 /// Run an installed plugin in a separate worker process with the default
@@ -488,6 +729,111 @@ pub fn invoke_installed_isolated_with_options<F>(
 where
     F: FnMut(&str, &str) -> Result<()>,
 {
+    invoke_worker_process(
+        store_path.as_ref(),
+        package,
+        permissions,
+        enabled,
+        WorkerInvocationMode::Run,
+        None,
+        payloads,
+        options,
+        on_notification,
+        |_| Ok(()),
+    )
+    .map(|outcome| outcome.output)
+}
+
+/// Run an installed security extension in an isolated scan worker process.
+///
+/// The worker receives the bounded workspace scan request, registers the
+/// security capabilities in scan mode, and validates each reported finding
+/// against the extension manifest's rule catalog and allowed file list before
+/// forwarding `finding` events to `on_finding`.
+pub fn invoke_installed_scan<F>(
+    store_path: impl AsRef<Path>,
+    package: &InstalledPackage,
+    permissions: &PluginPermissions,
+    enabled: bool,
+    scan: SecurityScanRequest,
+    on_finding: F,
+) -> Result<IsolatedScanOutcome>
+where
+    F: FnMut(&SecurityFindingInput) -> Result<()>,
+{
+    let options = IsolatedWorkerOptions {
+        timeout: DEFAULT_SCAN_WORKER_TIMEOUT,
+        executable: None,
+    };
+    invoke_installed_scan_with_options(
+        store_path,
+        package,
+        permissions,
+        enabled,
+        scan,
+        &options,
+        on_finding,
+    )
+}
+
+/// Run an installed security extension in an isolated scan worker process with
+/// explicit worker options.
+#[allow(clippy::too_many_arguments)]
+pub fn invoke_installed_scan_with_options<F>(
+    store_path: impl AsRef<Path>,
+    package: &InstalledPackage,
+    permissions: &PluginPermissions,
+    enabled: bool,
+    scan: SecurityScanRequest,
+    options: &IsolatedWorkerOptions,
+    on_finding: F,
+) -> Result<IsolatedScanOutcome>
+where
+    F: FnMut(&SecurityFindingInput) -> Result<()>,
+{
+    let outcome = invoke_worker_process(
+        store_path.as_ref(),
+        package,
+        permissions,
+        enabled,
+        WorkerInvocationMode::Scan,
+        Some(scan),
+        PluginPayloads {
+            projects: serde_json::Value::Array(Vec::new()),
+            diagnostics: serde_json::Value::Array(Vec::new()),
+            git_status: serde_json::Value::Array(Vec::new()),
+        },
+        options,
+        |_, _| {
+            Err(PluginError::InvalidPackage(
+                "notifications are not available during security scans".into(),
+            ))
+        },
+        on_finding,
+    )?;
+    Ok(IsolatedScanOutcome {
+        output: outcome.output,
+        truncated: outcome.scan_truncated,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn invoke_worker_process<N, F>(
+    store_path: &Path,
+    package: &InstalledPackage,
+    permissions: &PluginPermissions,
+    enabled: bool,
+    mode: WorkerInvocationMode,
+    scan: Option<SecurityScanRequest>,
+    payloads: PluginPayloads,
+    options: &IsolatedWorkerOptions,
+    on_notification: N,
+    on_finding: F,
+) -> Result<WorkerOutcome>
+where
+    N: FnMut(&str, &str) -> Result<()>,
+    F: FnMut(&SecurityFindingInput) -> Result<()>,
+{
     if options.timeout.is_zero() {
         return Err(PluginError::InvalidPackage(
             "plugin worker timeout must be non-zero".into(),
@@ -500,12 +846,14 @@ where
     }
     let request = WorkerInvocationRequest {
         protocol_version: WORKER_PROTOCOL_VERSION.to_string(),
-        store_path: store_path.as_ref().to_path_buf(),
+        store_path: store_path.to_path_buf(),
         install_path: package.install_path.clone(),
         manifest: package.manifest.clone(),
         signature: package.signature.clone(),
         permissions: permissions.clone(),
         enabled,
+        mode,
+        scan,
         payloads,
     };
     let encoded = serde_json::to_vec(&request).map_err(|error| {
@@ -534,7 +882,14 @@ where
     let child = command
         .spawn()
         .map_err(|error| worker_failed(format!("could not start plugin worker: {error}")))?;
-    supervise_worker(child, encoded, options.timeout, on_notification)
+    supervise_worker(
+        child,
+        encoded,
+        options.timeout,
+        mode == WorkerInvocationMode::Scan,
+        on_notification,
+        on_finding,
+    )
 }
 
 fn worker_failed(detail: impl Into<String>) -> PluginError {
@@ -554,14 +909,17 @@ fn terminate_worker(child: &mut Child) {
     let _ = child.try_wait();
 }
 
-fn supervise_worker<F>(
+fn supervise_worker<N, F>(
     mut child: Child,
     request: Vec<u8>,
     timeout: Duration,
-    mut on_notification: F,
-) -> Result<String>
+    scan_mode: bool,
+    mut on_notification: N,
+    mut on_finding: F,
+) -> Result<WorkerOutcome>
 where
-    F: FnMut(&str, &str) -> Result<()>,
+    N: FnMut(&str, &str) -> Result<()>,
+    F: FnMut(&SecurityFindingInput) -> Result<()>,
 {
     let (stdin, stdout, stderr) =
         match (child.stdin.take(), child.stdout.take(), child.stderr.take()) {
@@ -635,6 +993,8 @@ where
     let mut callback_error: Option<PluginError> = None;
     let mut timed_out = false;
     let mut notifications_seen = 0_usize;
+    let mut findings_seen = 0_usize;
+    let mut scan_truncated_seen = false;
 
     loop {
         loop {
@@ -658,6 +1018,52 @@ where
                             callback_error = Some(error);
                             break;
                         }
+                    }
+                    WorkerEvent::Finding { finding } => {
+                        if final_event.is_some() {
+                            abort_error = Some(worker_failed(
+                                "plugin worker emitted an event after its final event",
+                            ));
+                            break;
+                        }
+                        if !scan_mode {
+                            abort_error = Some(worker_failed(
+                                "plugin worker emitted a finding event outside scan mode",
+                            ));
+                            break;
+                        }
+                        findings_seen += 1;
+                        if findings_seen > MAX_WORKER_FINDING_EVENTS {
+                            abort_error = Some(worker_failed(
+                                "plugin worker emitted too many finding events",
+                            ));
+                            break;
+                        }
+                        if let Err(error) = on_finding(&finding) {
+                            callback_error = Some(error);
+                            break;
+                        }
+                    }
+                    WorkerEvent::ScanTruncated => {
+                        if final_event.is_some() {
+                            abort_error = Some(worker_failed(
+                                "plugin worker emitted an event after its final event",
+                            ));
+                            break;
+                        }
+                        if !scan_mode {
+                            abort_error = Some(worker_failed(
+                                "plugin worker emitted a scan truncation event outside scan mode",
+                            ));
+                            break;
+                        }
+                        if scan_truncated_seen {
+                            abort_error = Some(worker_failed(
+                                "plugin worker emitted duplicate scan truncation events",
+                            ));
+                            break;
+                        }
+                        scan_truncated_seen = true;
                     }
                     WorkerEvent::Result { output } => {
                         if final_event.is_some() {
@@ -739,7 +1145,10 @@ where
         return Err(worker_failed(format!("plugin worker exited with {status}")));
     }
     match final_event {
-        Some(FinalEvent::Result(output)) => Ok(output),
+        Some(FinalEvent::Result(output)) => Ok(WorkerOutcome {
+            output,
+            scan_truncated: scan_truncated_seen,
+        }),
         Some(FinalEvent::Error(message)) => Err(PluginError::WorkerInvocationFailed(message)),
         None => Err(worker_failed(
             "plugin worker exited without reporting a result",
@@ -777,6 +1186,8 @@ fn read_worker_stdout<R: Read>(reader: R, sender: mpsc::Sender<ReaderMessage>) {
     let mut total_bytes = 0_usize;
     let mut event_count = 0_usize;
     let mut notification_count = 0_usize;
+    let mut finding_count = 0_usize;
+    let mut scan_truncated_seen = false;
     let mut saw_final = false;
     loop {
         match read_bounded_line(&mut reader, &mut line, &mut total_bytes) {
@@ -828,6 +1239,36 @@ fn read_worker_stdout<R: Read>(reader: R, sender: mpsc::Sender<ReaderMessage>) {
                     ));
                     return;
                 }
+            }
+            WorkerEvent::Finding { .. } => {
+                if saw_final {
+                    let _ = sender.send(ReaderMessage::Failed(
+                        "plugin worker emitted an event after its final event".into(),
+                    ));
+                    return;
+                }
+                finding_count += 1;
+                if finding_count > MAX_WORKER_FINDING_EVENTS {
+                    let _ = sender.send(ReaderMessage::Failed(
+                        "plugin worker emitted too many finding events".into(),
+                    ));
+                    return;
+                }
+            }
+            WorkerEvent::ScanTruncated => {
+                if saw_final {
+                    let _ = sender.send(ReaderMessage::Failed(
+                        "plugin worker emitted an event after its final event".into(),
+                    ));
+                    return;
+                }
+                if scan_truncated_seen {
+                    let _ = sender.send(ReaderMessage::Failed(
+                        "plugin worker emitted duplicate scan truncation events".into(),
+                    ));
+                    return;
+                }
+                scan_truncated_seen = true;
             }
             WorkerEvent::Result { .. } | WorkerEvent::Error { .. } => {
                 if saw_final {
@@ -917,6 +1358,23 @@ fn decode_worker_event(line: &[u8]) -> std::result::Result<WorkerEvent, String> 
                 message: message.to_string(),
             })
         }
+        "finding" => {
+            require_exact_fields(object, &["protocolVersion", "event", "finding"])?;
+            verify_protocol_version(object)?;
+            let finding_value = object
+                .get("finding")
+                .ok_or_else(|| "finding field is required".to_string())?;
+            let finding: SecurityFindingInput = serde_json::from_value(finding_value.clone())
+                .map_err(|error| format!("invalid finding event: {error}"))?;
+            validate_finding_input(&finding)
+                .map_err(|error| format!("invalid finding event: {error}"))?;
+            Ok(WorkerEvent::Finding { finding })
+        }
+        "scan-truncated" => {
+            require_exact_fields(object, &["protocolVersion", "event"])?;
+            verify_protocol_version(object)?;
+            Ok(WorkerEvent::ScanTruncated)
+        }
         "result" => {
             require_exact_fields(object, &["protocolVersion", "event", "output"])?;
             verify_protocol_version(object)?;
@@ -1000,6 +1458,7 @@ mod tests {
             output: None,
             title: Some("Heads up"),
             message: Some("A message"),
+            finding: None,
         });
         assert_eq!(
             decode_worker_event(line.as_bytes()).unwrap(),
@@ -1015,6 +1474,7 @@ mod tests {
             output: Some("output"),
             title: None,
             message: None,
+            finding: None,
         });
         assert_eq!(
             decode_worker_event(line.as_bytes()).unwrap(),
@@ -1029,6 +1489,7 @@ mod tests {
             output: None,
             title: None,
             message: Some("failed"),
+            finding: None,
         });
         assert_eq!(
             decode_worker_event(line.as_bytes()).unwrap(),
@@ -1218,6 +1679,8 @@ mod tests {
             signature: None,
             permissions,
             enabled: true,
+            mode: WorkerInvocationMode::Run,
+            scan: None,
             payloads: PluginPayloads {
                 projects: serde_json::json!([]),
                 diagnostics: serde_json::json!([]),
@@ -1286,6 +1749,21 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("is disabled"));
+
+        let (_directory, mut request) = test_worker_request();
+        let state_dir = request
+            .store_path
+            .join(".state")
+            .join("dev.example.worker-test");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::write(state_dir.join("active"), b"2.0.0").unwrap();
+        request.mode = WorkerInvocationMode::Scan;
+        assert!(validate_worker_request(&request)
+            .unwrap_err()
+            .to_string()
+            .contains("not the active installed version"));
+        request.mode = WorkerInvocationMode::Run;
+        assert!(validate_worker_request(&request).is_ok());
 
         let (directory, mut request) = test_worker_request();
         request.install_path = directory.path().join("missing");

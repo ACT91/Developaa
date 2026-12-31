@@ -126,6 +126,7 @@ directly. Always validate the resulting `.dap`.
 | `capabilities` | yes | Array of at most 32 unique capability requests; may be empty |
 | `files` | yes | Object of at least one and at most 255 safe relative paths mapped to lower-case SHA-256 hex hashes |
 | `ui` | no | Declarative panels and commands; see below |
+| `security` | no | Security rule contribution; requires all four `security.*` capability requests; see below |
 
 The plugin ID is the stable identity used by grants, the active-version marker,
 rollback, uninstall, and audit events. Changing it creates a different plugin
@@ -164,6 +165,54 @@ command list requires `ui.command`. Those capabilities must also be declared in
 `capabilities`. UI entries are metadata for host-rendered controls; they are not
 HTML, CSS, JavaScript, or React code.
 
+### Security rule contributions
+
+A plugin that contributes security findings declares a `security` object with a
+non-empty `rules` array (at most 64 rules) and requests all four security
+capabilities: `security.scan.context`, `security.files.list`,
+`security.file.read`, and `security.findings.report`. Requesting any
+`security.*` capability without the `security` contribution, or omitting any of
+the four capabilities while declaring the contribution, is rejected. The
+contribution also makes the plugin an active scan source: while an active
+version is installed, a scan reports it as `disabled`, `not-granted`, `failed`,
+or `ran` unless it has no security contribution. Older installed versions that
+are not active are not scan sources.
+
+```json
+"security": {
+  "rules": [
+    {
+      "id": "xss-dangerous-html-sink",
+      "title": "Dangerous DOM HTML sink",
+      "category": "injection",
+      "severity": "high",
+      "description": "Detects assignments to innerHTML/outerHTML and related calls.",
+      "remediation": "Prefer textContent or sanitize markup with a reviewed library."
+    }
+  ]
+}
+```
+
+Each rule has exactly these fields:
+
+| Field | Rules |
+| --- | --- |
+| `id` | 1 to 80 characters; starts with a lower-case letter or digit; lower-case letters, digits, `.`, `_`, `-`; unique within the plugin; cannot reuse a built-in rule ID (`private-key`, `aws-key-marker`, `credential-assignment`, `weak-transport-config`) |
+| `title` | Non-empty, at most 80 characters, no control characters |
+| `category` | One of `secret`, `injection`, `transport`, `authentication`, `configuration` |
+| `severity` | One of `critical`, `high`, `medium`, `low` |
+| `description` | Non-empty, at most 500 characters, no control characters |
+| `remediation` | Non-empty, at most 500 characters, no control characters |
+
+Rule IDs are the identifiers the guest uses with `security.findings.report`; the
+host attaches the declared title, category, severity, description, remediation,
+source ID, and source name to each accepted finding. In a normal `run`
+invocation a security plugin still runs with the ordinary limits and only
+`security.scan.context` returns `{ "active": false }`. The other security
+handlers are unavailable in `run` mode; the scan-only capabilities exist for the
+explicit local security scan. See the [capability reference](capability-reference.md#security-scan-capabilities)
+for request/response shapes, file and finding bounds, and scan-mode limits.
+
 The shipped desktop behavior is intentionally small:
 
 - each panel displays the latest string returned by the plugin's `run` function;
@@ -188,7 +237,8 @@ A signed package adds `signature.json`:
 ```
 
 The signature covers the parsed manifest, including the ID, version, publisher,
-optional publisherId, capability requests, UI entries, and declared file hashes.
+optional publisherId, capability requests, UI entries, the optional `security`
+rule contribution, and declared file hashes.
 It does not cover arbitrary ZIP metadata. Verification checks the algorithm, key
 ID derivation, manifest digest, and Ed25519 signature. `signedAt` is recorded but
 is not a trusted timestamp.
@@ -276,7 +326,8 @@ installed directory. Validation checks:
 1. archive size and entry count;
 2. safe, unique paths and no symlink entries;
 3. manifest size, JSON shape, and unknown fields;
-4. identity, version, API, runtime, entrypoint, capability, UI, and file rules;
+4. identity, version, API, runtime, entrypoint, capability, UI, security
+   rule, and file rules;
 5. presence and SHA-256 digest of every declared file;
 6. absence of undeclared files;
 7. signature format and signature verification when present.
@@ -297,16 +348,25 @@ The manifest cannot raise these host limits:
 
 | Limit | Value |
 | --- | --- |
-| Guest fuel | 10,000,000 instructions |
-| Guest wall-clock time | 5 seconds per invocation, including instantiation |
+| Guest fuel | 10,000,000 instructions for `run`; 100,000,000 for scan mode |
+| Guest wall-clock time | 5 seconds per `run`, including instantiation; 30 seconds in scan mode |
 | Host handler dispatch | 2 seconds per capability call by default (host-configurable) |
-| Worker process deadline | 30 seconds per CLI/desktop invocation by default (host API configurable); parent kills and waits for the worker |
-| Host capability calls | 64 per invocation by default (host-configurable non-zero limit; every capability dispatch counts, including denied calls and invalid request payload shapes) |
+| Worker process deadline | 30 seconds per CLI/desktop `run`; 60 seconds per security scan; parent kills and waits for the worker |
+| Host capability calls | 64 per `run` by default (host-configurable non-zero limit); `min(files * 2 + 256, 20000)` in scan mode; every capability dispatch counts, including denied calls and invalid request payload shapes |
+| Finding events | At most 1,000 per scan worker |
 | Guest memory | 32 MiB |
 | Component size | 16 MiB |
 | Capability request, response, or `run` output | 1 MiB |
 | Worker protocol request / output | 8 MiB request, 7 MiB line, 8 MiB total stdout, 64 notification events, 64 KiB error, 64 KiB retained stderr |
 | Capability request or response count | one call at a time through the host import |
+
+In scan mode the worker refuses a plugin without a `security` contribution and
+registers only the security handlers: `security.scan.context`,
+`security.files.list`, `security.file.read`, and `security.findings.report`.
+It grants only the four security capabilities even if the manifest also
+requests metadata or notification capabilities. Normal `run` mode keeps the
+ordinary handlers and limits, grants the requested capabilities, and exposes
+only an inactive `security.scan.context` response.
 
 The wall-clock timeout stops runaway guest code. It does not cover package
 compilation and does not interrupt a running host handler. Each capability call
@@ -316,10 +376,15 @@ event, while a timed-out handler thread may continue detached until the worker
 process exits. Requests and successful handler responses are validated against
 the capability schema; missing required fields, unexpected fields, and wrong
 types fail the call and are audited, and `git.status.read` returns only
-documented Git fields. Calls beyond the 64-call per-invocation quota (or a lower
-host-configured limit) fail before handler dispatch, and only the first excess
-call is audited. CLI/desktop runs use a re-executed same-user worker process,
-not an OS sandbox; the worker independently revalidates the installed package,
-signature, saved grants, and enabled state, and the parent waits for it to exit
-before appending the final `run` audit outcome. The public in-process
-`WasmPluginHost` API remains available without the parent worker deadline.
+documented Git fields. Calls beyond the per-invocation quota fail before handler
+dispatch, and only the first excess call is audited. CLI/desktop runs use a
+re-executed same-user worker process, not an OS sandbox; the worker
+independently revalidates the installed package, signature, saved grants, and
+enabled state, and the parent waits for it to exit before appending the final
+`run` audit outcome. Scan invocations use the same worker containment with the
+60-second scan deadline, allow only the four security capabilities, and report
+each extension's outcome as a source in the unified scan report; the parent
+deduplicates and caps findings at 500, attributes declared rule metadata, and
+records only a bounded scan audit outcome without findings or payloads. The
+public in-process `WasmPluginHost` API remains available without the parent
+worker deadline.

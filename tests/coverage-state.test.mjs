@@ -289,7 +289,7 @@ test("first-run UI uses live connector setup without dead install copy", async (
   }
 
   assert.doesNotMatch(onboarding, /Optional\./);
-  assert.match(onboarding, /connector is required/i);
+  assert.match(onboarding, /no diagnostics or health score/i);
   assert.match(onboarding, /<ConnectorSetup\b/);
   assert.match(onboarding, /useConnectorSetup\(/);
   assert.match(onboarding, /JetBrains and Neovim connectors are build-from-source/i);

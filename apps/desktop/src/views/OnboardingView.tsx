@@ -60,8 +60,8 @@ export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
           Welcome to Developaa
         </h1>
         <p className="mt-1.5 max-w-[680px] text-[12px] leading-relaxed text-muted-foreground">
-          A workspace for the projects already on this machine. There is no account, no telemetry
-          endpoint, and no sample project. The dashboard stays empty until you register a real folder.
+          A local workspace for projects already on this machine. No account, no
+          telemetry, and no sample project.
         </p>
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <Button
@@ -99,11 +99,11 @@ export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
           index="01"
           icon={LockKeyhole}
           title="Everything stays local"
-          detail="Developaa reads manifests, Git state, and ports on this machine, and receives diagnostics from an editor connector. It does not edit project files, and workspace data is not uploaded."
+          detail="Reads manifests, Git state, and ports locally, and receives diagnostics from an editor connector. Project files are never edited and workspace data is not uploaded."
         >
           <p className="mt-2 text-[10px] leading-relaxed text-faint">
-            Network requests happen only when you explicitly send one, and application logs stay in
-            the local app-data directory.
+            Network requests happen only when you send one. Logs stay in local
+            app data.
           </p>
         </Step>
 
@@ -111,7 +111,7 @@ export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
           index="02"
           icon={FolderPlus}
           title="Register a real project"
-          detail="Choose any local folder. Developaa reads it in place and keeps only workspace metadata, so nothing is copied into the app."
+          detail="Choose any local folder. Developaa reads it in place and stores only workspace metadata."
         >
           <Button
             variant="secondary"
@@ -129,14 +129,13 @@ export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
           index="03"
           icon={Code2}
           title="Connect your editor"
-          detail="Diagnostics, active-file context, and git updates come from an editor connector. A connector is required before Developaa can show diagnostics or a health score."
+          detail="Diagnostics, active-file context, and git updates come from an editor connector. Without one there are no diagnostics or health score."
         >
           <div className="mt-2.5">
             <ConnectorSetup controller={connector} compact />
           </div>
-          <p className="mt-2 text-[9.5px] leading-relaxed text-faint">
-            JetBrains and Neovim connectors are build-from-source only and have
-            no in-app installer.
+          <p className="mt-2 text-[9.5px] text-faint">
+            JetBrains and Neovim connectors are build-from-source only.
           </p>
           <Button
             variant="link"

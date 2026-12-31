@@ -1153,6 +1153,7 @@ dependencies = [
  "developaa-ipc",
  "developaa-plugins",
  "developaa-protocol",
+ "developaa-security",
  "futures-util",
  "keyring",
  "libc",
@@ -1224,6 +1225,7 @@ dependencies = [
 name = "developaa-plugins"
 version = "0.1.0"
 dependencies = [
+ "developaa-security",
  "ed25519-dalek",
  "getrandom 0.4.4",
  "hex",
@@ -1259,6 +1261,14 @@ dependencies = [
  "thiserror 1.0.69",
  "time",
  "uuid",
+]
+
+[[package]]
+name = "developaa-security"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "sha2 0.10.9",
 ]
 
 [[package]]

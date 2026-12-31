@@ -68,14 +68,20 @@ output, `--runtime-file` or `DEVELOPAA_RUNTIME_FILE`, and stable exit codes, and
 never write engine data or contact the network. `api` and `database` omit secret
 values/passwords and re-redact history errors; `services` reports the desktop's
 tracked process metadata and is empty on a headless engine. A running engine is
-required. Local `developaa plugin` commands remain unchanged and reject
-`--json`; API/database mutations, request/query execution, service controls,
-source viewing, and network dependency checks remain desktop-only.
+required for engine commands. Local `developaa plugin` commands remain
+unchanged and reject `--json`. `developaa security scan <workspace>` supports
+text and `--json` output, resolves the workspace through an engine when
+reachable or falls back to local Core storage, and runs the shared bounded local
+scan (built-in rules plus installed active security extensions). API/database
+mutations, request/query execution, service controls, source viewing, and
+network dependency checks remain desktop-only.
 
 ## Plugin development
 
 The repository includes a Rust guest SDK, a plugin template, a local plugin CLI,
-the Wasmtime host, and two internal WASM plugins.
+the Wasmtime host, three internal WASM plugins (`workspace-overview`,
+`git-hygiene`, and `security-xss`), and a unified local security scan shared by
+the desktop Security view/project Security tab and `developaa security scan`.
 
 ```sh
 cargo run -p developaa-daemon --bin developaa -- plugin --help
@@ -103,9 +109,14 @@ publisher identity. A package may also declare an optional `publisherId` that is
 evaluated offline against a separate local publisher trust store: explicit local
 publisher roots, dual-signed key-rotation records, and signed key-revocation
 records. This store is explicit local mutable state, not public publisher
-verification, registry distribution, independent review, or a marketplace. See
-the [plugin developer guide](docs/plugins/README.md) for the scaffold, packaging,
-signing, local publisher trust, install, and testing workflow.
+verification, registry distribution, independent review, or a marketplace.
+A security plugin declares a `security.rules` contribution and all four
+high-risk `security.*` capabilities; scan mode runs it in an isolated worker
+with only bounded reads of the host-collected scan file list, validates and
+attributes its findings, and reports per-source coverage. Normal `run` keeps
+ordinary limits and exposes only an inactive scan context. See the
+[plugin developer guide](docs/plugins/README.md) for the scaffold, packaging,
+signing, local publisher trust, install, security scan, and testing workflow.
 
 ## Releases and local data
 

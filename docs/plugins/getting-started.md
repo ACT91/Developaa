@@ -366,6 +366,19 @@ preselected if the new manifest still requests them. New or previously declined
 capabilities start unchecked. Panels show the latest `run` output as text, and
 declared commands are labels for invoking that same `run` function.
 
+A security extension also declares a `security.rules` catalog and requests all
+four high-risk `security.*` capabilities. Normal `run` remains a bounded
+metadata plugin call; the security capabilities are exercised only by a local
+security scan from the desktop Security view/project Security tab or
+`developaa security scan <workspace>`. Scan findings are attributed to the
+extension's declared rules and combined with the built-in scanner. Missing
+grants or a disabled active version are reported as opt-outs; extension failures
+and truncation mark the report as partial. See the
+[capability reference](capability-reference.md#security-scan-capabilities) for
+the exact shapes and limits, and
+[testing and debugging](testing-and-debugging.md#security-scan-debugging) for a
+runnable scan check.
+
 ## Next steps
 
 - [Manifest reference](manifest-reference.md)

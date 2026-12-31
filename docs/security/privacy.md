@@ -16,31 +16,39 @@ no background upload of workspace data. Its implemented data paths are:
    container inspection and confirmed start/stop/restart controls are separate
    explicit actions that ask the developer's configured Docker CLI/daemon, as
    described below.
-3. **Desktop source viewing and editor handoff.** The read-only Monaco viewer
-   reads one local source file on demand, and an on-demand diff runs the local
-   git executable for one path. Both must stay inside a registered project root,
-   and their contents are never persisted or uploaded. Open-in-editor launches a
-   detected local editor CLI (or the OS file manager as fallback) with fixed
-   arguments for a validated project location; if both launches fail, the
-   desktop frontend copies the absolute location to the local clipboard.
+3. **Desktop source viewing, diff, editor handoff, and explicit security scan.**
+   The read-only Monaco viewer reads one local source file on demand, and an
+   on-demand diff runs the local git executable for one path. Both must stay
+   inside a registered project root, and their contents are never persisted or
+   uploaded. Open-in-editor launches a detected local editor CLI (or the OS file
+   manager as fallback) with fixed arguments for a validated project location;
+   if both launches fail, the desktop frontend copies the absolute location to
+   the local clipboard. An explicit security scan (desktop Security view/project
+   Security tab or CLI `security scan`) reads bounded local text files, sends
+   only the bounded scan file list and listed-file reads to granted security
+   extension workers, and keeps results in the session report/CLI output.
 4. **Desktop and CLI tool actions.** Environment probes, dependency
    installed-state metadata checks, project task launch, explicit HTTP health
    probes, container inspection and confirmed start/stop/restart controls, HTTP
    requests, PostgreSQL, MySQL, and SQLite schema inspection and queries, and the
-   pattern-based security scan run only when the developer explicitly invokes
-   them. The task-oriented CLI can invoke only the read-only subset through the
-   local engine (dependency inventory, local npm installed-state metadata,
+   security scan run only when the developer explicitly invokes them. The
+   task-oriented CLI can invoke only the read-only subset through the local
+   engine (dependency inventory, local npm installed-state metadata,
    environment inspection/tool probes, raw listening ports, saved API
    collections/environment metadata/redacted history, saved database profile
    metadata/query history, and the desktop's in-memory managed-service
    snapshot); it makes no network request and writes no engine data. The CLI
    `open` command is a local OS action that resolves a registered workspace
    over read-only IPC and then opens that validated folder in the local file
-   manager without a shell. Results are session-scoped except for the saved
-   profile, history, and workspace records described below. Managed-service
-   output is also session-scoped unless the developer explicitly enables opt-in
-   local service log persistence; persisted service logs stay in local app data,
-   are sanitized before writing, bounded, and clearable.
+   manager without a shell. The CLI `security scan` command resolves the
+   workspace through a reachable engine or falls back to opening local Core
+   storage to select it, then performs the bounded scan locally with the local
+   plugin/trust stores and shared scanner crate; it does not read source files
+   over IPC. Results are session-scoped except for the saved profile, history,
+   and workspace records described below. Managed-service output is also
+   session-scoped unless the developer explicitly enables opt-in local service
+   log persistence; persisted service logs stay in local app data, are
+   sanitized before writing, bounded, and clearable.
 5. **Explicit registry latest-release check.** After a confirmation step in the
    desktop, package names of direct registry-identified lockfile entries are
    requested from fixed `registry.npmjs.org`, `crates.io`, `pypi.org`, and
@@ -69,20 +77,22 @@ no background upload of workspace data. Its implemented data paths are:
    [Manual update check and download](#manual-update-check-and-download).
 
 The distinction matters. The connectors are not source collectors, and the
-desktop source viewer is not a protocol feature available to IDE connectors.
-The read-only task-oriented CLI and other authenticated local IPC clients can
-request dependency inventory, the local npm installed-state metadata check,
-environment inspection/tool probes, the raw listening-port snapshot, saved API
-collections/environment metadata/redacted history, saved database profile
-metadata/query history, and the desktop's in-memory managed-service snapshot
-through the documented read-only methods. API secret variable values are never
-returned (secret entries keep only their name and flag, and the CLI defensively
-clears values and re-redacts history URLs/errors); database passwords and
-credential-store values are never returned, and database history errors are
-redacted. They do not receive source contents, the desktop command surface, or
-the desktop-only managed-service port annotations. `services/list` reports an
-empty list from a headless daemon because only the desktop tracks managed
-services.
+desktop source viewer and security scan are not protocol features available to
+IDE connectors. The read-only task-oriented CLI and other authenticated local
+IPC clients can request dependency inventory, the local npm installed-state
+metadata check, environment inspection/tool probes, the raw listening-port
+snapshot, saved API collections/environment metadata/redacted history, saved
+database profile metadata/query history, and the desktop's in-memory
+managed-service snapshot through the documented read-only methods. API secret
+variable values are never returned (secret entries keep only their name and
+flag, and the CLI defensively clears values and re-redacts history URLs/errors);
+database passwords and credential-store values are never returned, and database
+history errors are redacted. They do not receive source contents, the desktop
+command surface, or the desktop-only managed-service port annotations. The
+local CLI `security scan` is not an IPC method; it performs an explicit local
+scan on the machine running the CLI after read-only workspace resolution.
+`services/list` reports an empty list from a headless daemon because only the
+desktop tracks managed services.
 
 ## What IDE connectors collect
 
@@ -604,14 +614,39 @@ implemented.
 
 ### Security inspection
 
-The scan reads bounded text files under a registered project root, looking for
-private key blocks, likely credential assignments, cloud credential markers, and
-disabled TLS verification. It returns rule, file, line, and a description, never
-the matched value. Results are capped and remain in the desktop session; they are
-not persisted. The scanner is pattern-based and does not query a vulnerability
-database. The local npm installed-state check, SBOM export, the confirmed
-registry latest-release check, and the confirmed OSV.dev advisory check are
-separate dependency actions.
+A scan runs only on explicit action from the desktop Security view, the project
+Security tab, or the local CLI `security scan <workspace>` command; there is no
+background or timed scan. It canonicalizes the registered project root and
+collects at most 5,000 files, skipping symlinks, files over 1 MiB, depth beyond
+12, and ignored dependency/build directories (`.git`, `.hg`, `.svn`,
+`node_modules`, `target`, `dist`, `build`, `vendor`, `.next`, `.cache`). The
+built-in scanner reads those bounded text files (lossily decoding UTF-8 and
+skipping NUL/binary files) for private key blocks, likely credential
+assignments, cloud credential markers, and disabled TLS verification. Built-in
+findings return rule, file, line, and a description, never the matched value.
+
+Installed active security extensions that declare a `security.rules`
+contribution run in scan mode only if all four high-risk `security.*`
+capabilities are granted and publisher trust accepts the package. In scan mode
+the host sends the bounded scan file list to that extension's isolated worker
+and serves bounded reads (<=1 MiB, strict UTF-8 text, no symlinks/escapes) only
+for listed files. The worker returns finding candidates that are validated in
+both the worker and parent, attributed to the extension's declared rule
+metadata and source ID, deduplicated by fingerprint, and capped with the whole
+report at 500 findings. Extension findings may contain bounded message (<=500
+UTF-8 bytes) and optional evidence (<=240 UTF-8 bytes) supplied by the granted
+extension; built-in findings and scan reports do not contain full source files
+beyond that bounded evidence. The report also includes per-source status
+(`ran`, `disabled`, `not-granted`, `failed`, `skipped`), rule summaries (only for
+sources that ran), scanned file count, limits, and truncation. Results remain in
+the desktop session or CLI output and are not persisted in Sled or application
+logs. Only a `scan` audit event with plugin ID/version, publisher, outcome, and
+bounded failure detail is appended to the local plugin audit log when a security
+source is attempted; payloads, file contents, and findings are never written
+there. The scanner is pattern-based and does not query a vulnerability database
+or make network requests. The local npm installed-state check, SBOM export, the
+confirmed registry latest-release check, and the confirmed OSV.dev advisory
+check are separate dependency actions.
 
 ### Local logs and reviewed export
 
@@ -696,20 +731,39 @@ The configured WASI context has no filesystem preopens, inherited standard
 streams, environment variables, arguments, TCP, or UDP access. Host callbacks
 expose only registered versioned capabilities. Plugins do not receive raw
 Tauri commands, arbitrary filesystem paths, credentials, or the local IPC token.
+A security extension is the one v1 case that receives project source text: only
+in scan mode, only when its manifest has a `security.rules` contribution and all
+four high-risk `security.*` capabilities are granted, and only for files in the
+host-collected scan list (normal `run` has no scan context and returns
+`{ "active": false }` for `security.scan.context`; the other security handlers
+are unavailable). In scan mode the host grants/registers only the four security
+capabilities, not metadata/notification/UI handlers, and applies scan-specific
+limits: 100 million fuel, a 30-second guest wall-clock timeout, a 60-second
+parent worker deadline, `min(files * 2 + 256, 20000)` capability calls, and at
+most 1,000 finding events. `security.file.read` accepts only a listed path and
+rejects symlinks, non-regular files, escapes/path mismatches, files over 1 MiB,
+NUL/binary data, invalid UTF-8, and responses over 1 MiB;
+`security.findings.report` accepts at most 500 findings per call and requires a
+declared rule ID and a listed file. Evidence is bounded to 240 UTF-8 bytes and
+messages to 500 UTF-8 bytes. Findings and evidence are returned to the session
+report/UI/CLI, never written to the plugin audit log; scan audit events record
+only `scan`, outcome, and bounded failure detail.
 Each capability dispatch waits up to a two-second default handler deadline;
 invalid request or response payload shapes, over-quota calls, timeouts, and
 panics become failed capability calls recorded in the local plugin audit log
 without payloads.
-Each router allows 64 capability calls by invocation by default; later attempts
-return an error before handler dispatch, and only the first over-quota call is
-audited. A timed-out handler cannot be forcibly cancelled inside the live
+Each router allows 64 capability calls per normal invocation by default (or the
+scan-mode limit above); later attempts return an error before handler dispatch,
+and only the first over-quota call is audited. A timed-out handler cannot be
+forcibly cancelled inside the live
 worker and may continue detached on its worker thread until the invocation
 returns; CLI and desktop invocations run the runtime and handlers in a
 re-executed same-user worker process with a 30-second default parent hard
-deadline. The worker exits after its final event and the parent kills and waits
+deadline (60 seconds for scan mode). The worker exits after its final event and
+the parent kills and waits
 for it on timeout, protocol violation, callback failure, or abnormal exit,
-terminating detached handler threads and writing the final `run` audit outcome
-only after the worker has exited.
+terminating detached handler threads and writing the final `run`/`scan` audit
+outcome only after the worker has exited.
 
 This is a development sandbox boundary, not a security certification. Worker
 process containment is not an OS sandbox: the worker shares the user's OS
@@ -757,7 +811,8 @@ host design, API, and remaining security gates.
 
 The JSON-RPC surface serves IDE connectors, the read-only task-oriented CLI, and
 other authenticated local clients. It does not expose source-file reads,
-arbitrary file reads, command execution, or arbitrary methods. It includes
+arbitrary file reads, command execution, security scans, or arbitrary methods.
+It includes
 read-only metadata methods for dependency inventory, local npm installed-state
 metadata, environment probes, local listening ports, saved API
 collections/environment metadata/redacted history, saved database profile
@@ -766,8 +821,10 @@ snapshot. The method table and structured-error, negotiation, rate-limit, and
 backpressure behavior are documented in [docs/protocol/ipc.md](../protocol/ipc.md). The VS Code,
 JetBrains, and Neovim connectors use only this metadata surface, validate
 negotiated capabilities, log no runtime token, bound outgoing buffering, and
-reconnect with bounded backoff. The desktop's `read_project_source` command is a
-separate Tauri command and is not part of that protocol.
+reconnect with bounded backoff. The desktop's `read_project_source` and
+`scan_project_security` commands are separate Tauri commands and are not part of
+that protocol; the CLI's local `security scan` does not expose file contents
+over IPC either.
 
 ### Threat model and limits
 
@@ -780,24 +837,28 @@ requests, and never prints the token; its engine commands make no network
 request or engine write.
 
 The desktop tools add explicit local surfaces: file reads (source and diff
-preview, security scan, and local npm installed-state metadata check), process
-execution (discovered project tasks), local editor/file-manager launches for
-validated project locations plus clipboard fallback, explicit HTTP health
-probes and validated loopback open-in-browser actions, container inspection and
-confirmed lifecycle controls through the Docker CLI, and outbound connections (API,
-PostgreSQL, MySQL, probed HTTP/HTTPS targets, the configured Docker
-daemon/context, the confirmed registry latest-release check, and the confirmed
-OSV.dev advisory check) as well as local SQLite file reads. Their containment,
-read-only, task allow-list, path-containment, editor/file-manager launch,
-credential-store, and storage rules are the relevant controls. The read-only task-oriented CLI reaches only the documented
-local IPC subset (dependency inventory, local npm installed-state metadata,
-environment inspection/tool probes, raw listening ports, saved API/database
-state metadata and redacted history, and the desktop's managed-service snapshot)
-and cannot invoke these desktop-only surfaces; its `open` command is a local OS
-file-manager launch after read-only IPC workspace resolution. A compromised
-desktop webview could invoke the registered Tauri commands, so validation must
-be enforced in Rust rather than relying on the React UI. The CSP limits remote
-content but is not a substitute for command-level validation.
+preview, bounded security scan reads including isolated extension workers, and
+local npm installed-state metadata check), process execution (discovered
+project tasks), local editor/file-manager launches for validated project
+locations plus clipboard fallback, explicit HTTP health probes and validated
+loopback open-in-browser actions, container inspection and confirmed lifecycle
+controls through the Docker CLI, and outbound connections (API, PostgreSQL,
+MySQL, probed HTTP/HTTPS targets, the configured Docker daemon/context, the
+confirmed registry latest-release check, and the confirmed OSV.dev advisory
+check) as well as local SQLite file reads. Their containment, read-only, task
+allow-list, path-containment, editor/file-manager launch, credential-store, and
+storage rules are the relevant controls. The read-only task-oriented CLI reaches
+only the documented local IPC subset (dependency inventory, local npm
+installed-state metadata, environment inspection/tool probes, raw listening
+ports, saved API/database state metadata and redacted history, and the
+desktop's managed-service snapshot) and cannot invoke these desktop-only
+surfaces through IPC; its `open` command is a local OS file-manager launch after
+read-only IPC workspace resolution, and its `security scan` command performs
+the same local bounded scan (with local plugin/trust stores) after resolving the
+workspace via IPC or local Core fallback. A compromised desktop webview could
+invoke the registered Tauri commands, so validation must be enforced in Rust
+rather than relying on the React UI. The CSP limits remote content but is not a
+substitute for command-level validation.
 
 Starting a project task is equivalent to running that project's code. The
 developer should treat the project as trusted before launching a service. The
@@ -830,10 +891,11 @@ below.
   local persistence was explicitly enabled; when present they are sanitized
   bounded service output stored unencrypted under `service-logs/`, not in Sled.
   Availability checks read only whether the registered root directory exists.
-- The plugin audit log records plugin ID, version, publisher string, action,
-  outcome, timestamp, and a bounded error detail. It does not record capability
-  payloads, source contents, or credentials. It is local, mutable, rotates at
-  1 MiB, and can be exported by the developer.
+- The plugin audit log records plugin ID, version, publisher string, action
+  (including `scan`), outcome, timestamp, and a bounded error detail. It does not
+  record capability payloads, scan file lists, source contents, findings, or
+  credentials. It is local, mutable, rotates at 1 MiB, and can be exported by
+  the developer.
 - The plugin store keeps a local signer pin per plugin ID with the key ID,
   public key, and pin timestamp. It is mutable local state, is not signed or
   tamper-resistant, and is removed when the last installed version is
@@ -841,7 +903,8 @@ below.
 - Developer signing keys created by `plugin keygen` are unencrypted files at the
   path the developer chose. Private key bytes are never copied into `.dap`
   packages or the plugin store.
-- Source-viewer and diff-preview contents, dependency inventory results,
+- Source-viewer and diff-preview contents, security scan reports/findings and
+  extension payloads, dependency inventory results,
   installed-state results, latest-release results,
   advisory results, listening-port results, container inspection and control
   results, HTTP health probe results, metadata search indexes, database
@@ -897,8 +960,9 @@ Connector logs and status are local and bounded in memory; connectors do not
 persist workspace data or the runtime token.
 
 There is no background source collection to disable. The desktop viewer reads a
-file only when invoked, and the deny list and containment checks apply to every
-request.
+file only when invoked; security scans run only on explicit action; the deny
+list and containment checks apply to viewer and scan requests, and extension
+scan access additionally requires all four granted security capabilities.
 
 ## Desktop security
 
@@ -1010,7 +1074,13 @@ The desktop command surface is deliberately bounded:
   a cancelled history entry;
 - `export_database_result` — CSV or versioned JSON export of the displayed
   query result snapshot to a new local file outside application data;
-- `scan_project_security` — bounded local pattern scan;
+- `scan_project_security` — explicit bounded local unified scan: built-in
+  credential/TLS pattern rules plus installed active security extensions
+  (validated packages, saved grants, all four security capabilities, publisher
+  trust, isolated scan worker with bounded reads/findings), 5,000-file/1 MiB/
+  depth-12 limits, 500-finding cap, per-source status/truncation, session-only
+  results, and audit outcome/bounded-error entries without payloads or
+  findings;
 - `get_app_info`, `get_update_state` — read runtime version, channel,
   signing status, platform, and the current session's last update result or
   verified download path; no network;
@@ -1028,7 +1098,9 @@ The desktop command surface is deliberately bounded:
 - `preview_logs`, `export_logs`, `discard_log_export_preview` — sanitized log
   review and explicit save;
 - plugin package inspection, install, enable/disable, run, rollback, uninstall,
-  and audit read/export — local host lifecycle on explicit actions.
+  and audit read/export — local host lifecycle on explicit actions; the plugin
+  scan contribution is exercised only through `scan_project_security` or the
+  local CLI `security scan`.
 
 No command provides a general file browser, arbitrary shell execution, or
 unrestricted process control. `read_project_source` enforces the

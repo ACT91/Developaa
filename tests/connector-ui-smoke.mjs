@@ -14,6 +14,9 @@
  * - editor loop: staged/unstaged/untracked/binary/truncated diffs, read-only
  *   Git copy, open-in-editor success/file-manager fallback/clipboard fallback,
  *   and metadata-search labeling/scope
+ * - unified security scan: partial coverage from failed/skipped sources and
+ *   truncation, source opt-outs (disabled/not-granted) without false partials,
+ *   rule metadata, evidence/remediation, and project security tab
  *
  * Run `npm run build` in apps/desktop first, then `node tests/connector-ui-smoke.mjs`.
  */
@@ -598,6 +601,268 @@ const P4_WORKSPACE_INDEX = {
   },
 };
 
+const SECURITY_BUILTIN_RULES = [
+  {
+    id: "private-key",
+    title: "Private key material",
+    category: "secret",
+    severity: "critical",
+    description: "Detects PEM private key blocks in text files.",
+    remediation:
+      "Remove the key from source control, rotate it, and load secrets from local storage.",
+    source: "builtin",
+    sourceName: "Built-in scanner",
+  },
+  {
+    id: "aws-key-marker",
+    title: "Cloud credential marker",
+    category: "secret",
+    severity: "high",
+    description: "Detects lines that combine an AKIA marker with AWS wording.",
+    remediation:
+      "Remove the credential, rotate the access key, and use environment credentials.",
+    source: "builtin",
+    sourceName: "Built-in scanner",
+  },
+  {
+    id: "credential-assignment",
+    title: "Hard-coded credential assignment",
+    category: "secret",
+    severity: "high",
+    description:
+      "Detects assignments to common credential names with literal values of eight or more characters.",
+    remediation:
+      "Move credentials to environment variables or a secret manager and rotate exposed values.",
+    source: "builtin",
+    sourceName: "Built-in scanner",
+  },
+  {
+    id: "weak-transport-config",
+    title: "Disabled TLS verification",
+    category: "transport",
+    severity: "medium",
+    description:
+      "Detects disabled TLS verification settings such as verify=false and sslmode=disable.",
+    remediation: "Enable TLS certificate verification for remote connections.",
+    source: "builtin",
+    sourceName: "Built-in scanner",
+  },
+];
+const SECURITY_XSS_RULES = [
+  {
+    id: "xss-dangerous-html-sink",
+    title: "Dangerous DOM HTML sink",
+    category: "injection",
+    severity: "high",
+    description:
+      "Detects assignments to innerHTML/outerHTML and calls to insertAdjacentHTML, document.write, and document.writeln.",
+    remediation:
+      "Prefer textContent or DOM APIs, or sanitize markup with a reviewed library before assigning it.",
+    source: "dev.developaa.security-xss",
+    sourceName: "XSS Patterns",
+  },
+  {
+    id: "xss-react-dangerous-html",
+    title: "React raw HTML prop",
+    category: "injection",
+    severity: "high",
+    description:
+      "Detects dangerouslySetInnerHTML usage in JavaScript and TypeScript files.",
+    remediation:
+      "Render text normally or sanitize HTML with a reviewed sanitizer before passing it to dangerouslySetInnerHTML.",
+    source: "dev.developaa.security-xss",
+    sourceName: "XSS Patterns",
+  },
+  {
+    id: "xss-vue-raw-html",
+    title: "Vue v-html directive",
+    category: "injection",
+    severity: "high",
+    description:
+      "Detects v-html directives in Vue templates and single-file components.",
+    remediation:
+      "Use mustache interpolation for text or sanitize the value before rendering it with v-html.",
+    source: "dev.developaa.security-xss",
+    sourceName: "XSS Patterns",
+  },
+  {
+    id: "xss-angular-bypass-security",
+    title: "Angular sanitizer bypass",
+    category: "injection",
+    severity: "high",
+    description:
+      "Detects DomSanitizer bypassSecurityTrust* calls that disable Angular HTML sanitization.",
+    remediation:
+      "Trust only values constructed by the application from constant templates; avoid bypassing sanitization for user input.",
+    source: "dev.developaa.security-xss",
+    sourceName: "XSS Patterns",
+  },
+  {
+    id: "xss-jquery-html",
+    title: "jQuery HTML sink",
+    category: "injection",
+    severity: "medium",
+    description:
+      "Detects jQuery .html() calls on the same line as a jQuery selector or reference.",
+    remediation:
+      "Prefer .text() for untrusted text, or sanitize HTML before inserting it with .html().",
+    source: "dev.developaa.security-xss",
+    sourceName: "XSS Patterns",
+  },
+];
+const SECURITY_LIMITS = {
+  maxFiles: 5000,
+  maxFileBytes: 1048576,
+  maxFindings: 500,
+  maxDepth: 12,
+};
+const SECURITY_FINDINGS = [
+  {
+    rule: "xss-dangerous-html-sink",
+    title: "Dangerous DOM HTML sink",
+    category: "injection",
+    severity: "high",
+    file: "src/App.tsx",
+    line: 12,
+    column: 5,
+    message:
+      "Assigning non-constant markup to innerHTML can execute untrusted HTML.",
+    evidence: "el.innerHTML = html;",
+    remediation:
+      "Prefer textContent or DOM APIs, or sanitize markup with a reviewed library before assigning it.",
+    source: "dev.developaa.security-xss",
+    fingerprint: "a".repeat(64),
+  },
+  {
+    rule: "credential-assignment",
+    title: "Hard-coded credential assignment",
+    category: "secret",
+    severity: "high",
+    file: "config.ts",
+    line: 1,
+    column: 10,
+    message: "Possible hard-coded credential assigned to password.",
+    remediation:
+      "Move credentials to environment variables or a secret manager and rotate exposed values.",
+    source: "builtin",
+    fingerprint: "b".repeat(64),
+  },
+];
+const SECURITY_PARTIAL_REPORT = {
+  workspaceId: "workspace-1",
+  findings: SECURITY_FINDINGS,
+  rules: [...SECURITY_BUILTIN_RULES, ...SECURITY_XSS_RULES],
+  sources: [
+    {
+      id: "builtin",
+      name: "Built-in scanner",
+      kind: "builtin",
+      status: "ran",
+      findings: 1,
+      truncated: false,
+    },
+    {
+      id: "dev.developaa.security-xss",
+      name: "XSS Patterns",
+      version: "0.1.0",
+      kind: "extension",
+      status: "ran",
+      findings: 1,
+      truncated: false,
+    },
+    {
+      id: "dev.example.security-api",
+      name: "API Security",
+      version: "0.1.0",
+      kind: "extension",
+      status: "failed",
+      findings: 0,
+      message: "Worker timed out after 20 seconds.",
+      truncated: false,
+    },
+    {
+      id: "dev.example.security-auth",
+      name: "Auth Review",
+      version: "0.1.0",
+      kind: "extension",
+      status: "disabled",
+      findings: 0,
+      truncated: false,
+    },
+    {
+      id: "dev.example.security-admin",
+      name: "Admin Checks",
+      version: "0.1.0",
+      kind: "extension",
+      status: "not-granted",
+      findings: 0,
+      message:
+        "Requires security.scan.context, security.files.list, security.file.read, security.findings.report.",
+      truncated: false,
+    },
+    {
+      id: "dev.example.security-legacy",
+      name: "Legacy Scanner",
+      version: "0.0.1",
+      kind: "extension",
+      status: "skipped",
+      findings: 0,
+      message: "Package validation failed: unsupported runtime.",
+      truncated: false,
+    },
+  ],
+  scannedFiles: 12,
+  truncated: true,
+  limits: SECURITY_LIMITS,
+};
+const SECURITY_OPTOUT_REPORT = {
+  workspaceId: "workspace-1",
+  findings: [],
+  rules: [...SECURITY_BUILTIN_RULES, ...SECURITY_XSS_RULES],
+  sources: [
+    {
+      id: "builtin",
+      name: "Built-in scanner",
+      kind: "builtin",
+      status: "ran",
+      findings: 0,
+      truncated: false,
+    },
+    {
+      id: "dev.developaa.security-xss",
+      name: "XSS Patterns",
+      version: "0.1.0",
+      kind: "extension",
+      status: "ran",
+      findings: 0,
+      truncated: false,
+    },
+    {
+      id: "dev.example.security-auth",
+      name: "Auth Review",
+      version: "0.1.0",
+      kind: "extension",
+      status: "disabled",
+      findings: 0,
+      truncated: false,
+    },
+    {
+      id: "dev.example.security-api",
+      name: "API Security",
+      version: "0.1.0",
+      kind: "extension",
+      status: "not-granted",
+      findings: 0,
+      message:
+        "Requires security.scan.context, security.files.list, security.file.read, security.findings.report.",
+      truncated: false,
+    },
+  ],
+  scannedFiles: 7,
+  truncated: false,
+  limits: SECURITY_LIMITS,
+};
+
 function settingsScenario(extra = {}) {
   return {
     dashboard: dashboardFor(NOT_COLLECTED_COVERAGE, undefined),
@@ -731,6 +996,12 @@ const scenarios = {
     openErrorMessage: "Could not launch code.cmd: spawn ENOENT",
     fileManagerPaths: ["assets/logo.png"],
   },
+  "security-partial": settingsScenario({
+    securityReport: SECURITY_PARTIAL_REPORT,
+  }),
+  "security-optout": settingsScenario({
+    securityReport: SECURITY_OPTOUT_REPORT,
+  }),
 };
 
 function mockDocumentScript(allScenarios, defaultAppInfo) {
@@ -950,6 +1221,18 @@ function mockDocumentScript(allScenarios, defaultAppInfo) {
         case "list_plugin_audit":
         case "list_publisher_trust":
           return [];
+        case "scan_project_security": {
+          if (scenario.securityError) {
+            throw new Error(scenario.securityError);
+          }
+          const report =
+            (scenario.securityReports && scenario.securityReports[args.workspaceId]) ||
+            scenario.securityReport;
+          if (!report) {
+            throw new Error("No security report is configured for this scenario.");
+          }
+          return clone(report);
+        }
         case "install_connector_extension": {
           if (scenario.installError) {
             throw new Error(scenario.installError);
@@ -1355,6 +1638,26 @@ async function clickTab(cdp, label) {
   assert.equal(outcome, "clicked", `click tab ${JSON.stringify(label)}`);
 }
 
+async function clickProjectTab(cdp, label) {
+  const outcome = await evaluate(
+    cdp,
+    `(() => {
+      const target = ${JSON.stringify(label)};
+      const normalize = (value) => String(value || "").replace(/\\s+/g, " ").trim();
+      const list = document.querySelector('[role="tablist"][aria-label="Project views"]');
+      if (!list) return "missing-list";
+      const tab = Array.from(list.querySelectorAll('[role="tab"]')).find((candidate) =>
+        normalize(candidate.innerText).startsWith(target)
+      );
+      if (!tab) return "missing";
+      if (tab.disabled) return "disabled";
+      tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+      return "clicked";
+    })()`
+  );
+  assert.equal(outcome, "clicked", `click project tab ${JSON.stringify(label)}`);
+}
+
 async function clickButtonByTitle(cdp, title) {
   const outcome = await evaluate(
     cdp,
@@ -1456,6 +1759,14 @@ async function clickExtensions(cdp) {
 
 async function clickSettings(cdp) {
   await clickActivity(cdp, 'button[aria-label="Settings"]', "Settings");
+}
+
+async function clickSecurity(cdp) {
+  await clickActivity(
+    cdp,
+    'button[aria-label="Security Inspection"]',
+    "Security"
+  );
 }
 
 async function mockLog(cdp) {
@@ -1577,7 +1888,7 @@ try {
   assertIncludes(text, "Not installed");
   assertIncludes(
     text,
-    "JetBrains and Neovim connectors are build-from-source only and have no in-app installer."
+    "JetBrains and Neovim connectors are build-from-source only."
   );
   assertExcludes(text, "not bundled in this preview");
   assertExcludes(text, "still pending");
@@ -2237,13 +2548,101 @@ try {
     preferredEditorName: null,
   });
 
+  // 14. Unified security scan: partial coverage, source statuses, rules,
+  // evidence/remediation, and disabled/not-granted opt-outs.
+  await openScenario({ cdp, origin, name: "security-partial" });
+  await clickSecurity(cdp);
+  await waitForText(cdp, "Security inspection");
+  await waitForText(cdp, "Not scanned in this session");
+  text = await bodyText(cdp);
+  assertIncludes(text, "Scan all workspaces");
+  await clickButton(cdp, "Scan");
+  await waitForText(cdp, "Dangerous DOM HTML sink");
+  await waitForText(cdp, "Hard-coded credential assignment");
+  text = await bodyText(cdp);
+  assertIncludes(text, "2 findings \u00b7 12 files \u00b7 truncated");
+  assertIncludes(text, "1 partial");
+  assertIncludes(text, "Assigning non-constant markup to innerHTML can execute untrusted HTML.");
+  assertIncludes(text, "src/App.tsx:12:5");
+  assertIncludes(text, "xss-dangerous-html-sink");
+  assertIncludes(text, "el.innerHTML = html;");
+  assertIncludes(
+    text,
+    "Prefer textContent or DOM APIs, or sanitize markup with a reviewed library before assigning it."
+  );
+  assertIncludes(text, "2/6 ran");
+  assertIncludes(text, "failed");
+  assertIncludes(text, "Worker timed out after 20 seconds.");
+  assertIncludes(text, "disabled");
+  assertIncludes(text, "not granted");
+  assertIncludes(
+    text,
+    "Requires security.scan.context, security.files.list, security.file.read, security.findings.report."
+  );
+  assertIncludes(text, "skipped");
+  assertIncludes(text, "Package validation failed: unsupported runtime.");
+  assertIncludes(text, "Rules applied");
+  assertIncludes(text, "9 rules");
+  assertIncludes(text, "Built-in scanner");
+  assertIncludes(text, "XSS Patterns");
+  log = await mockLog(cdp);
+  let securityCalls = callsFor(log, "scan_project_security");
+  assert.ok(securityCalls.length >= 1, "scan_project_security invoked");
+  assert.deepEqual(securityCalls.at(-1).args, { workspaceId: "workspace-1" });
+
+  await clickButton(cdp, "Open project");
+  await waitForText(cdp, "Editor activity");
+  await clickProjectTab(cdp, "Security");
+  await waitForText(cdp, "Local security scan");
+  await waitForText(cdp, "Not scanned in this session.");
+  await clickButton(cdp, "Scan project");
+  await waitForText(
+    cdp,
+    "Assigning non-constant markup to innerHTML can execute untrusted HTML."
+  );
+  text = await bodyText(cdp);
+  assertIncludes(text, "results truncated");
+  assertIncludes(text, "failed API Security (0)");
+  assertIncludes(text, "disabled Auth Review (0)");
+  assertIncludes(text, "not-granted Admin Checks (0)");
+  assertIncludes(text, "skipped Legacy Scanner (0)");
+  assertIncludes(text, "el.innerHTML = html;");
+  assertIncludes(
+    text,
+    "Prefer textContent or DOM APIs, or sanitize markup with a reviewed library before assigning it."
+  );
+  log = await mockLog(cdp);
+  securityCalls = callsFor(log, "scan_project_security");
+  assert.equal(securityCalls.length, 2, "project security scan invoked");
+
+  await openScenario({ cdp, origin, name: "security-optout" });
+  await clickSecurity(cdp);
+  await waitForText(cdp, "Not scanned in this session");
+  await clickButton(cdp, "Scan");
+  await waitForText(cdp, "No findings");
+  text = await bodyText(cdp);
+  assertIncludes(text, "0 findings \u00b7 7 files");
+  assertIncludes(text, "The scanned files matched no active rules.");
+  assertIncludes(text, "2/4 ran");
+  assertIncludes(text, "disabled");
+  assertIncludes(text, "not granted");
+  assertIncludes(
+    text,
+    "Requires security.scan.context, security.files.list, security.file.read, security.findings.report."
+  );
+  assertIncludes(text, "9 rules");
+  assertIncludes(text, "clean");
+  assertExcludes(text, "partial");
+  assertExcludes(text, "failed");
+  assertExcludes(text, "skipped");
+
   assert.deepEqual(
     runtimeExceptions,
     [],
     `Uncaught runtime exceptions during UI smoke:\n${runtimeExceptions.join("\n")}`
   );
   console.log(
-    "\u2713 Connector, P3 services, P4 editor loop, and update UI smoke passed (onboarding install, installed/live, install failed, stale reconnect, no editor CLI, missing bundle, settings version/updates, checksum failure, restored ready state, unsupported platform, task catalog/start/stop/restart/ports/logs/failures/status bar/global services, diffs/open-in-editor/fallbacks/Git read-only/metadata search scope)"
+    "\u2713 Connector, P3 services, P4 editor loop, security scan, and update UI smoke passed (onboarding install, installed/live, install failed, stale reconnect, no editor CLI, missing bundle, settings version/updates, checksum failure, restored ready state, unsupported platform, task catalog/start/stop/restart/ports/logs/failures/status bar/global services, diffs/open-in-editor/fallbacks/Git read-only/metadata search scope, security partial/opt-out coverage and project security tab)"
   );
 } finally {
   if (cdp) {

@@ -276,9 +276,22 @@ cargo run -p developaa-daemon --bin developaa -- doctor
   unchanged. Query result snapshots can be exported as CSV or versioned JSON to
   a new file without connection metadata. Writes and migrations are outside the
   boundary.
-- Run a local pattern scan for likely credentials, private key blocks, and
-  disabled TLS verification. Findings identify locations without displaying
-  matched credential values.
+- Run a local unified security scan over bounded project text files: built-in
+  rules catch private key blocks, likely credentials, cloud credential markers,
+  and disabled TLS verification without displaying matched values, while
+  eligible installed security extensions add declared rules (the first-party
+  `security-xss` plugin contributes five XSS rules). Findings include source,
+  rule, file, line, severity, message, remediation, and optional bounded
+  extension evidence; the host validates and attributes findings,
+  deduplicates them, caps the report at 500, and reports per-source status
+  (`ran`, `disabled`, `not-granted`, `failed`, `skipped`) plus truncation.
+  Disabled/not-granted sources are opt-outs; failed/skipped/truncated sources
+  mark partial coverage. The desktop Security view/project Security tab and
+  local CLI `developaa security scan <workspace> [--json]` share this report.
+  Scanning reads at most 5,000 files (1 MiB each, depth 12), skips symlinks and
+  ignored dependency/build directories, and makes no network request; results
+  stay in the session/CLI output, and scan audit entries contain no payloads,
+  file lists, source text, or findings.
 - Review a bounded, sanitized preview of the latest rotating application log,
   then save that exact preview to a new path the developer chooses. Credential-like
   values are redacted, existing files are not overwritten, and nothing is uploaded.
@@ -305,20 +318,44 @@ ID's local Ed25519 signer; later installs and updates require the same key
 unless `plugin trust-signer` explicitly replaces the pin, and removing the last
 installed version clears it. Updates preserve grants for capabilities that
 remain requested, report new permission requests for approval, and keep
-previously declined capabilities declined. Two first-party plugins exercise
-workspace/diagnostic reads and Git status/notification/UI contributions. A Rust
-guest SDK crate and a plugin template are included in the repository. The host
-validates v1 request payload schemas before dispatch and handler response
-schemas before returning a result: read capabilities accept only an empty JSON
-object, `notifications.create` accepts only bounded `title` and `message`
-strings, missing or unexpected response fields fail the call and are audited,
-and manifest UI contributions cannot be host-called. `git.status.read` responses
-include only documented Git fields, defaulting counts to zero and `changedFiles`
-to `[]`, and omit `changedFileDetails`, `recentCommits`, and other project
-fields. The
+previously declined capabilities declined. Three first-party plugins exercise
+workspace/diagnostic reads, Git status/notification/UI contributions, and
+security scanning with five XSS rules. A Rust guest SDK crate and a plugin
+template are included in the repository.
+
+A security extension declares a bounded `security.rules` catalog (1–64 rules)
+and requests all four high-risk capabilities: `security.scan.context`,
+`security.files.list`, `security.file.read`, and `security.findings.report`.
+Security-prefixed capabilities without a contribution are rejected. Normal
+`run` remains under ordinary limits (10M fuel, 5-second guest timeout, 30-second
+worker deadline, 64 calls) and exposes only an inactive
+`security.scan.context` response; normal runs cannot read scan files. During an
+explicit scan, each eligible active installed version (valid package, enabled,
+saved grants consistent, all four capabilities granted, publisher trust
+accepted) runs in its own isolated scan-mode worker with 100M fuel, 30-second
+guest wall-clock, 60-second worker deadline, `min(files*2+256, 20000)` calls,
+and at most 1,000 finding events. Scan mode registers only the four security
+handlers: the worker receives the bounded scan file list, may lazily read only
+listed regular UTF-8 files (<=1 MiB) inside the canonical project root with
+symlink/escape/binary rejection, and reports findings only for declared rule
+IDs and listed files. Findings are validated in both worker and parent,
+attributed to declared rule metadata, deduplicated by fingerprint, and capped
+at 500 with truncation flagged. Per-source status is reported independently;
+disabled/not-granted sources are opt-outs and failed/skipped/truncated sources
+mark partial coverage. Scan audit entries record action/outcome/bounded failure
+detail only, never payloads, file lists, source text, or findings.
+
+The host validates v1 request payload schemas before dispatch and handler
+response schemas before returning a result: read capabilities accept only an
+empty JSON object, `notifications.create` accepts only bounded `title` and
+`message` strings, missing or unexpected response fields fail the call and are
+audited, and manifest UI contributions cannot be host-called. `git.status.read`
+responses include only documented Git fields, defaulting counts to zero and
+`changedFiles` to `[]`, and omit `changedFileDetails`, `recentCommits`, and
+other project fields. The
 [plugin developer guide](docs/plugins/README.md) covers scaffolding, packaging,
-signing, signer pinning, installation, testing, and the v1 manifest and
-capability reference.
+signing, signer pinning, installation, security extension scanning, testing,
+and the v1 manifest and capability reference.
 
 ```sh
 cargo run -p developaa-daemon --bin developaa -- plugin --help
@@ -338,10 +375,10 @@ plugin can be side-loaded unsigned; installing another version requires a
 signature. A package signature and local pin check the manifest, declared file
 hashes, and local signer continuity, not the publisher's identity or revocation.
 The host also records installs, updates, rollbacks, signer pin changes,
-enable/disable, uninstalls, run outcomes, and capability denials in a local JSONL
-audit log that can be inspected or exported. The SDK and schemas are present in
-the repository but are not published to a public registry. There is no plugin
-registry or marketplace.
+enable/disable, uninstalls, run/scan outcomes, and capability denials in a local
+JSONL audit log that can be inspected or exported. The SDK and schemas are
+present in the repository but are not published to a public registry. There is
+no plugin registry or marketplace.
 
 ## Runtime and privacy
 
@@ -358,6 +395,11 @@ registry or marketplace.
   it never prints the runtime token, exposes secret values or passwords, writes
   engine data, or contacts the network. Its `open` command launches the local OS
   file manager only after resolving a registered workspace over read-only IPC.
+  Local plugin lifecycle commands remain local and reject `--json`; local
+  `security scan <workspace>` supports text/`--json`, resolves the workspace
+  through a reachable engine or local Core storage fallback, and runs the shared
+  bounded scan with local plugin/trust stores without exposing source contents
+  over IPC or writing engine data.
 - Project data stays local. There is no account, telemetry endpoint, or
   background upload path.
 - API requests, database connections, explicit HTTP health probes, and container
@@ -430,8 +472,14 @@ attribution and Stop freeing the port, and Go/Make/Composer tasks exiting 0
 with marker output; desktop service-runner smoke tests launched all seven real
 toolchains when on PATH. Copy-path-on-failure fallback is covered by the
 mocked-IPC Chromium UI smoke and Rust tests rather than by forcing both OS
-launches to fail in the real app. Non-Windows real-UI runs and clean-machine
-verification remain unverified.
+launches to fail in the real app. A separate real debug-UI run on Windows with
+an isolated identifier and fresh data directory installed `security-xss` with
+its four security grants and verified the unified Security view and project
+Security tab: built-in plus extension findings and rules, built-in secret
+redaction, disabled and not-granted opt-outs without scan audit, and a
+tampered-package failed source with partial coverage and bounded failed scan
+audit. Non-Windows real-UI runs and clean-machine verification remain
+unverified.
 
 The tag-driven release workflow is configured to add Windows Authenticode
 signing, macOS Developer ID signing and notarization, SHA-256 checksums, and

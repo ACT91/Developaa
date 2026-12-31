@@ -8,8 +8,8 @@
 > intelligence, environment and dependency inspection, task-oriented service
 > management (package-manager detection and native manifest adapters), local
 > port attribution, read-only Git diffs and open-in-editor, metadata search, API
-> and database inspectors, security scan, source viewer, and headless daemon are
-> implemented.
+> and database inspectors, unified security scan with extension rules, source
+> viewer, and headless daemon are implemented.
 >
 > **Related documents:**
 > [Product direction](docs/product/vision.md),
@@ -94,11 +94,11 @@ offline without an account.
 | Ports | Local TCP listeners with process metadata and managed-service correlation for the tracked PID and its descendants (exact-PID fallback when parent data is unavailable), with validated open-in-browser action |
 | API inspector | HTTP/HTTPS requests, collections, environments, redacted history, keyring secrets, import/export |
 | Databases | PostgreSQL, MySQL, and SQLite: keyring-backed read-only profiles (SQLite local files opened read-only), schema tree, bounded history, explicit query cancellation, and CSV/JSON result export |
-| Security | Bounded local pattern scan |
+| Security | Unified bounded local scan: built-in credential/TLS rules plus installed active security extensions (including five XSS rules from `security-xss`), host-validated/attributed findings, 500-finding cap, per-source status and partial coverage, shared by the desktop Security views and local CLI `security scan` |
 | Source and editor | Read-only Monaco viewer and on-demand staged/unstaged/untracked diff preview scoped to registered project roots; open-in-editor at validated `file:line:column` (VS Code-family CLI, OS file-manager fallback, clipboard copy of absolute location on both-launch failure) |
 | IDE integration | VS Code, JetBrains, and Neovim metadata connectors; desktop bundles a deterministic VS Code-family VSIX with in-app detection, installation, status, and reconnect controls (fresh-data real-UI verification on Windows; clean-machine validation pending) |
 | Release and updates | Runtime version/channel/platform display in Settings/About; manual-only preview update check and SHA-256-verified installer download for Windows x86_64 and Linux x86_64 (never auto-installed; macOS unsupported for updates; signed auto-update not implemented) |
-| Extensions view | Local `.dap` install, permission grants, run, enable/disable, uninstall |
+| Extensions view | Local `.dap` install, permission grants (including high-risk security capabilities), run, enable/disable, rollback, uninstall, local publisher trust display, audit history |
 
 ### Known limitations
 
@@ -246,7 +246,7 @@ These are not hidden defects; they are the remaining scope.
   test. The M4 gate for two additional connectors is met by
   the JetBrains and Neovim connectors (validated locally and configured in hosted
   CI); M2 release distribution gates remain open.
-- The WASM plugin host, manifest validator, deterministic `.dap` packaging, capability router, Rust SDK crate, plugin CLI, local install flow, local Ed25519 signatures with per-plugin signer pinning, explicit local publisher trust roots with offline rotation/revocation records, update/rollback, lifecycle audit log, same-user worker-process containment for CLI/desktop plugin invocations, scripted-worker supervision tests, and two internal plugins exist. In-process adversarial fixtures cover denied host calls, failed, timed-out, and panicking handlers, malformed payloads, per-invocation host-call quotas, fuel and memory limits, oversized output, traps, missing or malformed exports, empty filesystem preopens, blocked TCP creation, and the guest wall-clock timeout. Public publisher identity verification, public/registry publisher-key distribution, an OS-level sandbox beyond same-user worker process containment, external security review, and marketplace are not implemented.
+- The WASM plugin host, manifest validator, deterministic `.dap` packaging, capability router, Rust SDK crate, plugin CLI, local install flow, local Ed25519 signatures with per-plugin signer pinning, explicit local publisher trust roots with offline rotation/revocation records, update/rollback, lifecycle audit log, same-user worker-process containment for CLI/desktop plugin invocations, scripted-worker supervision tests, security rule/capability contribution and scan-mode worker support, and three internal plugins (`workspace-overview`, `git-hygiene`, `security-xss`) exist. In-process adversarial fixtures and security-worker tests cover denied host calls, failed, timed-out, and panicking handlers, malformed payloads, per-invocation host-call quotas, fuel and memory limits, oversized output, traps, missing or malformed exports, empty filesystem preopens, blocked TCP creation, guest wall-clock timeouts, scan-list-only file reads, escape/symlink/binary rejection, finding validation/truncation, and scan audit content. Public publisher identity verification, public/registry publisher-key distribution, an OS-level sandbox beyond same-user worker process containment, external security review, and marketplace are not implemented.
 - There is no AI integration.
 - Sled data and persisted service logs are not encrypted at rest.
 
@@ -261,9 +261,9 @@ These are not hidden defects; they are the remaining scope.
 | Release engineering | Hosted CI and clean-install smoke confirmed; publish signed packages; updater; independent security review | M2 |
 | Daily workflows | Remaining dependency intelligence; runtime profiles, database drivers/profiles/schema/history/export/cancellation, first-run onboarding, API persistence, service restart/lifecycle/listener reliability, persisted service logs, explicit HTTP health probes, container inspection and confirmed lifecycle controls, and metadata search are complete | M3 |
 | Reach | Read-only task-oriented CLI, connector protocol hardening, conformance kit, connector guide, and JetBrains and Neovim connectors implemented; M4 release distribution remains tied to M2 gates | M4 |
-| Plugin contracts | ADRs, v1 manifest/capability schemas, per-capability host request/response payload validation, and a sanitized `git.status.read` response exist; external threat-model review remains | M5 |
-| Plugin runtime | WASM host, capability router with request/response schema validation, package validation, resource limits (including the per-invocation host-call quota), guest wall-clock timeout, host-handler deadlines, same-user worker-process containment for CLI/desktop invocations, local lifecycle, permission UI, local signatures, distinct local publisher trust roots/rotation/revocation, audit log, update/rollback, and in-process adversarial runtime fixtures; public publisher identity, an OS-level sandbox, individual live-process handler cancellation, and external review remain | M6 |
-| Internal proof | Two internal plugins run through the host; broaden capability and failure coverage | M7 |
+| Plugin contracts | ADRs, v1 manifest/capability schemas (including `security.rules` and the four `security.*` capabilities), per-capability host request/response payload validation, and a sanitized `git.status.read` response exist; external threat-model review remains | M5 |
+| Plugin runtime | WASM host, capability router with request/response schema validation, package validation, resource limits (including per-invocation host-call quota and distinct security scan-mode fuel/timeout/call/finding limits), guest wall-clock timeout, host-handler deadlines, same-user worker-process containment for CLI/desktop invocations (normal and scan modes), local lifecycle, permission UI, local signatures, distinct local publisher trust roots/rotation/revocation, audit log, update/rollback, and in-process adversarial/security-worker fixtures; public publisher identity, an OS-level sandbox, individual live-process handler cancellation, and external review remain | M6 |
+| Internal proof | Three internal plugins (`workspace-overview`, `git-hygiene`, `security-xss`) run through the host and consume v1 capabilities; broaden capability and failure coverage | M7 |
 | Developer kit | Rust SDK crate, plugin CLI, template, validation, local install, local signing, local publisher trust, update/rollback, audit, docs; public SDK release, public publisher identity, external preview remain | M8 |
 | Marketplace | Registry service, publisher identity, review pipeline, discovery, updates, suspension, policy | M9 |
 | Depth | Advisory intelligence, trend history, opt-in AI, more integrations | M10 |
@@ -631,10 +631,11 @@ open.
    Implemented: the read-only subset is available in the `developaa` binary:
    `status`, `projects`, `project`, `diagnostics`, `dependencies` (with
    `--installed` for the local npm metadata check), `ports`, `environment`,
-   `api`, `database`, `services`, `open`, and `doctor`, with `--json`,
-   `--runtime-file`/`DEVELOPAA_RUNTIME_FILE`, and stable exit codes (0 success,
-   1 command/doctor failure, 2 usage, 3 workspace selector not found or
-   ambiguous, 4 engine unavailable or handshake failure). Engine commands
+   `api`, `database`, `services`, `open`, `doctor`, and local `security scan
+   <workspace>` (text or `--json`), with `--runtime-file`/
+   `DEVELOPAA_RUNTIME_FILE` on the engine commands and stable exit codes (0
+   success, 1 command/doctor failure, 2 usage, 3 workspace selector not found
+   or ambiguous, 4 engine unavailable or handshake failure). Engine commands
    connect to the running desktop or headless engine over authenticated local
    IPC, negotiate a supported protocol version, and call only documented
    read-only methods (`services` reports desktop-managed process metadata and is
@@ -644,9 +645,13 @@ open.
    workspace over read-only IPC and launches the local OS file manager for the
    validated folder without a shell. `ports` returns raw listeners without the
    desktop's managed-service annotations. Plugin lifecycle subcommands remain
-   unchanged and reject `--json`. API/database mutations and request/query
-   execution, service lifecycle controls, network checks, source viewing, and
-   direct IPC desktop GUI launch remain unimplemented.
+   unchanged and reject `--json`. Local `security scan` resolves the workspace
+   through IPC when reachable or falls back to opening local Core storage to
+   select it, then runs the shared bounded built-in and security-extension scan
+   locally with local plugin/trust stores; it does not expose source contents
+   over IPC, persist findings, or write engine data. API/database mutations and
+   request/query execution, service lifecycle controls, network checks, source
+   viewing, and direct IPC desktop GUI launch remain unimplemented.
    Original target: Introduce a `developaa` binary with commands such as
    `status`, `projects`, `project`, `diagnostics`, `dependencies`, `ports`,
    `environment`, `open`, and `doctor`. Support JSON output and stable exit codes
@@ -707,7 +712,7 @@ open.
 
 ### Milestone 5 — Plugin contracts and threat model
 
-**Status:** ADRs, v1 schemas, deterministic package archive rules, per-capability host request/response payload validation, sanitized `git.status.read` responses, local plugin-ID signer pinning, and the separate explicit local publisher trust contract with offline rotation/revocation records implemented; public publisher identity and external threat-model review remain
+**Status:** ADRs, v1 schemas (including security rule contributions and security capabilities), deterministic package archive rules, per-capability host request/response payload validation, sanitized `git.status.read` responses, local plugin-ID signer pinning, and the separate explicit local publisher trust contract with offline rotation/revocation records implemented; public publisher identity and external threat-model review remain
 **Relative size:** M, mostly design and specification
 **Depends on:** nothing technically, but M1 storage decisions should be
 understood
@@ -736,24 +741,35 @@ The decisions constrain the implemented local host and identify controls still r
 
 2. **Define manifest v1 and publish a JSON Schema.**
    The v1 schema defines `manifestVersion`, `id`, `name`, `version`, `publisher`,
-   `apiVersion`, `runtime`, `entrypoint`, requested capabilities, file hashes, and
-   optional UI contributions. See `schemas/plugins/manifest-v1.schema.json`.
+   `apiVersion`, `runtime`, `entrypoint`, requested capabilities, file hashes,
+   optional UI contributions, and an optional `security.rules` catalog (1–64
+   bounded unique rules that requires all four `security.*` capabilities). See
+   `schemas/plugins/manifest-v1.schema.json`.
 
 3. **Define capability API v1.**
    The implemented v1 set is `workspace.projects.read`, `diagnostics.read`,
-   `git.status.read`, `notifications.create`, `ui.panel`, and `ui.command`.
-   Host handlers are registered explicitly; see
+   `git.status.read`, `notifications.create`, `ui.panel`, `ui.command`, and the
+   high-risk security scan set `security.scan.context`, `security.files.list`,
+   `security.file.read`, and `security.findings.report` (requiring a manifest
+   `security.rules` contribution). Host handlers are registered explicitly; see
    `schemas/plugins/capability-v1.schema.json`. Operation-specific request
    payload definitions are in `$defs.hostCallPayloads` and response definitions
-   in `$defs.hostCallResponses`: read capabilities require an empty JSON object,
-   `notifications.create` requires only bounded `title` and `message` strings,
-   and `ui.panel`/`ui.command` are manifest-only contributions that cannot be
-   host-called. The router validates request shapes and grants before dispatch,
-   validates successful handler responses before returning them, and sanitizes
-   `git.status.read` to documented Git fields only.
-   Defer process execution, credential access, source reading, arbitrary
-   filesystem access, and native plugins until each has its own boundary and
-   threat review. A permission that cannot be enforced must not ship.
+   in `$defs.hostCallResponses`: read capabilities and scan context/file-list
+   capabilities require an empty JSON object, `notifications.create` requires
+   only bounded `title` and `message` strings, `security.file.read` accepts only
+   a scan-listed path, `security.findings.report` accepts at most 500 validated
+   findings for declared rules/listed files, and `ui.panel`/`ui.command` are
+   manifest-only contributions that cannot be host-called. The router validates
+   request shapes and grants before dispatch, validates successful handler
+   responses before returning them, and sanitizes `git.status.read` to
+   documented Git fields only. Normal `run` keeps ordinary limits and exposes
+   only an inactive `security.scan.context` response; only explicit scan mode
+   with all four capabilities granted serves bounded listed-file reads in an
+   isolated scan worker with separate limits.
+   Defer arbitrary source reading outside the bounded scan contract, arbitrary
+   filesystem access, process execution, credential access, and native plugins
+   until each has its own boundary and threat review. A permission that cannot
+   be enforced must not ship.
 
 4. **Write the threat model.**
    Cover permission bypass, supply-chain tampering, resource exhaustion,
@@ -789,7 +805,7 @@ The decisions constrain the implemented local host and identify controls still r
 
 ### Milestone 6 — Plugin host and sandbox
 
-**Status:** Core host, deterministic local package archives, local lifecycle, local signatures with per-plugin signer pinning and explicit replacement, separate explicit local publisher trust roots with offline verified rotation/revocation records, audit log, update/rollback, guest wall-clock timeout, host-handler deadlines, per-invocation host-call quota, request/response schema validation with Git response sanitization, same-user worker-process containment for CLI/desktop plugin invocations with bounded JSON/NDJSON protocol and hard parent deadline, scripted-worker supervision tests, and in-process adversarial runtime fixtures implemented; public publisher identity and trusted key distribution, an OS-level sandbox, individual live-process handler cancellation, and external review remain
+**Status:** Core host, deterministic local package archives, local lifecycle, local signatures with per-plugin signer pinning and explicit replacement, separate explicit local publisher trust roots with offline verified rotation/revocation records, audit log, update/rollback, guest wall-clock timeout, host-handler deadlines, per-invocation host-call quota, request/response schema validation with Git response sanitization, security contribution validation and bounded scan-mode worker support with distinct fuel/timeout/call/finding limits, same-user worker-process containment for CLI/desktop plugin invocations with bounded JSON/NDJSON protocol and hard parent deadline, scripted-worker and security-worker tests, and in-process adversarial runtime fixtures implemented; public publisher identity and trusted key distribution, an OS-level sandbox, individual live-process handler cancellation, and external review remain
 **Relative size:** XL
 **Depends on:** M5
 **Why it matters:** This is the security boundary. A plugin host that only works
@@ -830,7 +846,12 @@ for cooperative plugins is not a host; it is a suggestion.
    default parent hard deadline; the parent kills and waits for the worker on
    timeout, protocol violation, callback failure, or abnormal exit, and a
    normal worker exits after its final event, terminating detached handler
-   threads. This is process containment, not an OS sandbox; the worker has the
+   threads. Security scan mode uses separate limits (100 million fuel, 30-second
+   guest wall-clock, 60-second worker deadline, `min(files*2+256, 20000)` calls,
+   at most 1,000 finding events), grants only the four security capabilities,
+   and serves only scan-listed regular UTF-8 files (<=1 MiB) with canonical
+   containment checks; findings are revalidated and capped in the parent. This
+   is process containment, not an OS sandbox; the worker has the
    same filesystem and network reachability as the host, and an OS-level
    sandbox and individual live-process handler cancellation remain open.
 
@@ -878,10 +899,14 @@ for cooperative plugins is not a host; it is a suggestion.
     kill/reap on timeout, malformed/oversized/extra output, callback failure,
     and abnormal exit; the CLI end-to-end test runs compiled guests through the
     worker process with notification forwarding and direct hidden worker-mode
-    dispatch. The guest timeout does not interrupt a running host handler, and
-    a timed-out handler thread cannot be forcibly cancelled inside a live
-    worker; CLI/desktop invocations terminate it when the worker exits after
-    its final event or the parent kills the worker at the hard deadline.
+    dispatch. Security-worker tests in
+    `crates/developaa-plugins/tests/security_worker.rs` cover scan-mode limits,
+    scan-list-only reads, escape/symlink/binary rejection, finding
+    validation/truncation, and scan audit content. The guest timeout does not
+    interrupt a running host handler, and a timed-out handler thread cannot be
+    forcibly cancelled inside a live worker; CLI/desktop invocations terminate
+    it when the worker exits after its final event or the parent kills the
+    worker at the hard deadline.
 
 #### Definition of done
 
@@ -889,7 +914,7 @@ for cooperative plugins is not a host; it is a suggestion.
 - Undeclared or ungranted capability calls are denied and written to the local audit log.
 - Capability requests and successful handler responses are validated against the v1 schemas; invalid shapes become audited failures, and `git.status.read` omits `changedFileDetails`, `recentCommits`, and other undocumented fields.
 - Fuel exhaustion and guest traps are surfaced as invocation failures. Tests cover fuel exhaustion, instantiation and growing past the 32 MiB memory cap, oversized output, missing or malformed exports, denied, failed, timed-out, and panicking capability calls with audit events, per-invocation host-call quota rejection with single-excess auditing, empty filesystem preopens, blocked TCP creation, a guest wall-clock timeout, and worker-process supervision (notification forwarding, timeout kill/reap, protocol violations, callback failure, and abnormal exit); Wasmtime and host-handler vulnerabilities and OS-level sandboxing remain.
-- Resource limits are enforced and tested. The guest wall-clock timeout covers guest execution and not package compilation; each host capability call has a separate two-second dispatch deadline, the router caps host calls at 64 per invocation by default, and CLI/desktop invocations run inside a re-executed same-user worker process with a 30-second default hard parent deadline that kills and waits for the worker. A timed-out handler cannot be cancelled inside the live worker but is terminated when the worker exits after its final event or the parent kills it; an OS-level sandbox and individual live-process handler cancellation remain open.
+- Resource limits are enforced and tested. The guest wall-clock timeout covers guest execution and not package compilation; each host capability call has a separate two-second dispatch deadline, the router caps host calls at 64 per normal invocation by default, and CLI/desktop invocations run inside a re-executed same-user worker process with a 30-second default hard parent deadline (60 seconds for security scan mode) that kills and waits for the worker. Security scan mode applies its own fuel, wall-clock, call (`min(files*2+256, 20000)`), and finding-event limits and registers only the four security handlers. A timed-out handler cannot be cancelled inside the live worker but is terminated when the worker exits after its final event or the parent kills it; an OS-level sandbox and individual live-process handler cancellation remain open.
 - No plugin storage capability is exposed in v1.
 - Audit logging is local and mutable; trusted remote retention and external review remain M6 gates.
 - The UI displays only real installed state, active version, signature status, and audit history.
@@ -898,7 +923,7 @@ for cooperative plugins is not a host; it is a suggestion.
 
 ### Milestone 7 — Internal plugins
 
-**Status:** Two internal plugins implemented; signed lifecycle, update, rollback, and audit exercised locally
+**Status:** Three internal plugins (`workspace-overview`, `git-hygiene`, `security-xss`) implemented through public host boundaries; signed lifecycle, update, rollback, and audit exercised locally; security source rules/capabilities and scan-mode limits covered by tests
 **Relative size:** L
 **Depends on:** M6
 **Why it matters:** A platform is not proven by a hello-world fixture. Internal
@@ -910,21 +935,25 @@ every design flaw before the SDK is frozen.
 1. **Build one read-only plugin.**
    Choose a real workflow that needs project metadata, manifests, dependencies,
    diagnostics, or analysis. It must show real engine data and must not use a
-   privileged internal shortcut. A manifest/dependency report or project health
-   report is a reasonable candidate.
+   privileged internal shortcut. Implemented as `workspace-overview`
+   (project/diagnostic reads), with `security-xss` exercising the high-risk
+   read-only scan capabilities over bounded scan-listed source files.
 
 2. **Build one action plugin.**
    Choose a workflow that exercises an explicit permission such as host-mediated
    HTTP or scoped storage. Do not add process execution merely to make the demo
-   more impressive; use a capability the host can defend.
+   more impressive; use a capability the host can defend. Implemented as
+   `git-hygiene` (Git status reads, notification, and UI contributions).
 
 3. **Consume every v1 capability.**
    If a capability is never used by a real plugin, remove it from v1. If a
    plugin needs something missing, add it only after a permission and threat
-   review.
+   review. The three internal plugins exercise project/diagnostic reads, Git
+   status/notification/UI, and all four `security.*` capabilities (the latter
+   only in scan mode with explicit grants).
 
 4. **Exercise the full lifecycle.**
-   Install both plugins, approve permissions, disable, enable, run, and uninstall. `tests/plugin-cli-e2e.mjs` also covers local signing, verified install, update, rollback, audit export, and a newly scaffolded package.
+   Install the plugins, approve permissions, disable, enable, run, and uninstall. `tests/plugin-cli-e2e.mjs` also covers local signing, verified install, update, rollback, audit export, a newly scaffolded package, and the security scan lifecycle (security findings, disabled/not-granted statuses, scan audit).
 
 5. **Measure the developer experience.**
    Record where the SDK, manifest, error messages, and documentation were
@@ -936,8 +965,8 @@ every design flaw before the SDK is frozen.
 
 #### Definition of done
 
-- Two internal plugins run on the public host boundary.
-- Every v1 capability has a real consumer.
+- Three internal plugins (`workspace-overview`, `git-hygiene`, `security-xss`) run on the public host boundary.
+- Every v1 capability has a real consumer, including the four granted `security.*` scan capabilities.
 - No plugin has a private backdoor into the engine, Tauri commands, or storage.
 - Install, enable, disable, run, uninstall, update, rollback, and audit transitions are exercised locally.
 - The capability list is reduced to what the host can enforce and support.
@@ -946,7 +975,7 @@ every design flaw before the SDK is frozen.
 
 ### Milestone 8 — SDK, CLI, and plugin Developer Preview
 
-**Status:** Local SDK, CLI, template, signing, local publisher trust, install, update/rollback, audit, developer documentation, and clean SDK package dry run implemented; public SDK release, public publisher identity/key distribution, and external preview remain
+**Status:** Local SDK, CLI, template, signing, local publisher trust, install, update/rollback, audit, security-extension capability/rule documentation, developer documentation, and clean SDK package dry run implemented; public SDK release, public publisher identity/key distribution, and external preview remain
 **Relative size:** XL
 **Depends on:** M7
 **Why it matters:** This is the milestone that answers "when can developers

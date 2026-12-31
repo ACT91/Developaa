@@ -23,8 +23,9 @@ resolved dependency versions with current npm/crates.io/PyPI/Packagist latest
 releases, checks resolved versions against OSV.dev on explicit actions, and compares direct
 registry-identified npm entries resolved in `package-lock.json`,
 `pnpm-lock.yaml`, or `yarn.lock` with local `node_modules` metadata on an
-explicit local action. It scans project text
-for credential patterns, previews source files, and runs local `.dap` plugins.
+explicit local action. It performs bounded local security scans (built-in
+credential/transport patterns plus rules from installed active security
+extensions), previews source files, and runs local `.dap` plugins.
 
 The review covers the repository at `0.1.0`, including:
 
@@ -49,6 +50,8 @@ The review covers the repository at `0.1.0`, including:
 - local export files, including API metadata and database result exports;
 - application logs and plugin audit records;
 - plugin packages, manifests, signatures, capability grants, and audit logs;
+- session-only security scan reports, including bounded extension finding
+  message/evidence text (not persisted to Sled or logs);
 - release artifacts, checksums, and provenance.
 
 ## Trust boundaries
@@ -90,6 +93,17 @@ any registered Tauri command. Therefore:
 - the local npm installed-state check accepts only a workspace ID, must stay
   within the canonical registered root, reject symlinks and platform reparse
   points, and enforce package, file, and byte caps with no network or writes;
+- `scan_project_security` accepts only a workspace ID, must run on the
+  registered canonical project root with the shared bounded collector (5,000
+  files, 1 MiB per file, depth 12, ignored dependency/build directories and
+  symlinks skipped), run the built-in pattern scan and each eligible installed
+  security extension independently, and keep the report session-only. A
+  compromised webview can invoke a scan without an extra UI confirmation; the
+  scan can read bounded local project source and pass the bounded file list and
+  listed-file reads only to active granted security extensions inside isolated
+  scan workers. Extension failures must stay per-source, findings must be
+  revalidated/attributed/deduplicated/capped at 500, and scan audit entries must
+  not contain payloads, source text, or findings;
 - a compromised webview can overwrite or delete credential-store entries for
   variables declared as secret in saved API metadata or password-bearing
   PostgreSQL/MySQL profiles declared in saved database metadata, just as it can
@@ -129,14 +143,18 @@ npm installed-state metadata check, environment inspection and fixed version
 probes, local listening ports, saved API collections/environment
 metadata/redacted history, saved database profile metadata/query history, and
 the desktop host's in-memory managed-service snapshot. It does not expose
-arbitrary file reads, source-file reads, command execution, secrets, API or
-database mutations/queries, service controls, mutations beyond registration and
-publication, or the Tauri command surface. A same-user process can still read
-the token and use the documented IPC methods. The task-oriented CLI is a client
-of this surface: it sends only read-only requests, never prints the token, and
-makes no network requests or engine writes; its `open` command resolves a
-workspace over read-only IPC and then launches the local OS file manager for the
-validated directory without a shell.
+arbitrary file reads, source-file reads, security scan execution or results,
+command execution, secrets, API or database mutations/queries, service controls,
+mutations beyond registration and publication, or the Tauri command surface. A
+same-user process can still read the token and use the documented IPC methods.
+The task-oriented CLI is a client of this surface: it sends only read-only
+requests, never prints the token, and makes no network requests or engine
+writes; its `open` command resolves a workspace over read-only IPC and then
+launches the local OS file manager for the validated directory without a shell.
+Its local `security scan` command resolves the workspace over IPC when reachable
+(or falls back to local Core storage to select it) and then runs the bounded
+scan on local files with local plugin/trust stores; no source contents cross
+the IPC socket.
 
 ### Project content
 
@@ -153,8 +171,19 @@ sensitive paths) and launches a detected VS Code-family CLI with fixed
 arguments or the OS file manager as fallback; if both launches fail, the
 frontend copies the absolute location to the clipboard. No project file is
 modified by diff or open-location actions. The
-security scan reads bounded text files but returns only rule, file, line, and a
-description, never the matched value.
+security scan collector reads bounded local text files (5,000 files, 1 MiB each,
+depth 12, ignoring symlinks and ignored dependency/build directories). Built-in
+findings return only rule, file, line, and description, never the matched value.
+Installed active security extensions are evaluated as independent sources; only
+those with a manifest `security.rules` contribution, all four granted security
+capabilities, enabled state, consistent saved grants, and accepted publisher
+trust run in a scan-mode worker. The worker receives the bounded scan file list,
+may lazily read only listed files with strict containment/text checks, and
+reports findings that are validated and attributed in both worker and parent,
+deduplicated by fingerprint, and capped at 500 with truncation/status reporting.
+Extension findings may contain bounded message/evidence text supplied by the
+granted extension; scan reports stay session-only (or CLI output), and scan
+audit entries contain only action, outcome, and bounded failure detail.
 
 Launching or restarting a project task is an explicit trust
 decision. It runs the project's code with the developer's privileges, exactly
@@ -271,22 +300,46 @@ or panics into audited capability failures. Successful handler responses are
 validated against `$defs.hostCallResponses`; missing required fields, unexpected
 fields, and wrong types fail the call, and `git.status.read` responses are
 sanitized to documented Git fields without `changedFileDetails`,
-`recentCommits`, or other project fields. Each invocation also has a 64-call
-host capability quota by default; excess calls fail before handler dispatch and
+`recentCommits`, or other project fields. Each normal invocation has a 64-call
+host capability quota by default (scan mode uses
+`min(files * 2 + 256, 20000)`); excess calls fail before handler dispatch and
 only the first excess call is audited. The router enforces the per-capability v1
-request payload schemas: read capabilities require an empty JSON object,
+request payload schemas: metadata read capabilities and
+`security.scan.context`/`security.files.list` require an empty JSON object,
 `notifications.create` accepts only bounded `title` and `message` strings with no
-unexpected fields, and manifest-only `ui.panel`/`ui.command` contributions cannot
-be host-called or registered as handlers.
+unexpected fields, `security.file.read` accepts only a bounded listed-file path,
+`security.findings.report` accepts at most 500 validated findings per call, and
+manifest-only `ui.panel`/`ui.command` contributions cannot be host-called or
+registered as handlers. A security contribution in the manifest (1-64 bounded
+rules, unique IDs, built-in IDs reserved) requires all four high-risk
+`security.*` capabilities; requesting any `security.*` capability without the
+contribution is rejected. In normal `run`, only `security.scan.context` is
+registered and returns `{ "active": false }`. In scan mode the router grants and
+registers only the four security handlers with 100 million fuel, a 30-second
+guest wall-clock timeout, a 60-second parent worker deadline, and at most 1,000
+finding events. `security.file.read` canonicalizes root and target, accepts only
+a file from the supplied scan list, and rejects symlinks, non-regular files,
+escapes/path mismatches, files over 1 MiB, NUL/binary content, invalid UTF-8, and
+responses over 1 MiB. Findings are validated in worker and parent (declared rule
+ID, listed relative file, line 1-10,000,000, column 1-10,000, non-empty message
+<=500 UTF-8 bytes, optional evidence <=240 UTF-8 bytes), deduplicated by
+fingerprint, attributed to declared host rule metadata and source ID, and capped
+at 500 in the report with truncation flagged.
 
 CLI and desktop plugin invocations run the runtime and handlers in a
 re-executed same-user worker process with bounded JSON/NDJSON protocol events
-and a 30-second default parent hard deadline. The parent validates every event,
-forwards notifications, and kills and waits for the worker on timeout,
-malformed/oversized/extra output, callback failure, or abnormal exit. A normal
-worker exits after its final event, terminating any handler thread still
-detached from a timed-out call; the parent waits for the worker to exit before
-appending the final `run` audit outcome. This is process containment, not an OS
+and a 30-second default parent hard deadline (60 seconds for scan mode). The
+parent validates every event, forwards notifications (outside scan mode), and
+kills and waits for the worker on timeout, malformed/oversized/extra output,
+callback failure, or abnormal exit. A normal worker exits after its final event,
+terminating any handler thread still detached from a timed-out call; the parent
+waits for the worker to exit before appending the final `run` or `scan` audit
+outcome. Each security source is evaluated independently; disabled and
+not-granted sources are reported as opt-outs, inactive rollback versions are not
+scan sources, and invalid packages/failed workers are per-source failures rather
+than whole-scan failures. Scan audit events contain only action, outcome, and a
+bounded failure detail, never payloads, file lists, source text, or findings.
+This is process containment, not an OS
 sandbox: a Wasmtime bug, a host-handler bug, or a slow host handler still shares
 the host user's privileges and filesystem/network reachability. An OS-level
 sandbox, individual live-process handler cancellation, and an external security
@@ -403,9 +456,11 @@ commit SHA, which is a supply-chain hardening opportunity.
    registry-identified package names only, and the confirmed OSV.dev advisory
    check, which sends registry-identified package names, versions, and
    ecosystems.
-2. The source viewer, per-file diff collection, and open-location action cannot
-   read or target outside a registered project root, sensitive files are denied
-   even inside it, and diff/open-location use fixed arguments without a shell.
+2. The source viewer, per-file diff collection, open-location action, and
+   security scan collection cannot read or target outside a registered project
+   root, sensitive files are denied to viewer/diff/open-location, scan
+   collection skips symlinks and ignored dependency/build directories within
+   its caps, and diff/open-location use fixed arguments without a shell.
 3. Exports write only new files outside application data and never overwrite
    existing files.
 4. Only tasks from a freshly discovered project catalog can be launched or
@@ -428,13 +483,21 @@ commit SHA, which is a supply-chain hardening opportunity.
    heartbeat, or socket failures.
 7. Plugin guests cannot reach ambient filesystem, network, environment, or
    process capabilities, and capability grants are checked on every call.
-8. Application logs and exports do not contain source contents, HTTP bodies,
+   Security extensions can receive bounded scan-listed source text only in
+   scan mode when their manifest declares a security rule contribution and all
+   four high-risk security capabilities are granted; normal `run` exposes only
+   an inactive scan context, and scan workers have their own fuel/timeout/call/
+   finding limits and validation.
+8. Application logs, audit logs, and exports do not contain source contents,
+   scan findings or evidence, HTTP bodies,
    database rows, service output, or unredacted credentials; opt-in persisted
    service logs stay off by default, redact credentials before writing, remain
    bounded, and cannot escape their directory or survive project removal. API
    secret values and database passwords stay in the OS credential store and are
    excluded from exports and history/error redaction; database result exports
-   exclude connection and query metadata.
+   exclude connection and query metadata. Security scan reports stay
+   session-only (or CLI output); built-in findings omit matched values and
+   extension findings contain only bounded validated message/evidence text.
 9. Release artifacts are attributable to a workflow and commit, checksums match
    the published assets, and the signed workflow fails closed.
 10. Dependency advisories are visible and exceptions are narrow and justified.
@@ -473,7 +536,11 @@ commit SHA, which is a supply-chain hardening opportunity.
     errors/URLs, `services` exposes only the desktop's recorded process metadata,
     and `open` only launches the platform file manager for an existing directory
     after IPC resolution without a shell. Plugin subcommands keep their local
-    lifecycle behavior and reject `--json`.
+    lifecycle behavior and reject `--json`. Local `security scan` resolves a
+    workspace over IPC when reachable or via local Core fallback when no engine
+    is running, then performs the shared bounded scan locally with local plugin
+    and trust stores; it does not expose source contents over IPC or write engine
+    data.
 17. Connector clients negotiate protocol versions and capabilities, check the
     engine's advertised methods before sending, preserve structured error data,
     retry only structured `rate_limited` errors within a bounded budget, enforce
@@ -551,11 +618,23 @@ unless the reviewer can show a higher-impact consequence:
 - `style-src 'unsafe-inline'` remains in the CSP;
 - plugin invocations run in a re-executed same-user worker process, not an OS
   sandbox; the per-call host-handler deadline bounds guest waiting, the host
-  caps capability calls at 64 per invocation by default, and the parent kills
-  and waits for the worker at a 30-second default hard deadline, but a
+  caps capability calls at 64 per normal invocation by default (scan mode uses
+  `min(files * 2 + 256, 20000)` calls, 100 million fuel, a 30-second guest
+  timeout, and at most 1,000 finding events), and the parent kills
+  and waits for the worker at a 30-second default hard deadline (60 seconds for
+  scan mode), but a
   timed-out handler may continue detached on its worker thread until the worker
   exits or is killed, and the worker has the same filesystem and network
   reachability as the host;
+- an active installed security extension with all four security capabilities
+  granted can read bounded text from files in the host-collected scan list
+  during an explicit scan, and its reported message/evidence text (bounded to
+  500/240 UTF-8 bytes) is shown in the session report; this is the documented
+  high-risk capability contract, while normal plugin runs and the desktop source
+  viewer are not exposed to plugins, disabled/not-granted sources are opt-outs,
+  failed/skipped/truncated sources are partial coverage, and a compromised
+  webview can trigger a scan for any registered workspace without an extra UI
+  confirmation;
 - no signed Windows or macOS release exists yet.
 
 ## Questions for the reviewer
@@ -582,7 +661,12 @@ unless the reviewer can show a higher-impact consequence:
    method? Can a connector misread negotiated versions or capabilities, retry
    beyond the bounded budget, or leak the runtime token through logs or errors?
 7. Can a malicious plugin package pass validation with a manifest/hash mismatch,
-   reach a capability it was not granted, or block the host indefinitely?
+   reach a capability it was not granted, or block the host indefinitely? Can a
+   security extension read outside the scan file list or canonical root, receive
+   source text in normal `run`, bypass rule/file/finding validation or the 500
+   finding cap, bypass scan-mode fuel/timeout/call/finding limits, inject
+   findings or audit/log content, or make a failed/skipped/truncated source
+   appear clean?
 8. Logs, history, or exports contain source contents, credentials, database rows,
    HTTP headers or bodies, or unredacted service output despite the redaction
    rules? Can opt-in persisted service logs write anything while disabled, escape
@@ -620,6 +704,13 @@ unless the reviewer can show a higher-impact consequence:
     bounds, return or persist response headers or bodies, echo the URL in
     errors, or present a single status snapshot as continuous monitoring or
     managed-service health?
+16. Can the security scan (desktop `scan_project_security`, project Security
+    tab, or local CLI `security scan`) be made to read outside the registered
+    root, follow symlinks, exceed the 5,000-file/1 MiB/depth-12/500-finding
+    bounds, persist findings or source evidence in Sled/logs/audit export, let a
+    non-security plugin run in scan mode, expose source files or findings to
+    connectors or IPC peers, or report a clean/complete result when a built-in or
+    extension source failed, was skipped, or was truncated?
 
 ## Out of scope
 

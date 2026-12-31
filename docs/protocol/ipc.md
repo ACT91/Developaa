@@ -347,8 +347,13 @@ bounds connect plus handshake at 25 seconds; an unsupported-version response is
 reported with the engine's advertised `supportedVersions`. Engine commands are
 read-only: they do not write engine data, contact the network, expose
 latest-release/advisory checks, invoke service lifecycle actions, mutate API or
-database state, trigger requests or queries, or read source files. Plugin
-lifecycle subcommands stay local to the plugin store and reject `--json`.
+database state, trigger requests or queries, or read source files over IPC.
+Local `plugin` lifecycle subcommands stay local to the plugin store and reject
+`--json`. Local `security scan <workspace>` supports text and `--json` output:
+it resolves the workspace through the read-only IPC surface when an engine is
+reachable and otherwise falls back to opening local Core storage; the bounded
+source scan itself is local, not an IPC method, and does not expose source
+contents to remote or connector clients.
 
 ## Connector behavior
 

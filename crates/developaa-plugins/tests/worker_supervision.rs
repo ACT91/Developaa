@@ -55,6 +55,7 @@ fn dummy_package() -> InstalledPackage {
             capabilities: vec![],
             files: BTreeMap::new(),
             ui: None,
+            security: None,
         },
         install_path: PathBuf::from("unused-install-path"),
         signature: None,

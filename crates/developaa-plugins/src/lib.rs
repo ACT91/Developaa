@@ -6,15 +6,24 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
+use developaa_security::{
+    valid_scan_path, validate_finding_input, validate_security_rules, SecurityFileContent,
+    SecurityFileList, SecurityFindingsReport, SecurityFindingsReportResponse,
+    SecurityRuleDefinition, SecurityScanContextResponse, MAX_REPORTED_FINDINGS_PER_CALL,
+    MAX_SCAN_FILES, MAX_SCAN_FILE_BYTES,
+};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 mod audit;
+mod security;
 mod signing;
 mod trust;
 mod worker;
 
 pub use audit::{append_audit_event, audit_log_path, read_audit_log, AuditEvent};
+pub use security::scan_security_extensions;
 pub use signing::{create_developer_key, sign_package, DeveloperKeyInfo, PluginSignature};
 pub use trust::{
     create_key_revocation_record, create_key_rotation_record, default_publisher_trust_store_path,
@@ -130,7 +139,25 @@ pub struct PluginManifest {
     pub files: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ui: Option<UiContribution>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub security: Option<SecurityContribution>,
 }
+
+/// Optional security contribution declared in a plugin manifest. Extensions
+/// that declare rules must request the full security capability set.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SecurityContribution {
+    pub rules: Vec<SecurityRuleDefinition>,
+}
+
+/// Capabilities required to run a security extension in scan mode.
+pub const SECURITY_CAPABILITIES: [&str; 4] = [
+    "security.scan.context",
+    "security.files.list",
+    "security.file.read",
+    "security.findings.report",
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -604,6 +631,23 @@ fn validate_manifest(manifest: &PluginManifest, archive_names: &BTreeSet<String>
             }
         }
     }
+    let requests_security = capabilities
+        .iter()
+        .any(|capability| capability.starts_with("security."));
+    if let Some(security) = &manifest.security {
+        validate_security_rules(&security.rules).map_err(PluginError::InvalidManifest)?;
+        for capability in SECURITY_CAPABILITIES {
+            if !capabilities.contains(capability) {
+                return Err(PluginError::InvalidManifest(format!(
+                    "security contribution requires the {capability} capability"
+                )));
+            }
+        }
+    } else if requests_security {
+        return Err(PluginError::InvalidManifest(
+            "security capabilities require a security contribution with rules".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -716,7 +760,14 @@ pub fn supported_capability(id: &str) -> bool {
 pub fn host_callable_capability(id: &str) -> bool {
     matches!(
         id,
-        "workspace.projects.read" | "diagnostics.read" | "git.status.read" | "notifications.create"
+        "workspace.projects.read"
+            | "diagnostics.read"
+            | "git.status.read"
+            | "notifications.create"
+            | "security.scan.context"
+            | "security.files.list"
+            | "security.file.read"
+            | "security.findings.report"
     )
 }
 
@@ -763,15 +814,71 @@ pub fn notification_content(payload: &serde_json::Value) -> Result<(&str, &str)>
     Ok((title, message))
 }
 
+/// Extract and validate the single relative `path` field of a
+/// `security.file.read` request.
+pub fn security_file_read_path(payload: &serde_json::Value) -> Result<String> {
+    let object = payload.as_object().ok_or_else(|| {
+        PluginError::InvalidCapabilityPayload(
+            "security.file.read expects a JSON object request".into(),
+        )
+    })?;
+    if let Some(field) = object.keys().find(|field| field.as_str() != "path") {
+        return Err(PluginError::InvalidCapabilityPayload(format!(
+            "security.file.read request has unexpected field: {field}"
+        )));
+    }
+    let path = object
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+        .filter(|path| valid_scan_path(path))
+        .ok_or_else(|| {
+            PluginError::InvalidCapabilityPayload(
+                "security.file.read path must be a bounded normalized relative path".into(),
+            )
+        })?;
+    Ok(path.to_string())
+}
+
+/// Parse and validate a `security.findings.report` request payload. The
+/// extension-specific rule catalog and allowed file list are validated by the
+/// scan handler before findings are emitted.
+pub fn security_findings_report(payload: &serde_json::Value) -> Result<SecurityFindingsReport> {
+    let report: SecurityFindingsReport =
+        serde_json::from_value(payload.clone()).map_err(|error| {
+            PluginError::InvalidCapabilityPayload(format!(
+                "security.findings.report request is invalid: {error}"
+            ))
+        })?;
+    if report.findings.len() > MAX_REPORTED_FINDINGS_PER_CALL {
+        return Err(PluginError::InvalidCapabilityPayload(format!(
+            "security.findings.report accepts at most {MAX_REPORTED_FINDINGS_PER_CALL} findings per call"
+        )));
+    }
+    for (index, finding) in report.findings.iter().enumerate() {
+        validate_finding_input(finding).map_err(|detail| {
+            PluginError::InvalidCapabilityPayload(format!(
+                "security.findings.report finding {index} is invalid: {detail}"
+            ))
+        })?;
+    }
+    Ok(report)
+}
+
 /// Validate the request payload for a callable v1 capability.
 ///
 /// Read capabilities accept only an empty JSON object. Notifications accept
-/// only a non-whitespace bounded `title` and bounded `message` string. The
-/// `ui.*` capabilities are manifest contributions and have no host-call request
-/// schema.
+/// only a non-whitespace bounded `title` and bounded `message` string. Security
+/// capabilities validate their bounded file and finding payloads here; scan
+/// context, allowed files, and rule catalog membership are enforced by the
+/// handlers. The `ui.*` capabilities are manifest contributions and have no
+/// host-call request schema.
 pub fn validate_capability_request(capability: &str, payload: &serde_json::Value) -> Result<()> {
     match capability {
-        "workspace.projects.read" | "diagnostics.read" | "git.status.read" => {
+        "workspace.projects.read"
+        | "diagnostics.read"
+        | "git.status.read"
+        | "security.scan.context"
+        | "security.files.list" => {
             if payload.as_object().is_some_and(|object| object.is_empty()) {
                 Ok(())
             } else {
@@ -781,6 +888,8 @@ pub fn validate_capability_request(capability: &str, payload: &serde_json::Value
             }
         }
         "notifications.create" => notification_content(payload).map(|_| ()),
+        "security.file.read" => security_file_read_path(payload).map(|_| ()),
+        "security.findings.report" => security_findings_report(payload).map(|_| ()),
         "ui.panel" | "ui.command" => Err(PluginError::InvalidCapabilityPayload(format!(
             "{capability} is a manifest UI contribution, not a host-call capability"
         ))),
@@ -1120,6 +1229,88 @@ fn validate_notification_response(response: &serde_json::Value) -> std::result::
     }
 }
 
+fn parse_security_response<T: DeserializeOwned>(
+    capability: &str,
+    response: &serde_json::Value,
+) -> std::result::Result<T, String> {
+    serde_json::from_value(response.clone())
+        .map_err(|error| format!("{capability} response is invalid: {error}"))
+}
+
+fn validate_security_scan_context_response(
+    response: &serde_json::Value,
+) -> std::result::Result<(), String> {
+    let parsed: SecurityScanContextResponse =
+        parse_security_response("security.scan.context", response)?;
+    if let Some(workspace_id) = &parsed.workspace_id {
+        if workspace_id.trim().is_empty() || workspace_id.len() > 160 {
+            return Err("security.scan.context workspaceId is invalid".into());
+        }
+    }
+    if let Some(workspace_name) = &parsed.workspace_name {
+        if workspace_name.trim().is_empty() || workspace_name.len() > 200 {
+            return Err("security.scan.context workspaceName is invalid".into());
+        }
+    }
+    if parsed.active && (parsed.workspace_id.is_none() || parsed.workspace_name.is_none()) {
+        return Err("active security.scan.context requires workspaceId and workspaceName".into());
+    }
+    Ok(())
+}
+
+fn validate_security_file_list_response(
+    response: &serde_json::Value,
+) -> std::result::Result<(), String> {
+    let parsed: SecurityFileList = parse_security_response("security.files.list", response)?;
+    if parsed.files.len() > MAX_SCAN_FILES {
+        return Err(format!(
+            "security.files.list exceeds the {MAX_SCAN_FILES} file limit"
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    for file in &parsed.files {
+        if !valid_scan_path(file) {
+            return Err(format!("security.files.list contains invalid path: {file}"));
+        }
+        if !seen.insert(file.as_str()) {
+            return Err(format!(
+                "security.files.list contains duplicate path: {file}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_security_file_read_response(
+    response: &serde_json::Value,
+) -> std::result::Result<(), String> {
+    let parsed: SecurityFileContent = parse_security_response("security.file.read", response)?;
+    if !valid_scan_path(&parsed.path) {
+        return Err("security.file.read path is invalid".into());
+    }
+    if parsed.content.len() > MAX_SCAN_FILE_BYTES as usize {
+        return Err("security.file.read content exceeds the 1 MB limit".into());
+    }
+    if parsed.bytes != parsed.content.len() {
+        return Err("security.file.read bytes must match content length".into());
+    }
+    if parsed.content.contains('\0') {
+        return Err("security.file.read content must be text".into());
+    }
+    Ok(())
+}
+
+fn validate_security_findings_report_response(
+    response: &serde_json::Value,
+) -> std::result::Result<(), String> {
+    let parsed: SecurityFindingsReportResponse =
+        parse_security_response("security.findings.report", response)?;
+    if parsed.accepted > MAX_REPORTED_FINDINGS_PER_CALL {
+        return Err("security.findings.report accepted count exceeds the request limit".into());
+    }
+    Ok(())
+}
+
 /// Validate a successful host-handler response for a callable v1 capability.
 ///
 /// Invalid handler responses become `HandlerFailed` errors and are audited as
@@ -1131,6 +1322,10 @@ pub fn validate_capability_response(capability: &str, response: &serde_json::Val
         "diagnostics.read" => validate_diagnostics_response(response),
         "git.status.read" => validate_git_status_response(response),
         "notifications.create" => validate_notification_response(response),
+        "security.scan.context" => validate_security_scan_context_response(response),
+        "security.files.list" => validate_security_file_list_response(response),
+        "security.file.read" => validate_security_file_read_response(response),
+        "security.findings.report" => validate_security_findings_report_response(response),
         "ui.panel" | "ui.command" => Err(format!(
             "{capability} is a manifest UI contribution with no host-call response"
         )),
@@ -3186,6 +3381,7 @@ mod tests {
                 .collect(),
             files: BTreeMap::new(),
             ui: None,
+            security: None,
         }
     }
 
@@ -3922,10 +4118,284 @@ mod tests {
             assert_eq!(entry.unix_mode(), Some(0o100644));
         }
     }
+
+    fn sample_security_rule(id: &str) -> SecurityRuleDefinition {
+        SecurityRuleDefinition {
+            id: id.into(),
+            title: "Example rule".into(),
+            category: developaa_security::SecurityCategory::Injection,
+            severity: developaa_security::SecuritySeverity::High,
+            description: "Detects an example pattern.".into(),
+            remediation: "Use a safe alternative.".into(),
+        }
+    }
+
+    fn manifest_with_security(capabilities: &[&str]) -> PluginManifest {
+        let mut manifest = manifest_with_capabilities("1.0.0", capabilities);
+        manifest.files.insert("plugin.wasm".into(), "0".repeat(64));
+        manifest.security = Some(SecurityContribution {
+            rules: vec![sample_security_rule("example-rule")],
+        });
+        manifest
+    }
+
+    #[test]
+    fn security_manifest_requires_all_security_capabilities_and_valid_rules() {
+        let archive = BTreeSet::from(["manifest.json".to_string(), "plugin.wasm".to_string()]);
+        assert!(
+            validate_manifest(&manifest_with_security(&SECURITY_CAPABILITIES), &archive).is_ok()
+        );
+
+        for omitted in SECURITY_CAPABILITIES {
+            let capabilities: Vec<&str> = SECURITY_CAPABILITIES
+                .iter()
+                .copied()
+                .filter(|capability| *capability != omitted)
+                .collect();
+            let error = validate_manifest(&manifest_with_security(&capabilities), &archive)
+                .expect_err("missing security capability must fail");
+            assert!(
+                error.to_string().contains(omitted),
+                "unexpected error: {error}"
+            );
+        }
+
+        let mut without_contribution = manifest_with_capabilities("1.0.0", &SECURITY_CAPABILITIES);
+        without_contribution
+            .files
+            .insert("plugin.wasm".into(), "0".repeat(64));
+        let error = validate_manifest(&without_contribution, &archive)
+            .expect_err("security capabilities without a contribution must fail");
+        assert!(
+            error.to_string().contains("security contribution"),
+            "{error}"
+        );
+
+        let mut empty_rules = manifest_with_security(&SECURITY_CAPABILITIES);
+        empty_rules.security.as_mut().unwrap().rules.clear();
+        assert!(validate_manifest(&empty_rules, &archive).is_err());
+
+        let mut duplicate_rules = manifest_with_security(&SECURITY_CAPABILITIES);
+        duplicate_rules
+            .security
+            .as_mut()
+            .unwrap()
+            .rules
+            .push(sample_security_rule("example-rule"));
+        assert!(validate_manifest(&duplicate_rules, &archive)
+            .unwrap_err()
+            .to_string()
+            .contains("duplicate security rule id"));
+
+        let mut builtin_rule = manifest_with_security(&SECURITY_CAPABILITIES);
+        builtin_rule.security.as_mut().unwrap().rules[0].id = "private-key".into();
+        assert!(validate_manifest(&builtin_rule, &archive)
+            .unwrap_err()
+            .to_string()
+            .contains("conflicts with a built-in rule"));
+
+        let mut unsafe_rule = manifest_with_security(&SECURITY_CAPABILITIES);
+        unsafe_rule.security.as_mut().unwrap().rules[0].id = "../Bad Rule".into();
+        assert!(validate_manifest(&unsafe_rule, &archive).is_err());
+
+        let mut empty_remediation = manifest_with_security(&SECURITY_CAPABILITIES);
+        empty_remediation.security.as_mut().unwrap().rules[0].remediation = " ".into();
+        assert!(validate_manifest(&empty_remediation, &archive).is_err());
+    }
+
+    #[test]
+    fn security_capability_requests_validate_paths_and_finding_bounds() {
+        for capability in [
+            "security.scan.context",
+            "security.files.list",
+            "security.file.read",
+            "security.findings.report",
+        ] {
+            assert!(supported_capability(capability));
+            assert!(host_callable_capability(capability));
+        }
+        assert!(
+            validate_capability_request("security.scan.context", &serde_json::json!({})).is_ok()
+        );
+        assert!(
+            validate_capability_request("security.scan.context", &serde_json::json!({"x":1}))
+                .is_err()
+        );
+        assert!(validate_capability_request("security.files.list", &serde_json::json!({})).is_ok());
+        assert!(
+            validate_capability_request("security.files.list", &serde_json::json!([])).is_err()
+        );
+
+        assert!(validate_capability_request(
+            "security.file.read",
+            &serde_json::json!({"path": "src/app.tsx"})
+        )
+        .is_ok());
+        for invalid in [
+            serde_json::json!({"path": "../outside"}),
+            serde_json::json!({"path": "C:/outside"}),
+            serde_json::json!({"path": "src\\app.tsx"}),
+            serde_json::json!({"path": "src/app.tsx", "extra": true}),
+            serde_json::json!({}),
+            serde_json::json!({"path": 7}),
+        ] {
+            assert!(
+                validate_capability_request("security.file.read", &invalid).is_err(),
+                "expected invalid file read request: {invalid}"
+            );
+        }
+
+        let valid_finding = serde_json::json!({
+            "rule": "example-rule",
+            "file": "src/app.tsx",
+            "line": 3,
+            "column": 5,
+            "message": "Unsafe sink",
+            "evidence": "<div dangerouslySetInnerHTML={...} />"
+        });
+        assert!(validate_capability_request(
+            "security.findings.report",
+            &serde_json::json!({"findings": [], "truncated": false})
+        )
+        .is_ok());
+        assert!(validate_capability_request(
+            "security.findings.report",
+            &serde_json::json!({"findings": [valid_finding.clone()]})
+        )
+        .is_ok());
+
+        let too_many = (0..=MAX_REPORTED_FINDINGS_PER_CALL)
+            .map(|index| {
+                let mut finding = valid_finding.clone();
+                finding["line"] = serde_json::json!(index + 1);
+                finding
+            })
+            .collect::<Vec<_>>();
+        assert!(validate_capability_request(
+            "security.findings.report",
+            &serde_json::json!({"findings": too_many})
+        )
+        .is_err());
+
+        for invalid in [
+            serde_json::json!({"findings": [valid_finding.clone()], "extra": true}),
+            serde_json::json!({"findings": [{"rule": "example-rule"}]}),
+            serde_json::json!({"findings": [valid_finding.clone()], "truncated": "yes"}),
+        ] {
+            assert!(validate_capability_request("security.findings.report", &invalid).is_err());
+        }
+
+        let mut bad_field = valid_finding.clone();
+        bad_field["line"] = serde_json::json!(0);
+        assert!(validate_capability_request(
+            "security.findings.report",
+            &serde_json::json!({"findings": [bad_field]})
+        )
+        .is_err());
+        let mut bad_evidence = valid_finding.clone();
+        bad_evidence["evidence"] =
+            serde_json::json!("x".repeat(developaa_security::MAX_FINDING_EVIDENCE_BYTES + 1));
+        assert!(validate_capability_request(
+            "security.findings.report",
+            &serde_json::json!({"findings": [bad_evidence]})
+        )
+        .is_err());
+        let mut bad_file = valid_finding;
+        bad_file["file"] = serde_json::json!("/absolute");
+        assert!(validate_capability_request(
+            "security.findings.report",
+            &serde_json::json!({"findings": [bad_file]})
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn security_capability_responses_enforce_shapes_and_bounds() {
+        assert!(validate_capability_response(
+            "security.scan.context",
+            &serde_json::json!({"active": false})
+        )
+        .is_ok());
+        assert!(validate_capability_response(
+            "security.scan.context",
+            &serde_json::json!({
+                "active": true,
+                "workspaceId": "ws-1",
+                "workspaceName": "Example"
+            })
+        )
+        .is_ok());
+        assert!(validate_capability_response(
+            "security.scan.context",
+            &serde_json::json!({"active": true})
+        )
+        .is_err());
+        assert!(validate_capability_response(
+            "security.scan.context",
+            &serde_json::json!({"active": false, "extra": true})
+        )
+        .is_err());
+
+        assert!(validate_capability_response(
+            "security.files.list",
+            &serde_json::json!({"files": ["a.ts", "src/b.tsx"], "truncated": false})
+        )
+        .is_ok());
+        assert!(validate_capability_response(
+            "security.files.list",
+            &serde_json::json!({"files": ["a.ts", "a.ts"], "truncated": false})
+        )
+        .is_err());
+        assert!(validate_capability_response(
+            "security.files.list",
+            &serde_json::json!({"files": ["../a.ts"], "truncated": false})
+        )
+        .is_err());
+
+        assert!(validate_capability_response(
+            "security.file.read",
+            &serde_json::json!({"path": "src/a.ts", "content": "hello", "bytes": 5})
+        )
+        .is_ok());
+        for invalid in [
+            serde_json::json!({"path": "src/a.ts", "content": "hello", "bytes": 4}),
+            serde_json::json!({"path": "src/a.ts", "content": "a\u{0}b", "bytes": 3}),
+            serde_json::json!({"path": "src/a.ts", "content": "x".repeat(MAX_SCAN_FILE_BYTES as usize + 1), "bytes": MAX_SCAN_FILE_BYTES as usize + 1}),
+            serde_json::json!({"path": "/abs", "content": "x", "bytes": 1}),
+            serde_json::json!({"path": "src/a.ts", "content": "x", "bytes": 1, "extra": true}),
+        ] {
+            assert!(
+                validate_capability_response("security.file.read", &invalid).is_err(),
+                "expected invalid file read response"
+            );
+        }
+
+        assert!(validate_capability_response(
+            "security.findings.report",
+            &serde_json::json!({"accepted": MAX_REPORTED_FINDINGS_PER_CALL})
+        )
+        .is_ok());
+        assert!(validate_capability_response(
+            "security.findings.report",
+            &serde_json::json!({"accepted": MAX_REPORTED_FINDINGS_PER_CALL + 1})
+        )
+        .is_err());
+        assert!(validate_capability_response(
+            "security.findings.report",
+            &serde_json::json!({"accepted": 1, "extra": true})
+        )
+        .is_err());
+        assert!(validate_capability_response("ui.panel", &serde_json::json!({})).is_err());
+        assert!(
+            validate_capability_response("unknown.capability", &serde_json::json!({})).is_err()
+        );
+    }
 }
 pub mod runtime;
 pub use runtime::WasmPluginHost;
 pub use worker::{
-    invoke_installed_isolated, invoke_installed_isolated_with_options, is_plugin_worker_process,
-    run_plugin_worker, IsolatedWorkerOptions, PluginPayloads, DEFAULT_WORKER_TIMEOUT,
+    invoke_installed_isolated, invoke_installed_isolated_with_options, invoke_installed_scan,
+    invoke_installed_scan_with_options, is_plugin_worker_process, run_plugin_worker,
+    IsolatedScanOutcome, IsolatedWorkerOptions, PluginPayloads, DEFAULT_SCAN_WORKER_TIMEOUT,
+    DEFAULT_WORKER_TIMEOUT,
 };

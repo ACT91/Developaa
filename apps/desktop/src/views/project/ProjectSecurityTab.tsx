@@ -1,49 +1,84 @@
+import { CircleAlert, FileWarning } from "lucide-react";
 import { useState } from "react";
 
 import { Panel } from "../../components/Panel";
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
-import type { SecurityFinding } from "../../lib/types";
+import { cn } from "../../lib/utils";
+import type {
+  SecurityScanReport,
+  SecuritySeverity,
+  SecuritySourceStatus,
+} from "../../lib/types";
 import { useDevelopaa } from "../../state/DevelopaaProvider";
 
 interface Props {
   projectId: string;
 }
 
+const SOURCE_STATUS_TONE: Record<SecuritySourceStatus, string> = {
+  ran: "text-success",
+  disabled: "text-muted-foreground",
+  "not-granted": "text-muted-foreground",
+  failed: "text-destructive",
+  skipped: "text-warning",
+};
+
+function hasCoverageGap(report: SecurityScanReport) {
+  return (
+    report.truncated ||
+    report.sources.some(
+      (source) => source.status === "failed" || source.status === "skipped"
+    )
+  );
+}
+
+function severityVariant(
+  severity: SecuritySeverity
+): "destructive" | "warning" | "info" {
+  if (severity === "critical" || severity === "high") return "destructive";
+  if (severity === "medium") return "warning";
+  return "info";
+}
+
 export function ProjectSecurityTab({ projectId }: Props) {
   const { api } = useDevelopaa();
-  const [findings, setFindings] = useState<SecurityFinding[] | null>(null);
+  const [report, setReport] = useState<SecurityScanReport | null>(null);
+  const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const scan = async () => {
     try {
       setError(null);
-      setFindings(await api!.scanProjectSecurity(projectId));
+      setScanning(true);
+      setReport(await api!.scanProjectSecurity(projectId));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setScanning(false);
     }
   };
 
-  const severityVariant = (s: string) => {
-    if (s === "critical" || s === "high") return "destructive" as const;
-    if (s === "medium" || s === "moderate") return "warning" as const;
-    return "info" as const;
-  };
+  const partial = report ? hasCoverageGap(report) : false;
 
   return (
     <Panel
       title="Local security scan"
-      meta={findings ? `${findings.length} findings` : "Manual scan"}
+      meta={
+        report
+          ? `${report.findings.length} findings · ${report.scannedFiles} files`
+          : "Not scanned"
+      }
       flush
     >
       <div className="flex items-center justify-between gap-4 border-b border-line px-3 py-2">
         <p className="text-[10px] text-muted-foreground">
-          Checks bounded local text files for likely hard-coded credentials and
-          weak TLS settings. Secret values are never shown.
+          Built-in credential and TLS checks plus installed security extensions.
+          Built-in secret matches stay hidden.
         </p>
-        <Button size="sm" onClick={() => void scan()}>
-          Scan project
+        <Button size="sm" onClick={() => void scan()} disabled={scanning}>
+          {scanning ? "Scanning…" : "Scan project"}
         </Button>
       </div>
 
@@ -53,31 +88,80 @@ export function ProjectSecurityTab({ projectId }: Props) {
         </Alert>
       ) : null}
 
-      {findings == null ? (
+      {report == null ? (
         <p className="p-4 text-[11px] text-muted-foreground">
-          Run a scan to check local project files.
-        </p>
-      ) : findings.length === 0 ? (
-        <p className="p-4 text-[11px] text-success">
-          No matching patterns found in the scanned files.
+          Not scanned in this session.
         </p>
       ) : (
-        <div className="divide-y divide-line">
-          {findings.map((finding, index) => (
-            <div
-              key={`${finding.file}:${finding.line}:${index}`}
-              className="flex flex-wrap items-center gap-2 px-3 py-2 text-[10px]"
+        <>
+          <div className="flex flex-wrap gap-x-3 gap-y-1 border-b border-line px-3 py-2 text-[9.5px] text-muted-foreground">
+            {report.sources.map((source) => (
+              <span key={source.id} className="inline-flex items-center gap-1">
+                <span className={cn("font-medium", SOURCE_STATUS_TONE[source.status])}>
+                  {source.status}
+                </span>
+                <span>{source.name}</span>
+                <span className="text-faint">({source.findings})</span>
+              </span>
+            ))}
+            {report.truncated ? (
+              <span className="text-warning">results truncated</span>
+            ) : null}
+          </div>
+          {report.findings.length === 0 ? (
+            <p
+              className={cn(
+                "p-4 text-[11px]",
+                partial ? "text-warning" : "text-success"
+              )}
             >
-              <Badge variant={severityVariant(finding.severity)}>
-                {finding.severity}
-              </Badge>
-              <span className="min-w-0 flex-1">{finding.message}</span>
-              <code className="ml-auto max-w-[45%] truncate text-muted-foreground">
-                {finding.file}:{finding.line}
-              </code>
+              {partial
+                ? "No findings reported, but a source failed, was skipped, or scan limits were reached."
+                : "No findings in the scanned files."}
+            </p>
+          ) : (
+            <div className="divide-y divide-line">
+              {report.findings.map((finding) => (
+                <div
+                  key={finding.fingerprint}
+                  className="flex items-start gap-2.5 px-3 py-2 text-[10px]"
+                >
+                  {finding.severity === "low" ? (
+                    <CircleAlert size={13} className="mt-0.5 shrink-0 text-info" />
+                  ) : (
+                    <FileWarning size={13} className="mt-0.5 shrink-0 text-warning" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant={severityVariant(finding.severity)}>
+                        {finding.severity}
+                      </Badge>
+                      <span className="font-medium">{finding.title}</span>
+                      <span className="min-w-0 flex-1">{finding.message}</span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-[9.5px] text-muted-foreground">
+                      <code className="font-mono">
+                        {finding.file}:{finding.line}:{finding.column}
+                      </code>
+                      <span className="font-mono text-faint">{finding.rule}</span>
+                      <span className="text-faint">{finding.source}</span>
+                    </div>
+                    {finding.evidence ? (
+                      <code className="mt-1 block whitespace-pre-wrap break-all rounded border border-line bg-raised px-1.5 py-1 font-mono text-[9.5px] text-muted-foreground">
+                        {finding.evidence}
+                      </code>
+                    ) : null}
+                    {finding.remediation ? (
+                      <p className="mt-1 text-[9.5px] text-muted-foreground">
+                        {finding.remediation}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
+          )}
+        </>
       )}
     </Panel>
   );

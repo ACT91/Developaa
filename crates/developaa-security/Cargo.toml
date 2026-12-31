@@ -1,0 +1,13 @@
+[package]
+name = "developaa-security"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared local security scan models, bounds, built-in scanner, and report assembly"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3.10"

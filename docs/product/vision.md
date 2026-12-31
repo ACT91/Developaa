@@ -206,20 +206,28 @@ in the IDE or terminal. Source files are not indexed for search.
 
 ### Step 7 — Inspect security problems
 
-A local pattern scan checks bounded project text files for private key blocks,
-likely credential assignments, cloud credential markers, and disabled TLS
-verification. Findings identify rule, file, and line without showing the matched
-value.
+A local unified scan checks bounded project text files with built-in rules for
+private key blocks, likely credential assignments, cloud credential markers, and
+disabled TLS verification, and with installed active security extensions such as
+the first-party XSS pattern plugin. Findings identify source, rule, file, line,
+severity, message, remediation, and optional bounded evidence. Built-in findings
+never show the matched secret value; extension findings contain only bounded
+message/evidence text reported by that extension.
 
-**Current:** available as a limited pattern scan. The resolved dependency
-inventory can be exported as a CycloneDX 1.5 SBOM, direct resolved versions can
-be compared with current npm, crates.io, PyPI, and Packagist latest releases,
-and registry-identified entries can be checked against OSV.dev, each on an
-explicit, confirmed action. Direct registry-identified npm entries resolved in
-`package-lock.json`, `pnpm-lock.yaml`, or `yarn.lock` can also be checked against
-local `node_modules` metadata on an explicit local action with no network
-access. Package reachability analysis and broader advisory intelligence are
-planned.
+**Current:** available as a bounded local scan, not a full security audit. The
+security report shows per-source status (`ran`, `disabled`, `not-granted`,
+`failed`, `skipped`), rule metadata, file/truncation limits, and partial
+coverage when a source fails, is skipped, or is truncated; disabled and
+not-granted sources are opt-outs. The desktop Security view/project Security tab
+and `developaa security scan <workspace>` share the same report. The resolved
+dependency inventory can be exported as a CycloneDX 1.5 SBOM, direct resolved
+versions can be compared with current npm, crates.io, PyPI, and Packagist latest
+releases, and registry-identified entries can be checked against OSV.dev, each
+on an explicit, confirmed action. Direct registry-identified npm entries
+resolved in `package-lock.json`, `pnpm-lock.yaml`, or `yarn.lock` can also be
+checked against local `node_modules` metadata on an explicit local action with
+no network access. Package reachability analysis and broader advisory
+intelligence are planned.
 
 ## 5. Capability areas
 
@@ -234,10 +242,10 @@ planned.
 | API Inspector | Available | HTTP/HTTPS requests, collections, environments, keyring secrets, redacted history, import/export |
 | Database Inspector | Available | Keyring-backed PostgreSQL and MySQL profiles, path-based read-only SQLite profiles, schema tree, bounded history, read-only queries with explicit cancellation, CSV/JSON result export |
 | Git Workspace | Partial | Branch, upstream, file states, a bounded commit sample, read-only staged/unstaged/untracked diffs with binary/truncation indicators, and open-in-editor at validated project locations; the Git tab is inspection-only, so staging, committing, and branch switching remain in the IDE |
-| Security Inspection | Partial | Local pattern scan only; advisory lookup is a separate dependency action; broader advisory intelligence is planned |
-| Extension Platform | Planned | Plugin host, SDK, permissions, signing, sandbox, marketplace |
+| Security Inspection | Partial | Unified bounded local scan with built-in credential/TLS rules plus installed active security extensions (including five XSS rules from `security-xss`), host-validated/attributed findings, per-source status and partial-coverage reporting, desktop/CLI shared report, and 500-finding cap; advisory lookup is a separate dependency action; broader advisory intelligence is planned |
+| Extension Platform | Partial | Local Wasmtime host, Rust SDK, plugin CLI/template, permissions, local signing/publisher trust, worker containment, three internal plugins, security rule/capability scan contribution, and unified findings; public registry, marketplace, public publisher identity, and OS sandbox remain planned |
 | AI Integration | Planned | No provider or context assembly surface |
-| CLI | Available (read-only) | Read-only engine commands (`status`, `projects`, `project`, `diagnostics`, `dependencies`, `ports`, `environment`, `api`, `database`, `services`, `doctor`) over authenticated local IPC with JSON output and stable exit codes, plus local OS file-manager `open` after read-only workspace resolution and local plugin lifecycle commands; requires a running desktop or headless engine; no API/database mutations or query execution, service controls, network dependency checks, or source viewing; `ports` omits desktop managed-service annotations and `services` is empty on a headless engine |
+| CLI | Available (read-only) | Read-only engine commands (`status`, `projects`, `project`, `diagnostics`, `dependencies`, `ports`, `environment`, `api`, `database`, `services`, `doctor`) over authenticated local IPC with JSON output and stable exit codes, plus local OS file-manager `open` after read-only workspace resolution, local plugin lifecycle commands, and local `security scan <workspace>` (workspace resolution via IPC when reachable, else local Core fallback; text/`--json`); no API/database mutations or query execution, service controls, network dependency checks, or source viewing; `ports` omits desktop managed-service annotations and `services` is empty on a headless engine |
 | Additional IDE connectors | Available | JetBrains (IntelliJ Platform 2024.3+) and Neovim (0.10+) metadata connectors |
 
 ### 5.1 Project intelligence
@@ -389,9 +397,18 @@ Writes and migrations are outside the current boundary.
 
 ### 5.6 Security inspection
 
-The current scanner is a local pattern scan. It is useful for catching obvious
-credential material and disabled TLS verification, and it must not be presented
-as a full audit.
+The current scanner is a bounded local unified scan. Built-in rules catch
+private key blocks, likely credential assignments, cloud credential markers, and
+disabled TLS verification without returning matched values. Installed active
+extensions that declare a `security.rules` contribution and all four granted
+`security.*` capabilities run in isolated scan mode over the same bounded file
+list; the first-party `security-xss` plugin adds five XSS rules. The host
+validates and attributes findings, deduplicates by fingerprint, caps the report
+at 500 findings, and reports per-source status and truncation. Findings may
+carry bounded extension-supplied message/evidence text and stay in the session
+report (or CLI output); scan audit entries record only outcome and bounded error
+detail, never payloads or findings. The scan is useful for common local issues
+and must not be presented as a full audit.
 
 Dependency inventory, local npm installed-state metadata checking, CycloneDX
 SBOM export, explicit npm/crates.io/PyPI/Packagist latest-release comparison, and
@@ -463,19 +480,26 @@ dependency-aware impact analysis are future work.
 
 The repository now includes a local Wasmtime plugin host, Rust SDK crate,
 plugin CLI and template, local installation UI, worker-process containment for
-CLI/desktop plugin invocations, and two internal WASM plugins. The runtime
-applies fuel and memory limits, validates v1 request and response schemas
-(sanitizing `git.status.read` responses to documented Git fields), and routes
-only individually granted capabilities. Local signing, per-plugin signer
-pinning, a separate explicit local publisher trust store with offline
-root/rotation/revocation evaluation, update/rollback, and an audit log exist.
-Each CLI/desktop invocation re-executes the host executable in hidden worker
-mode over a bounded JSON/NDJSON protocol with a 30-second default hard parent
-deadline that kills and waits for the worker; the worker exits after its final
-event, terminating detached handler threads. This is same-user process
-containment, not an OS sandbox. Public publisher identity verification,
-registry key distribution, an OS-level sandbox, individual live-process handler
-cancellation, and an external security review remain gates.
+CLI/desktop plugin invocations, a unified security scan with extension
+contribution/capability support, and three internal WASM plugins
+(`workspace-overview`, `git-hygiene`, and `security-xss`). The runtime applies
+fuel and memory limits, validates v1 request and response schemas (sanitizing
+`git.status.read` responses to documented Git fields), and routes only
+individually granted capabilities. Security extensions declare rules plus all
+four high-risk `security.*` capabilities; scan mode uses its own limits (100
+million fuel, 30-second guest timeout, 60-second worker deadline, file-count
+based call quota capped at 20,000, 1,000 finding events), grants only those
+capabilities, and exposes only the bounded scan file list and strict reads of
+listed files. Local signing, per-plugin signer pinning, a separate explicit
+local publisher trust store with offline root/rotation/revocation evaluation,
+update/rollback, and an audit log exist. Each CLI/desktop invocation re-executes
+the host executable in hidden worker mode over a bounded JSON/NDJSON protocol
+with a 30-second default hard parent deadline (60 seconds for scans) that kills
+and waits for the worker; the worker exits after its final event, terminating
+detached handler threads. This is same-user process containment, not an OS
+sandbox. Public publisher identity verification, registry key distribution, an
+OS-level sandbox, individual live-process handler cancellation, and an external
+security review remain gates.
 
 The external Developer Preview must pass before marketplace work begins. See
 [the plugin architecture](../architecture/plugins.md) for the implementation
@@ -503,7 +527,10 @@ managed-service snapshot subset is available over authenticated local IPC to the
 CLI, while source viewing, network checks, service lifecycle controls, HTTP
 requests, and database queries remain desktop-only. The CLI `open` command
 resolves a registered workspace over read-only IPC and then launches the local
-OS file manager for the validated folder.
+OS file manager for the validated folder. Local `security scan` resolves the
+workspace over IPC when reachable and otherwise falls back to local Core
+storage; the scan itself runs locally with the shared security crate and plugin
+stores, not through an IPC method.
 
 ## 9. Surfaces
 
@@ -512,10 +539,10 @@ OS file manager for the validated folder.
 | Desktop | Available | Primary local workspace and all current tool surfaces |
 | VS Code connector | Available | Metadata-only project registration and collection |
 | Headless daemon | Available | Engine without the desktop window |
-| Task-oriented CLI | Available (read-only) | Scriptable local status, diagnostics, dependencies, ports, environment, saved API/database metadata, services, `open`, and doctor over authenticated local IPC; requires a running engine; plugin lifecycle commands remain local |
+| Task-oriented CLI | Available (read-only) | Scriptable local status, diagnostics, dependencies, ports, environment, saved API/database metadata, services, `open`, and doctor over authenticated local IPC; requires a running engine for engine commands; local plugin lifecycle and `security scan` commands (scan resolves workspace via IPC or local Core fallback) |
 | JetBrains connector | Available | Metadata-only project registration and collection for IntelliJ Platform 2024.3+ |
 | Neovim connector | Available | Metadata-only project registration and collection for Neovim 0.10+ |
-| Plugin platform | Planned | Third-party capabilities behind a permissioned host |
+| Plugin platform | Partial | Local permissioned Wasmtime host, SDK, CLI/UI, signing/trust, worker containment, three internal plugins, and unified security scan contribution; public registry/marketplace planned |
 
 ## 10. Local-first and privacy
 
@@ -550,7 +577,16 @@ OS file manager for the validated folder.
   passwords live in the operating system credential store; profile metadata and
   bounded query history are local engine data, while schema snapshots and query
   result rows are session-scoped.
-- Security findings never include the matched secret value.
+- Built-in security findings never include the matched secret value. Extension
+  security findings include only host-validated bounded message/evidence text
+  reported by the granted extension, are attributed to declared rule metadata,
+  and stay in the session report/CLI output; the plugin audit log records only
+  scan outcome and bounded failure detail, never payloads, source text, or
+  findings. Security scans read bounded local files on explicit action: up to
+  5,000 files at most 1 MiB each, depth 12, skipping symlinks and ignored
+  dependency/build directories. Only an active extension with all four security
+  capabilities granted receives scan-listed file contents, inside its isolated
+  scan worker; the desktop source viewer is not exposed to plugins.
 - Sled data and persisted service logs are not encrypted at rest. Rely on OS
   full-disk encryption for physical threat models. Developaa is not a sandbox.
 
@@ -578,8 +614,9 @@ No dates or delivery commitments are implied.
    start/stop/restart controls are implemented. Service history and remaining
    cross-tool depth are ongoing; additional database features are not
    committed.
-5. **Extension platform.** Plugin host, SDK, signed local installation, and a
-   reviewed marketplace.
+5. **Extension platform.** Local plugin host, SDK, signed local installation,
+   worker containment, and security-scan extensions are implemented; a reviewed
+   public marketplace and registry remain planned.
 6. **Deeper intelligence.** Dependency advisory context, trend history, and
    explicit AI context assembly.
 
@@ -600,26 +637,35 @@ The desktop application, Rust engine, read-only task-oriented CLI, VS Code,
 JetBrains, and Neovim connectors, project intelligence, developer tool views,
 plugin host, local Rust SDK, plugin CLI, template, worker-process containment
 for CLI/desktop plugin invocations, in-process adversarial runtime fixtures,
-scripted-worker supervision tests, and two internal plugins are implemented.
-The read-only CLI covers engine status,
-projects, project details, diagnostics, dependency inventory plus the local npm
-installed-state check, ports, environment inspection, saved API/database
-metadata with redacted history, desktop managed-service listing, local
-file-manager `open`, and doctor with JSON output and stable exit codes;
+scripted-worker supervision tests, the unified local security scan with
+extension rules, and three internal plugins (`workspace-overview`,
+`git-hygiene`, `security-xss`) are implemented. The read-only CLI covers engine
+status, projects, project details, diagnostics, dependency inventory plus the
+local npm installed-state check, ports, environment inspection, saved
+API/database metadata with redacted history, desktop managed-service listing,
+local file-manager `open`, and doctor with JSON output and stable exit codes;
 API/database mutations and query execution, service controls, source viewing,
-and network dependency checks remain desktop-only. The host supports local
+and network dependency checks remain desktop-only. Local `security scan`
+resolves the workspace via IPC when an engine is reachable and otherwise uses
+local Core storage to run the shared bounded scan; desktop Security view/project
+Security tab and CLI share the unified report shape. The host supports local
 package installation, execution, local signing, update/rollback, a lifecycle
 audit log, a guest wall-clock timeout, a two-second per-call host-handler
 deadline with audited timeout and panic failures, request/response schema
 validation with Git response sanitization, same-user worker-process containment
-with a 30-second default parent hard deadline, and in-process adversarial
-runtime tests. The host also supports explicit local publisher trust roots and
-offline-verified rotation/revocation records in a separate local store, shown in
-the CLI and desktop. The external Developer Preview is not ready: public
-publisher identity and registry key distribution, an OS-level sandbox beyond
-same-user worker process containment, individual live-process handler
-cancellation, external security review, and a preview with non-contributor
-developers remain. Marketplace work is gated on that preview.
+with a 30-second default parent hard deadline (60 seconds for scan mode), and
+in-process adversarial runtime tests. Security extensions declare a
+`security.rules` contribution and all four high-risk capabilities, run in
+scan mode with separate fuel/timeout/call/finding limits, and can read only
+bounded host-listed files; reports mark failed/skipped/truncated sources as
+partial coverage and disabled/not-granted sources as opt-outs. The host also
+supports explicit local publisher trust roots and offline-verified
+rotation/revocation records in a separate local store, shown in the CLI and
+desktop. The external Developer Preview is not ready: public publisher identity
+and registry key distribution, an OS-level sandbox beyond same-user worker
+process containment, individual live-process handler cancellation, external
+security review, and a preview with non-contributor developers remain.
+Marketplace work is gated on that preview.
 
 There is no demo mode, sample workspace, or fabricated project data. A first-run
 guide explains the local boundary, registers a real folder, and points to the

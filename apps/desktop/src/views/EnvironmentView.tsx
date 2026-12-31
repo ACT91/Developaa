@@ -75,7 +75,7 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
           variant="page"
           icon={FolderTree}
           title="No workspaces registered"
-          description="Open a project with a Developaa IDE connector. Environment inspection reads manifests and probes local toolchains for each registered workspace."
+          description="Register a workspace to inspect its toolchains, manifests, and tasks."
         />
       </div>
     );
@@ -101,8 +101,8 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
             Development environment
           </h1>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
-            Toolchains, manifests, and runnable tasks for a registered
-            workspace. Inspection runs on this machine.
+            Toolchains, manifests, and tasks for one workspace. Inspection runs
+            locally.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -249,10 +249,8 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
           >
             {tasks.length === 0 ? (
               <p className="p-4 text-[11px] text-muted-foreground">
-                No runnable tasks were found. Developaa discovers tasks from
-                package.json (using the detected npm, pnpm, Yarn, or Bun
-                package manager), Cargo.toml, go.mod, Makefile, and
-                composer.json at the project root.
+                No runnable tasks found in package.json, Cargo.toml, go.mod,
+                Makefile, or composer.json at the project root.
               </p>
             ) : (
               <Table>
@@ -331,11 +329,9 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
           </Panel>
 
           <Panel title="Inspection boundary" flush>
-            <p className="p-3 text-[10.5px] leading-relaxed text-muted-foreground">
-              Developaa probes installed executables with their version flags
-              and reads manifest metadata from the registered project root. It
-              does not read environment files, credentials, or source contents
-              during environment inspection.
+            <p className="p-3 text-[10.5px] text-muted-foreground">
+              Probes tool versions and reads manifest metadata. Environment
+              files, credentials, and source contents are not read.
             </p>
           </Panel>
         </div>
@@ -436,11 +432,10 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
             </Table>
           </div>
         )}
-        <p className="border-t border-line p-3 text-[10px] leading-relaxed text-faint">
-          Listeners are read from the local operating system. A workspace is
-          shown only when the listening process ID matches a process started by
-          Developaa in this session; child processes launched by a script may
-          have a different PID.
+        <p className="border-t border-line p-3 text-[10px] text-faint">
+          Listeners come from the local OS. A workspace is shown only when the
+          PID matches a process started by Developaa this session; child
+          processes may have a different PID.
         </p>
       </Panel>
     </div>

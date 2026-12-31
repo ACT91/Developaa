@@ -50,7 +50,7 @@ model.
 | `preview_logs` | none | Reads the newest log, caps at 50 MB, takes a 256 KiB tail, redacts credential patterns, stores a one-time snapshot. Managed-service output is excluded. | `log_export_tests` |
 | `export_logs` | destination, snapshot ID | Requires the preview snapshot; writes only a new file outside the log directory; never overwrites; saves exactly the reviewed bytes. | `log_export_tests` |
 | `discard_log_export_preview` | snapshot ID | Clears the one-time preview. | `log_export_tests` |
-| `scan_project_security` | `workspace_id` | Reads bounded text files under the root; skips symlinks and build/dependency directories; returns rule, file, line, message, never the matched value; caps findings. | `source_tests`; scan tests |
+| `scan_project_security` | `workspace_id` | Canonicalizes the registered root and collects at most 5,000 files (1 MiB each, depth 12), skipping symlinks, ignored dependency/build directories (`.git`, `.hg`, `.svn`, `node_modules`, `target`, `dist`, `build`, `vendor`, `.next`, `.cache`), binary/non-UTF-8 files for built-in scanning, and reporting truncation. Runs the built-in pattern scan (rule/file/line/message, never the matched value) and, in `spawn_blocking`, each eligible active installed security extension: valid package, enabled, saved grants consistent, all four high-risk `security.*` capabilities granted, and publisher trust accepted. Each extension runs in an isolated scan-mode worker with its own limits (100M fuel, 30s guest wall-clock, 60s worker deadline, `min(files*2+256, 20000)` calls, <=1,000 finding events, only the four security capabilities). `security.file.read` accepts only a listed scan file and rejects symlinks/non-regular/escapes/path mismatches/>1 MiB/NUL/binary/invalid UTF-8/oversized responses; `security.findings.report` accepts <=500 validated findings per call only for declared rules and listed files. Findings are revalidated/attributed/deduplicated/capped at 500 in the parent; per-source status (`ran`, `disabled`, `not-granted`, `failed`, `skipped`) and truncation are reported; disabled/not-granted are opt-outs and failed/skipped/truncated mark partial coverage. Results are session-only; scan audit entries record only action/outcome/bounded detail, never payloads, file lists, or findings. | `developaa-security` scan/validation tests; `developaa-plugins` security worker tests; desktop `security` tests; `tests/plugin-cli-e2e.mjs` |
 | `get_database_workspace` | `workspace_id` | Reads stored PostgreSQL, MySQL, and SQLite connection profiles (URLs without passwords; SQLite local paths) and bounded query history for a registered workspace. Never returns password values. | core database tests; desktop `database` tests |
 | `save_database_workspace` | `workspace_id`, profiles | Validates profile IDs, count, names, and URLs: PostgreSQL requires `postgres://`/`postgresql://` with a host or host query parameter; MySQL requires `mysql://` with a host and only documented parameters (`sslmode`/`ssl-mode`, `charset`, `collation`, `timezone`/`time-zone`, `statement-cache-capacity`, `tls-sni-servername`); SQLite requires an absolute `sqlite://` path and only `mode=ro`, `immutable`, and `cache`. All reject embedded passwords, fragments, unsafe parameters, and duplicate canonical option aliases; bounds the persisted state to 8 MB; preserves history and removes stale credential-store entries for deleted profiles or profiles that no longer support passwords. | core `persists_bounded_database_profiles_and_history`; `developaa-database` tests; desktop `stores_profile_passwords_only_in_the_credential_store_and_cleans_up` |
 | `set_database_secret` | `workspace_id`, `profile_id`, value | Requires the profile to exist in saved workspace metadata, rejects SQLite profiles, and validates password size and NUL bytes; writes only to the OS credential store under the `developaa.database` service and `workspace:profile` account. Never writes passwords to Sled or returns them. | desktop `database` tests |
@@ -72,7 +72,7 @@ model.
 | `list_plugin_audit` | limit | Clamps to 1–1000 events; reads the local audit log. | `developaa-plugins` audit tests |
 | `export_plugin_audit` | destination | Writes JSONL only to a new file outside application data; never overwrites; syncs and removes partial output on failure. | `plugin_audit_export_refuses_existing_files_and_app_data` |
 | `list_publisher_trust` | none | Reads local publisher trust entries and key-chain summaries; no private keys, no network, no writes. | publisher-trust tests |
-| `run_plugin` | id, version | Validates the installed package, applies execution publisher trust policy (rejecting untrusted, mismatched, and revoked keys while allowing rotated predecessors for already-installed packages), and checks grants; builds a capability router with a 64-call default host capability quota; validates per-capability request payload schemas before dispatch and successful handler responses before returning them (empty object for reads, exact bounded `title`/`message` for notifications, strict documented response shapes, no host calls to manifest-only `ui.panel`/`ui.command`); sanitizes `git.status.read` to documented Git fields without `changedFileDetails` or `recentCommits`; runs the guest with fuel, memory, output, and wall-clock limits; runs host handlers on worker threads with a two-second default deadline and returns audited failures for invalid request/response shapes, timeouts, or panics; rejects over-quota calls before handler dispatch and audits only the first excess call; records audit events. | plugin runtime, router, and publisher-trust tests |
+| `run_plugin` | id, version | Validates the installed package, applies execution publisher trust policy (rejecting untrusted, mismatched, and revoked keys while allowing rotated predecessors for already-installed packages), and checks grants; builds a capability router with a 64-call default host capability quota; validates per-capability request payload schemas before dispatch and successful handler responses before returning them (empty object for reads, exact bounded `title`/`message` for notifications, strict documented response shapes, no host calls to manifest-only `ui.panel`/`ui.command`); sanitizes `git.status.read` to documented Git fields without `changedFileDetails` or `recentCommits`; runs the guest with fuel, memory, output, and wall-clock limits; runs host handlers on worker threads with a two-second default deadline and returns audited failures for invalid request/response shapes, timeouts, or panics; rejects over-quota calls before handler dispatch and audits only the first excess call; records audit events. Normal `run` registers `security.scan.context` returning `{active:false}` for a security-contribution package and registers no `security.file.read`/`security.files.list`/`security.findings.report` handlers, so normal runs cannot read scan files. | plugin runtime, router, security, and publisher-trust tests |
 | `read_project_source` | `workspace_id`, relative path | Rejects absolute paths, traversal, symlink/reparse escapes, sensitive names/suffixes, non-regular files, files over 1 MB, binary/non-UTF-8 data, and dependency/build directories. | `source_tests` |
 | `read_project_diff` | `workspace_id`, relative path | Applies registered-root containment and sensitive-path checks (allowing deleted files only via a nearest existing ancestor inside the root), then runs bounded read-only local `git diff --cached`, `git diff`, and untracked `git diff --no-index` commands with fixed arguments and no shell for that one path. Caps each section at 256 KiB with a 15-second timeout and binary/truncation flags; returns display-only content and performs no Git writes. | `developaa-git` diff tests; `blocks_sensitive_and_escaping_diff_paths`; `collects_a_diff_for_a_project_repository` |
 | `open_project_location` | `workspace_id`, relative path, optional line/column | Validates the relative path inside the registered root (rejecting absolute/traversal/NUL/symlink-escaping/sensitive paths; deleted files allowed via a nearest existing ancestor), selects a detected VS Code-family CLI, and launches fixed arguments (`--reuse-window --goto <abs>:line:column` when a line is present, `--reuse-window <abs>` otherwise), falling back to the OS file manager. If both launches fail it returns an error; the frontend copies the absolute location to the clipboard. | `resolves_open_locations_inside_the_project_root_only`; connector `open_location_*` and editor/fallback tests |
@@ -157,6 +157,21 @@ model.
   the returned snapshot locally; it does not add a backend query endpoint. The
   UI must keep labeling it Metadata Search and stating that source files are
   not indexed, not full-text source search.
+- `scan_project_security` accepts only `workspace_id` and runs on the canonical
+  registered root. Check that collection skips symlinks and ignored
+  dependency/build directories, enforces the 5,000-file/1 MiB/depth-12 and
+  500-finding caps, and reports truncation; that only eligible active installed
+  security extensions (valid package, enabled, saved-grant consistency, all
+  four `security.*` grants, accepted publisher trust) run in scan mode with only
+  the four security handlers and scan limits; that `security.file.read` stays
+  within listed regular UTF-8 files (<=1 MiB) inside the root and rejects
+  symlinks/escapes/path mismatches; that findings are revalidated in worker and
+  parent, attributed to declared rule metadata, deduplicated, capped at 500, and
+  that per-source failures stay isolated. Check that reports/findings stay
+  session-only and that scan audit entries contain no payloads, file lists,
+  source text, or findings. A compromised webview can trigger a scan without an
+  additional confirmation step; disabled/not-granted sources are reported as
+  opt-outs while failed/skipped/truncated sources are partial coverage.
 - `read_project_diff` accepts one relative path and runs bounded read-only git
   diff commands without a shell. Check root containment and sensitive-path
   checks, deletion/ancestor handling, the 256 KiB per-section cap, the 15-second
@@ -207,6 +222,10 @@ named pipe or a Unix domain socket; there is no TCP listener.
 | `database/get` | workspace ID | Reads the workspace's saved profile metadata (name, driver, password-free URL) and bounded query history with redacted errors and stored SQL text; never returns passwords, resolved URLs, or result rows; unknown workspace returns `NOT_FOUND`; no query execution, cancellation, export, or mutations. |
 | `services/list` | none | Returns the desktop host's recorded in-memory managed-service metadata sorted by PID (PID, workspace ID, script carrying the validated task id, start time, running/orphaned state); empty list on the headless daemon; no output/exit history, no process reaping, no state refresh, no events. |
 
+There is no security-scan IPC method. Source reads, scan execution, and scan
+results stay off the IPC socket; connectors and other IPC peers cannot invoke a
+scan or request source contents.
+
 Relevant code:
 
 - `crates/developaa-ipc/src/transport.rs` — endpoint binding, permissions.
@@ -219,13 +238,17 @@ Relevant code:
 - `crates/developaa-environment/src/environment.rs` and `ports.rs` — shared read-only environment and port inspection used by the desktop and IPC.
 - `crates/developaa-api` and `crates/developaa-database` — shared saved-state models, validation, and redaction used by desktop, Core, and IPC `api/get` / `database/get`.
 - `crates/developaa-protocol/src/types.rs` — shared managed-service snapshot types used by the desktop provider and `services/list`.
-- `crates/developaa-daemon/src/bin/developaa.rs` — plugin lifecycle CLI and read-only engine commands, including API/database redaction, services rendering, and local file-manager `open`.
+- `crates/developaa-daemon/src/bin/developaa.rs` — plugin lifecycle CLI, local `security scan` command (workspace resolution via IPC or local Core fallback, shared scanner/plugin orchestration), and read-only engine commands, including API/database redaction, services rendering, and local file-manager `open`.
+- `crates/developaa-security` — shared security model, bounded file collection, built-in scanner, finding/rule validation, report assembly.
+- `crates/developaa-plugins/src/security.rs` — security contribution/capability validation and scan-mode worker orchestration; `runner.rs`/`worker.rs` implement normal and scan worker modes and limits.
 - `extensions/vscode/src/client.ts`, `runtime.ts`, and `runtime-info.ts` — connector side (protocol negotiation/capabilities, structured errors, rate-limit retry, bounded outbound buffer, reconnect/backoff).
 
 Tests: `crates/developaa-ipc` transport/server/client tests,
 `crates/developaa-common` protocol-version tests, `tests/ipc-smoke.mjs`,
 `tests/cli-e2e.mjs`, `crates/developaa-daemon/tests/cli_populated_views.rs`,
-`tests/connector-kit.mjs`, `tests/connector-conformance.mjs`.
+`tests/connector-kit.mjs`, `tests/connector-conformance.mjs`, and
+`tests/plugin-cli-e2e.mjs` (local `security scan` text/JSON, built-in plus
+extension findings, source statuses, and scan audit).
 
 Once initialized, each connection is additionally bounded by a per-connection
 token bucket (default burst 80 requests, 40 per second): over-budget requests
@@ -262,9 +285,15 @@ ID, canonicalized path, or case-insensitive unique name; missing or ambiguous
 selectors exit with code 3, unavailable `open` folders exit with code 1, and
 engine/unreachable/handshake failures exit with code 4. `ports` reports raw
 listeners without desktop managed-service annotations. Plugin subcommands remain
-local plugin-store lifecycle operations and reject `--json`. `--runtime-file` or
-`DEVELOPAA_RUNTIME_FILE` selects a non-default handshake path supplied by the
-local caller.
+local plugin-store lifecycle operations and reject `--json`. Local
+`security scan <workspace>` supports text and `--json` output; it resolves the
+workspace over read-only IPC when an engine is reachable and otherwise falls
+back to opening local Core storage to select it, then runs the shared bounded
+local scan (built-in rules plus eligible active installed security extensions)
+against the registered root using local plugin/trust stores. The scan itself is
+local, not an IPC method, and its report/findings are printed rather than
+persisted. `--runtime-file` or `DEVELOPAA_RUNTIME_FILE` selects a non-default
+handshake path supplied by the local caller.
 
 ## Process and OS execution
 
@@ -287,7 +316,11 @@ local caller.
   path and no shell after read-only IPC resolution; other engine commands ask the
   authenticated engine to run only the documented read-only metadata, version
   probe, installed-state, port, API/database state, or service-snapshot methods.
-  Plugin subcommands keep their existing local lifecycle behavior.
+  Plugin subcommands keep their existing local lifecycle behavior. Local
+  `security scan` reads bounded project files and runs the shared scanner; when
+  an engine is unreachable it opens Core storage only to resolve the workspace
+  and does not write engine data, and it launches plugin workers only for
+  eligible granted security extensions.
 - Git: registration and refresh run the developer's `git` executable with fixed
   status arguments in the project root. `read_project_diff` runs fixed read-only
   `git diff --cached`, `git diff`, and untracked `git diff --no-index` arguments
@@ -332,17 +365,26 @@ Relevant code: `apps/desktop/src-tauri/src/lib.rs`,
 
 - Package validation: `crates/developaa-plugins/src/lib.rs`.
 - Runtime and limits: `crates/developaa-plugins/src/runtime.rs`.
+- Security contribution, capabilities, and scan orchestration:
+  `crates/developaa-plugins/src/security.rs`; worker modes/limits in
+  `crates/developaa-plugins/src/runner.rs` and `worker.rs`.
+- Scanner/collection/report model: `crates/developaa-security/src/lib.rs`.
 - Signing: `crates/developaa-plugins/src/signing.rs`.
 - Local publisher trust: `crates/developaa-plugins/src/trust.rs`.
 - Audit log: `crates/developaa-plugins/src/audit.rs`.
 - CLI: `crates/developaa-daemon/src/bin/developaa.rs`.
-- Internal plugins: `plugins/`.
+- Internal plugins: `plugins/` (`workspace-overview`, `git-hygiene`,
+  `security-xss`).
 
-Tests: `crates/developaa-plugins` unit tests (including invalid request and
-response shapes, Git response sanitization, host-call quota, host-handler
-timeout and panic cases, and publisher trust root/rotation/revocation
-validation), `tests/plugin-schema-smoke.mjs`,
-`tests/plugin-cli-e2e.mjs`, `scripts/build-internal-plugins.mjs`.
+Tests: `crates/developaa-security` unit tests (collection limits, built-in
+rules, validation bounds, report assembly), `crates/developaa-plugins` unit
+tests (including invalid request and response shapes, Git response
+sanitization, host-call quota, host-handler timeout and panic cases, security
+capability/contribution validation, and publisher trust root/rotation/revocation
+validation) plus `tests/security_worker.rs` (scan worker limits, listed-file
+reads, finding validation, tampered findings/escapes, audit contents),
+`tests/plugin-schema-smoke.mjs`, `tests/plugin-cli-e2e.mjs`,
+`scripts/build-internal-plugins.mjs`.
 
 Capability request and response schemas are defined in
 `schemas/plugins/capability-v1.schema.json` under `$defs.hostCallPayloads` and
@@ -415,8 +457,14 @@ Tests: `crates/developaa-storage` migration and preservation tests.
 - The local npm installed-state check (`check_dependency_installed_state` and
   IPC `dependencies/installed`) reads bounded `node_modules` metadata only and
   is not a network action.
+- Security scan (`scan_project_security` and local CLI `security scan`): reads
+  bounded local project text files and passes only the bounded scan file list and
+  listed-file reads to eligible security-extension scan workers; no network
+  access and no persistence of findings/evidence.
 - Task-oriented CLI: no network access; engine commands use only the read-only
-  local IPC methods above, and `open` only launches the local file manager.
+  local IPC methods above, `open` only launches the local file manager, and
+  `security scan` performs a local bounded source scan after workspace
+  resolution (IPC or local Core fallback).
 - No telemetry endpoint, account system, or upload path.
 - The desktop loads local bundled assets only; the development server is
   confined to `devCsp`.

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { execFileSync, spawnSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +26,113 @@ function runCaptured(args) {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
+}
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitForRuntime(file, timeoutMs, getLog) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      return JSON.parse(await readFile(file, "utf8"));
+    } catch {
+      await delay(100);
+    }
+  }
+  throw new Error(`Timed out waiting for ${file}\nEngine output:\n${getLog()}`);
+}
+
+async function connectWithRetry(endpoint, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      return await new Promise((resolve, reject) => {
+        const socket = net.createConnection(endpoint);
+        socket.once("connect", () => {
+          socket.removeListener("error", reject);
+          resolve(socket);
+        });
+        socket.once("error", (error) => {
+          socket.destroy();
+          reject(error);
+        });
+      });
+    } catch (error) {
+      lastError = error;
+      await delay(100);
+    }
+  }
+  throw new Error(
+    `Could not connect to ${endpoint}: ${lastError?.message ?? "unknown error"}`,
+  );
+}
+
+function createRequestClient(socket) {
+  let buffer = "";
+  let nextId = 1;
+  const pending = new Map();
+  socket.setEncoding("utf8");
+  socket.on("data", (chunk) => {
+    buffer += chunk;
+    let newline;
+    while ((newline = buffer.indexOf("\n")) !== -1) {
+      const line = buffer.slice(0, newline).trim();
+      buffer = buffer.slice(newline + 1);
+      if (!line) continue;
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (message.id === undefined || message.id === null) continue;
+      const waiter = pending.get(message.id);
+      if (!waiter) continue;
+      pending.delete(message.id);
+      clearTimeout(waiter.timer);
+      if (message.error) {
+        waiter.reject(new Error(`${message.error.code}: ${message.error.message}`));
+      } else {
+        waiter.resolve(message.result);
+      }
+    }
+  });
+  socket.on("close", () => {
+    for (const waiter of pending.values()) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new Error("IPC connection closed"));
+    }
+    pending.clear();
+  });
+  return {
+    request(method, params = {}, timeoutMs = 10_000) {
+      return new Promise((resolve, reject) => {
+        const id = nextId++;
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error(`Timed out waiting for ${method}`));
+        }, timeoutMs);
+        pending.set(id, { resolve, reject, timer });
+        socket.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+      });
+    },
+    close() {
+      socket.destroy();
+    },
+  };
+}
+
+async function runSecurityCli(args) {
+  return spawnSync(
+    binary,
+    ["--plugin-store", store, "--data-dir", data, ...args],
+    {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
 }
 
 try {
@@ -742,6 +850,345 @@ try {
   assert.equal(workerEvent.protocolVersion, "1");
   assert.equal(workerEvent.event, "error");
   assert.match(workerEvent.message, /request is empty/i);
+
+  {
+    const securityXssId = "dev.developaa.security-xss";
+    const securityXssVersion = "0.1.0";
+    const securityCapabilities = [
+      "security.scan.context",
+      "security.files.list",
+      "security.file.read",
+      "security.findings.report",
+    ];
+    const daemonBinary = path.join(
+      root,
+      "target/debug",
+      process.platform === "win32" ? "developaa-daemon.exe" : "developaa-daemon",
+    );
+    const securityProject = path.join(temporary, "security-project");
+    await mkdir(path.join(securityProject, "src"), { recursive: true });
+    await writeFile(
+      path.join(securityProject, "src/App.tsx"),
+      `export function Card({ html }: { html: string }) {
+  const node = document.createElement("div");
+  node.innerHTML = html;
+  return <div dangerouslySetInnerHTML={{ __html: html }} />;
+}
+`,
+    );
+    await writeFile(
+      path.join(securityProject, "config.ts"),
+      `export const password = "supersecretvalue";
+const tls = { verify=false };
+`,
+    );
+    const securityPackage = path.join(
+      root,
+      "plugins/internal/dist",
+      `security-xss-${securityXssVersion}.dap`,
+    );
+    run(["plugin", "install", securityPackage, "--yes"]);
+
+    const normalRun = await runSecurityCli(["plugin", "run", securityXssId]);
+    assert.equal(normalRun.status, 0, normalRun.stderr);
+    assert.match(normalRun.stdout, /only runs inside a security scan/);
+
+    const runtimeFile = path.join(temporary, "security-runtime.json");
+    const endpoint =
+      process.platform === "win32"
+        ? `\\\\.\\pipe\\developaa-plugin-e2e-${process.pid}-${Date.now()}`
+        : path.join(temporary, "security-engine.sock");
+    let engine = null;
+    let engineLog = "";
+    try {
+      engine = spawn(
+        daemonBinary,
+        ["--data-dir", data, "--runtime-file", runtimeFile, "--endpoint", endpoint],
+        {
+          cwd: root,
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+        },
+      );
+      engine.stdout.on("data", (chunk) => {
+        engineLog += chunk;
+      });
+      engine.stderr.on("data", (chunk) => {
+        engineLog += chunk;
+      });
+      const runtime = await waitForRuntime(runtimeFile, 30_000, () => engineLog);
+      const socket = await connectWithRetry(endpoint, 10_000);
+      const client = createRequestClient(socket);
+      let securityWorkspaceId;
+      try {
+        await client.request("initialize", {
+          token: runtime.token,
+          protocolVersion: "1.0",
+          client: { name: "plugin-cli-e2e", version: "0.1.0", kind: "cli" },
+        });
+        const project = await client.request("workspace/register", {
+          workspaceId: "security-e2e",
+          path: securityProject,
+          ide: { name: "Plugin CLI E2E", version: "1.0.0" },
+          language: "TypeScript",
+          framework: "React",
+        });
+        assert.equal(project.name, "security-project");
+        securityWorkspaceId = project.id;
+        assert.match(securityWorkspaceId, /^ws-[a-f0-9]{20}$/);
+      } finally {
+        client.close();
+      }
+
+      const scanJson = await runSecurityCli([
+        "security",
+        "scan",
+        "security-project",
+        "--runtime-file",
+        runtimeFile,
+        "--json",
+      ]);
+      assert.equal(scanJson.status, 0, scanJson.stderr);
+      const report = JSON.parse(scanJson.stdout);
+      assert.equal(report.workspaceId, securityWorkspaceId);
+      assert.equal(report.truncated, false);
+      assert.equal(report.limits.maxFiles, 5000);
+      assert.equal(report.limits.maxFileBytes, 1048576);
+      assert.equal(report.limits.maxFindings, 500);
+      assert.equal(report.limits.maxDepth, 12);
+      assert.ok(report.scannedFiles >= 2);
+      const builtinSource = report.sources.find((source) => source.id === "builtin");
+      assert.equal(builtinSource.status, "ran");
+      assert.equal(builtinSource.truncated, false);
+      const xssSource = report.sources.find((source) => source.id === securityXssId);
+      assert.equal(xssSource.version, securityXssVersion);
+      assert.equal(xssSource.status, "ran");
+      assert.equal(xssSource.truncated, false);
+      assert.ok(xssSource.findings >= 2, JSON.stringify(xssSource));
+      const rules = report.rules.map((rule) => rule.id);
+      for (const rule of [
+        "private-key",
+        "aws-key-marker",
+        "credential-assignment",
+        "weak-transport-config",
+        "xss-dangerous-html-sink",
+        "xss-react-dangerous-html",
+        "xss-vue-raw-html",
+        "xss-angular-bypass-security",
+        "xss-jquery-html",
+      ]) {
+        assert.ok(rules.includes(rule), `missing rule ${rule}: ${rules.join(", ")}`);
+      }
+      const findingByRule = (rule) =>
+        report.findings.find((finding) => finding.rule === rule);
+      assert.ok(findingByRule("credential-assignment"));
+      assert.equal(findingByRule("weak-transport-config")?.severity, "medium");
+      const innerHtml = findingByRule("xss-dangerous-html-sink");
+      assert.equal(innerHtml?.file, "src/App.tsx");
+      assert.equal(innerHtml?.line, 3);
+      assert.equal(innerHtml?.source, securityXssId);
+      assert.equal(innerHtml?.severity, "high");
+      assert.ok(innerHtml?.evidence.includes("innerHTML"), JSON.stringify(innerHtml));
+      assert.ok(innerHtml?.remediation.length > 0);
+      assert.equal(findingByRule("xss-react-dangerous-html")?.line, 4);
+
+      const scanText = await runSecurityCli([
+        "security",
+        "scan",
+        "security-project",
+        "--runtime-file",
+        runtimeFile,
+      ]);
+      assert.equal(scanText.status, 0, scanText.stderr);
+      assert.match(
+        scanText.stdout,
+        new RegExp(`Security scan: security-project \\(${securityWorkspaceId}\\)`),
+      );
+      assert.match(scanText.stdout, /Coverage: complete/);
+      assert.match(scanText.stdout, /builtin: ran - \d+ finding\(s\)/);
+      assert.match(
+        scanText.stdout,
+        new RegExp(`${securityXssId} ${securityXssVersion}: ran - \\d+ finding\\(s\\)`),
+      );
+      assert.match(scanText.stdout, /\[high\] .* \(xss-dangerous-html-sink\) src\/App\.tsx:3:/);
+      assert.match(scanText.stdout, /  evidence: /);
+      assert.match(scanText.stdout, /  remediation: /);
+      assert.match(scanText.stdout, /  source: dev\.developaa\.security-xss/);
+
+      run(["plugin", "disable", securityXssId, securityXssVersion]);
+      const disabledScan = await runSecurityCli([
+        "security",
+        "scan",
+        "security-project",
+        "--runtime-file",
+        runtimeFile,
+        "--json",
+      ]);
+      assert.equal(disabledScan.status, 0, disabledScan.stderr);
+      const disabledReport = JSON.parse(disabledScan.stdout);
+      const disabledSource = disabledReport.sources.find(
+        (source) => source.id === securityXssId,
+      );
+      assert.equal(disabledSource.status, "disabled");
+      assert.equal(disabledSource.findings, 0);
+      assert.ok(
+        disabledReport.findings.every((finding) => finding.source !== securityXssId),
+      );
+      const disabledText = await runSecurityCli([
+        "security",
+        "scan",
+        "security-project",
+        "--runtime-file",
+        runtimeFile,
+      ]);
+      assert.equal(disabledText.status, 0, disabledText.stderr);
+      assert.match(disabledText.stdout, /Coverage: complete/);
+      assert.match(disabledText.stdout, new RegExp(`${securityXssId} ${securityXssVersion}: disabled`));
+      run(["plugin", "enable", securityXssId, securityXssVersion]);
+
+      const installedVersionDir = path.join(store, securityXssId, securityXssVersion);
+      const permissionsPath = path.join(installedVersionDir, "permissions.json");
+      const originalPermissions = await readFile(permissionsPath, "utf8");
+      await writeFile(
+        permissionsPath,
+        `${JSON.stringify(
+          { grantedCapabilities: securityCapabilities.slice(0, 3) },
+          null,
+          2,
+        )}\n`,
+      );
+      const notGrantedScan = await runSecurityCli([
+        "security",
+        "scan",
+        "security-project",
+        "--runtime-file",
+        runtimeFile,
+        "--json",
+      ]);
+      assert.equal(notGrantedScan.status, 0, notGrantedScan.stderr);
+      const notGrantedReport = JSON.parse(notGrantedScan.stdout);
+      const notGrantedSource = notGrantedReport.sources.find(
+        (source) => source.id === securityXssId,
+      );
+      assert.equal(notGrantedSource.status, "not-granted");
+      assert.match(notGrantedSource.message, /security\.findings\.report/);
+      const notGrantedText = await runSecurityCli([
+        "security",
+        "scan",
+        "security-project",
+        "--runtime-file",
+        runtimeFile,
+      ]);
+      assert.equal(notGrantedText.status, 0, notGrantedText.stderr);
+      assert.match(notGrantedText.stdout, /Coverage: complete/);
+      assert.match(
+        notGrantedText.stdout,
+        new RegExp(`${securityXssId} ${securityXssVersion}: not-granted`),
+      );
+      await writeFile(permissionsPath, originalPermissions);
+
+      const inactiveVersionDir = path.join(store, securityXssId, "0.2.0");
+      await cp(installedVersionDir, inactiveVersionDir, { recursive: true });
+      const inactiveManifestPath = path.join(inactiveVersionDir, "manifest.json");
+      const inactiveManifest = JSON.parse(await readFile(inactiveManifestPath, "utf8"));
+      inactiveManifest.version = "0.2.0";
+      await writeFile(
+        inactiveManifestPath,
+        `${JSON.stringify(inactiveManifest, null, 2)}\n`,
+      );
+      const inactiveScan = await runSecurityCli([
+        "security",
+        "scan",
+        "security-project",
+        "--runtime-file",
+        runtimeFile,
+        "--json",
+      ]);
+      assert.equal(inactiveScan.status, 0, inactiveScan.stderr);
+      const inactiveReport = JSON.parse(inactiveScan.stdout);
+      const securitySources = inactiveReport.sources.filter(
+        (source) => source.id === securityXssId,
+      );
+      assert.equal(securitySources.length, 1, JSON.stringify(inactiveReport.sources));
+      assert.equal(securitySources[0].version, securityXssVersion);
+      assert.ok(
+        inactiveReport.sources.every((source) => source.status !== "skipped"),
+        JSON.stringify(inactiveReport.sources),
+      );
+      await rm(inactiveVersionDir, { recursive: true, force: true });
+
+      const pluginWasmPath = path.join(installedVersionDir, "plugin.wasm");
+      const originalWasm = await readFile(pluginWasmPath);
+      await writeFile(pluginWasmPath, Buffer.from("tampered"));
+      const failedScan = await runSecurityCli([
+        "security",
+        "scan",
+        "security-project",
+        "--runtime-file",
+        runtimeFile,
+        "--json",
+      ]);
+      assert.equal(failedScan.status, 0, failedScan.stderr);
+      const failedReport = JSON.parse(failedScan.stdout);
+      const failedSource = failedReport.sources.find(
+        (source) => source.id === securityXssId,
+      );
+      assert.equal(failedSource.status, "failed");
+      assert.match(failedSource.message, /installed package validation failed/);
+      assert.equal(failedReport.truncated, false);
+      const failedText = await runSecurityCli([
+        "security",
+        "scan",
+        "security-project",
+        "--runtime-file",
+        runtimeFile,
+      ]);
+      assert.equal(failedText.status, 0, failedText.stderr);
+      assert.match(failedText.stdout, /Coverage: partial \(1 source failed\)/);
+      assert.match(failedText.stdout, new RegExp(`${securityXssId} ${securityXssVersion}: failed`));
+      await writeFile(pluginWasmPath, originalWasm);
+
+      const missingWorkspace = await runSecurityCli([
+        "security",
+        "scan",
+        "does-not-exist",
+        "--runtime-file",
+        runtimeFile,
+        "--json",
+      ]);
+      assert.equal(missingWorkspace.status, 3, missingWorkspace.stderr);
+      assert.match(missingWorkspace.stderr, /no registered project matches/);
+
+      engine.kill();
+      await Promise.race([
+        new Promise((resolve) => engine.once("exit", resolve)),
+        delay(3_000),
+      ]);
+      engine = null;
+
+      const offlineScan = await runSecurityCli([
+        "security",
+        "scan",
+        "security-project",
+        "--runtime-file",
+        path.join(temporary, "missing-runtime.json"),
+        "--json",
+      ]);
+      assert.equal(offlineScan.status, 0, offlineScan.stderr);
+      const offlineReport = JSON.parse(offlineScan.stdout);
+      assert.equal(offlineReport.workspaceId, securityWorkspaceId);
+      const offlineXss = offlineReport.sources.find(
+        (source) => source.id === securityXssId,
+      );
+      assert.equal(offlineXss.status, "ran");
+      assert.ok(offlineReport.findings.some((finding) => finding.rule === "xss-dangerous-html-sink"));
+    } finally {
+      if (engine) {
+        engine.kill();
+      }
+    }
+    run(["plugin", "uninstall", securityXssId, securityXssVersion, "--yes"]);
+  }
 
   run(["plugin", "uninstall", "dev.example.trust-test", "0.1.0", "--yes"]);
   run(["plugin", "uninstall", "dev.example.trust-test", "0.2.0", "--yes"]);

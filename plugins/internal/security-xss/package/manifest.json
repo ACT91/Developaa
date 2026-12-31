@@ -1,0 +1,64 @@
+{
+  "manifestVersion": "1",
+  "id": "dev.developaa.security-xss",
+  "name": "XSS Patterns",
+  "description": "Finds common cross-site scripting sinks in local web source files.",
+  "version": "0.1.0",
+  "publisher": "Developaa",
+  "apiVersion": "1",
+  "runtime": "wasm32-wasip2",
+  "entrypoint": "plugin.wasm",
+  "capabilities": [
+    { "id": "security.scan.context", "version": "1", "reason": "Confirm the host started a bounded security scan." },
+    { "id": "security.files.list", "version": "1", "reason": "Read the host-collected scan file list." },
+    { "id": "security.file.read", "version": "1", "reason": "Read bounded text files from the scan file list." },
+    { "id": "security.findings.report", "version": "1", "reason": "Report findings for host validation and attribution." }
+  ],
+  "security": {
+    "rules": [
+      {
+        "id": "xss-dangerous-html-sink",
+        "title": "Dangerous DOM HTML sink",
+        "category": "injection",
+        "severity": "high",
+        "description": "Detects assignments to innerHTML/outerHTML and calls to insertAdjacentHTML, document.write, and document.writeln.",
+        "remediation": "Prefer textContent or DOM APIs, or sanitize markup with a reviewed library before assigning it."
+      },
+      {
+        "id": "xss-react-dangerous-html",
+        "title": "React raw HTML prop",
+        "category": "injection",
+        "severity": "high",
+        "description": "Detects dangerouslySetInnerHTML usage in JavaScript and TypeScript files.",
+        "remediation": "Render text normally or sanitize HTML with a reviewed sanitizer before passing it to dangerouslySetInnerHTML."
+      },
+      {
+        "id": "xss-vue-raw-html",
+        "title": "Vue v-html directive",
+        "category": "injection",
+        "severity": "high",
+        "description": "Detects v-html directives in Vue templates and single-file components.",
+        "remediation": "Use mustache interpolation for text or sanitize the value before rendering it with v-html."
+      },
+      {
+        "id": "xss-angular-bypass-security",
+        "title": "Angular sanitizer bypass",
+        "category": "injection",
+        "severity": "high",
+        "description": "Detects DomSanitizer bypassSecurityTrust* calls that disable Angular HTML sanitization.",
+        "remediation": "Trust only values constructed by the application from constant templates; avoid bypassing sanitization for user input."
+      },
+      {
+        "id": "xss-jquery-html",
+        "title": "jQuery HTML sink",
+        "category": "injection",
+        "severity": "medium",
+        "description": "Detects jQuery .html() calls on the same line as a jQuery selector or reference.",
+        "remediation": "Prefer .text() for untrusted text, or sanitize HTML before inserting it with .html()."
+      }
+    ]
+  },
+  "files": {
+    "plugin.wasm": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}
