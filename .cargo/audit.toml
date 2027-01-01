@@ -1,6 +1,6 @@
 [advisories]
 ignore = [
-  # Fixed in zbus 5.19.1 (backport) and 6.9.0+, and the desktop lockfile pins
-  # 5.19.1. Remove once the advisory lists 5.19.1 as patched.
+  # Fixed in zbus 5.19.1+ (backport) and 6.9.0+, and the desktop lockfile pins
+  # 5.19.2. Remove once the advisory lists 5.19.x as patched.
   "RUSTSEC-2026-0724", # https://github.com/rustsec/advisory-db/pull/3841
 ]
