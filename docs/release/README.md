@@ -373,12 +373,13 @@ automatic rollback are not.
   in CI. SQLx 0.9.1 desktop features exclude `mysql-rsa`, so the desktop
   lockfile contains no `rsa` crate, and bundled `libsqlite3-sys` is 0.40.0
   within SQLx's `<0.41.0` constraint. `.cargo/audit.toml` has one temporary
-  ignore for `RUSTSEC-2026-0724`: the desktop lockfile pins `zbus` 5.19.2,
+  ignore for `RUSTSEC-2026-0724`: the desktop lockfile pins `zbus` 5.19.3,
   which includes the backported fix, while the advisory still lists only
   `>=6.9.0` as patched. Remove the ignore when
   [rustsec/advisory-db#3841](https://github.com/rustsec/advisory-db/pull/3841)
-  updates the range. The desktop lockfile's `zbus` 5.19.2 and `zvariant` 5.15.3
-  include the fixes for `RUSTSEC-2026-0740` and `RUSTSEC-2026-0741`.
+  updates the range. The desktop lockfile's `zbus` 5.19.3 and `zvariant` 5.15.3
+  include the fixes for `RUSTSEC-2026-0740`, `RUSTSEC-2026-0741`, and
+  `RUSTSEC-2026-0752`.
 
 ## Known release gaps
 
