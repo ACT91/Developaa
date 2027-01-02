@@ -542,6 +542,7 @@ mod tests {
             lockfiles: Vec::new(),
             manifests: vec!["package.json".to_string()],
             truncated: false,
+            coverage: Default::default(),
         }
     }
 

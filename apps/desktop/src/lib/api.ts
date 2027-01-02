@@ -131,6 +131,8 @@ export interface ApiClient {
   getConnectorStatus(): Promise<ConnectorStatus>;
   installConnectorExtension(editorId?: string): Promise<ConnectorInstallResult>;
   openConnectorLocation(kind: "package" | "folder"): Promise<void>;
+  openDataDirectory(): Promise<void>;
+  openLogsDirectory(): Promise<void>;
   reconnectConnector(
     workspaceId: string,
     editorId?: string,
@@ -315,6 +317,14 @@ class BrowserApi implements ApiClient {
     throw new Error(
       "Opening the bundled editor connector requires the desktop application."
     );
+  }
+
+  async openDataDirectory(): Promise<void> {
+    throw new Error("Opening the data folder requires the desktop application.");
+  }
+
+  async openLogsDirectory(): Promise<void> {
+    throw new Error("Opening the logs folder requires the desktop application.");
   }
 
   async reconnectConnector(): Promise<ConnectorReconnectResult> {
@@ -819,6 +829,16 @@ class TauriApi implements ApiClient {
   async openConnectorLocation(kind: "package" | "folder"): Promise<void> {
     const { invoke } = await import("@tauri-apps/api/core");
     await invoke("open_connector_location", { kind });
+  }
+
+  async openDataDirectory(): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("open_data_directory");
+  }
+
+  async openLogsDirectory(): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("open_logs_directory");
   }
 
   async reconnectConnector(

@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useConfirmDialog } from "../components/ConfirmDialogProvider";
 import { EmptyState } from "../components/EmptyState";
+import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
 import { Panel } from "../components/Panel";
 import { StatStrip } from "../components/StatStrip";
@@ -56,7 +57,13 @@ export function ServicesView({
   onNavigate,
   onOpenProject,
 }: ServicesViewProps) {
-  const { dashboard, api } = useDevelopaa();
+  const {
+    dashboard,
+    api,
+    loading,
+    error: dashboardError,
+    refresh,
+  } = useDevelopaa();
   const { confirm } = useConfirmDialog();
   const {
     environments,
@@ -517,7 +524,22 @@ export function ServicesView({
   if (!dashboard) {
     return (
       <div className="page p-3">
-        <LoadingState label="Connecting to the local service manager…" />
+        <h1 className="sr-only">Services and process output</h1>
+        {dashboardError ? (
+          <ErrorState
+            title="Could not load services"
+            message={dashboardError}
+            onRetry={refresh}
+          />
+        ) : loading ? (
+          <LoadingState label="Connecting to the local service manager…" />
+        ) : (
+          <ErrorState
+            title="Services unavailable"
+            message="No workspace data is available from the local runtime."
+            onRetry={refresh}
+          />
+        )}
       </div>
     );
   }
@@ -543,12 +565,13 @@ export function ServicesView({
             variant="outline"
             size="sm"
             disabled={servicesLoading || !api?.live}
+            title={!api?.live ? "Requires the desktop runtime" : undefined}
             onClick={() => { void refreshServices(); void refreshPorts(); }}
           >
             {servicesLoading ? (
               <Spinner className="size-3" />
             ) : (
-              <RefreshCw size={12} />
+              <RefreshCw aria-hidden="true" size={12} />
             )}
             Sync processes
           </Button>
@@ -593,14 +616,43 @@ export function ServicesView({
       />
 
       {servicesError || portsError || error ? (
-        <Alert variant="destructive">
-          <AlertDescription>{error ?? servicesError ?? portsError}</AlertDescription>
-        </Alert>
+        <div className="flex flex-wrap items-center gap-3">
+          <Alert variant="destructive" className="min-w-0 flex-1">
+            <AlertDescription>{error ?? servicesError ?? portsError}</AlertDescription>
+          </Alert>
+          {error ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setError(null)}
+            >
+              Dismiss
+            </Button>
+          ) : servicesError ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!api?.live}
+              onClick={() => void refreshServices()}
+            >
+              Retry
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!api?.live}
+              onClick={() => void refreshPorts()}
+            >
+              Retry
+            </Button>
+          )}
+        </div>
       ) : null}
 
       {latestFailure ? (
         <Alert variant="destructive">
-          <AlertTriangle size={13} className="shrink-0" />
+          <AlertTriangle aria-hidden="true" size={13} className="shrink-0" />
           <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
             <span>
               <strong className="font-medium">{latestFailure.script}</strong> in{" "}
@@ -682,6 +734,7 @@ export function ServicesView({
                     className="flex items-start gap-3 px-3 py-2.5"
                   >
                     <span
+                      aria-hidden="true"
                       className={cn(
                         "mt-1.5 size-1.5 shrink-0 rounded-full",
                         orphaned ? "bg-warning" : "bg-success"
@@ -705,9 +758,9 @@ export function ServicesView({
                             "shrink-0 rounded-[3px] border px-1.5 py-px font-mono text-[9px]",
                             health.className
                           )}
-                          title={health.title}
                         >
                           {health.label}
+                          <span className="sr-only"> — {health.title}</span>
                         </span>
                         {!orphaned
                           ? servicePorts.map((entry) => (
@@ -721,10 +774,14 @@ export function ServicesView({
                                   busy ===
                                     `port:${entry.address}:${entry.port}`
                                 }
-                                title={`Open ${portOpenLabel(entry)} in the default browser`}
+                                title={
+                                  !api?.live
+                                    ? "Requires the desktop runtime"
+                                    : `Open ${portOpenLabel(entry)} in the default browser`
+                                }
                                 onClick={() => void openPort(entry)}
                               >
-                                <ExternalLink size={9} />
+                                <ExternalLink size={9} aria-hidden="true" />
                                 Open :{entry.port}
                               </Button>
                             ))
@@ -759,9 +816,13 @@ export function ServicesView({
                           className="h-6"
                           disabled={busy === `pid:${service.pid}` || !api?.live}
                           onClick={() => void restart(service.pid)}
-                          title="Stop this process tree and launch the same declared task again."
+                          title={
+                            !api?.live
+                              ? "Requires the desktop runtime"
+                              : "Stop this process tree and launch the same declared task again."
+                          }
                         >
-                          <RotateCcw size={11} />
+                          <RotateCcw size={11} aria-hidden="true" />
                           Restart
                         </Button>
                       ) : null}
@@ -772,7 +833,7 @@ export function ServicesView({
                         disabled={busy === `pid:${service.pid}`}
                         onClick={() => void stop(service.pid)}
                       >
-                        <CircleStop size={11} />
+                        <CircleStop size={11} aria-hidden="true" />
                         {orphaned ? "Retry stop" : "Stop"}
                       </Button>
                       {orphaned ? (
@@ -817,6 +878,7 @@ export function ServicesView({
                       className="flex items-center gap-2 px-3 py-1.5 text-[10px]"
                     >
                       <span
+                        aria-hidden="true"
                         className={cn(
                           "size-1.5 shrink-0 rounded-full",
                           exit.success ? "bg-success" : "bg-destructive"
@@ -863,6 +925,15 @@ export function ServicesView({
               icon={Terminal}
               title="No project tasks match this view."
               description="Tasks are discovered at each project root from package.json (with the detected npm, pnpm, Yarn, or Bun manager), Cargo.toml, go.mod, Makefile, and composer.json."
+              action={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onNavigate({ name: "environment" })}
+                >
+                  Inspect environment
+                </Button>
+              }
             />
           ) : (
             <div className="divide-y divide-line">
@@ -920,14 +991,20 @@ export function ServicesView({
                               className={cn("h-6 shrink-0", running && "border-success/30 bg-success/10 text-success hover:bg-success/20")}
                               disabled={running || busy === key || !api?.live}
                               onClick={() => void start(project.id, task.id)}
-                              title={running ? "This task already has a managed process." : `Start ${task.label}`}
+                              title={
+                                !api?.live
+                                  ? "Requires the desktop runtime"
+                                  : running
+                                    ? "This task already has a managed process."
+                                    : `Start ${task.label}`
+                              }
                             >
                               {busy === key ? (
-                                <Spinner className="size-3" />
+                                <Spinner className="size-3" aria-hidden="true" />
                               ) : running ? (
-                                <><span className="size-1 rounded-full bg-success" />Running</>
+                                <><span aria-hidden="true" className="size-1 rounded-full bg-success" />Running</>
                               ) : (
-                                <><Play size={10} />Start</>
+                                <><Play size={10} aria-hidden="true" />Start</>
                               )}
                             </Button>
                           </li>
@@ -969,6 +1046,15 @@ export function ServicesView({
                 off stops new writes but does not delete existing logs.
                 Removing a project deletes its persisted logs.
               </p>
+              {!api?.live ? (
+                <p className="mt-1 text-[10px] text-faint">
+                  Persisted output requires the desktop runtime.
+                </p>
+              ) : logSettings === null && !persistedError ? (
+                <p className="mt-1 text-[10px] text-faint">
+                  Loading the saved logging preference…
+                </p>
+              ) : null}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -977,6 +1063,7 @@ export function ServicesView({
               size="sm"
               className="h-6"
               disabled={!api?.live}
+              title={!api?.live ? "Requires the desktop runtime" : undefined}
               onClick={() => { setLogSource("persisted"); void loadPersistedLogs(); }}
             >
               View persisted
@@ -986,6 +1073,7 @@ export function ServicesView({
               size="sm"
               className="h-6 hover:border-destructive/40 hover:text-destructive"
               disabled={!api?.live || persistedBusy || persistedLogs.length === 0}
+              title={!api?.live ? "Requires the desktop runtime" : undefined}
               onClick={() => void clearPersistedLogs()}
             >
               Clear all persisted logs
@@ -1018,10 +1106,10 @@ export function ServicesView({
               }}
               className="rounded-[4px] border border-line bg-surface p-0.5 gap-0"
             >
-              <ToggleGroupItem value="session" className="h-6 rounded-[3px] px-2 text-[10px] data-[state=on]:bg-raised">
+              <ToggleGroupItem value="session" aria-pressed={logSource === "session"} className="h-6 rounded-[3px] px-2 text-[10px] data-[state=on]:bg-raised">
                 Session
               </ToggleGroupItem>
-              <ToggleGroupItem value="persisted" className="h-6 rounded-[3px] px-2 text-[10px] data-[state=on]:bg-raised">
+              <ToggleGroupItem value="persisted" aria-pressed={logSource === "persisted"} className="h-6 rounded-[3px] px-2 text-[10px] data-[state=on]:bg-raised">
                 Persisted{logSettings?.enabled ? "" : " (off)"}
               </ToggleGroupItem>
             </ToggleGroup>
@@ -1183,11 +1271,17 @@ export function ServicesView({
             variant="outline"
             size="sm"
             disabled={probeBusy || !api?.live}
+            title={!api?.live ? "Requires the desktop runtime" : undefined}
             onClick={() => void probeHealth()}
           >
-            <Activity size={11} className={probeBusy ? "animate-pulse" : undefined} />
+            <Activity size={11} aria-hidden="true" className={probeBusy ? "animate-pulse" : undefined} />
             {probeBusy ? "Probing…" : "Send GET probe"}
           </Button>
+          {!api?.live ? (
+            <span className="text-[10px] text-faint">
+              Probing requires the desktop runtime.
+            </span>
+          ) : null}
         </div>
         {probeError ? (
           <Alert variant="destructive" className="mx-3 mb-2 py-2 text-[10.5px]">
@@ -1251,12 +1345,13 @@ export function ServicesView({
             size="sm"
             className="h-6"
             disabled={containersBusy || !api?.live}
+            title={!api?.live ? "Requires the desktop runtime" : undefined}
             onClick={() => void loadContainers()}
           >
             {containersBusy ? (
               <Spinner className="size-[11px]" />
             ) : (
-              <RefreshCw size={11} />
+              <RefreshCw aria-hidden="true" size={11} />
             )}
             {containers === null ? "Inspect containers" : "Refresh containers"}
           </Button>
@@ -1275,9 +1370,19 @@ export function ServicesView({
           remote daemon, these actions contact it.
         </div>
         {containersError ? (
-          <Alert variant="destructive" className="m-3">
-            <AlertDescription>{containersError}</AlertDescription>
-          </Alert>
+          <div className="flex flex-wrap items-center gap-3 p-3">
+            <Alert variant="destructive" className="min-w-0 flex-1">
+              <AlertDescription>{containersError}</AlertDescription>
+            </Alert>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={containersBusy || !api?.live}
+              onClick={() => void loadContainers()}
+            >
+              Retry
+            </Button>
+          </div>
         ) : null}
         {containerNotice ? (
           <Alert className="rounded-none border-x-0 border-b-0 border-t border-line bg-transparent px-3 py-2 text-[10.5px]">
@@ -1290,7 +1395,21 @@ export function ServicesView({
           <EmptyState
             icon={Box}
             title="Containers are not inspected automatically."
-            description="Run the explicit check to list Docker containers and match Compose working directories to registered projects."
+            description={
+              api?.live
+                ? "Run the explicit check to list Docker containers and match Compose working directories to registered projects."
+                : "Container inspection requires the desktop runtime."
+            }
+            action={
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={containersBusy || !api?.live}
+                onClick={() => void loadContainers()}
+              >
+                Inspect containers
+              </Button>
+            }
           />
         ) : containers !== null && visibleContainers.length === 0 ? (
           <EmptyState
@@ -1300,6 +1419,16 @@ export function ServicesView({
               containers.length === 0
                 ? "Docker reported no containers for the configured daemon."
                 : "Adjust the filter to inspect other containers."
+            }
+            action={
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={containersBusy || !api?.live}
+                onClick={() => void loadContainers()}
+              >
+                Refresh containers
+              </Button>
             }
           />
         ) : containers !== null ? (
@@ -1328,6 +1457,7 @@ export function ServicesView({
                   className="flex items-start gap-3 px-3 py-2.5"
                 >
                   <span
+                    aria-hidden="true"
                     className={cn(
                       "mt-1.5 size-1.5 shrink-0 rounded-full",
                       running
@@ -1402,10 +1532,14 @@ export function ServicesView({
                           size="sm"
                           className="h-6 hover:border-success/40 hover:text-success"
                           disabled={actionsDisabled}
-                          title="Confirm before starting this container with the Docker CLI."
+                          title={
+                            !api?.live
+                              ? "Requires the desktop runtime"
+                              : "Confirm before starting this container with the Docker CLI."
+                          }
                           onClick={() => void runContainerAction(container, "start")}
                         >
-                          <Play size={10} />
+                          <Play size={10} aria-hidden="true" />
                           {containerActionBusy === `start:${container.id}` ? "Starting…" : "Start"}
                         </Button>
                       ) : null}
@@ -1415,10 +1549,14 @@ export function ServicesView({
                           size="sm"
                           className="h-6"
                           disabled={actionsDisabled}
-                          title="Confirm before restarting this container with the Docker CLI."
+                          title={
+                            !api?.live
+                              ? "Requires the desktop runtime"
+                              : "Confirm before restarting this container with the Docker CLI."
+                          }
                           onClick={() => void runContainerAction(container, "restart")}
                         >
-                          <RotateCcw size={10} />
+                          <RotateCcw size={10} aria-hidden="true" />
                           {containerActionBusy === `restart:${container.id}` ? "Restarting…" : "Restart"}
                         </Button>
                       ) : null}
@@ -1428,11 +1566,15 @@ export function ServicesView({
                           size="sm"
                           className="h-6 hover:border-destructive/40 hover:text-destructive"
                           disabled={actionsDisabled}
-                          title="Confirm before stopping this container with the Docker CLI."
+                          title={
+                            !api?.live
+                              ? "Requires the desktop runtime"
+                              : "Confirm before stopping this container with the Docker CLI."
+                          }
                           onClick={() => void runContainerAction(container, "stop")
                           }
                         >
-                          <CircleStop size={10} />
+                          <CircleStop size={10} aria-hidden="true" />
                           {containerActionBusy === `stop:${container.id}` ? "Stopping…" : "Stop"}
                         </Button>
                       ) : null}

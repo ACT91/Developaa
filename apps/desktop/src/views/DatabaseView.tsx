@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useConfirmDialog } from "../components/ConfirmDialogProvider";
 import { EmptyState } from "../components/EmptyState";
+import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
 import { Panel } from "../components/Panel";
 import { Alert, AlertDescription } from "../components/ui/alert";
@@ -143,7 +144,14 @@ function tableCount(snapshot: DatabaseSchemaSnapshot | null): number {
 }
 
 export function DatabaseView() {
-  const { dashboard, api } = useDevelopaa();
+  const {
+    dashboard,
+    api,
+    loading: dashboardLoading,
+    error: dashboardError,
+    refresh,
+    addProject,
+  } = useDevelopaa();
   const { confirm } = useConfirmDialog();
   const projects = dashboard?.projects ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -638,14 +646,49 @@ export function DatabaseView() {
     }
   };
 
+  if (!dashboard) {
+    return (
+      <div className="page p-3">
+        <h1 className="sr-only">Database inspector</h1>
+        {dashboardError ? (
+          <ErrorState
+            title="Could not load database workspaces"
+            message={dashboardError}
+            onRetry={refresh}
+          />
+        ) : dashboardLoading ? (
+          <LoadingState label="Loading database inspector…" />
+        ) : (
+          <ErrorState
+            title="Database inspector unavailable"
+            message="No workspace data is available from the local runtime."
+            onRetry={refresh}
+          />
+        )}
+      </div>
+    );
+  }
+
   if (projects.length === 0) {
     return (
       <div className="page mx-auto w-full max-w-[1400px] p-3">
+        <h1 className="sr-only">Database inspector</h1>
         <EmptyState
           variant="page"
           icon={FolderTree}
           title="No workspaces registered"
-          description="Database connection profiles, schema snapshots, and query history are scoped to a registered workspace. Add a project to start inspecting a database."
+          description={
+            api?.live
+              ? "Database connection profiles, schema snapshots, and query history are scoped to a registered workspace. Add a project to start inspecting a database."
+              : "The desktop runtime is required to register a workspace and use the database inspector."
+          }
+          action={
+            api?.live ? (
+              <Button size="sm" onClick={() => void addProject()}>
+                Add project
+              </Button>
+            ) : undefined
+          }
         />
       </div>
     );
@@ -712,14 +755,14 @@ export function DatabaseView() {
             onClick={() => void discardProfiles()}
             disabled={!dirty || controlsDisabled}
           >
-            <RefreshCw size={12} /> Discard
+            <RefreshCw aria-hidden="true" size={12} /> Discard
           </Button>
           <Button
             type="button"
             onClick={() => void saveProfiles()}
             disabled={!dirty || controlsDisabled}
           >
-            <Save size={12} /> {busy === "save" ? "Saving…" : "Save profiles"}
+            <Save aria-hidden="true" size={12} /> {busy === "save" ? "Saving…" : "Save profiles"}
           </Button>
         </div>
       </header>
@@ -732,9 +775,19 @@ export function DatabaseView() {
         </Alert>
       ) : null}
       {error ? (
-        <Alert variant="destructive">
-          <AlertDescription className="text-[11px]">{error}</AlertDescription>
-        </Alert>
+        <div className="flex flex-wrap items-center gap-3">
+          <Alert variant="destructive" className="min-w-0 flex-1">
+            <AlertDescription className="text-[11px]">{error}</AlertDescription>
+          </Alert>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setError(null)}
+          >
+            Dismiss
+          </Button>
+        </div>
       ) : null}
       {notice ? (
         <Alert variant="success">
@@ -766,7 +819,7 @@ export function DatabaseView() {
               variant="secondary"
               onClick={() => setReloadToken((value) => value + 1)}
             >
-              <RefreshCw size={12} /> Retry
+              <RefreshCw aria-hidden="true" size={12} /> Retry
             </Button>
           </div>
         </Panel>
@@ -787,7 +840,7 @@ export function DatabaseView() {
                   aria-label="Add connection profile"
                   title="Add connection profile"
                 >
-                  <Plus size={12} />
+                  <Plus aria-hidden="true" size={12} />
                 </Button>
               }
             >
@@ -804,7 +857,7 @@ export function DatabaseView() {
                       onClick={addProfile}
                       disabled={controlsDisabled}
                     >
-                      <Plus size={11} /> New connection
+                      <Plus aria-hidden="true" size={11} /> New connection
                     </Button>
                   }
                 />
@@ -834,7 +887,7 @@ export function DatabaseView() {
                           title={`Use ${profile.name || "untitled connection"}`}
                         >
                           <span className="contents">
-                            <Database
+                            <Database aria-hidden="true"
                               size={11}
                               className="shrink-0 text-muted-foreground"
                             />
@@ -847,7 +900,7 @@ export function DatabaseView() {
                               {driverLabel(profile.driver)}
                               {stored ? (
                                 <>
-                                  <KeyRound size={8} /> stored
+                                  <KeyRound aria-hidden="true" size={8} /> stored
                                 </>
                               ) : null}
                             </span>
@@ -863,7 +916,7 @@ export function DatabaseView() {
                           aria-label={`Remove ${profile.name || "connection"}`}
                           title="Remove connection profile"
                         >
-                          <Trash2 size={11} />
+                          <Trash2 aria-hidden="true" size={11} />
                         </Button>
                       </div>
                     );
@@ -1012,7 +1065,7 @@ export function DatabaseView() {
                             secretInput.length === 0
                           }
                         >
-                          <KeyRound size={11} /> Store password
+                          <KeyRound aria-hidden="true" size={11} /> Store password
                         </Button>
                         <Button
                           type="button"
@@ -1061,7 +1114,7 @@ export function DatabaseView() {
                   {busy === "schema" ? (
                     <Spinner className="size-3" />
                   ) : (
-                    <RefreshCw size={12} />
+                    <RefreshCw aria-hidden="true" size={12} />
                   )}
                 </Button>
               }
@@ -1098,7 +1151,7 @@ export function DatabaseView() {
                   {schema.namespaces.map((namespace) => (
                     <div key={namespace.name} className="mb-2">
                       <div className="mb-1 flex items-center gap-1 text-[10px] font-medium text-foreground">
-                        <Database size={10} className="text-muted-foreground" />
+                        <Database aria-hidden="true" size={10} className="text-muted-foreground" />
                         <span className="truncate">{namespace.name}</span>
                         <span className="text-[9px] font-normal text-muted-foreground">
                           {namespace.tables.length}
@@ -1197,7 +1250,7 @@ export function DatabaseView() {
                       disabled={cancelPending}
                       title="Cancel the running query"
                     >
-                      <CircleStop size={11} />{" "}
+                      <CircleStop aria-hidden="true" size={11} />{" "}
                       {cancelPending ? "Cancelling…" : "Cancel"}
                     </Button>
                   ) : null}
@@ -1207,7 +1260,7 @@ export function DatabaseView() {
                     onClick={() => void runQuery()}
                     disabled={queryDisabled || query.trim().length === 0}
                   >
-                    <Play size={11} />{" "}
+                    <Play aria-hidden="true" size={11} />{" "}
                     {busy === "query" ? "Running…" : "Run"}
                   </Button>
                 </div>
@@ -1257,7 +1310,7 @@ export function DatabaseView() {
                       disabled={busy !== null}
                       title="Export the displayed snapshot as CSV"
                     >
-                      <Download size={10} /> CSV
+                      <Download aria-hidden="true" size={10} /> CSV
                     </Button>
                     <Button
                       type="button"
@@ -1267,7 +1320,7 @@ export function DatabaseView() {
                       disabled={busy !== null}
                       title="Export the displayed snapshot as JSON"
                     >
-                      <Download size={10} /> JSON
+                      <Download aria-hidden="true" size={10} /> JSON
                     </Button>
                   </div>
                 ) : null
@@ -1347,7 +1400,7 @@ export function DatabaseView() {
                 aria-label="Clear query history"
                 title="Clear query history"
               >
-                <Trash2 size={12} />
+                <Trash2 aria-hidden="true" size={12} />
               </Button>
             }
           >

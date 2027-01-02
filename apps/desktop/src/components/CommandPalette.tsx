@@ -81,7 +81,7 @@ export function CommandPalette({
                   {command.detail}
                 </span>
               ) : null}
-              <CornerDownLeft
+              <CornerDownLeft aria-hidden="true"
                 size={12}
                 className="palette-enter size-3! shrink-0 text-info opacity-0 group-data-[selected=true]:opacity-100"
               />

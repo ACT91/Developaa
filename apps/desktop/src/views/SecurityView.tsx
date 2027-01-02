@@ -9,6 +9,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 
 import { EmptyState } from "../components/EmptyState";
+import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
 import { Panel } from "../components/Panel";
 import { StatStrip } from "../components/StatStrip";
@@ -67,7 +68,8 @@ function hasCoverageGap(report: SecurityScanReport) {
 }
 
 export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
-  const { dashboard, api } = useDevelopaa();
+  const { dashboard, api, loading, error, refresh, addProject } =
+    useDevelopaa();
   const [scans, setScans] = useState<Record<string, ScanState>>({});
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [scanAllBusy, setScanAllBusy] = useState(false);
@@ -160,7 +162,22 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
   if (!dashboard) {
     return (
       <div className="page p-3">
-        <LoadingState label="Loading workspace security state…" />
+        <h1 className="sr-only">Security inspection</h1>
+        {error ? (
+          <ErrorState
+            title="Could not load security workspace state"
+            message={error}
+            onRetry={refresh}
+          />
+        ) : loading ? (
+          <LoadingState label="Loading workspace security state…" />
+        ) : (
+          <ErrorState
+            title="Security workspace state unavailable"
+            message="No workspace data is available from the local runtime."
+            onRetry={refresh}
+          />
+        )}
       </div>
     );
   }
@@ -168,11 +185,23 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
   if (projects.length === 0) {
     return (
       <div className="page mx-auto w-full max-w-[1400px] p-3">
+        <h1 className="sr-only">Security inspection</h1>
         <EmptyState
           variant="page"
           icon={ShieldCheck}
           title="No workspaces to scan"
-          description="Register a workspace to scan its local files."
+          description={
+            api?.live
+              ? "Register a workspace to scan its local files."
+              : "The desktop runtime is required to register and scan a workspace."
+          }
+          action={
+            api?.live ? (
+              <Button size="sm" onClick={() => void addProject()}>
+                Add project
+              </Button>
+            ) : undefined
+          }
         />
       </div>
     );
@@ -197,15 +226,38 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
             extensions. Built-in secret matches are never displayed.
           </p>
         </div>
-        <Button
-          size="sm"
-          disabled={scanAllBusy || !api?.live}
-          onClick={() => void scanAll()}
-        >
-          <ScanSearch size={12} className={scanAllBusy ? "animate-pulse" : undefined} />
-          {scanAllBusy ? "Scanning workspaces…" : "Scan all workspaces"}
-        </Button>
+        <div className="flex flex-col items-end gap-1">
+          <Button
+            size="sm"
+            disabled={scanAllBusy || !api?.live}
+            title={!api?.live ? "Requires the desktop runtime" : undefined}
+            onClick={() => void scanAll()}
+          >
+            <ScanSearch
+              size={12}
+              aria-hidden="true"
+              className={scanAllBusy ? "animate-pulse" : undefined}
+            />
+            {scanAllBusy ? "Scanning workspaces…" : "Scan all workspaces"}
+          </Button>
+          {!api?.live ? (
+            <span className="text-[10px] text-faint">
+              Scanning requires the desktop runtime.
+            </span>
+          ) : null}
+        </div>
       </header>
+      <span className="sr-only" role="status" aria-live="polite">
+        {scanAllBusy
+          ? "Scanning all workspaces."
+          : selectedScan?.scanning
+            ? "Scanning selected workspace."
+            : selectedScan?.error
+              ? `Scan failed: ${selectedScan.error}`
+              : report
+                ? `Scan complete: ${findings.length} findings.`
+                : ""}
+      </span>
 
       <StatStrip
         band
@@ -253,6 +305,7 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
                 <li key={project.id}>
                   <Button
                     variant="ghost"
+                    aria-pressed={active}
                     className={cn(
                       "flex w-full h-auto items-start gap-2.5 px-3 py-2.5 justify-start text-left",
                       active && "bg-raised/80"
@@ -260,6 +313,7 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
                     onClick={() => setSelectedId(project.id)}
                   >
                     <span
+                      aria-hidden="true"
                       className={cn(
                         "mt-1 size-1.5 shrink-0 rounded-full",
                         scan?.scanning
@@ -345,9 +399,10 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
                     size="sm"
                     className="h-6"
                     disabled={selectedScan?.scanning || !api?.live}
+                    title={!api?.live ? "Requires the desktop runtime" : undefined}
                     onClick={() => void scanProject(selected.id)}
                   >
-                    <ScanSearch size={11} />
+                    <ScanSearch size={11} aria-hidden="true" />
                     {selectedScan?.scanning ? "Scanning…" : "Scan"}
                   </Button>
                 </div>
@@ -367,7 +422,23 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
               <EmptyState
                 icon={ShieldCheck}
                 title="Not scanned in this session"
-                description="Run a scan to check local files with the built-in scanner and enabled security extensions."
+                description={
+                  api?.live
+                    ? "Run a scan to check local files with the built-in scanner and enabled security extensions."
+                    : "The desktop runtime is required to scan local files."
+                }
+                action={
+                  api?.live ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={selectedScan?.scanning}
+                      onClick={() => void scanProject(selected.id)}
+                    >
+                      Scan workspace
+                    </Button>
+                  ) : undefined
+                }
               />
             ) : findings.length === 0 ? (
               <EmptyState
@@ -389,6 +460,7 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
                     <FileWarning
                       size={14}
                       strokeWidth={1.7}
+                      aria-hidden="true"
                       className="mt-0.5 shrink-0 text-warning"
                     />
                     <div className="min-w-0 flex-1">
@@ -492,10 +564,10 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
                   <li
                     key={`${rule.source}:${rule.id}`}
                     className="flex items-center gap-2 px-3 py-2 text-[10.5px]"
-                    title={rule.description}
                   >
                     <CircleAlert
                       size={12}
+                      aria-hidden="true"
                       className={cn(
                         "shrink-0",
                         rule.severity === "critical" || rule.severity === "high"
@@ -507,9 +579,14 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
                     />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate">{rule.title}</span>
-                      <span className="mt-0.5 block truncate font-mono text-[9px] text-faint">
+                      <span className="mt-0.5 block font-mono text-[9px] text-faint">
                         {rule.id} · {rule.sourceName} · {rule.category}
                       </span>
+                      {rule.description ? (
+                        <span className="mt-0.5 block text-[9.5px] leading-relaxed text-muted-foreground">
+                          {rule.description}
+                        </span>
+                      ) : null}
                     </span>
                     <span className="shrink-0 text-[9px] uppercase text-faint">
                       {rule.severity}
@@ -523,7 +600,7 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
               </p>
             )}
             <div className="flex items-start gap-1.5 border-t border-line px-3 py-2 text-[10px] text-muted-foreground">
-              <LockKeyhole size={12} className="mt-0.5 shrink-0" />
+              <LockKeyhole size={12} aria-hidden="true" className="mt-0.5 shrink-0" />
               <span>
                 Scans run locally. Built-in secret matches are never displayed
                 and results stay session-only.

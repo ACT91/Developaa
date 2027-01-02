@@ -143,12 +143,13 @@ export function EditorTabs({
                   <TooltipTrigger asChild>
                     <TabsTrigger
                       value={viewKey(tab)}
-                      className="editor-tab-main flex h-full min-w-0 flex-none items-center justify-start gap-1.5 rounded-none bg-transparent px-0.5 text-[11px] font-normal text-muted-foreground shadow-none transition-none after:hidden hover:bg-transparent hover:text-foreground focus-visible:ring-0 data-[state=active]:bg-transparent data-[state=active]:text-muted-foreground data-[state=active]:shadow-none"
+                      className="editor-tab-main flex h-full min-w-0 flex-none items-center justify-start gap-1.5 rounded-none bg-transparent px-0.5 text-[11px] font-normal text-muted-foreground shadow-none transition-none after:hidden hover:bg-transparent hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring data-[state=active]:bg-transparent data-[state=active]:text-muted-foreground data-[state=active]:shadow-none"
                     >
                       <span className="contents">
                         <Icon
                           size={13}
                           strokeWidth={1.8}
+                          aria-hidden="true"
                           className={cn("editor-tab-icon shrink-0", tabTone(tab))}
                         />
                       </span>
@@ -170,7 +171,7 @@ export function EditorTabs({
                         aria-label={`Close ${title}`}
                         onClick={() => onClose(tab)}
                       >
-                        <X size={11} />
+                        <X size={11} aria-hidden="true" />
                       </Button>
                     </TooltipTrigger>
                     <TooltipContent>Close</TooltipContent>
@@ -191,9 +192,9 @@ export function EditorTabs({
           title="Refresh diagnostics from the IDE bridges"
         >
           {refreshing ? (
-            <Spinner className="size-3" />
+            <Spinner className="size-3" aria-hidden="true" />
           ) : (
-            <Play size={11} />
+            <Play size={11} aria-hidden="true" />
           )}
           <span>{refreshing ? "Scanning…" : "Run Diagnostics"}</span>
         </Button>

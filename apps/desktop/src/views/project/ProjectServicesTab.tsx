@@ -54,6 +54,12 @@ export function ProjectServicesTab({ projectId }: Props) {
   }, [projectId, loadEnvironment]);
 
   const environmentEntry = environments[projectId];
+  const reloadEnvironment = () => {
+    if (!api?.live) {
+      return;
+    }
+    void loadEnvironment(projectId, true);
+  };
   const tasks = environmentEntry?.data?.tasks ?? [];
   const projectServices = useMemo(
     () => services.filter((service) => service.workspaceId === projectId),
@@ -150,7 +156,7 @@ export function ProjectServicesTab({ projectId }: Props) {
     <div className="flex flex-col gap-3">
       {latestFailure ? (
         <Alert variant="destructive">
-          <AlertTriangle size={13} className="shrink-0" />
+          <AlertTriangle aria-hidden="true" size={13} className="shrink-0" />
           <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
             <span>
               <strong className="font-medium">{latestFailure.script}</strong>{" "}
@@ -201,10 +207,7 @@ export function ProjectServicesTab({ projectId }: Props) {
                         {task.source}
                       </span>
                     </div>
-                    <code
-                      className="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground"
-                      title={task.command}
-                    >
+                    <code className="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground">
                       {task.command}
                     </code>
                   </div>
@@ -219,21 +222,26 @@ export function ProjectServicesTab({ projectId }: Props) {
                     disabled={running || busy === key || !api?.live}
                     onClick={() => void start(task.id)}
                     title={
-                      running
-                        ? "This task already has a managed process."
-                        : `Start ${task.label}`
+                      !api?.live
+                        ? "Requires the desktop runtime"
+                        : running
+                          ? "This task already has a managed process."
+                          : `Start ${task.label}`
                     }
                   >
                     {busy === key ? (
-                      <Spinner className="size-3" />
+                      <Spinner className="size-3" aria-hidden="true" />
                     ) : running ? (
                       <>
-                        <span className="size-1 rounded-full bg-success" />
+                        <span
+                          aria-hidden="true"
+                          className="size-1 rounded-full bg-success"
+                        />
                         Running
                       </>
                     ) : (
                       <>
-                        <Play size={10} />
+                        <Play size={10} aria-hidden="true" />
                         Start
                       </>
                     )}
@@ -242,24 +250,54 @@ export function ProjectServicesTab({ projectId }: Props) {
               );
             })}
           </div>
+        ) : environmentEntry?.loading ? (
+          <p className="p-4 text-[11px] text-muted-foreground" role="status">
+            Reading project manifests…
+          </p>
+        ) : environmentEntry?.error ? (
+          <div className="flex flex-wrap items-center gap-3 p-4">
+            <p className="min-w-0 flex-1 text-[11px] text-destructive">
+              Could not read project tasks: {environmentEntry.error}
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!api?.live}
+              title={!api?.live ? "Requires the desktop runtime" : undefined}
+              onClick={reloadEnvironment}
+            >
+              Retry
+            </Button>
+          </div>
         ) : (
           <p className="p-4 text-[11px] text-muted-foreground">
-            {environmentEntry?.loading
-              ? "Reading project manifests…"
-              : "No runnable tasks were found in package.json, Cargo.toml, go.mod, Makefile, or composer.json at this project root."}
+            {api?.live
+              ? "No runnable tasks were found in package.json, Cargo.toml, go.mod, Makefile, or composer.json at this project root."
+              : "Task discovery requires the desktop runtime."}
           </p>
         )}
       </Panel>
 
       {error ? (
-        <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
+        <div className="flex flex-wrap items-center gap-3">
+          <Alert variant="destructive" className="min-w-0 flex-1">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setError(null)}
+          >
+            Dismiss
+          </Button>
+        </div>
       ) : null}
       {portsError ? (
-        <Alert variant="warning">
-          <AlertDescription>{portsError}</AlertDescription>
-        </Alert>
+        <div className="flex flex-wrap items-center gap-3">
+          <Alert variant="warning" className="min-w-0 flex-1">
+            <AlertDescription>{portsError}</AlertDescription>
+          </Alert>
+        </div>
       ) : null}
 
       <Panel
@@ -280,6 +318,7 @@ export function ProjectServicesTab({ projectId }: Props) {
                   className="flex items-start gap-3 px-3 py-2 text-[11px]"
                 >
                   <span
+                    aria-hidden="true"
                     className={cn(
                       "mt-1.5 size-1.5 shrink-0 rounded-full",
                       orphaned ? "bg-warning" : "bg-success"
@@ -303,10 +342,14 @@ export function ProjectServicesTab({ projectId }: Props) {
                           size="sm"
                           className="h-5 gap-1 px-1.5 text-[9.5px]"
                           disabled={!api?.live || busy === `port:${entry.port}`}
-                          title={`Open ${portOpenLabel(entry)} in the default browser`}
+                          title={
+                            !api?.live
+                              ? "Requires the desktop runtime"
+                              : `Open ${portOpenLabel(entry)} in the default browser`
+                          }
                           onClick={() => void openPort(entry)}
                         >
-                          <ExternalLink size={9} />
+                          <ExternalLink size={9} aria-hidden="true" />
                           :{entry.port}
                         </Button>
                       ))}
@@ -327,7 +370,7 @@ export function ProjectServicesTab({ projectId }: Props) {
                         disabled={busy === `pid:${service.pid}`}
                         onClick={() => void restart(service.pid)}
                       >
-                        <RotateCcw size={10} />
+                        <RotateCcw size={10} aria-hidden="true" />
                         Restart
                       </Button>
                     ) : null}
@@ -337,7 +380,7 @@ export function ProjectServicesTab({ projectId }: Props) {
                       disabled={busy === `pid:${service.pid}`}
                       onClick={() => void stop(service.pid)}
                     >
-                      <CircleStop size={10} />
+                      <CircleStop size={10} aria-hidden="true" />
                       {orphaned ? "Retry stop" : "Stop"}
                     </Button>
                     {orphaned ? (
@@ -382,6 +425,7 @@ export function ProjectServicesTab({ projectId }: Props) {
                   className="flex items-center gap-2 px-3 py-1.5 text-[10px]"
                 >
                   <span
+                    aria-hidden="true"
                     className={cn(
                       "size-1.5 shrink-0 rounded-full",
                       serviceExit.success ? "bg-success" : "bg-destructive"
@@ -421,13 +465,16 @@ export function ProjectServicesTab({ projectId }: Props) {
             disabled={projectLogs.length === 0}
             onClick={() => clearLogs(projectId)}
           >
-            <Trash2 size={10} />
+            <Trash2 size={10} aria-hidden="true" />
             Clear
           </Button>
         }
         flush
       >
-        <pre className="h-[240px] overflow-auto bg-[#111417] p-3 font-mono text-[10px] leading-relaxed text-[#c9d1d9]">
+        <pre
+          className="h-[240px] overflow-auto bg-[#111417] p-3 font-mono text-[10px] leading-relaxed text-[#c9d1d9]"
+          aria-label="Project process output"
+        >
           {projectLogs.length === 0
             ? "Process output appears here when a task starts. Output stays in memory for this session and survives switching tabs and views; enable local persistence in Services for output retained across app restarts."
             : projectLogs.map((line, index) => (

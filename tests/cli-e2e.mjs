@@ -625,6 +625,16 @@ version = "3.1.1"
         typeof item.note === "string"
     )
   );
+  assert.equal(dependencies.inventory.coverage.rootOnly, true);
+  assert.deepEqual(dependencies.inventory.coverage.checkedEcosystems, [
+    "npm",
+    "python",
+    "composer",
+  ]);
+  assert.deepEqual(dependencies.inventory.coverage.skippedEcosystems, []);
+  assert.deepEqual(dependencies.inventory.coverage.skippedScopes, [
+    "Nested manifests below the project root",
+  ]);
   assert.equal(dependencies.installed, undefined);
 
   const installed = runJsonCli([
@@ -672,6 +682,10 @@ version = "3.1.1"
   assert.match(dependenciesText.stdout, /go\.sum \(other, 0 packages\) — go\.sum records checksums/);
   assert.match(dependenciesText.stdout, /match\s+react 18\.0\.0 \(installed 18\.0\.0\)/);
   assert.match(dependenciesText.stdout, /Checked 1 package\(s\), skipped 4 direct entry\/entries/);
+  assert.match(
+    dependenciesText.stdout,
+    /Coverage: root only; checked ecosystems: npm, python, composer; skipped ecosystems: none; skipped scopes: Nested manifests below the project root/
+  );
 
   log("Checking listening ports");
   const portFixture = net.createServer();
@@ -719,6 +733,12 @@ version = "3.1.1"
   assert.equal(nodeRequirement.expected, ">=14");
   assert.equal(nodeRequirement.source, "package.json engines.node");
   assert.equal(nodeRequirement.status, "satisfied");
+  assert.equal(nodeRequirement.guidance, "");
+  assert.equal(nodeRequirement.installHint, "");
+  assert.equal(
+    nodeRequirement.versionManager,
+    "nvm, fnm, Volta, or your platform package manager"
+  );
   const environmentText = runCli([
     "environment",
     "demo-app",

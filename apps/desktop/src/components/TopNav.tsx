@@ -252,7 +252,7 @@ export function TopNav({
             title="Command Palette (Ctrl+P)"
             onClick={onOpenPalette}
           >
-            <Command size={13} />
+            <Command aria-hidden="true" size={13} />
           </Button>
         </NavigationMenuItem>
       </NavigationMenuList>

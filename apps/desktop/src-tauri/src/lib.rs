@@ -2380,6 +2380,26 @@ async fn open_connector_location(
         .map_err(|error| format!("Connector location task failed: {error}"))?
 }
 
+async fn open_fixed_directory(directory: PathBuf) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::create_dir_all(&directory)
+            .map_err(|error| format!("Could not prepare {}: {error}", directory.display()))?;
+        connector::open_directory(&directory)
+    })
+    .await
+    .map_err(|error| format!("Directory open task failed: {error}"))?
+}
+
+#[tauri::command]
+async fn open_data_directory(state: State<'_, DesktopState>) -> Result<(), String> {
+    open_fixed_directory(PathBuf::from(&state.detail.data_dir)).await
+}
+
+#[tauri::command]
+async fn open_logs_directory(state: State<'_, DesktopState>) -> Result<(), String> {
+    open_fixed_directory(PathBuf::from(&state.detail.data_dir).join("logs")).await
+}
+
 #[tauri::command]
 async fn reconnect_connector(
     app: tauri::AppHandle,
@@ -3033,6 +3053,8 @@ pub fn run() {
             get_connector_status,
             install_connector_extension,
             open_connector_location,
+            open_data_directory,
+            open_logs_directory,
             reconnect_connector,
             inspect_plugin_package,
             list_installed_plugins,

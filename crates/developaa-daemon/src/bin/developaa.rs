@@ -1299,6 +1299,12 @@ async fn dependencies_command(
     }
     println!("Project: {} ({})", report.project_name, report.workspace_id);
     println!("Manifests: {}", join_or_none(&report.inventory.manifests));
+    println!(
+        "Coverage: root only; checked ecosystems: {}; skipped ecosystems: {}; skipped scopes: {}",
+        join_or_none(&report.inventory.coverage.checked_ecosystems),
+        join_or_none(&report.inventory.coverage.skipped_ecosystems),
+        join_or_none(&report.inventory.coverage.skipped_scopes)
+    );
     if report.inventory.dependencies.is_empty() {
         println!("Declared dependencies: none");
     } else {

@@ -268,15 +268,22 @@ It reports fixed tool probes, manifests, and discovered runnable tasks, and
 compares declared requirements with versions on `PATH`. Package scripts use the
 manager detected from `packageManager` or lockfiles (npm, pnpm, Yarn, or Bun);
 Cargo, Go, Make, and Composer tasks are discovered from their manifests. It
-does not install, switch, or pin runtimes. Runtime installation and version
-switching remain future work and should be introduced only with clear
-versioning and rollback.
+does not install, switch, or pin runtimes. Requirement results carry structured
+version-manager guidance and copyable install/switch hints, and the UI states
+that probes only inspect executables on PATH and do not activate shell or
+version-manager overrides. Runtime installation and version switching remain
+future work and should be introduced only with clear versioning and rollback.
 
 The dependency inventory is a declaration and lockfile view, not a package
 manager. It reads direct declarations from supported manifests, labels their
 scope, and links them to resolved versions from `package-lock.json`,
 `pnpm-lock.yaml` (`packages` section), `yarn.lock` (Classic and Berry),
-`Cargo.lock`, `poetry.lock`, `Pipfile.lock`, and `composer.lock`. The resolved
+`Cargo.lock`, `poetry.lock`, `Pipfile.lock`, and `composer.lock`. Coverage is
+explicitly root-only: the UI and CLI list checked ecosystems and skipped
+ecosystems/scopes (Maven/Gradle/Bundler root manifests, nested manifests,
+npm/yarn and pnpm workspaces, Cargo workspace members, and Go workspaces).
+Install and upgrade actions are not supported; Developaa reports declarations
+and lockfiles only and never changes dependency files. The resolved
 snapshot can be exported as a CycloneDX 1.5 JSON SBOM to a new local file;
 package URLs are derived conservatively from lockfile entries and emitted only
 for confirmed npm, crates.io, PyPI, and Packagist identities, and the export

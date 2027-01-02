@@ -109,6 +109,8 @@ export function ProjectTable({
             return (
               <TableRow
                 key={project.id}
+                role="button"
+                aria-label={`Open project ${project.name}`}
                 className="row-clickable cursor-pointer focus-visible:outline-1 focus-visible:outline-solid focus-visible:-outline-offset-1 focus-visible:outline-ring"
                 tabIndex={0}
                 onClick={() => onOpen(project.id)}
@@ -164,11 +166,11 @@ export function ProjectTable({
                       />
                     </span>
                   ) : project.available ? (
-                    <span
-                      className="text-[10px] whitespace-nowrap text-faint"
-                      title={coverageSentence(coverage)}
-                    >
+                    <span className="text-[10px] whitespace-nowrap text-faint">
                       {coverageLabel(coverage)}
+                      <span className="sr-only">
+                        {`. ${coverageSentence(coverage)}`}
+                      </span>
                     </span>
                   ) : (
                     <span className="text-faint">—</span>

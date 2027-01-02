@@ -78,6 +78,12 @@ export function IssuesTable({
             return (
               <TableRow
                 key={`${issue.workspaceId}-${diagnostic.file}-${diagnostic.line}-${diagnostic.column}-${index}`}
+                role={clickable ? "button" : undefined}
+                aria-label={
+                  clickable
+                    ? `Open ${issue.projectName}: ${diagnostic.message}`
+                    : undefined
+                }
                 className={cn(
                   clickable &&
                     "row-clickable cursor-pointer focus-visible:outline-1 focus-visible:outline-solid focus-visible:-outline-offset-1 focus-visible:outline-ring"
@@ -160,7 +166,7 @@ export function IssuesTable({
                         }
                       }}
                     >
-                      <ExternalLink size={12} />
+                      <ExternalLink size={12} aria-hidden="true" />
                     </Button>
                   </TableCell>
                 ) : null}

@@ -224,7 +224,7 @@ export function DiffViewer({ diff }: { diff: GitFileDiff }) {
     return (
       <div className="flex h-full items-center justify-center p-6 text-center">
         <div className="max-w-md space-y-1.5">
-          <FileDiff size={22} className="mx-auto text-faint" />
+          <FileDiff aria-hidden="true" size={22} className="mx-auto text-faint" />
           <p className="text-[11.5px] font-medium text-foreground">
             No staged or unstaged changes were returned
           </p>

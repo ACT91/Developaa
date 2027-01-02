@@ -49,10 +49,14 @@ export function ProjectSecurityTab({ projectId }: Props) {
   const [error, setError] = useState<string | null>(null);
 
   const scan = async () => {
+    if (!api?.live) {
+      setError("The desktop runtime is required to scan project files.");
+      return;
+    }
     try {
       setError(null);
       setScanning(true);
-      setReport(await api!.scanProjectSecurity(projectId));
+      setReport(await api.scanProjectSecurity(projectId));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
@@ -68,29 +72,63 @@ export function ProjectSecurityTab({ projectId }: Props) {
       meta={
         report
           ? `${report.findings.length} findings · ${report.scannedFiles} files`
-          : "Not scanned"
+          : scanning
+            ? "Scanning…"
+            : "Not scanned"
       }
       flush
     >
-      <div className="flex items-center justify-between gap-4 border-b border-line px-3 py-2">
+      <span className="sr-only" role="status" aria-live="polite">
+        {scanning
+          ? "Scanning project files locally."
+          : error
+            ? `Security scan failed: ${error}`
+            : report
+              ? `Security scan complete: ${report.findings.length} findings across ${report.scannedFiles} files.`
+              : ""}
+      </span>
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line px-3 py-2">
         <p className="text-[10px] text-muted-foreground">
-          Built-in credential and TLS checks plus installed security extensions.
-          Built-in secret matches stay hidden.
+          {api?.live
+            ? "Built-in credential and TLS checks plus installed security extensions. Built-in secret matches stay hidden."
+            : "Scanning requires the desktop runtime. Built-in secret matches stay hidden."}
         </p>
-        <Button size="sm" onClick={() => void scan()} disabled={scanning}>
+        <Button
+          size="sm"
+          onClick={() => void scan()}
+          disabled={scanning || !api?.live}
+          title={!api?.live ? "Requires the desktop runtime" : undefined}
+        >
           {scanning ? "Scanning…" : "Scan project"}
         </Button>
       </div>
 
       {error ? (
-        <Alert variant="destructive" className="m-3">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
+        <div className="m-3 flex flex-wrap items-center gap-3">
+          <Alert variant="destructive" className="min-w-0 flex-1">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={scanning || !api?.live}
+            onClick={() => void scan()}
+          >
+            Retry
+          </Button>
+        </div>
       ) : null}
 
-      {report == null ? (
+      {scanning && report == null ? (
         <p className="p-4 text-[11px] text-muted-foreground">
-          Not scanned in this session.
+          Scanning local files with the built-in scanner and enabled security
+          extensions…
+        </p>
+      ) : report == null ? (
+        <p className="p-4 text-[11px] text-muted-foreground">
+          {api?.live
+            ? "Not scanned in this session. Run a scan to check local files; no files are changed."
+            : "Not scanned in this session. Open Developaa as a desktop app to scan local files."}
         </p>
       ) : (
         <>
@@ -127,9 +165,17 @@ export function ProjectSecurityTab({ projectId }: Props) {
                   className="flex items-start gap-2.5 px-3 py-2 text-[10px]"
                 >
                   {finding.severity === "low" ? (
-                    <CircleAlert size={13} className="mt-0.5 shrink-0 text-info" />
+                    <CircleAlert
+                      size={13}
+                      aria-hidden="true"
+                      className="mt-0.5 shrink-0 text-info"
+                    />
                   ) : (
-                    <FileWarning size={13} className="mt-0.5 shrink-0 text-warning" />
+                    <FileWarning
+                      size={13}
+                      aria-hidden="true"
+                      className="mt-0.5 shrink-0 text-warning"
+                    />
                   )}
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">

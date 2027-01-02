@@ -314,6 +314,78 @@ const EMPTY_ENVIRONMENT = {
   tasks: [],
   manifests: [],
 };
+const P5_ENVIRONMENT = {
+  tools: [
+    { name: "Node.js", version: "v18.19.0", available: true },
+    { name: "Rust", version: "1.70.0", available: true },
+  ],
+  requirements: [
+    {
+      tool: "Node.js",
+      expected: ">=20",
+      actual: null,
+      source: "package.json engines.node",
+      status: "missing",
+      guidance:
+        "Node.js was not found on PATH. Install a version that satisfies '>=20' using nvm, fnm, Volta, or your platform package manager, then re-check. Developaa does not install or change tools.",
+      versionManager: "nvm, fnm, Volta, or your platform package manager",
+      installHint:
+        "Install Node.js satisfying '>=20' using nvm, fnm, Volta, or your platform package manager.",
+    },
+    {
+      tool: "Rust",
+      expected: ">=1.80",
+      actual: "1.70.0",
+      source: "Cargo.toml rust-version",
+      status: "mismatch",
+      guidance:
+        "Installed Rust 1.70.0 does not satisfy '>=1.80'. Switch versions with rustup, then re-check. Developaa does not change installed tools.",
+      versionManager: "rustup",
+      installHint:
+        "Switch Rust from 1.70.0 to a version satisfying '>=1.80' using rustup.",
+    },
+  ],
+  scripts: [],
+  tasks: [],
+  manifests: ["package.json", "Cargo.toml"],
+};
+const P5_DEPENDENCY_INVENTORY = {
+  dependencies: [
+    {
+      name: "react",
+      requirement: "^18.2.0",
+      kind: "runtime",
+      manifest: "package.json",
+    },
+  ],
+  locked: [
+    {
+      name: "react",
+      version: "18.2.0",
+      source: "package-lock.json",
+      direct: true,
+    },
+  ],
+  lockfiles: [
+    {
+      path: "package-lock.json",
+      ecosystem: "npm",
+      packages: 1,
+      truncated: false,
+    },
+  ],
+  manifests: ["package.json"],
+  truncated: false,
+  coverage: {
+    rootOnly: true,
+    checkedEcosystems: ["npm"],
+    skippedEcosystems: ["Maven (pom.xml)"],
+    skippedScopes: [
+      "Nested manifests below the project root",
+      "npm/yarn workspace packages",
+    ],
+  },
+};
 const SEEDED_SERVICE = {
   pid: 4100,
   workspaceId: "workspace-1",
@@ -996,6 +1068,14 @@ const scenarios = {
     openErrorMessage: "Could not launch code.cmd: spawn ENOENT",
     fileManagerPaths: ["assets/logo.png"],
   },
+  "p5-guidance": settingsScenario({ environment: P5_ENVIRONMENT }),
+  "p5-dependencies": settingsScenario({
+    dependencyInventory: P5_DEPENDENCY_INVENTORY,
+  }),
+  "p5-settings-errors": settingsScenario({
+    logSettingsError: "Could not read service log settings from the local core.",
+    folderError: "Could not open the data folder in the file manager.",
+  }),
   "security-partial": settingsScenario({
     securityReport: SECURITY_PARTIAL_REPORT,
   }),
@@ -1015,6 +1095,7 @@ function mockDocumentScript(allScenarios, defaultAppInfo) {
     ...(scenarios[scenarioName] || scenarios["onboarding-install"]),
   };
   const clone = (value) => JSON.parse(JSON.stringify(value));
+  if (scenario.logSettings) scenario.logSettings = clone(scenario.logSettings);
   let currentStatus = clone(scenario.status);
   let currentServices = clone(scenario.services || []);
   let currentPorts = clone(scenario.ports || []);
@@ -1137,6 +1218,23 @@ function mockDocumentScript(allScenarios, defaultAppInfo) {
           return clone(scenario.workspaceIndex || null);
         case "inspect_environment":
           return clone(scenario.environment || ${JSON.stringify(EMPTY_ENVIRONMENT)});
+        case "inspect_dependencies":
+          if (scenario.dependencyError) {
+            throw new Error(scenario.dependencyError);
+          }
+          return clone(scenario.dependencyInventory || {
+            dependencies: [],
+            locked: [],
+            lockfiles: [],
+            manifests: [],
+            truncated: false,
+            coverage: {
+              rootOnly: true,
+              checkedEcosystems: [],
+              skippedEcosystems: [],
+              skippedScopes: [],
+            },
+          });
         case "list_managed_services":
           return clone(currentServices);
         case "list_listening_ports":
@@ -1202,21 +1300,38 @@ function mockDocumentScript(allScenarios, defaultAppInfo) {
         case "open_service_url":
           return null;
         case "get_service_log_settings":
-          return {
+          if (scenario.logSettingsError) {
+            throw new Error(scenario.logSettingsError);
+          }
+          return clone(scenario.logSettings || {
             enabled: false,
             maxLinesPerWorkspace: 500,
             maxBytesPerWorkspace: 262144,
             maxLineBytes: 8192,
-          };
+          });
         case "list_persisted_service_logs":
           return [];
-        case "set_service_log_persistence":
-          return {
+        case "set_service_log_persistence": {
+          if (scenario.setLogSettingsError) {
+            throw new Error(scenario.setLogSettingsError);
+          }
+          const next = {
+            ...(scenario.logSettings || {
+              maxLinesPerWorkspace: 500,
+              maxBytesPerWorkspace: 262144,
+              maxLineBytes: 8192,
+            }),
             enabled: Boolean(args.enabled),
-            maxLinesPerWorkspace: 500,
-            maxBytesPerWorkspace: 262144,
-            maxLineBytes: 8192,
           };
+          scenario.logSettings = next;
+          return clone(next);
+        }
+        case "open_data_directory":
+        case "open_logs_directory":
+          if (scenario.folderError) {
+            throw new Error(scenario.folderError);
+          }
+          return null;
         case "list_installed_plugins":
         case "list_plugin_audit":
         case "list_publisher_trust":
@@ -2080,6 +2195,60 @@ try {
   assertIncludes(text, "Manual check only.");
   assertIncludes(text, "No update check has been run in this session.");
   assertExcludes(text, "macOS");
+  assertIncludes(text, "EDITOR CONNECTORS");
+  assertIncludes(text, "PREFERENCES");
+  assertIncludes(text, "DATA AND LOGS");
+  assertIncludes(text, "Bundled VS Code extension v0.1.0");
+  assertIncludes(text, "Persist service logs");
+  assertIncludes(text, "Bounded to 500 lines or 256 KB per workspace.");
+  assertIncludes(text, "C:\\Users\\Test\\AppData\\Local\\Developaa");
+  assertIncludes(text, "C:\\Users\\Test\\AppData\\Local\\Developaa\\logs");
+  await clickByAriaLabel(cdp, "Copy Data folder");
+  await waitFor(
+    cdp,
+    `window.__TAURI_MOCK__.copiedText === "C:\\\\Users\\\\Test\\\\AppData\\\\Local\\\\Developaa"`,
+    "data folder copied"
+  );
+  await clickByAriaLabel(cdp, "Copy Logs folder");
+  await waitFor(
+    cdp,
+    `window.__TAURI_MOCK__.copiedText === "C:\\\\Users\\\\Test\\\\AppData\\\\Local\\\\Developaa\\\\logs"`,
+    "logs folder copied"
+  );
+  await clickButton(cdp, "Open data folder");
+  await waitForText(cdp, "Opened the data folder in your file manager.");
+  await clickButton(cdp, "Open logs folder");
+  await waitForText(cdp, "Opened the logs folder in your file manager.");
+  log = await mockLog(cdp);
+  assert.ok(
+    callsFor(log, "open_data_directory").length >= 1,
+    "open_data_directory invoked"
+  );
+  assert.ok(
+    callsFor(log, "open_logs_directory").length >= 1,
+    "open_logs_directory invoked"
+  );
+  const toggleOutcome = await evaluate(
+    cdp,
+    `(() => {
+      const control = document.getElementById("preference-persist-service-logs");
+      if (!control) return "missing";
+      if (control.disabled) return "disabled";
+      control.click();
+      return "clicked";
+    })()`
+  );
+  assert.equal(toggleOutcome, "clicked");
+  await waitFor(
+    cdp,
+    `document.getElementById("preference-persist-service-logs")?.getAttribute("aria-checked") === "true"`,
+    "persist service logs enabled"
+  );
+  log = await mockLog(cdp);
+  assert.deepEqual(
+    callsFor(log, "set_service_log_persistence").at(-1)?.args,
+    { enabled: true }
+  );
   await clickButton(cdp, "Check for updates");
   await waitForText(
     cdp,
@@ -2635,6 +2804,184 @@ try {
   assertExcludes(text, "partial");
   assertExcludes(text, "failed");
   assertExcludes(text, "skipped");
+
+  // P5: actionable environment guidance and copyable install hints.
+  await openScenario({ cdp, origin, name: "p5-guidance" });
+  await clickActivity(cdp, 'button[aria-label="Environment"]', "Environment");
+  await waitForText(cdp, "Runtime requirements");
+  await waitForText(cdp, "Install Node.js satisfying");
+  text = await bodyText(cdp);
+  assertIncludes(text, "not found on PATH");
+  assertIncludes(text, "expected >=20");
+  assertIncludes(text, "expected >=1.80");
+  assertIncludes(text, "found 1.70.0");
+  assertIncludes(
+    text,
+    "Checked only executables on PATH. Shell version-manager overrides are not activated by this probe."
+  );
+  assertIncludes(
+    text,
+    "Install Node.js satisfying '>=20' using nvm, fnm, Volta, or your platform package manager."
+  );
+  assertIncludes(
+    text,
+    "Switch Rust from 1.70.0 to a version satisfying '>=1.80' using rustup."
+  );
+  assertIncludes(text, "Version managers: rustup");
+  assertIncludes(
+    text,
+    "Developaa does not install, upgrade, or switch tools."
+  );
+  await clickByAriaLabel(cdp, "Copy install guidance for Rust");
+  await waitFor(
+    cdp,
+    `window.__TAURI_MOCK__.copiedText === "Switch Rust from 1.70.0 to a version satisfying '>=1.80' using rustup."`,
+    "install guidance copied"
+  );
+  const environmentA11y = await evaluate(
+    cdp,
+    `(() => ({
+      headings: Array.from(document.querySelectorAll("h1")).map((element) => (element.textContent || "").trim()),
+      hiddenIcons: Array.from(document.querySelectorAll("svg.lucide")).every((icon) => icon.getAttribute("aria-hidden") === "true"),
+      liveRegions: document.querySelectorAll("[aria-live]").length,
+    }))()`
+  );
+  assert.ok(
+    environmentA11y.headings.some((heading) =>
+      heading.includes("Development environment")
+    ),
+    "environment page has a page heading"
+  );
+  assert.equal(environmentA11y.hiddenIcons, true, "decorative icons are hidden");
+  assert.ok(environmentA11y.liveRegions > 0, "environment has live status regions");
+
+  // P5: dependency inventory reports its root-only coverage limits.
+  await openScenario({ cdp, origin, name: "p5-dependencies" });
+  await clickExtensions(cdp);
+  await waitForButton(cdp, "Open project");
+  await clickButton(cdp, "Open project");
+  await waitForText(cdp, "Editor activity");
+  await clickTab(cdp, "Dependencies");
+  await waitForText(cdp, "Inventory coverage");
+  text = await bodyText(cdp);
+  assertIncludes(text, "Project root only");
+  assertIncludes(text, "CHECKED AT ROOT");
+  assertIncludes(text, "npm");
+  assertIncludes(text, "SKIPPED ECOSYSTEMS");
+  assertIncludes(text, "Maven (pom.xml)");
+  assertIncludes(text, "SKIPPED SCOPES");
+  assertIncludes(text, "npm/yarn workspace packages");
+  assertIncludes(
+    text,
+    "Only manifest and lockfile files directly in the project root are read; monorepo packages are not scanned."
+  );
+  assertIncludes(
+    text,
+    "Install and upgrade actions are not supported: Developaa reports declarations and lockfiles and never changes dependency files."
+  );
+  assertIncludes(text, "react");
+  log = await mockLog(cdp);
+  assert.ok(
+    callsFor(log, "inspect_dependencies").length >= 1,
+    "inspect_dependencies invoked"
+  );
+
+  // P5: Settings surfaces actionable errors for log preferences and folders.
+  await openScenario({ cdp, origin, name: "p5-settings-errors" });
+  await clickSettings(cdp);
+  await waitForText(
+    cdp,
+    "Could not read service log settings from the local core."
+  );
+  const switchDisabled = await evaluate(
+    cdp,
+    `(() => {
+      const control = document.getElementById("preference-persist-service-logs");
+      return control ? control.disabled : null;
+    })()`
+  );
+  assert.equal(switchDisabled, true);
+  await clickButton(cdp, "Open data folder");
+  await waitForText(
+    cdp,
+    "Could not open the data folder in the file manager."
+  );
+
+  // P5: keyboard shortcuts are ignored while typing and guarded by dialogs.
+  await openScenario({ cdp, origin, name: "p5-guidance" });
+  await clickActivity(cdp, 'button[aria-label="Metadata Search"]', "Search");
+  await waitFor(
+    cdp,
+    `Boolean(document.querySelector('input[aria-label="Filter metadata index"]'))`,
+    "search filter input"
+  );
+  const shortcutPreventedWhileTyping = await evaluate(
+    cdp,
+    `(() => {
+      const input = document.querySelector('input[aria-label="Filter metadata index"]');
+      input.focus();
+      const event = new KeyboardEvent("keydown", {
+        key: "p",
+        code: "KeyP",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      input.dispatchEvent(event);
+      return event.defaultPrevented;
+    })()`
+  );
+  assert.equal(
+    shortcutPreventedWhileTyping,
+    false,
+    "palette shortcut is ignored while typing"
+  );
+  await sleep(120);
+  const paletteOpenedWhileTyping = await evaluate(
+    cdp,
+    `Boolean(document.querySelector('input[aria-label="Command palette input"]'))`
+  );
+  assert.equal(paletteOpenedWhileTyping, false, "palette stays closed in inputs");
+  const shortcutHandled = await evaluate(
+    cdp,
+    `(() => {
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+      const event = new KeyboardEvent("keydown", {
+        key: "p",
+        code: "KeyP",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    })()`
+  );
+  assert.equal(shortcutHandled, true, "global palette shortcut is handled");
+  await waitFor(
+    cdp,
+    `Boolean(document.querySelector('input[aria-label="Command palette input"]'))`,
+    "command palette open"
+  );
+  await cdp.send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "Escape",
+    code: "Escape",
+    windowsVirtualKeyCode: 27,
+    nativeVirtualKeyCode: 27,
+  });
+  await cdp.send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "Escape",
+    code: "Escape",
+    windowsVirtualKeyCode: 27,
+    nativeVirtualKeyCode: 27,
+  });
+  await waitFor(
+    cdp,
+    `!document.querySelector('input[aria-label="Command palette input"]')`,
+    "command palette closed by Escape"
+  );
 
   assert.deepEqual(
     runtimeExceptions,

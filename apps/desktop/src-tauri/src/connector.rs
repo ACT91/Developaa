@@ -814,6 +814,47 @@ pub(crate) fn opener_launch_spec(
     }
 }
 
+pub(crate) fn directory_launch_spec(
+    platform: Platform,
+    directory: &Path,
+) -> Result<LaunchSpec, String> {
+    if directory.as_os_str().is_empty() {
+        return Err("The directory path is empty.".to_string());
+    }
+    let folder = directory.to_string_lossy().into_owned();
+    Ok(match platform {
+        Platform::Windows => LaunchSpec {
+            program: "explorer.exe".to_string(),
+            args: vec![folder],
+            raw_args: false,
+        },
+        Platform::MacOs => LaunchSpec {
+            program: "open".to_string(),
+            args: vec![folder],
+            raw_args: false,
+        },
+        Platform::Linux => LaunchSpec {
+            program: "xdg-open".to_string(),
+            args: vec![folder],
+            raw_args: false,
+        },
+    })
+}
+
+/// Open a fixed application directory (data, logs) in the platform file
+/// manager. Callers only pass paths derived from the app data directory, never
+/// webview input.
+pub(crate) fn open_directory(directory: &Path) -> Result<(), String> {
+    if !directory.is_dir() {
+        return Err(format!(
+            "The directory does not exist: {}",
+            directory.display()
+        ));
+    }
+    let spec = directory_launch_spec(Platform::current(), directory)?;
+    spawn_detached(&spec)
+}
+
 fn spawn_detached(spec: &LaunchSpec) -> Result<(), String> {
     let mut command = Command::new(&spec.program);
     command
@@ -1180,6 +1221,24 @@ mod tests {
             vec![vsix.parent().expect("parent").display().to_string()]
         );
         assert!(opener_launch_spec(Platform::Linux, "shell", vsix).is_err());
+    }
+
+    #[test]
+    fn builds_validated_directory_launch_specs_for_each_platform() {
+        let directory = Path::new("/tmp/developaa-data");
+        let windows = directory_launch_spec(Platform::Windows, directory).expect("windows");
+        assert_eq!(windows.program, "explorer.exe");
+        assert_eq!(windows.args, vec!["/tmp/developaa-data".to_string()]);
+        let mac = directory_launch_spec(Platform::MacOs, directory).expect("mac");
+        assert_eq!(mac.program, "open");
+        let linux = directory_launch_spec(Platform::Linux, directory).expect("linux");
+        assert_eq!(linux.program, "xdg-open");
+        assert!(directory_launch_spec(Platform::Linux, Path::new("")).is_err());
+
+        let missing = tempdir().expect("temp dir").path().join("does-not-exist");
+        assert!(open_directory(&missing)
+            .expect_err("missing directory must not launch an opener")
+            .contains("does not exist"));
     }
 
     #[test]

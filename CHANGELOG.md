@@ -195,6 +195,27 @@ stable release exists yet.
   manual instructions. The app never executes or installs the download, has no
   signed auto-updater or signed manifest, and a real cross-version install run
   remains pending.
+- Complete Settings coverage for daily use: editor connector management,
+  stored service-log persistence preference (off by default, bounded per
+  workspace), local-core details, data and logs folders resolved from the
+  runtime with copy/open actions, manual update status, log preview, and the
+  privacy boundary. Removed hardcoded runtime facts from the About area; the
+  data folder is no longer duplicated outside Data and logs.
+- Environment requirement checks now expose structured version-manager
+  guidance and concise copyable install/version-switch hints, with a shared
+  requirements panel (expected, actual, source, copy action, stated PATH-only
+  and no-install limits) in the Environment view and project Environment tab.
+- Dependency inventory now reports explicit coverage: root-only collection,
+  checked ecosystems, skipped root ecosystems (Maven, Gradle, Bundler), and
+  skipped scopes (nested manifests, npm/yarn and pnpm workspaces, Cargo and Go
+  workspaces). The dependency tab and CLI report these limits and state that
+  install/upgrade actions are not supported.
+- Daily-confidence pass across primary views: truthful loading, empty, error,
+  offline, and runtime-required states with retry/dismiss actions, accurate
+  status-bar and plugin-host tones, guarded keyboard shortcuts, and
+  accessibility improvements (page headings, live regions, pressed states,
+  focus rings, labels, keyboard-accessible rows, and decorative icons hidden
+  from assistive technology).
 
 ### Reliability
 

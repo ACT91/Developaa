@@ -2,8 +2,11 @@ import { GitBranch } from "lucide-react";
 import { useMemo } from "react";
 
 import { EmptyState } from "../components/EmptyState";
+import { ErrorState } from "../components/ErrorState";
+import { LoadingState } from "../components/LoadingState";
 import { Panel } from "../components/Panel";
 import { StatStrip } from "../components/StatStrip";
+import { Button } from "../components/ui/button";
 import {
   Table,
   TableBody,
@@ -22,7 +25,8 @@ interface GitViewProps {
 }
 
 export function GitView({ query, onOpenProject }: GitViewProps) {
-  const { dashboard } = useDevelopaa();
+  const { dashboard, loading, error, refresh, addProject, api } =
+    useDevelopaa();
   const normalizedQuery = query.trim().toLowerCase();
 
   const projects = useMemo(() => {
@@ -69,8 +73,32 @@ export function GitView({ query, onOpenProject }: GitViewProps) {
     };
   }, [projects]);
 
+  if (!dashboard) {
+    return (
+      <div className="page p-3">
+        <h1 className="sr-only">Git Activity</h1>
+        {error ? (
+          <ErrorState
+            title="Could not load git activity"
+            message={error}
+            onRetry={refresh}
+          />
+        ) : loading ? (
+          <LoadingState label="Loading git activity…" />
+        ) : (
+          <ErrorState
+            title="Git activity unavailable"
+            message="No workspace data is available from the local runtime."
+            onRetry={refresh}
+          />
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="page page-fill mx-auto flex min-h-full w-full max-w-[1800px] flex-col px-[18px] pt-[14px] pb-[22px]">
+      <h1 className="sr-only">Git Activity</h1>
       <StatStrip
         items={[
           { label: "Repositories", value: totals.repos },
@@ -103,7 +131,23 @@ export function GitView({ query, onOpenProject }: GitViewProps) {
             description={
               normalizedQuery
                 ? "Try clearing the search to see every tracked repository."
-                : "Connect a git-backed workspace through the VS Code extension to see branch activity here."
+                : "Register a git-backed project to see branch activity here."
+            }
+            action={
+              normalizedQuery ? (
+                <Button variant="outline" size="sm" onClick={refresh}>
+                  Refresh analysis
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  onClick={() => void addProject()}
+                  disabled={!api?.live}
+                  title={!api?.live ? "Requires the desktop runtime" : undefined}
+                >
+                  Add project
+                </Button>
+              )
             }
           />
         ) : (
@@ -169,6 +213,8 @@ export function GitView({ query, onOpenProject }: GitViewProps) {
                   return (
                     <TableRow
                       key={project.id}
+                      role="button"
+                      aria-label={`Open project ${project.name}`}
                       className="row-clickable cursor-pointer focus-visible:outline-1 focus-visible:outline-solid focus-visible:-outline-offset-1 focus-visible:outline-ring"
                       tabIndex={0}
                       onClick={() => onOpenProject(project.id)}

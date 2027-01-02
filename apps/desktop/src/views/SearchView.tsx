@@ -248,6 +248,7 @@ export function SearchView({
 
   useEffect(() => {
     if (!api) {
+      setLoading(false);
       return;
     }
     loadIndex();
@@ -413,12 +414,13 @@ export function SearchView({
             variant="secondary"
             size="default"
             disabled={loading || !live}
+            title={!live ? "Requires the desktop runtime" : undefined}
             onClick={loadIndex}
           >
             {loading ? (
-              <Spinner className="size-3" />
+              <Spinner className="size-3" aria-hidden="true" />
             ) : (
-              <RefreshCw size={12} />
+              <RefreshCw size={12} aria-hidden="true" />
             )}
             {loading ? "Building index…" : "Refresh index"}
           </Button>
@@ -437,7 +439,7 @@ export function SearchView({
 
       {warnings.length > 0 ? (
         <Alert variant="warning" className="mb-3">
-          <TriangleAlert size={13} className="shrink-0" />
+          <TriangleAlert aria-hidden="true" size={13} className="shrink-0" />
           <AlertDescription>
             <ul
               className="space-y-1 text-[10.5px]"
@@ -460,6 +462,14 @@ export function SearchView({
                 Showing the last successful index.
               </span>
             ) : null}
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={loading || !live}
+              onClick={loadIndex}
+            >
+              Retry
+            </Button>
           </AlertDescription>
         </Alert>
       ) : null}
@@ -526,7 +536,7 @@ export function SearchView({
                 onClick={() => onQuery("")}
                 aria-label="Clear index filter"
               >
-                <X size={11} />
+                <X aria-hidden="true" size={11} />
               </Button>
             ) : (
               <Kbd className="h-4 min-w-0 shrink-0 rounded-[3px] border border-line bg-raised px-1.5 py-px font-mono text-[9px] text-faint">
@@ -551,6 +561,7 @@ export function SearchView({
             <ToggleGroupItem
               key={item.value}
               value={item.value}
+              aria-pressed={category === item.value}
               className="filter-tab inline-flex h-6 items-center gap-1.5 rounded-[2px] px-2.5 text-[11px] font-normal whitespace-nowrap text-muted-foreground hover:bg-overlay hover:text-foreground data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
             >
               {item.label}
@@ -566,7 +577,11 @@ export function SearchView({
           ))}
         </ToggleGroup>
 
-        <span className="toolbar-meta ml-auto text-[11px] whitespace-nowrap text-faint">
+        <span
+          className="toolbar-meta ml-auto text-[11px] whitespace-nowrap text-faint"
+          role="status"
+          aria-live="polite"
+        >
           {index
             ? `${totalMatches} ${totalMatches === 1 ? "match" : "matches"}`
             : loading
@@ -589,6 +604,18 @@ export function SearchView({
                 ? "Use Refresh index to try again."
                 : "Metadata search runs in the desktop application using local project data. Source files are not indexed."
             }
+            action={
+              live ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={loading}
+                  onClick={loadIndex}
+                >
+                  Refresh index
+                </Button>
+              ) : undefined
+            }
           />
         </Panel>
       ) : index.totalProjects === 0 && !narrowed && category !== "actions" ? (
@@ -603,8 +630,9 @@ export function SearchView({
                 size="sm"
                 onClick={() => void addProject()}
                 disabled={!live}
+                title={!live ? "Requires the desktop runtime" : undefined}
               >
-                <FolderPlus size={12} />
+                <FolderPlus size={12} aria-hidden="true" />
                 Add project
               </Button>
             }
@@ -619,6 +647,18 @@ export function SearchView({
               narrowed
                 ? "Try another project name, diagnostic message, package, port, or action. Source file contents are not indexed; open a project to search or read its source locally."
                 : "Use Refresh index to rebuild it, or open a project to inspect its diagnostics and dependencies."
+            }
+            action={
+              !narrowed && live ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={loading}
+                  onClick={loadIndex}
+                >
+                  Refresh index
+                </Button>
+              ) : undefined
             }
           />
         </Panel>
@@ -655,7 +695,7 @@ export function SearchView({
                             className="flex h-auto w-full items-start justify-start gap-2.5 rounded-none px-3 py-2 text-left text-[11px] font-normal whitespace-normal transition-colors hover:bg-raised/60"
                             onClick={() => onOpenProject(project.id)}
                           >
-                            <FolderTree
+                            <FolderTree aria-hidden="true"
                               size={12}
                               className="mt-0.5 shrink-0 text-faint"
                             />
@@ -671,7 +711,7 @@ export function SearchView({
                                 ) : null}
                                 {project.branch ? (
                                   <span className="inline-flex items-center gap-1 rounded-[3px] border border-line bg-raised px-1.5 py-px font-mono text-[9.5px] text-muted-foreground">
-                                    <GitBranch size={9} />
+                                    <GitBranch aria-hidden="true" size={9} />
                                     {project.branch}
                                   </span>
                                 ) : null}
@@ -683,13 +723,13 @@ export function SearchView({
                                 {project.language} · {project.ideName}{" "}
                                 {project.ideVersion}
                               </span>
-                              <span
-                                className="mt-0.5 block truncate text-[10px] text-faint"
-                                title={coverageSentence(project.diagnosticCoverage)}
-                              >
+                              <span className="mt-0.5 block truncate text-[10px] text-faint">
                                 {project.rootPath} ·{" "}
                                 {projectDiagnosticsLabel(project)} · seen{" "}
                                 {relativeTime(project.lastSeenAt)}
+                                <span className="sr-only">
+                                  {`. ${coverageSentence(project.diagnosticCoverage)}`}
+                                </span>
                               </span>
                             </span>
                           </Button>
@@ -818,7 +858,7 @@ export function SearchView({
                             }
                             title={`Open ${dependency.projectName}`}
                           >
-                            <Boxes
+                            <Boxes aria-hidden="true"
                               size={12}
                               className="mt-0.5 shrink-0 text-faint"
                             />
@@ -882,7 +922,7 @@ export function SearchView({
                             }
                             title={`Open ${dependency.projectName}`}
                           >
-                            <Boxes
+                            <Boxes aria-hidden="true"
                               size={12}
                               className="mt-0.5 shrink-0 text-faint"
                             />
@@ -965,7 +1005,7 @@ export function SearchView({
                           key={`${port.address}:${port.port}:${port.pid ?? "none"}:${itemIndex}`}
                           className="flex items-center gap-2.5 px-3 py-2"
                         >
-                          <Globe
+                          <Globe aria-hidden="true"
                             size={12}
                             className="shrink-0 text-faint"
                           />
@@ -1054,7 +1094,7 @@ export function SearchView({
                             className="flex h-auto w-full items-center justify-start gap-2.5 rounded-none px-3 py-2 text-left text-[11px] font-normal whitespace-normal transition-colors hover:bg-raised/60"
                             onClick={action.run}
                           >
-                            <Command
+                            <Command aria-hidden="true"
                               size={12}
                               className="shrink-0 text-faint"
                             />

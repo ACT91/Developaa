@@ -150,7 +150,7 @@ export function TitleBar({
                 disabled={!canGoBack}
                 aria-label="Go back"
               >
-                <ArrowLeft size={14} />
+                <ArrowLeft aria-hidden="true" size={14} />
               </Button>
             </TooltipTrigger>
             <TooltipContent>Go back</TooltipContent>
@@ -165,7 +165,7 @@ export function TitleBar({
                 disabled={!canGoForward}
                 aria-label="Go forward"
               >
-                <ArrowRight size={14} />
+                <ArrowRight aria-hidden="true" size={14} />
               </Button>
             </TooltipTrigger>
             <TooltipContent>Go forward</TooltipContent>
@@ -197,7 +197,7 @@ export function TitleBar({
                 onClick={() => onQuery("")}
                 aria-label="Clear search"
               >
-                <X size={11} />
+                <X aria-hidden="true" size={11} />
               </Button>
             ) : (
               <Kbd className="h-4 min-w-0 shrink-0 rounded-[3px] border border-line bg-raised px-1.5 py-px font-mono text-[9px] text-faint">
@@ -243,7 +243,7 @@ export function TitleBar({
               {refreshing ? (
                 <Spinner className="size-[13px]" />
               ) : (
-                <RefreshCw size={13} />
+                <RefreshCw aria-hidden="true" size={13} />
               )}
             </Button>
           </TooltipTrigger>
@@ -263,7 +263,7 @@ export function TitleBar({
               onClick={onToggleTheme}
               aria-label={`Switch to ${nextTheme.label} theme`}
             >
-              {darkScheme ? <Sun size={14} /> : <Moon size={14} />}
+              {darkScheme ? <Sun aria-hidden="true" size={14} /> : <Moon aria-hidden="true" size={14} />}
             </Button>
           </TooltipTrigger>
           <TooltipContent>
@@ -286,7 +286,7 @@ export function TitleBar({
               aria-label="Toggle workspace context"
               aria-pressed={sidebarOpen}
             >
-              <PanelLeft size={14} />
+              <PanelLeft aria-hidden="true" size={14} />
             </Button>
           </TooltipTrigger>
           <TooltipContent>Toggle Workspace Context (Ctrl+B)</TooltipContent>
@@ -302,7 +302,7 @@ export function TitleBar({
               aria-label="Toggle logs panel"
               aria-pressed={panelOpen}
             >
-              <PanelBottom size={14} />
+              <PanelBottom aria-hidden="true" size={14} />
             </Button>
           </TooltipTrigger>
           <TooltipContent>Toggle Logs Panel (Ctrl+J)</TooltipContent>

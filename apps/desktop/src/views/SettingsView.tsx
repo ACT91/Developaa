@@ -13,21 +13,27 @@ import {
 import { useEffect, useState } from "react";
 
 import type { LogExportPreview } from "../lib/api";
+import { copyTextToClipboard } from "../lib/editor";
 import type {
+  ServiceLogSettings,
   UpdateCheckOutcome,
   UpdateDownloadOutcome,
   UpdateProgress,
+  UpdateReleaseInfo,
 } from "../lib/types";
 import { relativeTime } from "../lib/format";
 import { THEMES, type Theme } from "../lib/theme";
 import { cn } from "../lib/utils";
 import { useDevelopaa } from "../state/DevelopaaProvider";
+import { useConnectorSetup } from "../state/useConnectorSetup";
+import { ConnectorSetup } from "../components/ConnectorSetup";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Alert, AlertDescription } from "../components/ui/alert";
 import { Separator } from "../components/ui/separator";
 import { ScrollArea } from "../components/ui/scroll-area";
 import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
+import { Switch } from "../components/ui/switch";
 import {
   Dialog,
   DialogContent,
@@ -62,8 +68,21 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [updateNotice, setUpdateNotice] = useState<string | null>(null);
+  const [latestRelease, setLatestRelease] = useState<UpdateReleaseInfo | null>(null);
+  const [folderNotice, setFolderNotice] = useState<string | null>(null);
+  const [folderError, setFolderError] = useState<string | null>(null);
+  const [openingFolder, setOpeningFolder] = useState<"data" | "logs" | null>(null);
+  const [logSettings, setLogSettings] = useState<ServiceLogSettings | null>(null);
+  const [logSettingsError, setLogSettingsError] = useState<string | null>(null);
+  const [savingLogSettings, setSavingLogSettings] = useState(false);
+  const connector = useConnectorSetup(api, runtime?.activeConnections);
 
   const platformSupported = appInfo?.platformSupported ?? true;
+  const dataDir = runtime?.dataDir ?? null;
+  const separator = dataDir?.includes("\\") ? "\\" : "/";
+  const logsDir = dataDir
+    ? `${dataDir.replace(/[\\/]+$/, "")}${separator}logs`
+    : null;
 
   useEffect(() => {
     if (!api?.live) return;
@@ -71,12 +90,40 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
     void api
       .getUpdateState()
       .then((snapshot) => {
-        if (!cancelled && snapshot.ready) {
-          setReadyDownload(snapshot.ready);
+        if (!cancelled) {
+          if (snapshot.ready) {
+            setReadyDownload(snapshot.ready);
+          }
+          if (snapshot.latest) {
+            setLatestRelease(snapshot.latest);
+          }
         }
       })
       .catch(() => {
         // Update state is supplementary; the Settings page still works.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api]);
+
+  useEffect(() => {
+    if (!api?.live) return;
+    let cancelled = false;
+    void api
+      .getServiceLogSettings()
+      .then((settings) => {
+        if (!cancelled) {
+          setLogSettings(settings);
+          setLogSettingsError(null);
+        }
+      })
+      .catch((caught) => {
+        if (!cancelled) {
+          setLogSettingsError(
+            caught instanceof Error ? caught.message : String(caught)
+          );
+        }
       });
     return () => {
       cancelled = true;
@@ -100,6 +147,7 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
     try {
       const outcome = await api.checkForUpdates();
       setCheckOutcome(outcome);
+      setLatestRelease(outcome.release);
       if (outcome.status === "up_to_date") {
         setReadyDownload(null);
       } else if (
@@ -210,17 +258,68 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
   };
 
   const copy = async (label: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
+    if (await copyTextToClipboard(value)) {
       setCopied(label);
       window.setTimeout(() => setCopied(null), 1_600);
-    } catch {
+    } else {
       setCopied(null);
+    }
+  };
+
+  const openFolder = async (kind: "data" | "logs") => {
+    if (!api?.live) {
+      setFolderNotice(null);
+      setFolderError("Opening folders requires the desktop runtime.");
+      return;
+    }
+    setOpeningFolder(kind);
+    setFolderNotice(null);
+    setFolderError(null);
+    try {
+      if (kind === "data") {
+        await api.openDataDirectory();
+        setFolderNotice("Opened the data folder in your file manager.");
+      } else {
+        await api.openLogsDirectory();
+        setFolderNotice("Opened the logs folder in your file manager.");
+      }
+    } catch (caught) {
+      setFolderError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setOpeningFolder(null);
+    }
+  };
+
+  const reloadLogSettings = async () => {
+    if (!api?.live) return;
+    setLogSettingsError(null);
+    try {
+      setLogSettings(await api.getServiceLogSettings());
+    } catch (caught) {
+      setLogSettingsError(
+        caught instanceof Error ? caught.message : String(caught)
+      );
+    }
+  };
+
+  const toggleLogPersistence = async (enabled: boolean) => {
+    if (!api?.live) return;
+    setSavingLogSettings(true);
+    setLogSettingsError(null);
+    try {
+      setLogSettings(await api.setServiceLogPersistence(enabled));
+    } catch (caught) {
+      setLogSettingsError(
+        caught instanceof Error ? caught.message : String(caught)
+      );
+    } finally {
+      setSavingLogSettings(false);
     }
   };
 
   return (
     <div className="page settings-page mx-auto flex w-full max-w-[1180px] flex-col gap-3 px-[18px] pt-[14px] pb-[22px]">
+      <h1 className="sr-only">Settings</h1>
       {/* Appearance */}
       <section className={section}>
         <header className={sectionHead}>
@@ -303,13 +402,93 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
                         : "border-input bg-transparent"
                     )}
                   >
-                    {theme === option.id ? <Check size={9} strokeWidth={3} /> : null}
+                    {theme === option.id ? <Check aria-hidden="true" size={9} strokeWidth={3} /> : null}
                   </span>
                 </label>
               </div>
             ))}
           </RadioGroup>
         </div>
+      </section>
+
+      {/* Editor connectors */}
+      <section className={section}>
+        <header className={sectionHead}>
+          <h2 className={sectionTitle}>Editor connectors</h2>
+        </header>
+        <Separator />
+        <div className="px-3 py-3">
+          <ConnectorSetup controller={connector} />
+        </div>
+        <p className="border-t border-line px-3 py-2 text-[10px] leading-relaxed text-faint">
+          Installs the bundled VS Code-family extension only. JetBrains and
+          Neovim connectors are build-from-source; connector setup never changes
+          project files.
+        </p>
+      </section>
+
+      {/* Preferences */}
+      <section className={section}>
+        <header className={sectionHead}>
+          <h2 className={sectionTitle}>Preferences</h2>
+        </header>
+        <Separator />
+        <div className="flex items-start justify-between gap-3 px-3 py-3">
+          <div className="min-w-0">
+            <label
+              htmlFor="preference-persist-service-logs"
+              className="text-[11px] text-foreground"
+            >
+              Persist service logs
+            </label>
+            <p className="mt-0.5 text-[10px] leading-relaxed text-faint">
+              Saved in the app data folder for the task manager. Off by default;
+              live session output is never written to disk unless enabled.
+              {logSettings
+                ? ` Bounded to ${logSettings.maxLinesPerWorkspace} lines or ${formatBytes(logSettings.maxBytesPerWorkspace)} per workspace.`
+                : ""}
+            </p>
+            {!api?.live ? (
+              <p className="mt-1 text-[10px] text-faint">
+                Changing this preference requires the desktop runtime.
+              </p>
+            ) : null}
+          </div>
+          <Switch
+            id="preference-persist-service-logs"
+            checked={logSettings?.enabled ?? false}
+            disabled={!api?.live || !logSettings || savingLogSettings}
+            title={
+              !api?.live
+                ? "Requires the desktop runtime"
+                : !logSettings && !logSettingsError
+                  ? "Loading local service log settings"
+                  : undefined
+            }
+            onCheckedChange={(checked) => void toggleLogPersistence(checked)}
+            aria-label="Persist service logs"
+          />
+        </div>
+        {logSettingsError ? (
+          <div className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2">
+            <Alert
+              variant="destructive"
+              className="min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 text-[10px]"
+            >
+              <AlertDescription className="text-[10px] text-destructive">
+                {logSettingsError}
+              </AlertDescription>
+            </Alert>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!api?.live}
+              onClick={() => void reloadLogSettings()}
+            >
+              Retry
+            </Button>
+          </div>
+        ) : null}
       </section>
 
       <div className="settings-columns grid grid-cols-2 gap-3 max-[900px]:grid-cols-1">
@@ -325,6 +504,7 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
               )}
             >
               <span
+                aria-hidden="true"
                 className={cn(
                   "status-dot size-1.5 rounded-full",
                   api?.live ? "bg-success" : "bg-warning"
@@ -349,13 +529,6 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
                   ? `${runtime.protocolVersion} · core ${runtime.serverVersion}`
                   : "Not connected"
               }
-            />
-            <InfoRow
-              label="Data directory"
-              value={runtime?.dataDir ?? "Resolved by the local core"}
-              copyLabel="data directory"
-              copied={copied}
-              onCopy={copy}
             />
             <InfoRow
               label="IDE connectors"
@@ -393,13 +566,84 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
               value={appInfo ? platformLabel(appInfo.platform) : "Unavailable"}
             />
             <SettingRow label="Projects tracked" value={dashboard?.totalProjects ?? 0} />
-            <SettingRow label="Stack" value="React 19 · Tailwind 4 · Tauri 2 · Rust" mono />
-            <SettingRow label="Transport" value="JSON-RPC 2.0" mono />
-            <SettingRow label="Storage" value="Sled · local only" mono />
-            <SettingRow label="Source preview" value="Monaco · read-only · on demand" mono />
           </div>
         </section>
       </div>
+
+      {/* Data and logs */}
+      <section className={section}>
+        <header className={sectionHead}>
+          <h2 className={sectionTitle}>Data and logs</h2>
+        </header>
+        <Separator />
+        <div className="settings-rows flex flex-col">
+          <InfoRow
+            label="Data folder"
+            value={dataDir ?? "Resolved by the local core"}
+            copyLabel="data directory"
+            copied={copied}
+            onCopy={copy}
+          />
+          <InfoRow
+            label="Logs folder"
+            value={logsDir ?? "Resolved by the local core"}
+            copyLabel="logs directory"
+            copied={copied}
+            onCopy={copy}
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2.5">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void openFolder("data")}
+            disabled={!api?.live || openingFolder !== null}
+            title={!api?.live ? "Requires the desktop runtime" : undefined}
+          >
+            <FolderOpen size={12} aria-hidden="true" />
+            {openingFolder === "data" ? "Opening…" : "Open data folder"}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void openFolder("logs")}
+            disabled={!api?.live || openingFolder !== null}
+            title={!api?.live ? "Requires the desktop runtime" : undefined}
+          >
+            <FolderOpen size={12} aria-hidden="true" />
+            {openingFolder === "logs" ? "Opening…" : "Open logs folder"}
+          </Button>
+          {!api?.live ? (
+            <span className="text-[10px] text-faint">
+              Opening folders requires the desktop runtime.
+            </span>
+          ) : null}
+        </div>
+        <div aria-live="polite">
+          {folderNotice ? (
+            <Alert className="rounded-none border-x-0 border-b-0 border-t border-line bg-raised/40 px-3 py-2">
+              <AlertDescription className="text-[10px] text-muted-foreground">
+                {folderNotice}
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          {folderError ? (
+            <Alert
+              variant="destructive"
+              className="rounded-none border-x-0 border-b-0 border-t border-line bg-transparent px-3 py-2"
+            >
+              <AlertDescription className="text-[10px] text-destructive">
+                {folderError}
+              </AlertDescription>
+            </Alert>
+          ) : null}
+        </div>
+        <p className="border-t border-line px-3 py-2 text-[10px] leading-relaxed text-faint">
+          The data folder holds the local database, settings, plugins, update
+          downloads, and daily application logs in the logs subfolder. Export a
+          sanitized log copy from Diagnostics support below.
+        </p>
+      </section>
 
       {/* App updates */}
       <section className={section}>
@@ -416,6 +660,24 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
         </header>
         <Separator />
         <div className="flex flex-col gap-2.5 px-3 py-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-muted-foreground">
+            <span>
+              Current version:{" "}
+              <strong className="font-medium text-foreground">
+                {appInfo?.version ?? "Unavailable"}
+              </strong>
+            </span>
+            {latestRelease ? (
+              <span>
+                Last checked release: v{latestRelease.version}
+              </span>
+            ) : null}
+            {readyDownload ? (
+              <span className="text-success">
+                Download ready: v{readyDownload.version}
+              </span>
+            ) : null}
+          </div>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <p className="min-w-0 flex-1 text-[10.5px] leading-relaxed text-muted-foreground">
               Manual check only. Developaa never checks for updates in the background and sends no
@@ -430,8 +692,19 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
                 disabled={
                   !api?.live || checkingUpdates || downloadingUpdate || !platformSupported
                 }
+                title={
+                  !api?.live
+                    ? "Requires the desktop runtime"
+                    : !platformSupported && appInfo
+                      ? "In-app updates are not supported on this platform"
+                      : undefined
+                }
               >
-                <RefreshCw size={13} className={checkingUpdates ? "animate-spin" : undefined} />
+                <RefreshCw
+                  size={13}
+                  aria-hidden="true"
+                  className={checkingUpdates ? "animate-spin" : undefined}
+                />
                 {checkingUpdates ? "Checking…" : "Check for updates"}
               </Button>
               {appInfo ? (
@@ -441,7 +714,7 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
                   onClick={() => void openReleaseLink(appInfo.releasesUrl)}
                   disabled={!api?.live}
                 >
-                  <ExternalLink size={12} />
+                  <ExternalLink size={12} aria-hidden="true" />
                   Releases page
                 </Button>
               ) : null}
@@ -451,7 +724,7 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
           {!platformSupported && appInfo ? (
             <Alert className="border-line bg-raised/40 px-3 py-2">
               <AlertDescription className="flex items-start gap-2 text-[10.5px] leading-relaxed text-muted-foreground">
-                <AlertTriangle size={14} className="mt-px shrink-0 text-warning" />
+                <AlertTriangle size={14} aria-hidden="true" className="mt-px shrink-0 text-warning" />
                 <span>
                   In-app update checks and downloads are only supported on Windows x86_64 and Linux
                   x86_64 preview builds. This {platformLabel(appInfo.platform)} build is not a
@@ -462,7 +735,11 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
             </Alert>
           ) : null}
 
-          {appInfo && !appInfo.platformSupported ? null : (
+          {!api?.live ? (
+            <p className="text-[10px] text-faint">
+              Update checks require the desktop runtime.
+            </p>
+          ) : appInfo && !appInfo.platformSupported ? null : (
             <p className="text-[10px] text-faint">
               Update checks and downloads require Windows x86_64 or Linux x86_64 preview builds.
               Unsigned preview builds are installed manually after the SHA-256 checksum is verified.
@@ -491,7 +768,7 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
           {checkOutcome?.status === "up_to_date" ? (
             <Alert className="rounded-md border-line bg-raised/40 px-3 py-2">
               <AlertDescription className="flex items-start gap-2 text-[10.5px] leading-relaxed text-muted-foreground">
-                <CheckCircle2 size={14} className="mt-px shrink-0 text-success" />
+                <CheckCircle2 size={14} aria-hidden="true" className="mt-px shrink-0 text-success" />
                 <span>
                   {checkOutcome.message} Checked {relativeTime(checkOutcome.checkedAt)}.
                 </span>
@@ -554,7 +831,7 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
                   onClick={() => void downloadUpdate()}
                   disabled={!api?.live || downloadingUpdate}
                 >
-                  <Download size={13} />
+                  <Download size={13} aria-hidden="true" />
                   {downloadingUpdate
                     ? "Downloading…"
                     : `Download update ${availableRelease.version}`}
@@ -565,7 +842,7 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
                   onClick={() => void openReleaseLink(availableRelease.releaseNotesUrl)}
                   disabled={!api?.live}
                 >
-                  <ExternalLink size={12} />
+                  <ExternalLink size={12} aria-hidden="true" />
                   Release notes
                 </Button>
                 <Button
@@ -574,7 +851,7 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
                   onClick={() => void openReleaseLink(availableRelease.checksumsUrl)}
                   disabled={!api?.live}
                 >
-                  <ExternalLink size={12} />
+                  <ExternalLink size={12} aria-hidden="true" />
                   SHA256SUMS
                 </Button>
               </div>
@@ -602,7 +879,7 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
             <div className="flex flex-col gap-2.5 rounded-md border border-success/40 bg-success/5 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-[11px] font-medium text-foreground">
-                  <CheckCircle2 size={14} className="shrink-0 text-success" />
+                  <CheckCircle2 size={14} aria-hidden="true" className="shrink-0 text-success" />
                   Ready to install v{readyDownload.version} manually
                 </span>
                 <Badge
@@ -637,7 +914,7 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
                   onClick={() => void revealDownloaded()}
                   disabled={!api?.live}
                 >
-                  <FolderOpen size={13} />
+                  <FolderOpen size={13} aria-hidden="true" />
                   Show downloaded file
                 </Button>
                 {availableRelease && availableRelease.tag === readyDownload.tag ? (
@@ -648,7 +925,7 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
                       onClick={() => void openReleaseLink(availableRelease.releaseNotesUrl)}
                       disabled={!api?.live}
                     >
-                      <ExternalLink size={12} />
+                      <ExternalLink aria-hidden="true" size={12} />
                       Release notes
                     </Button>
                     <Button
@@ -657,7 +934,7 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
                       onClick={() => void openReleaseLink(availableRelease.checksumsUrl)}
                       disabled={!api?.live}
                     >
-                      <ExternalLink size={12} />
+                      <ExternalLink aria-hidden="true" size={12} />
                       SHA256SUMS
                     </Button>
                   </>
@@ -690,8 +967,9 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
             size="sm"
             onClick={() => void previewLogs()}
             disabled={!api?.live || logPreviewBusy}
+            title={!api?.live ? "Requires the desktop runtime" : undefined}
           >
-            <Download size={13} />
+            <Download size={13} aria-hidden="true" />
             {logPreviewBusy ? "Preparing…" : "Review logs"}
           </Button>
         </div>
@@ -755,7 +1033,7 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
               Cancel
             </Button>
             <Button size="sm" onClick={() => void exportLogs()}>
-              <Download size={12} />
+              <Download size={12} aria-hidden="true" />
               Save this preview
             </Button>
           </DialogFooter>
@@ -771,7 +1049,7 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
         <div className="privacy-columns grid grid-cols-2 gap-px bg-line max-[800px]:grid-cols-1">
           <div className="privacy-col bg-surface p-3">
             <h3 className="mb-2 flex items-center gap-1.5 text-[10px] font-semibold tracking-wide text-success uppercase">
-              <Check size={12} />
+              <Check size={12} aria-hidden="true" />
               Used locally
             </h3>
             <ul className="flex list-none flex-col gap-1.5 text-[10.5px] leading-relaxed text-muted-foreground">
@@ -784,7 +1062,7 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
           </div>
           <div className="privacy-col bg-surface p-3">
             <h3 className="mb-2 flex items-center gap-1.5 text-[10px] font-semibold tracking-wide text-destructive uppercase">
-              <X size={12} />
+              <X size={12} aria-hidden="true" />
               Never leaves this machine
             </h3>
             <ul className="flex list-none flex-col gap-1.5 text-[10.5px] leading-relaxed text-muted-foreground">
@@ -797,7 +1075,7 @@ export function SettingsView({ theme, onThemeChange }: SettingsViewProps) {
           </div>
         </div>
         <div className="settings-note-box flex items-start gap-2 border-t border-line bg-raised/40 px-3 py-2.5 text-[10px] leading-relaxed text-faint">
-          <LockKeyhole size={14} className="mt-px shrink-0 text-success" />
+          <LockKeyhole size={14} aria-hidden="true" className="mt-px shrink-0 text-success" />
           <p>
             The connector sends metadata to the local Rust core over an authenticated named pipe or
             Unix domain socket. Source previews are read directly from a registered project root, only
@@ -841,7 +1119,11 @@ function InfoRow({
           aria-label={`Copy ${label}`}
           title={`Copy ${label}`}
         >
-          {copied === copyLabel ? <Check size={12} /> : <Copy size={12} />}
+          {copied === copyLabel ? (
+            <Check size={12} aria-hidden="true" />
+          ) : (
+            <Copy size={12} aria-hidden="true" />
+          )}
         </Button>
       ) : null}
     </div>

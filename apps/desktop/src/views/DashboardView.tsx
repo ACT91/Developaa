@@ -180,7 +180,18 @@ export function DashboardView({
   }
 
   if (!dashboard) {
-    return null;
+    return (
+      <div className="page p-3">
+        <ErrorState
+          title="Overview unavailable"
+          message={
+            error ??
+            "No workspace data is available from the local runtime. Refresh to try again."
+          }
+          onRetry={refresh}
+        />
+      </div>
+    );
   }
 
   const live = api?.live ?? false;
@@ -221,6 +232,7 @@ export function DashboardView({
 
   return (
     <div className="dashboard-view mx-auto w-full max-w-[1800px] p-3">
+      <h1 className="sr-only">Project Overview</h1>
       <StatStrip
         band
         items={[
@@ -321,26 +333,42 @@ export function DashboardView({
                 >
                   View all
                   <span className="contents">
-                    <ChevronRight size={12} />
+                    <ChevronRight aria-hidden="true" size={12} />
                   </span>
                 </Button>
               </div>
             </header>
 
             {filteredIssues.length === 0 ? (
-              <div className="dashboard-empty flex items-center gap-2 px-3 py-3 text-[11px] text-muted-foreground">
+              <div className="dashboard-empty flex flex-wrap items-center gap-2 px-3 py-3 text-[11px] text-muted-foreground">
                 <TriangleAlert
                   size={15}
+                  aria-hidden="true"
                   className={cn(
                     "shrink-0",
                     coverage.current > 0 ? "text-warning" : "text-faint"
                   )}
                 />
-                <span>
+                <span className="min-w-0 flex-1">
                   {normalizedQuery
                     ? "No diagnostics match your search."
                     : dashboardDiagnosticsEmptyCopy(dashboard.projects)}
                 </span>
+                {!normalizedQuery && coverage.total === 0 ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onNavigate({ name: "projects" })}
+                  >
+                    Add project
+                  </Button>
+                ) : !normalizedQuery &&
+                  coverage.current === 0 &&
+                  coverage.total > 0 ? (
+                  <Button variant="outline" size="sm" onClick={refresh}>
+                    Collect diagnostics
+                  </Button>
+                ) : null}
               </div>
             ) : (
               <ul className="dashboard-diagnostics-list divide-y divide-line">
@@ -391,7 +419,7 @@ export function DashboardView({
                       disabled={!api}
                       onClick={() => openIssueInEditor(issue)}
                     >
-                      <ExternalLink size={12} />
+                      <ExternalLink aria-hidden="true" size={12} />
                     </Button>
                   </li>
                 ))}
@@ -419,7 +447,7 @@ export function DashboardView({
                 >
                   Inspect
                   <span className="contents">
-                    <ChevronRight size={12} />
+                    <ChevronRight aria-hidden="true" size={12} />
                   </span>
                 </Button>
               </div>
@@ -427,7 +455,7 @@ export function DashboardView({
 
             {signals.length === 0 ? (
               <div className="dashboard-empty flex items-center gap-2 px-3 py-3 text-[11px] text-muted-foreground">
-                <Info size={15} className="shrink-0 text-info" />
+                <Info size={15} aria-hidden="true" className="shrink-0 text-info" />
                 <span>
                   {normalizedQuery
                     ? "No recurring rules match your search."
@@ -485,20 +513,29 @@ export function DashboardView({
                 >
                   Open all
                   <span className="contents">
-                    <ChevronRight size={12} />
+                    <ChevronRight aria-hidden="true" size={12} />
                   </span>
                 </Button>
               </div>
             </header>
 
             {projects.length === 0 ? (
-              <div className="dashboard-empty flex items-center gap-2 px-3 py-3 text-[11px] text-muted-foreground">
-                <Info size={15} className="shrink-0 text-info" />
-                <span>
+              <div className="dashboard-empty flex flex-wrap items-center gap-2 px-3 py-3 text-[11px] text-muted-foreground">
+                <Info size={15} aria-hidden="true" className="shrink-0 text-info" />
+                <span className="min-w-0 flex-1">
                   {normalizedQuery
                     ? "No projects match your search."
                     : "No projects registered yet. Add a local folder from Projects to start."}
                 </span>
+                {!normalizedQuery ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onNavigate({ name: "projects" })}
+                  >
+                    Open Projects
+                  </Button>
+                ) : null}
               </div>
             ) : (
               <ul className="dashboard-project-list divide-y divide-line">
@@ -547,11 +584,13 @@ export function DashboardView({
                                     ? "tone-poor text-destructive"
                                     : "tone-none text-faint"
                             )}
-                            title={coverageSentence(project.diagnosticCoverage)}
                           >
                             {score !== undefined
                               ? score
                               : coverageLabel(project.diagnosticCoverage)}
+                            <span className="sr-only">
+                              {`. ${coverageSentence(project.diagnosticCoverage)}`}
+                            </span>
                           </span>
                         </span>
                       </Button>
@@ -577,7 +616,7 @@ export function DashboardView({
 
             {activeEditors.length === 0 ? (
               <div className="dashboard-empty flex items-center gap-2 px-3 py-3 text-[11px] text-muted-foreground">
-                <Info size={15} className="shrink-0 text-info" />
+                <Info size={15} aria-hidden="true" className="shrink-0 text-info" />
                 <span>No active editor context right now.</span>
               </div>
             ) : (
@@ -631,6 +670,7 @@ export function DashboardView({
                 )}
               >
                 <span
+                  aria-hidden="true"
                   className={cn(
                     "status-dot size-1.5 rounded-full",
                     live ? "live bg-success" : "bg-warning"
@@ -662,6 +702,7 @@ export function DashboardView({
             <p className="dashboard-privacy flex items-start gap-1.5 border-t border-line px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
               <LockKeyhole
                 size={12}
+                aria-hidden="true"
                 className="mt-0.5 shrink-0 text-success"
               />
               Diagnostics, git metadata, and locally opened source previews

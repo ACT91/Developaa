@@ -21,6 +21,8 @@ import { useEffect, useState } from "react";
 
 import { ConnectorSetup } from "../components/ConnectorSetup";
 import { useConfirmDialog } from "../components/ConfirmDialogProvider";
+import { ErrorState } from "../components/ErrorState";
+import { LoadingState } from "../components/LoadingState";
 import { Panel } from "../components/Panel";
 import { StatStrip } from "../components/StatStrip";
 import { Alert, AlertDescription } from "../components/ui/alert";
@@ -229,7 +231,14 @@ export function ExtensionsView({
   onNavigate,
   onOpenProject,
 }: ExtensionsViewProps) {
-  const { api, dashboard, runtime } = useDevelopaa();
+  const {
+    api,
+    dashboard,
+    runtime,
+    loading: dashboardLoading,
+    error: dashboardError,
+    refresh,
+  } = useDevelopaa();
   const { confirm, alert } = useConfirmDialog();
   const connector = useConnectorSetup(api, runtime?.activeConnections);
   const [installedPlugins, setInstalledPlugins] = useState<InstalledPlugin[]>([]);
@@ -437,7 +446,30 @@ export function ExtensionsView({
     }
   };
 
-  const projects = dashboard?.projects ?? [];
+  if (!dashboard) {
+    return (
+      <div className="page p-3">
+        <h1 className="sr-only">Extensions and integrations</h1>
+        {dashboardError ? (
+          <ErrorState
+            title="Could not load extensions"
+            message={dashboardError}
+            onRetry={refresh}
+          />
+        ) : dashboardLoading ? (
+          <LoadingState label="Loading extensions and integrations…" />
+        ) : (
+          <ErrorState
+            title="Extensions unavailable"
+            message="No workspace data is available from the local runtime."
+            onRetry={refresh}
+          />
+        )}
+      </div>
+    );
+  }
+
+  const projects = dashboard.projects;
   const connectorStatus = connector.status;
   const liveConnectorCount = connectorStatus?.liveConnections.length ?? 0;
   const detectedEditorCount = connectorStatus?.editors.length ?? 0;
@@ -509,9 +541,9 @@ export function ExtensionsView({
           },
           {
             label: "Plugin host",
-            value: "Available",
-            tone: "success",
-            detail: "local WASM host",
+            value: api?.live ? "Available" : "Runtime required",
+            tone: api?.live ? "success" : "warning",
+            detail: api?.live ? "local WASM host" : "desktop app only",
           },
         ]}
       />
@@ -526,7 +558,7 @@ export function ExtensionsView({
         </div>
         <div className="border-t border-line px-3 py-2.5">
           <div className="flex items-center gap-1.5 text-[10.5px] font-medium">
-            <Terminal size={12} className="text-info" />
+            <Terminal size={12} aria-hidden="true" className="text-info" />
             JetBrains and Neovim connectors: build from source
           </div>
           <p className="mt-1 max-w-[820px] text-[10px] text-muted-foreground">
@@ -536,7 +568,7 @@ export function ExtensionsView({
           </p>
         </div>
         <div className="flex items-start gap-1.5 border-t border-line px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
-          <LockKeyhole size={12} className="mt-0.5 shrink-0" />
+          <LockKeyhole size={12} aria-hidden="true" className="mt-0.5 shrink-0" />
           <span>
             Connectors send diagnostics, git state, and workspace metadata only.
             They do not read source files, terminals, env files, or credentials.
@@ -563,7 +595,7 @@ export function ExtensionsView({
                   className="flex items-start gap-2.5 bg-surface px-3 py-3"
                 >
                   <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-[4px] border border-line bg-raised text-info">
-                    <Icon size={13} strokeWidth={1.7} />
+                    <Icon size={13} strokeWidth={1.7} aria-hidden="true" />
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
@@ -571,7 +603,7 @@ export function ExtensionsView({
                         {capability.name}
                       </span>
                       <span className="inline-flex items-center gap-1 text-[9px] text-success">
-                        <CheckCircle2 size={10} />
+                        <CheckCircle2 size={10} aria-hidden="true" />
                         local
                       </span>
                     </div>
@@ -602,7 +634,8 @@ export function ExtensionsView({
             variant="outline"
             size="sm"
             onClick={() => void selectPluginPackage()}
-            disabled={!api || pluginBusy}
+            disabled={!api?.live || pluginBusy}
+            title={!api?.live ? "Requires the desktop runtime" : undefined}
           >
             Install .dap package
           </Button>
@@ -617,15 +650,29 @@ export function ExtensionsView({
           identity or marketplace review. Review the source before granting
           capabilities.
         </div>
+        {!api?.live ? (
+          <p className="border-b border-line px-3 py-2 text-[10px] text-muted-foreground">
+            Plugin management requires the desktop runtime.
+          </p>
+        ) : null}
         {pluginError ? (
-          <Alert
-            variant="destructive"
-            className="rounded-none border-x-0 border-t-0 border-b border-line px-3 py-2 text-[10px]"
-          >
-            <AlertDescription className="text-[10px]">
-              {pluginError}
-            </AlertDescription>
-          </Alert>
+          <div className="flex items-center gap-2 border-b border-line px-3 py-2">
+            <Alert
+              variant="destructive"
+              className="min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 text-[10px]"
+            >
+              <AlertDescription className="text-[10px]">
+                {pluginError}
+              </AlertDescription>
+            </Alert>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setPluginError(null)}
+            >
+              Dismiss
+            </Button>
+          </div>
         ) : null}
         {preview ? (
           <div className="border-b border-line bg-raised/50 px-3 py-3">
@@ -637,7 +684,7 @@ export function ExtensionsView({
                 </div>
                 {preview.package.manifest.description ? <p className="mt-1 text-[10px] text-muted-foreground">{preview.package.manifest.description}</p> : null}
                 <div className={cn("mt-1.5 inline-flex items-center gap-1 rounded border px-1.5 py-px text-[9px]", preview.package.signature ? "border-success/30 bg-success/5 text-success" : "border-warning/30 bg-warning/10 text-warning")}>
-                  <ShieldCheck size={10} />
+                  <ShieldCheck size={10} aria-hidden="true" />
                   {preview.package.signature
                     ? `Signed locally by ${preview.package.signature.keyId}`
                     : "Unsigned side-load"}
@@ -664,7 +711,7 @@ export function ExtensionsView({
               </div>
               <div className="flex gap-1.5">
                 <Button variant="outline" size="sm" onClick={() => setPreview(null)}>Cancel</Button>
-                <Button variant="outline" size="sm" className="border-info/40 bg-info/10 text-info" onClick={() => void installSelectedPlugin()} disabled={pluginBusy}>Install and activate</Button>
+                <Button variant="outline" size="sm" className="border-info/40 bg-info/10 text-info" onClick={() => void installSelectedPlugin()} disabled={pluginBusy || !api?.live} title={!api?.live ? "Requires the desktop runtime" : undefined}>Install and activate</Button>
               </div>
             </div>
             <div className="mt-2 text-[9px] font-medium uppercase tracking-wide text-muted-foreground">Requested permissions</div>
@@ -697,7 +744,11 @@ export function ExtensionsView({
           </div>
         ) : null}
         {installedPlugins.length === 0 ? (
-          <p className="px-3 py-5 text-[10.5px] text-muted-foreground">No local plugins installed.</p>
+          <p className="px-3 py-5 text-[10.5px] text-muted-foreground">
+            {api?.live
+              ? "No local plugins installed. Install a signed .dap package to add capability-gated WASM extensions."
+              : "No local plugins can be listed without the desktop runtime."}
+          </p>
         ) : (
           <ul className="divide-y divide-line">
             {installedPlugins.map((plugin) => {
@@ -715,18 +766,20 @@ export function ExtensionsView({
                         <span className={plugin.signature ? "text-success" : "text-warning"}>{plugin.signature ? `signed ${plugin.signature.keyId}` : "unsigned side-load"}</span>
                         <span
                           className={cn("rounded border px-1.5 py-px", publisherTrustTone(plugin.publisherTrust.state))}
-                          title={publisherTrustTitle(plugin.publisherTrust)}
                         >
                           publisher trust: {plugin.publisherTrust.state}
+                          <span className="sr-only">
+                            {" "}— {publisherTrustTitle(plugin.publisherTrust)}
+                          </span>
                         </span>
                       </div>
                     </div>
                     {uiCommands.length ? uiCommands.map((command) => (
-                      <Button key={command.id} variant="outline" size="sm" className="border-info/30 bg-info/5 text-info hover:bg-info/10" onClick={() => void runInstalledPlugin(plugin)} disabled={pluginBusy || !plugin.enabled || !plugin.active}>{command.title}</Button>
-                    )) : <Button variant="outline" size="sm" onClick={() => void runInstalledPlugin(plugin)} disabled={pluginBusy || !plugin.enabled || !plugin.active}>Run</Button>}
-                    {!plugin.active ? <Button variant="outline" size="sm" onClick={() => void rollbackPlugin(plugin)} disabled={pluginBusy}>Make active</Button> : null}
-                    <Button variant="outline" size="sm" onClick={() => void togglePlugin(plugin)} disabled={pluginBusy}>{plugin.enabled ? "Disable" : "Enable"}</Button>
-                    <Button variant="outline" size="sm" className="text-destructive hover:border-destructive/40" onClick={() => void removeInstalledPlugin(plugin)} disabled={pluginBusy}>Remove</Button>
+                      <Button key={command.id} variant="outline" size="sm" className="border-info/30 bg-info/5 text-info hover:bg-info/10" onClick={() => void runInstalledPlugin(plugin)} disabled={pluginBusy || !api?.live || !plugin.enabled || !plugin.active} title={!api?.live ? "Requires the desktop runtime" : !plugin.enabled ? "Enable the plugin before running it" : !plugin.active ? "Make this version active before running it" : undefined}>{command.title}</Button>
+                    )) : <Button variant="outline" size="sm" onClick={() => void runInstalledPlugin(plugin)} disabled={pluginBusy || !api?.live || !plugin.enabled || !plugin.active} title={!api?.live ? "Requires the desktop runtime" : !plugin.enabled ? "Enable the plugin before running it" : !plugin.active ? "Make this version active before running it" : undefined}>Run</Button>}
+                    {!plugin.active ? <Button variant="outline" size="sm" onClick={() => void rollbackPlugin(plugin)} disabled={pluginBusy || !api?.live} title={!api?.live ? "Requires the desktop runtime" : undefined}>Make active</Button> : null}
+                    <Button variant="outline" size="sm" onClick={() => void togglePlugin(plugin)} disabled={pluginBusy || !api?.live} title={!api?.live ? "Requires the desktop runtime" : undefined}>{plugin.enabled ? "Disable" : "Enable"}</Button>
+                    <Button variant="outline" size="sm" className="text-destructive hover:border-destructive/40" onClick={() => void removeInstalledPlugin(plugin)} disabled={pluginBusy || !api?.live} title={!api?.live ? "Requires the desktop runtime" : undefined}>Remove</Button>
                   </div>
                   {uiPanels.map((panel) => (
                     <div key={panel.id} className="mt-2 rounded border border-line bg-raised/50 p-2">
@@ -755,8 +808,9 @@ export function ExtensionsView({
         </div>
         {trustedPublishers.length === 0 ? (
           <p className="px-3 py-5 text-[10.5px] text-muted-foreground">
-            No local publisher roots configured. Untrusted side-loads and local
-            signer pins still apply.
+            {api?.live
+              ? "No local publisher roots configured. Untrusted side-loads and local signer pins still apply."
+              : "Publisher roots require the desktop runtime."}
           </p>
         ) : (
           <ul className="divide-y divide-line">
@@ -789,7 +843,8 @@ export function ExtensionsView({
             variant="outline"
             size="sm"
             onClick={() => void exportAudit()}
-            disabled={!api || pluginBusy}
+            disabled={!api?.live || pluginBusy}
+            title={!api?.live ? "Requires the desktop runtime" : undefined}
           >
             Export JSONL
           </Button>
@@ -802,7 +857,11 @@ export function ExtensionsView({
           and workspace data are never logged.
         </div>
         {auditEvents.length === 0 ? (
-          <p className="px-3 py-5 text-[10.5px] text-muted-foreground">No plugin audit events recorded yet.</p>
+          <p className="px-3 py-5 text-[10.5px] text-muted-foreground">
+            {api?.live
+              ? "No plugin audit events recorded yet."
+              : "Plugin audit events require the desktop runtime."}
+          </p>
         ) : (
           <ul className="divide-y divide-line">
             {[...auditEvents].reverse().map((event, index) => (
@@ -854,7 +913,7 @@ export function ExtensionsView({
               return (
                 <div key={kind.name} className="bg-surface px-3 py-2.5">
                   <div className="flex items-center gap-1.5 text-[10.5px] font-medium">
-                    <Icon size={12} className="text-purple" />
+                    <Icon size={12} aria-hidden="true" className="text-purple" />
                     {kind.name}
                   </div>
                   <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
@@ -927,13 +986,13 @@ export function ExtensionsView({
               />
               <Row
                 label="Plugin host"
-                value="Available"
-                good
+                value={api?.live ? "Available" : "Runtime required"}
+                good={Boolean(api?.live)}
               />
               <Row
                 label="Local signatures"
-                value="Verified on install"
-                good
+                value={api?.live ? "Verified on install" : "Runtime required"}
+                good={Boolean(api?.live)}
               />
               <Row
                 label="Publisher roots"
@@ -954,17 +1013,30 @@ export function ExtensionsView({
 
           <Panel title="Workspace connectors" meta={`${projects.length}`} flush>
             {reconnectError ? (
-              <Alert
-                variant="destructive"
-                className="grid-cols-[0_1fr] rounded-none border-x-0 border-t-0 border-b border-line px-3 py-2 text-[10px]"
-              >
-                <AlertDescription className="text-[10px]">
-                  {reconnectError}
-                </AlertDescription>
-              </Alert>
+              <div className="flex items-center gap-2 border-b border-line px-3 py-2">
+                <Alert
+                  variant="destructive"
+                  className="min-w-0 flex-1 grid-cols-[0_1fr] rounded-none border-0 bg-transparent p-0 text-[10px]"
+                >
+                  <AlertDescription className="text-[10px]">
+                    {reconnectError}
+                  </AlertDescription>
+                </Alert>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setReconnectError(null)}
+                >
+                  Dismiss
+                </Button>
+              </div>
             ) : null}
             {reconnectNotice ? (
-              <div className="border-b border-line bg-success/5 px-3 py-2 text-[10px] leading-relaxed text-success">
+              <div
+                className="border-b border-line bg-success/5 px-3 py-2 text-[10px] leading-relaxed text-success"
+                role="status"
+                aria-live="polite"
+              >
                 {reconnectNotice}
               </div>
             ) : null}
@@ -995,6 +1067,7 @@ export function ExtensionsView({
                       <div className="flex items-start gap-2">
                         <FolderTree
                           size={12}
+                          aria-hidden="true"
                           className="mt-0.5 shrink-0 text-faint"
                         />
                         <div className="min-w-0 flex-1">
@@ -1054,9 +1127,9 @@ export function ExtensionsView({
                             disabled={reconnectBusyId !== null}
                           >
                             {reconnecting ? (
-                              <Spinner className="size-3" />
+                              <Spinner className="size-3" aria-hidden="true" />
                             ) : (
-                              <RefreshCw size={11} />
+                              <RefreshCw size={11} aria-hidden="true" />
                             )}
                             {reconnecting
                               ? "Reconnecting..."
@@ -1077,7 +1150,7 @@ export function ExtensionsView({
               </ul>
             )}
             <div className="flex items-center gap-1.5 border-t border-line px-3 py-2 text-[9.5px] text-faint">
-              <PackageOpen size={11} />
+              <PackageOpen size={11} aria-hidden="true" />
               Connector metadata only
             </div>
           </Panel>
@@ -1106,6 +1179,7 @@ function Row({
         )}
       >
         <span
+          aria-hidden="true"
           className={cn(
             "size-1 rounded-full",
             good ? "bg-success" : "bg-warning"

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 import { cn } from "../lib/utils";
-import { Card, CardHeader, CardTitle } from "./ui/card";
+import { Card, CardHeader } from "./ui/card";
 import { ScrollArea } from "./ui/scroll-area";
 import { Separator } from "./ui/separator";
 
@@ -34,9 +34,9 @@ export function Panel({
           <CardHeader className="flex h-9 shrink-0 flex-row items-center justify-between gap-3 space-y-0 rounded-none bg-raised/60 px-3 py-0 [.border-b]:pb-0">
             <div className="flex min-w-0 items-center gap-2">
               {title ? (
-                <CardTitle className="truncate text-[11.5px] leading-none font-medium text-foreground">
+                <h2 className="truncate text-[11.5px] leading-none font-medium text-foreground">
                   {title}
-                </CardTitle>
+                </h2>
               ) : null}
               {meta ? (
                 <span className="text-[10px] tabular-nums text-muted-foreground">
