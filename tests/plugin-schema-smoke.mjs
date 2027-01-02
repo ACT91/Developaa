@@ -19,6 +19,58 @@ assert.match(manifest.properties.publisherId.description, /explicitly configured
 assert.deepEqual(manifest.properties.capabilities.items, { $ref: "capability-v1.schema.json#/$defs/capabilityRequest" });
 assert.ok(capability.$defs.capabilityRequest.properties.id.enum.includes("workspace.projects.read"));
 assert.ok(!capability.$defs.capabilityRequest.properties.id.enum.includes("process.exec"));
+for (const capabilityId of [
+  "security.scan.context",
+  "security.files.list",
+  "security.file.read",
+  "security.findings.report",
+]) {
+  assert.ok(
+    capability.$defs.capabilityRequest.properties.id.enum.includes(capabilityId),
+    `capability enum includes ${capabilityId}`
+  );
+}
+assert.deepEqual(manifest.properties.security.required, ["rules"]);
+assert.equal(manifest.properties.security.additionalProperties, false);
+assert.equal(manifest.properties.security.properties.rules.minItems, 1);
+assert.equal(manifest.properties.security.properties.rules.maxItems, 64);
+assert.deepEqual(manifest.properties.security.properties.rules.items, {
+  $ref: "capability-v1.schema.json#/$defs/securityRuleDefinition",
+});
+const securityRule = capability.$defs.securityRuleDefinition;
+assert.equal(securityRule.additionalProperties, false);
+assert.deepEqual(securityRule.required, [
+  "id",
+  "title",
+  "category",
+  "severity",
+  "description",
+  "remediation",
+]);
+assert.deepEqual(securityRule.properties.category.enum, [
+  "secret",
+  "injection",
+  "transport",
+  "authentication",
+  "configuration",
+]);
+assert.deepEqual(securityRule.properties.severity.enum, [
+  "critical",
+  "high",
+  "medium",
+  "low",
+]);
+assert.deepEqual(capability.$defs.securityRuleId.not.enum, [
+  "private-key",
+  "aws-key-marker",
+  "credential-assignment",
+  "weak-transport-config",
+]);
+assert.equal(capability.$defs.scanPath.maxLength, 512);
+assert.deepEqual(capability.$defs.securityFileReadPayload.required, ["path"]);
+assert.equal(capability.$defs.securityFileReadPayload.additionalProperties, false);
+assert.equal(capability.$defs.securityFindingsReportPayload.properties.findings.maxItems, 500);
+assert.equal(capability.$defs.securityFindingsReportResponse.properties.accepted.maximum, 500);
 assert.deepEqual(capability.$defs.emptyHostCallPayload, {
   description:
     "Request payload for parameterless host-callable capabilities. The host requires an empty JSON object and rejects unexpected fields.",
@@ -36,6 +88,10 @@ assert.deepEqual(Object.keys(hostCallPayloads.properties).sort(), [
   "diagnostics.read",
   "git.status.read",
   "notifications.create",
+  "security.file.read",
+  "security.files.list",
+  "security.findings.report",
+  "security.scan.context",
   "workspace.projects.read",
 ]);
 for (const capabilityId of ["workspace.projects.read", "diagnostics.read", "git.status.read"]) {
@@ -46,6 +102,17 @@ for (const capabilityId of ["workspace.projects.read", "diagnostics.read", "git.
 assert.deepEqual(hostCallPayloads.properties["notifications.create"], {
   $ref: "#/$defs/notificationCreatePayload",
 });
+for (const capabilityId of ["security.scan.context", "security.files.list"]) {
+  assert.deepEqual(hostCallPayloads.properties[capabilityId], {
+    $ref: "#/$defs/emptyHostCallPayload",
+  });
+}
+assert.deepEqual(hostCallPayloads.properties["security.file.read"], {
+  $ref: "#/$defs/securityFileReadPayload",
+});
+assert.deepEqual(hostCallPayloads.properties["security.findings.report"], {
+  $ref: "#/$defs/securityFindingsReportPayload",
+});
 assert.ok(!("ui.panel" in hostCallPayloads.properties));
 assert.ok(!("ui.command" in hostCallPayloads.properties));
 const hostCallResponses = capability.$defs.hostCallResponses;
@@ -54,6 +121,10 @@ assert.deepEqual(Object.keys(hostCallResponses.properties).sort(), [
   "diagnostics.read",
   "git.status.read",
   "notifications.create",
+  "security.file.read",
+  "security.files.list",
+  "security.findings.report",
+  "security.scan.context",
   "workspace.projects.read",
 ]);
 assert.deepEqual(hostCallResponses.properties["workspace.projects.read"], {

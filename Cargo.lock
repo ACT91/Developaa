@@ -566,6 +566,7 @@ dependencies = [
  "developaa-plugins",
  "developaa-projects",
  "developaa-protocol",
+ "developaa-security",
  "semver",
  "serde",
  "serde_json",
@@ -639,6 +640,7 @@ dependencies = [
 name = "developaa-plugin-sdk"
 version = "0.1.0"
 dependencies = [
+ "developaa-security",
  "serde_json",
 ]
 
@@ -646,6 +648,7 @@ dependencies = [
 name = "developaa-plugins"
 version = "0.1.0"
 dependencies = [
+ "developaa-security",
  "ed25519-dalek",
  "getrandom",
  "hex",
@@ -684,6 +687,15 @@ dependencies = [
  "thiserror 1.0.69",
  "time",
  "uuid",
+]
+
+[[package]]
+name = "developaa-security"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "sha2 0.10.9",
+ "tempfile",
 ]
 
 [[package]]

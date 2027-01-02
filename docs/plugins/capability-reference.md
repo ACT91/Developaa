@@ -5,7 +5,10 @@ host action. A plugin must declare each capability in `manifest.json` and the
 user must grant it at install time. The host checks the saved grant on every
 call, not only at install.
 
-There are no high-risk capabilities in v1. There is no source-file content,
+The four `security.*` capabilities are high risk because they expose bounded
+project source text during an explicit security scan and feed extension findings
+into the unified report. They are available only to plugins that declare a
+security rule contribution and are used only in scan mode. There is no
 arbitrary filesystem, process execution, HTTP, database, or raw Tauri access.
 Project paths and file names are still sensitive local data, so read
 capabilities are treated as medium risk rather than harmless metadata.
@@ -15,8 +18,8 @@ capabilities are treated as medium risk rather than harmless metadata.
 | Level | Meaning | Capabilities |
 | --- | --- | --- |
 | Low | Adds host UI or a local notification; no project data beyond what another granted capability returns | `notifications.create`, `ui.panel`, `ui.command` |
-| Medium | Reveals local project paths, project names, file names, diagnostic messages, or Git state; not source contents | `workspace.projects.read`, `diagnostics.read`, `git.status.read` |
-| High | Would expose source contents, secrets, arbitrary files, network, process execution, or writes | None in v1 |
+| Medium | Reveals local project paths, project names, file names, diagnostic messages, or Git state | `workspace.projects.read`, `diagnostics.read`, `git.status.read` |
+| High | Exposes bounded project source text during an explicit scan and reports extension findings, or would otherwise expose source contents, secrets, arbitrary files, network, process execution, or writes | `security.scan.context`, `security.files.list`, `security.file.read`, `security.findings.report` |
 
 Approval rules:
 
@@ -67,9 +70,11 @@ interface host {
 
 The request payload and successful handler response are JSON strings. Every
 request payload and successful handler response must match the schema for its
-capability: read capabilities accept only an empty JSON object request, and
-`notifications.create` accepts only `title` and `message`. Unexpected fields
-are rejected. The guest SDK helper wraps encoding and decoding:
+capability: the three metadata read capabilities and `security.scan.context` /
+`security.files.list` accept only an empty JSON object request,
+`notifications.create` accepts only `title` and `message`, and the other
+security capabilities accept only their documented bounded payloads. Unexpected
+fields are rejected. The guest SDK helper wraps encoding and decoding:
 
 ```rust
 let projects = call_json(
@@ -83,11 +88,16 @@ Limits:
 
 - Request and response payloads are at most 1 MiB each.
 - `run` output is at most 1 MiB.
-- Each plugin invocation can make at most 64 host capability calls by default
-  (the host may configure a different non-zero limit). Every capability
-  dispatch counts, including denied calls and calls with invalid request
-  payload shapes; later calls return a call-limit error before a handler is
-  dispatched.
+- A normal `run` invocation can make at most 64 host capability calls by
+  default (the host may configure a different non-zero limit). A scan-mode
+  invocation allows `min(files * 2 + 256, 20000)` calls for the scan file list.
+  Every capability dispatch counts, including denied calls and calls with
+  invalid request payload shapes; later calls return a call-limit error before
+  a handler is dispatched.
+- A normal `run` invocation finishes within 10 million fuel and a five-second
+  guest timeout. A scan-mode invocation allows 100 million fuel, a 30-second
+  guest timeout, and a 60-second worker process deadline. Scan mode accepts at
+  most 1,000 finding events from one worker.
 - Capability calls are synchronous; a plugin cannot start a background task.
 - A denied call returns an error string to the guest and is audited as `denied`.
   A handler failure returns an error string and is audited as `failed`.
@@ -210,6 +220,123 @@ strips `changedFileDetails`, `recentCommits`, and any other fields from
 `git.status.read` responses, and the response schema rejects them. An empty
 result returns `[]`.
 
+## Security scan capabilities
+
+These four capabilities are granted per installed plugin version like any
+other capability, but the host registers and calls them only for a plugin with
+a manifest `security.rules` contribution. Requesting any `security.*` capability
+without that contribution, or declaring the contribution without all four
+requested capabilities, is rejected at validation time. All four must be
+granted for the extension to run as a scan source; otherwise the scan reports
+the source as `not-granted` and does not execute it.
+
+In a normal `run` invocation, the guest has no scan context. Only
+`security.scan.context` is registered, and it returns `{ "active": false }`;
+`security.files.list`, `security.file.read`, and `security.findings.report`
+return a missing-handler error. In scan mode, the host grants only the
+security capabilities, registers all four handlers against the bounded
+workspace scan request, and disables the metadata and notification handlers.
+
+### `security.scan.context`
+
+Risk: high only as part of the scan capability set; this call itself reveals a
+workspace ID and display name. Request: `{}`.
+
+Normal run response:
+
+```json
+{ "active": false }
+```
+
+Scan-mode response:
+
+```json
+{ "active": true, "workspaceId": "ws-0123", "workspaceName": "example-app" }
+```
+
+`workspaceId` is at most 160 bytes and `workspaceName` at most 200 bytes; both
+are required when `active` is true.
+
+### `security.files.list`
+
+Risk: high. Reveals the host-collected relative file paths in the scan list.
+Request: `{}`.
+
+Response:
+
+```json
+{ "files": ["src/App.tsx", "index.html"], "truncated": false }
+```
+
+`files` contains at most 5,000 unique normalized relative paths (forward
+slashes, no absolute paths, `..`, backslashes, drive prefixes, control
+characters, or components over 255 bytes); each path is at most 512 bytes.
+`truncated` is true when file collection stopped at a bound.
+
+### `security.file.read`
+
+Risk: high. Reveals bounded UTF-8 text from one file in the scan list.
+Request:
+
+```json
+{ "path": "src/App.tsx" }
+```
+
+Only `path` is accepted. The path must be in the scan file list supplied to
+that worker. The worker canonicalizes the project root and target, rejects
+symlinks, non-regular files, paths that escape or do not match their resolved
+location, files over 1 MiB, binary files containing NUL, invalid UTF-8, and
+encoded responses over 1 MiB.
+
+Response:
+
+```json
+{ "path": "src/App.tsx", "content": "...", "bytes": 1234 }
+```
+
+`bytes` must equal the UTF-8 byte length of `content`.
+
+### `security.findings.report`
+
+Risk: high. Reports finding candidates into the unified report. Request:
+
+```json
+{
+  "findings": [
+    {
+      "rule": "xss-dangerous-html-sink",
+      "file": "src/App.tsx",
+      "line": 42,
+      "column": 5,
+      "message": "innerHTML assignment",
+      "evidence": "element.innerHTML = value"
+    }
+  ],
+  "truncated": false
+}
+```
+
+`findings` accepts at most 500 entries per call. `rule` must be a declared rule
+ID from the plugin's manifest (at most 80 bytes, starting with a lower-case
+letter or digit, then lower-case letters, digits, `.`, `_`, or `-`); `file`
+must be a normalized relative path (at most 512 bytes) in the scan file list;
+`line` is 1 to 10,000,000; `column` is 1 to 10,000 (defaults to 1); `message`
+is non-empty and at most 500 UTF-8 bytes; optional `evidence` is non-empty and
+at most 240 UTF-8 bytes. NUL characters are rejected in messages and evidence.
+`truncated` defaults to false and signals that the extension stopped early.
+
+Response:
+
+```json
+{ "accepted": 1 }
+```
+
+The worker validates each finding and emits a bounded finding event; the parent
+validates it again, attributes host rule metadata and source ID, deduplicates by
+fingerprint (rule, file, line, column, message), and caps the unified report at
+500 findings. One worker may emit at most 1,000 finding events. Violations are
+handler failures and are audited.
+
 ## Action and UI capabilities
 
 ### `notifications.create`
@@ -268,7 +395,9 @@ still available for an enabled active plugin.
 
 The following are deliberately absent, not merely undocumented:
 
-- reading arbitrary files, including project source;
+- reading arbitrary files or the desktop source viewer; scan-listed project
+  files are readable only through `security.file.read` in scan mode for a
+  plugin with a security rule contribution;
 - writing files or persisting plugin-owned storage;
 - environment variables, arguments, inherited standard streams, or process
   spawning;
@@ -288,12 +417,15 @@ add a native sidecar or a second IPC channel to work around the host.
 Every invocation is subject to the host limits: 10 million fuel units, a
 five-second guest wall-clock timeout including instantiation, 32 MiB of guest
 memory, 16 MiB component size, 1 MiB payload/output limits, and 64 host
-capability calls by default. Each host capability call also has a two-second
-handler deadline by default. A granted capability call with an invalid request
-or response shape, a denied or over-quota call, an exceeded guest limit, a trap,
-or a host-handler timeout or panic produces a capability or invocation failure
-and a `failed` audit event. Only the first over-quota call is audited; further
-excess calls return the error without appending more audit entries.
+capability calls by default. A scan-mode invocation instead allows 100 million
+fuel units, a 30-second guest wall-clock timeout, a 60-second worker deadline,
+`min(files * 2 + 256, 20000)` capability calls, and at most 1,000 finding
+events. Each host capability call also has a two-second handler deadline by
+default. A granted capability call with an invalid request or response shape, a
+denied or over-quota call, an exceeded guest limit, a trap, or a host-handler
+timeout or panic produces a capability or invocation failure and a `failed`
+audit event. Only the first over-quota call is audited; further excess calls
+return the error without appending more audit entries.
 
 The guest timeout stops runaway guest code. It does not interrupt a running host
 handler, and it does not cover package validation or component compilation. The

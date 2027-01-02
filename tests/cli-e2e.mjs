@@ -305,6 +305,11 @@ version = "3.1.1"
     path.join(projectDir, "go.sum"),
     "example.com/mod v1.0.0 h1:abc\n"
   );
+  await mkdir(path.join(projectDir, "src"), { recursive: true });
+  await writeFile(
+    path.join(projectDir, "src", "security-fixture.ts"),
+    'export const password = "supersecretvalue";\nconst tls = { verify=false };\n'
+  );
 
   log("Building developaa-daemon and developaa");
   execFileSync("cargo", ["build", "-p", "developaa-daemon", "--locked"], {
@@ -794,6 +799,114 @@ version = "3.1.1"
   assert.equal(doctorText.status, 0, doctorText.stderr);
   assert.match(doctorText.stdout, /Overall: (ok|warning)/);
 
+  log("Checking security scan");
+  const securityJson = runJsonCli([
+    "security",
+    "scan",
+    "demo-app",
+    "--runtime-file",
+    runtimeFile,
+  ]);
+  assert.equal(securityJson.workspaceId, workspaceId);
+  assert.equal(securityJson.truncated, false);
+  assert.equal(securityJson.scannedFiles, 11);
+  assert.equal(securityJson.limits.maxFiles, 5000);
+  assert.equal(securityJson.limits.maxFileBytes, 1048576);
+  assert.equal(securityJson.limits.maxFindings, 500);
+  assert.equal(securityJson.limits.maxDepth, 12);
+  const builtinSource = securityJson.sources.find((source) => source.id === "builtin");
+  assert.equal(builtinSource.name, "Built-in scanner");
+  assert.equal(builtinSource.kind, "builtin");
+  assert.equal(builtinSource.status, "ran");
+  assert.equal(builtinSource.truncated, false);
+  assert.equal(builtinSource.findings, securityJson.findings.length);
+  assert.equal(securityJson.sources.length, 1);
+  assert.deepEqual(
+    securityJson.rules.map((rule) => rule.id),
+    [
+      "private-key",
+      "aws-key-marker",
+      "credential-assignment",
+      "weak-transport-config",
+    ]
+  );
+  assert.ok(
+    securityJson.rules.every((rule) => rule.source === "builtin")
+  );
+  assert.ok(
+    securityJson.findings.some(
+      (finding) =>
+        finding.rule === "credential-assignment" &&
+        finding.file === "src/security-fixture.ts" &&
+        finding.line === 1 &&
+        finding.severity === "high" &&
+        finding.source === "builtin" &&
+        finding.remediation.length > 0 &&
+        finding.title === "Hard-coded credential assignment"
+    ),
+    JSON.stringify(securityJson.findings)
+  );
+  assert.ok(
+    securityJson.findings.some(
+      (finding) =>
+        finding.rule === "weak-transport-config" &&
+        finding.file === "src/security-fixture.ts" &&
+        finding.line === 2 &&
+        finding.severity === "medium"
+    ),
+    JSON.stringify(securityJson.findings)
+  );
+  assert.ok(!JSON.stringify(securityJson).includes(runtime.token));
+  const securityText = runCli([
+    "security",
+    "scan",
+    "demo-app",
+    "--runtime-file",
+    runtimeFile,
+  ]);
+  assert.equal(securityText.status, 0, securityText.stderr);
+  assert.match(securityText.stdout, /Security scan: demo-app \(ws-/);
+  assert.match(securityText.stdout, /Scanned 11 file\(s\); 2 finding\(s\)/);
+  assert.match(securityText.stdout, /Coverage: complete/);
+  assert.match(securityText.stdout, /builtin: ran - 2 finding\(s\)/);
+  assert.match(
+    securityText.stdout,
+    /\[high\] Hard-coded credential assignment \(credential-assignment\) src\/security-fixture\.ts:1:1/
+  );
+  assert.match(securityText.stdout, /\[medium\] Disabled TLS verification \(weak-transport-config\)/);
+  assert.match(
+    securityText.stdout,
+    /  remediation: Move credentials to environment variables or a secret manager/
+  );
+  assert.match(securityText.stdout, /  source: builtin/);
+  assert.ok(!securityText.stdout.includes(runtime.token));
+  const securityById = runJsonCli([
+    "security",
+    "scan",
+    workspaceId,
+    "--runtime-file",
+    runtimeFile,
+  ]);
+  assert.equal(securityById.workspaceId, workspaceId);
+  const securityByPath = runJsonCli([
+    "security",
+    "scan",
+    projectDir,
+    "--runtime-file",
+    runtimeFile,
+  ]);
+  assert.equal(securityByPath.workspaceId, workspaceId);
+  const securityMissing = runCli([
+    "security",
+    "scan",
+    "does-not-exist",
+    "--runtime-file",
+    runtimeFile,
+    "--json",
+  ]);
+  assert.equal(securityMissing.status, 3);
+  assert.match(securityMissing.stderr, /no registered project matches/);
+
   log("Checking missing runtime handshake and stale token failures");
   const missingRuntime = runCli([
     "status",
@@ -884,6 +997,38 @@ version = "3.1.1"
 
   const badArgument = runCli(["status", "--not-a-real-flag"]);
   assert.equal(badArgument.status, 2);
+
+  log("Checking security scan Core fallback when the engine is stopped");
+  if (daemon) {
+    daemon.kill();
+    await Promise.race([
+      new Promise((resolve) => daemon.once("exit", resolve)),
+      delay(3_000),
+    ]);
+    daemon = undefined;
+  }
+  const offlineSecurity = runCli([
+    "--data-dir",
+    dataDir,
+    "security",
+    "scan",
+    "demo-app",
+    "--runtime-file",
+    path.join(tempDir, "missing-runtime.json"),
+    "--json",
+  ]);
+  assert.equal(offlineSecurity.status, 0, offlineSecurity.stderr);
+  const offlineReport = JSON.parse(offlineSecurity.stdout);
+  assert.equal(offlineReport.workspaceId, workspaceId);
+  assert.equal(offlineReport.truncated, false);
+  assert.ok(
+    offlineReport.findings.some(
+      (finding) =>
+        finding.rule === "credential-assignment" &&
+        finding.file === "src/security-fixture.ts"
+    )
+  );
+  assert.ok(!offlineSecurity.stdout.includes(runtime.token));
 
   console.log("\n\u2713 CLI end-to-end test passed");
 } finally {

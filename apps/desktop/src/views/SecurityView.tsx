@@ -15,17 +15,16 @@ import { StatStrip } from "../components/StatStrip";
 import { Button } from "../components/ui/button";
 import { cn } from "../lib/utils";
 import { relativeTime } from "../lib/format";
-import type { SecurityFinding } from "../lib/types";
+import type {
+  SecurityScanReport,
+  SecuritySourceStatus,
+} from "../lib/types";
 import { recentProject } from "../lib/workspace";
 import { useDevelopaa } from "../state/DevelopaaProvider";
 
-interface ScanResult {
-  findings: SecurityFinding[];
-  scannedAt: string;
-}
-
 interface ScanState {
-  result?: ScanResult;
+  result?: SecurityScanReport;
+  scannedAt?: string;
   scanning: boolean;
   error?: string;
 }
@@ -42,28 +41,30 @@ const SEVERITY_TONE: Record<string, string> = {
   low: "border-info/30 bg-info/10 text-info",
 };
 
-const RULES = [
-  {
-    rule: "private-key",
-    severity: "critical",
-    label: "Private key material",
-  },
-  {
-    rule: "aws-key-marker",
-    severity: "high",
-    label: "Cloud credential marker",
-  },
-  {
-    rule: "credential-assignment",
-    severity: "high",
-    label: "Hard-coded credential assignment",
-  },
-  {
-    rule: "weak-transport-config",
-    severity: "medium",
-    label: "Disabled TLS verification",
-  },
-];
+const SOURCE_STATUS_TONE: Record<SecuritySourceStatus, string> = {
+  ran: "text-success",
+  disabled: "text-muted-foreground",
+  "not-granted": "text-muted-foreground",
+  failed: "text-destructive",
+  skipped: "text-warning",
+};
+
+const SOURCE_STATUS_LABEL: Record<SecuritySourceStatus, string> = {
+  ran: "ran",
+  disabled: "disabled",
+  "not-granted": "not granted",
+  failed: "failed",
+  skipped: "skipped",
+};
+
+function hasCoverageGap(report: SecurityScanReport) {
+  return (
+    report.truncated ||
+    report.sources.some(
+      (source) => source.status === "failed" || source.status === "skipped"
+    )
+  );
+}
 
 export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
   const { dashboard, api } = useDevelopaa();
@@ -92,7 +93,7 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
   const summary = useMemo(() => {
     const results = Object.values(scans)
       .map((scan) => scan.result)
-      .filter((value): value is ScanResult => Boolean(value));
+      .filter((value): value is SecurityScanReport => Boolean(value));
     const findings = results.flatMap((result) => result.findings);
     return {
       scanned: results.length,
@@ -100,7 +101,10 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
       critical: findings.filter((finding) => finding.severity === "critical")
         .length,
       high: findings.filter((finding) => finding.severity === "high").length,
-      clean: results.filter((result) => result.findings.length === 0).length,
+      clean: results.filter(
+        (result) => result.findings.length === 0 && !hasCoverageGap(result)
+      ).length,
+      partial: results.filter(hasCoverageGap).length,
     };
   }, [scans]);
 
@@ -121,11 +125,12 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
       },
     }));
     try {
-      const findings = await api.scanProjectSecurity(projectId);
+      const result = await api.scanProjectSecurity(projectId);
       setScans((current) => ({
         ...current,
         [projectId]: {
-          result: { findings, scannedAt: new Date().toISOString() },
+          result,
+          scannedAt: new Date().toISOString(),
           scanning: false,
         },
       }));
@@ -167,14 +172,18 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
           variant="page"
           icon={ShieldCheck}
           title="No workspaces to scan"
-          description="Security inspection runs against files inside registered project roots. Register a workspace through an IDE connector to begin."
+          description="Register a workspace to scan its local files."
         />
       </div>
     );
   }
 
   const selectedScan = selected ? scans[selected.id] : undefined;
-  const findings = selectedScan?.result?.findings ?? [];
+  const report = selectedScan?.result;
+  const findings = report?.findings ?? [];
+  const selectedPartial = report ? hasCoverageGap(report) : false;
+  const sources = report?.sources ?? [];
+  const rules = report?.rules ?? [];
 
   return (
     <div className="page mx-auto flex w-full max-w-[1600px] flex-col gap-3 px-[18px] pt-[14px] pb-[22px]">
@@ -184,8 +193,8 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
             Security inspection
           </h1>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
-            Bounded local scan for credential material and weak transport
-            settings. Findings never include the matched secret value.
+            Scans bounded local files with built-in rules and installed security
+            extensions. Built-in secret matches are never displayed.
           </p>
         </div>
         <Button
@@ -223,7 +232,10 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
             label: "Clean workspaces",
             value: summary.clean,
             tone: summary.clean > 0 ? "success" : "default",
-            detail: `${summary.findings} findings`,
+            detail:
+              summary.partial > 0
+                ? `${summary.partial} partial`
+                : `${summary.findings} findings`,
           },
         ]}
       />
@@ -233,7 +245,9 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
           <ul className="divide-y divide-line">
             {visibleProjects.map((project) => {
               const scan = scans[project.id];
-              const count = scan?.result?.findings.length;
+              const result = scan?.result;
+              const count = result?.findings.length;
+              const partial = result ? hasCoverageGap(result) : false;
               const active = selected?.id === project.id;
               return (
                 <li key={project.id}>
@@ -252,9 +266,11 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
                           ? "animate-pulse bg-info"
                           : count === undefined
                             ? "bg-line-strong"
-                            : count === 0
+                            : count === 0 && !partial
                               ? "bg-success"
-                              : "bg-destructive"
+                              : count === 0 && partial
+                                ? "bg-warning"
+                                : "bg-destructive"
                       )}
                     />
                     <span className="min-w-0 flex-1">
@@ -268,7 +284,9 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
                             : count === undefined
                               ? "not scanned"
                               : count === 0
-                                ? "clean"
+                                ? partial
+                                  ? "partial"
+                                  : "clean"
                                 : `${count} ${count === 1 ? "finding" : "findings"}`}
                         </span>
                       </span>
@@ -276,10 +294,10 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
                         <span className="min-w-0 truncate">
                           {project.framework ?? project.language}
                         </span>
-                        {scan?.result ? (
+                        {result && scan?.scannedAt ? (
                           <>
                             <span>·</span>
-                            <span>{relativeTime(scan.result.scannedAt)}</span>
+                            <span>{relativeTime(scan.scannedAt)}</span>
                           </>
                         ) : null}
                       </span>
@@ -305,11 +323,11 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
           <Panel
             title={selected ? selected.name : "Findings"}
             meta={
-              selectedScan?.result
-                ? `${findings.length} findings · scanned ${relativeTime(
-                    selectedScan.result.scannedAt
-                  )}`
-                : "Manual scan"
+              report
+                ? `${findings.length} findings · ${report.scannedFiles} files${
+                    report.truncated ? " · truncated" : ""
+                  }`
+                : "Not scanned"
             }
             action={
               selected ? (
@@ -341,27 +359,31 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
               <p className="p-4 text-[11px] text-muted-foreground">
                 Select a workspace to inspect its scan results.
               </p>
-            ) : selectedScan?.scanning && !selectedScan.result ? (
+            ) : selectedScan?.scanning && !report ? (
               <div className="p-4">
                 <LoadingState label="Scanning project files locally…" />
               </div>
-            ) : !selectedScan?.result ? (
+            ) : !report ? (
               <EmptyState
                 icon={ShieldCheck}
-                title="This workspace has not been scanned in the current session."
-                description="The scan reads bounded text files under the registered project root and stops at 500 findings. Dependency advisories are not part of this scanner."
+                title="Not scanned in this session"
+                description="Run a scan to check local files with the built-in scanner and enabled security extensions."
               />
             ) : findings.length === 0 ? (
               <EmptyState
-                icon={CircleCheck}
-                title="No matching patterns found"
-                description="This is a limited local pattern scan, not a full security audit."
+                icon={selectedPartial ? CircleAlert : CircleCheck}
+                title={selectedPartial ? "No findings reported" : "No findings"}
+                description={
+                  selectedPartial
+                    ? "A source failed, was skipped, or scan limits were reached."
+                    : "The scanned files matched no active rules."
+                }
               />
             ) : (
               <ul className="divide-y divide-line">
-                {findings.map((finding, index) => (
+                {findings.map((finding) => (
                   <li
-                    key={`${finding.file}:${finding.line}:${index}`}
+                    key={finding.fingerprint}
                     className="flex items-start gap-2.5 px-3 py-2.5"
                   >
                     <FileWarning
@@ -380,15 +402,32 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
                         >
                           {finding.severity}
                         </span>
-                        <span className="text-[11px]">{finding.message}</span>
+                        <span className="text-[11px] font-medium">
+                          {finding.title}
+                        </span>
+                        <span className="text-[10.5px] text-muted-foreground">
+                          {finding.message}
+                        </span>
                       </div>
-                      <div className="mt-1 flex min-w-0 items-center gap-2 text-[9.5px] text-faint">
-                        <code className="truncate font-mono">
-                          {finding.file}:{finding.line}
+                      <div className="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-[9.5px] text-faint">
+                        <code className="font-mono">
+                          {finding.file}:{finding.line}:{finding.column}
                         </code>
                         <span>·</span>
                         <span className="font-mono">{finding.rule}</span>
+                        <span>·</span>
+                        <span>{finding.source}</span>
                       </div>
+                      {finding.evidence ? (
+                        <code className="mt-1 block whitespace-pre-wrap break-all rounded border border-line bg-raised px-1.5 py-1 font-mono text-[9.5px] text-muted-foreground">
+                          {finding.evidence}
+                        </code>
+                      ) : null}
+                      {finding.remediation ? (
+                        <p className="mt-1 text-[10px] text-muted-foreground">
+                          {finding.remediation}
+                        </p>
+                      ) : null}
                     </div>
                   </li>
                 ))}
@@ -396,34 +435,98 @@ export function SecurityView({ query, onOpenProject }: SecurityViewProps) {
             )}
           </Panel>
 
-          <Panel title="Rules applied" meta="Pattern based" flush>
-            <ul className="divide-y divide-line">
-              {RULES.map((rule) => (
-                <li
-                  key={rule.rule}
-                  className="flex items-center gap-2 px-3 py-2 text-[10.5px]"
-                >
-                  <CircleAlert
-                    size={12}
-                    className={cn(
-                      rule.severity === "critical" || rule.severity === "high"
-                        ? "text-destructive"
-                        : "text-warning"
-                    )}
-                  />
-                  <span className="min-w-0 flex-1">{rule.label}</span>
-                  <code className="font-mono text-[9.5px] text-faint">
-                    {rule.rule}
-                  </code>
-                </li>
-              ))}
-            </ul>
-            <div className="flex items-start gap-1.5 border-t border-line px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
+          {report ? (
+            <Panel
+              title="Scan sources"
+              meta={`${sources.filter((source) => source.status === "ran").length}/${sources.length} ran`}
+              flush
+            >
+              <ul className="divide-y divide-line">
+                {sources.map((source) => (
+                  <li
+                    key={source.id}
+                    className="flex items-start gap-2 px-3 py-2 text-[10.5px]"
+                  >
+                    <span
+                      className={cn(
+                        "mt-0.5 shrink-0 font-medium",
+                        SOURCE_STATUS_TONE[source.status]
+                      )}
+                    >
+                      {SOURCE_STATUS_LABEL[source.status]}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="font-medium">{source.name}</span>
+                      {source.version ? (
+                        <span className="ml-1 font-mono text-[9.5px] text-faint">
+                          {source.version}
+                        </span>
+                      ) : null}
+                      <span className="ml-1.5 font-mono text-[9.5px] text-faint">
+                        {source.id}
+                      </span>
+                      {source.message ? (
+                        <span className="mt-0.5 block text-[9.5px] text-muted-foreground">
+                          {source.message}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="shrink-0 text-[9.5px] text-faint">
+                      {source.findings} {source.findings === 1 ? "finding" : "findings"}
+                      {source.truncated ? " · truncated" : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+          ) : null}
+
+          <Panel
+            title="Rules applied"
+            meta={report ? `${rules.length} rules` : "Run a scan"}
+            flush
+          >
+            {report && rules.length > 0 ? (
+              <ul className="divide-y divide-line">
+                {rules.map((rule) => (
+                  <li
+                    key={`${rule.source}:${rule.id}`}
+                    className="flex items-center gap-2 px-3 py-2 text-[10.5px]"
+                    title={rule.description}
+                  >
+                    <CircleAlert
+                      size={12}
+                      className={cn(
+                        "shrink-0",
+                        rule.severity === "critical" || rule.severity === "high"
+                          ? "text-destructive"
+                          : rule.severity === "medium"
+                            ? "text-warning"
+                            : "text-info"
+                      )}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{rule.title}</span>
+                      <span className="mt-0.5 block truncate font-mono text-[9px] text-faint">
+                        {rule.id} · {rule.sourceName} · {rule.category}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-[9px] uppercase text-faint">
+                      {rule.severity}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="p-4 text-[11px] text-muted-foreground">
+                Applied rules are listed after a scan.
+              </p>
+            )}
+            <div className="flex items-start gap-1.5 border-t border-line px-3 py-2 text-[10px] text-muted-foreground">
               <LockKeyhole size={12} className="mt-0.5 shrink-0" />
               <span>
-                Scans run locally, never show matched values, and are not
-                persisted. Use the project view to open a reported file and
-                investigate it directly.
+                Scans run locally. Built-in secret matches are never displayed
+                and results stay session-only.
               </span>
             </div>
           </Panel>

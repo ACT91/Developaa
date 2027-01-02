@@ -147,6 +147,11 @@ The core is a library, not an HTTP service. It owns:
   read-only query gating, bounded history, and result export validation
   (`developaa-database` pure crate and core workspace data; no network,
   credential-store, or file access in the pure crate);
+- security categories/rules, bounded scan file collection, strict and lossy file
+  readers, finding/rule validation, built-in scanning, and unified report
+  assembly (`developaa-security` pure crate used by the desktop shell, CLI, and
+  plugin platform rather than the core itself; no persistence, network, or
+  desktop access);
 - editor activity;
 - analysis summaries and the dashboard (`developaa-analysis`);
 - Sled persistence (`developaa-storage`);
@@ -162,10 +167,11 @@ latest-release, advisory, or installed-state check runs, and reads only
 `node_modules/<package>/package.json` metadata for the local npm installed-state
 check. It runs
 `git status` in that root when git state is refreshed or a project is
-registered. Per-file diff collection, source display, and editor/file-manager
-launch are desktop-shell commands over validated registered-root paths, not
-core or connector behavior. Its other input is metadata pushed by connectors;
-its output is normalized state, analysis, and events.
+registered. Per-file diff collection, source display, security scan file
+collection, and editor/file-manager launch are desktop-shell/CLI commands over
+validated registered-root paths, not core or connector behavior. Its other input
+is metadata pushed by connectors; its output is normalized state, analysis, and
+events.
 
 Git support is inspection-only (decision D5). The engine runs `git status
 --porcelain=v2` and a bounded `git log` sample; the desktop additionally runs
@@ -247,15 +253,21 @@ The `developaa` binary provides two command groups:
   after read-only IPC workspace resolution: it launches the platform file
   manager for the validated registered folder without a shell and fails with
   exit 3 for a missing workspace or exit 1 when the folder is unavailable.
-- **Local plugin commands:** the existing `developaa plugin` lifecycle commands
-  operate on the local plugin store and reject `--json`.
+- **Local plugin and security commands:** the existing `developaa plugin`
+  lifecycle commands operate on the local plugin store and reject `--json`.
+  `developaa security scan <workspace>` is a local scan command with text and
+  `--json` output: it resolves the workspace through a reachable engine first
+  and falls back to opening local Core storage, then uses the shared bounded
+  collection/scanner/extension orchestration and the local plugin/trust stores.
+  It does not use an engine IPC method for the scan itself.
 
 The CLI does not implement the Tauri command surface, source viewing, diff
 collection, editor launching, network
 latest-release or advisory checks, API/database mutations or requests/queries,
 service start/stop/restart controls, or direct desktop GUI launch over IPC. It
 requires a running engine for engine commands; there is no second engine
-implementation.
+implementation. The `security scan` fallback to local Core storage is the narrow
+exception for resolving a workspace when no engine is reachable.
 
 ### Connectors (`extensions/vscode`, `extensions/jetbrains`, `extensions/neovim`)
 
@@ -323,7 +335,10 @@ collection:
 - read-only PostgreSQL, MySQL, and SQLite profile management, schema
   inspection, queries, explicit cancellation of the active query, bounded
   history, and CSV/JSON result export;
-- local pattern-based security scanning;
+- local unified security scanning: built-in credential/TLS pattern rules plus
+  installed active security extensions with bounded scan-listed file reads,
+  validated/attributed findings, per-source coverage statuses (ran, disabled,
+  not-granted, failed, skipped), a 500-finding cap, and truncation reporting;
 - scoped source viewing; and
 - project removal, which stops managed processes for that project before
   unregistering its metadata.
@@ -344,8 +359,15 @@ persist user grants, run plugins through a re-executed worker process hosting
 Wasmtime, and enable, disable, and uninstall installed versions. The `developaa
 plugin` CLI provides the same local developer lifecycle plus deterministic
 package building, key generation, signing, and explicit local signer pinning.
-Two internal WASM plugins exercise project/diagnostic reads and Git
-status/notification/UI contributions.
+Three internal WASM plugins exercise project/diagnostic reads, Git
+status/notification/UI contributions (`workspace-overview`, `git-hygiene`), and
+bounded security scanning with five XSS rules (`security-xss`). A manifest
+`security.rules` contribution requires all four high-risk `security.*`
+capabilities and marks the active installed version as a scan source. Scan mode
+is a distinct worker invocation restricted to those security capabilities and
+its own limits (100 million fuel, 30-second guest timeout, 60-second worker
+deadline, call count based on file count capped at 20,000, at most 1,000 finding
+events); normal `run` exposes only an inactive `security.scan.context` response.
 
 The WASI context has no filesystem preopens, inherited streams, environment,
 arguments, TCP, or UDP access. Runtime fuel, memory, instance/table, payload,
@@ -545,7 +567,7 @@ password. Schema snapshots and query result rows are not persisted.
 | --- | --- | --- |
 | `apps/desktop` shell | Current | Tauri 2, embedded core and IPC server |
 | Desktop UI stack | Current | React 19, TypeScript, Vite, Tailwind CSS v4, shadcn/ui-style components, Radix, `lucide-react`, bundled fonts |
-| Extensions and integrations view | Current | Local package install, capability grants, run, enable/disable, uninstall, and connector status |
+| Extensions and integrations view | Current | Local package install, capability grants (including high-risk security capabilities), run, enable/disable, uninstall, publisher trust display, audit export, and connector status |
 | Read-only source, diff, and editor handoff | Current | Monaco lazy-loaded source preview and on-demand staged/unstaged/untracked diff preview (bounded 256 KiB per section with binary/truncation flags, read-only); scoped `read_project_source`/`read_project_diff`; `open_project_location` validates paths inside the registered root, opens a detected VS Code-family CLI with fixed arguments, falls back to the OS file manager, then copies the absolute path in the frontend if both fail; no persistence or upload |
 | Rust core, IPC, diagnostics, git, projects, analysis | Current | Local intelligence foundation |
 | Sled persistence | Current | Versioned migrations, pre-migration backup, duplicate-path reconciliation |
@@ -562,12 +584,12 @@ password. Schema snapshots and query result rows are not persisted.
 | Metadata search | Current | On-demand bounded in-memory index over registered project metadata, diagnostics, declared and resolved dependencies, local TCP listeners, and desktop actions; local filtering, project links, truncation/failure reporting, no source indexing, persistence, or network access; UI labeled "Metadata Search" / "Workspace metadata search" and states source files are not indexed |
 | API inspector | Current | HTTP/HTTPS requests, headers, bodies, response inspection, timing, collections, environments, redacted history, keyring secrets, and local import/export |
 | Database inspector | Current | Workspace-scoped PostgreSQL and MySQL profiles with keyring passwords plus read-only SQLite file profiles, schema tree, bounded history, read-only SELECT/WITH/EXPLAIN through a single-statement gate with explicit cancellation, and CSV/JSON result export |
-| Security inspection | Current | Local pattern scan only; advisory lookup is a separate dependency action |
+| Security inspection | Current | Unified bounded local scan combining the built-in pattern rules with active installed security extensions (shared report for desktop Security view/project Security tab and CLI `security scan`), per-source status/coverage gaps, 500-finding cap, and source/rule attribution; advisory lookup is a separate dependency action |
 | Headless daemon | Current | Same core and IPC server as the desktop |
 | Shared environment and ports | Current | `developaa-environment`: read-only requirement evaluation, fixed tool probes, project task discovery (package scripts with detected manager, Cargo, Go, Make, Composer), and local TCP listener collection with process-parent data used by desktop and IPC; no writes, installs, or network |
-| Task-oriented CLI | Current | Read-only `status`, `projects`, `project`, `diagnostics`, `dependencies [--installed]`, `ports`, `environment`, `api`, `database`, `services`, and `doctor` over authenticated local IPC with JSON output and stable exit codes, plus local OS file-manager `open` after read-only workspace resolution; requires a running engine; no API/database mutations or requests/queries, service controls, network checks, or source viewing; `ports` omits desktop managed-service annotations and `services` is empty on a headless engine |
+| Task-oriented CLI | Current | Read-only `status`, `projects`, `project`, `diagnostics`, `dependencies [--installed]`, `ports`, `environment`, `api`, `database`, `services`, and `doctor` over authenticated local IPC with JSON output and stable exit codes, plus local OS file-manager `open` after read-only workspace resolution; requires a running engine for engine commands; no API/database mutations or requests/queries, service controls, network checks, or source viewing; `ports` omits desktop managed-service annotations and `services` is empty on a headless engine; local `security scan` also resolves the workspace over IPC when reachable and falls back to local Core storage; `plugin` subcommands are local and reject `--json` |
 | Plugin development CLI | Current | Scaffold, build, pack, validate, keygen, sign, install, update, rollback, list, run, enable, disable, uninstall, audit, trust-signer, and separate local publisher-trust roots/rotation/revocation/import; rejects `--json` and remains local |
-| Plugin host and Rust SDK | Current | Local Wasmtime host and minimal workspace SDK; unsigned packages and public SDK release remain |
+| Plugin host and Rust SDK | Current | Local Wasmtime host, minimal workspace SDK, isolated worker mode, security scan mode and contribution/capability model, unified findings; public SDK release and registry remain open |
 | Extension marketplace | Planned | No registry, publisher verification, reviews, downloads, or update service |
 | Runtime switching and environment installation | Planned | Profiles compare declarations with installed versions; no install or switch workflow |
 | Dependency intelligence | Partial | Explicit OSV.dev advisory lookup, fixed npm/crates.io/PyPI/Packagist latest-release comparison for registry-identified resolved versions, and an explicit local npm-only installed-state metadata check; no Cargo, Python, or Composer installed state, `go.sum` parsing, declared-range compatibility, reachability, or automatic advisory feed |
@@ -587,6 +609,9 @@ password. Schema snapshots and query result rows are not persisted.
   (exit code 4 when none is reachable) and never open Sled directly. `open`
   resolves a registered workspace over read-only IPC and then launches the local
   file manager. Its plugin subcommands work locally against the plugin store.
+  `security scan` resolves the workspace over IPC when an engine is reachable
+  and otherwise opens Core storage read-only to select the workspace and run the
+  local bounded scan; it does not write engine data.
 - Both engine hosts open the same Sled database, so they are mutually exclusive.
   A second engine process fails to acquire the database lock rather than
   corrupting state.
@@ -595,15 +620,16 @@ password. Schema snapshots and query result rows are not persisted.
 
 - Analysis logic stays in Rust; React presents results and collects explicit
   form input for local tools.
-- Workspace metadata collection is push-based from connectors. The engine does
-  not crawl source trees or read arbitrary project files on its own. It reads
-  supported manifests and lockfiles for environment/task discovery and
+- Workspace metadata collection is push-based from connectors. The engine core
+  does not crawl source trees or read arbitrary project files on its own. It
+  reads supported manifests and lockfiles for environment/task discovery and
   dependency inventory and runs `git status` for git collection, both against a
   registered project root and only on registration, refresh, or an explicit
-  request. Per-file diffs, source display, and editor handoff are desktop shell
-  commands on explicitly requested validated root-relative paths. Connectors
-  may run only one fixed, read-only `git status` command without a shell for
-  git metadata; they never modify project files.
+  request. Per-file diffs, source display, security scan file collection, and
+  editor handoff are desktop shell/CLI commands on explicitly requested
+  validated root-relative paths. Connectors may run only one fixed, read-only
+  `git status` command without a shell for git metadata; they never modify
+  project files.
 - Project identity is derived from the normalized path, so the desktop and a
   connector converge on one workspace record for the same folder. Task launch
   revalidates the requested task id against a freshly discovered catalog,
@@ -613,9 +639,14 @@ password. Schema snapshots and query result rows are not persisted.
   and rejects escapes and sensitive files.
 - Source-file reads for display use only the scoped `read_project_source`
   command, per-file Git diffs use only the scoped `read_project_diff` command
-  (bounded local git read-only commands on one validated path), and editor
-  handoff uses only `open_project_location` (validated relative path, fixed
-  editor-CLI or file-manager arguments). Contents are never persisted.
+  (bounded local git read-only commands on one validated path), security scans
+  use the shared bounded collector/scanner and, for extensions, read only
+  scan-listed regular UTF-8 files (<=1 MiB) inside the canonical project root
+  through the isolated scan worker, and editor handoff uses only
+  `open_project_location` (validated relative path, fixed editor-CLI or
+  file-manager arguments). Source contents are not persisted; security findings
+  and evidence stay in the in-memory scan report/UI (or printed CLI output), and
+  only scan outcome/audit metadata is written to the plugin audit log.
 - Environment inspection reads root-level manifests and version files, then
   executes fixed version probes with the ambient PATH; task discovery reads
   those manifests (package scripts with detected manager, Cargo, Go, Make,
@@ -638,7 +669,14 @@ password. Schema snapshots and query result rows are not persisted.
   registry-identified package names, versions, and ecosystems to fixed OSV.dev
   endpoints, both with bounded requests, responses, and time.
 - The security scan reads bounded text files only when the developer starts a
-  scan, and never returns matched values.
+  scan: up to 5,000 files at most 1 MiB each, depth 12, skipping symlinks and
+  ignored dependency/build directories. The built-in scanner never returns
+  matched values. An active installed extension with all four security
+  capabilities granted runs in its own isolated scan worker and can read only
+  listed files; findings are validated, attributed to declared rule metadata,
+  deduplicated, and capped at 500. Coverage gaps from failed/skipped/truncated
+  sources are reported as partial; disabled and not-granted sources are opt-outs.
+  Scan reports are session-only and findings are never written to the audit log.
 - Container listing runs only fixed `docker ps` arguments through the installed
   Docker CLI on explicit action, without a shell, with a 10-second timeout and
   bounded output; confirmed start, stop, and restart actions accept only a
@@ -674,8 +712,10 @@ password. Schema snapshots and query result rows are not persisted.
   probe, and container inspection and control results are session-scoped.
 - Cross-platform paths and transports are isolated behind
   `developaa-common::paths` and `developaa-ipc::transport`. The task-oriented CLI
-  uses `developaa-ipc::IpcClient`; it reads no engine database directly and calls
-  only documented read-only methods.
+  uses `developaa-ipc::IpcClient`; it reads no engine database directly for
+  engine commands and calls only documented read-only methods. The local
+  `security scan` fallback opens Core storage only to resolve a workspace when
+  no engine is reachable and does not write engine data.
 - Environment requirement evaluation/probes, project task discovery, and
   listening-port collection live in the shared read-only
   `developaa-environment` crate used by the desktop and the IPC server. The

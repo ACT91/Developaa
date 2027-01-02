@@ -598,12 +598,76 @@ export interface ApiExportSummary {
   environments: number;
 }
 
+export type SecuritySeverity = "critical" | "high" | "medium" | "low";
+
+export type SecurityCategory =
+  | "secret"
+  | "injection"
+  | "transport"
+  | "authentication"
+  | "configuration";
+
+export type SecuritySourceKind = "builtin" | "extension";
+
+export type SecuritySourceStatus =
+  | "ran"
+  | "disabled"
+  | "not-granted"
+  | "failed"
+  | "skipped";
+
 export interface SecurityFinding {
+  rule: string;
+  title: string;
+  category: SecurityCategory;
+  severity: SecuritySeverity;
   file: string;
   line: number;
-  rule: string;
-  severity: string;
+  column: number;
   message: string;
+  evidence?: string;
+  remediation: string;
+  source: string;
+  fingerprint: string;
+}
+
+export interface SecurityRuleSummary {
+  id: string;
+  title: string;
+  category: SecurityCategory;
+  severity: SecuritySeverity;
+  description: string;
+  remediation: string;
+  source: string;
+  sourceName: string;
+}
+
+export interface SecuritySourceReport {
+  id: string;
+  name: string;
+  version?: string;
+  kind: SecuritySourceKind;
+  status: SecuritySourceStatus;
+  findings: number;
+  message?: string;
+  truncated: boolean;
+}
+
+export interface SecurityScanLimits {
+  maxFiles: number;
+  maxFileBytes: number;
+  maxFindings: number;
+  maxDepth: number;
+}
+
+export interface SecurityScanReport {
+  workspaceId: string;
+  findings: SecurityFinding[];
+  rules: SecurityRuleSummary[];
+  sources: SecuritySourceReport[];
+  scannedFiles: number;
+  truncated: boolean;
+  limits: SecurityScanLimits;
 }
 
 export type DatabaseDriver = "postgresql" | "mysql" | "sqlite";

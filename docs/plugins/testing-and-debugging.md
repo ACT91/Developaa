@@ -71,14 +71,16 @@ developaa --plugin-store .tmp/plugins plugin audit --limit 1000 \
 
 Events are JSON Lines with `timestamp`, `action`, `pluginId`, `version`,
 `publisher`, `outcome`, and an optional `detail`. Actions include `install`,
-`update`, `rollback`, `enable`, `disable`, `uninstall`, `run`, `capability`,
-`trust-signer`, `trust-publisher-root`, `remove-trusted-publisher`,
-`create-publisher-rotation`, `create-publisher-revocation`, and
-`import-publisher-record`. Outcomes are `success`, `denied`, or `failed`.
-Capability denials and failures include the capability ID and error text in
-`detail`; publisher trust failures and key-governance events record decisions
-and key IDs, never private key bytes. Payloads and project data are never written
-to the audit log.
+`update`, `rollback`, `enable`, `disable`, `uninstall`, `run`, `scan`,
+`capability`, `trust-signer`, `trust-publisher-root`,
+`remove-trusted-publisher`, `create-publisher-rotation`,
+`create-publisher-revocation`, and `import-publisher-record`. Outcomes are
+`success`, `denied`, or `failed`. Capability denials and failures include the
+capability ID and error text in `detail`; publisher trust failures and
+key-governance events record decisions and key IDs, never private key bytes.
+Scan audit events record only the action, source plugin/version, outcome, and a
+bounded failure detail; payloads, scan file lists, source text, and findings are
+never written to the audit log.
 
 The log rotates at 1 MiB to `audit.log.1`; older rotated content is discarded.
 It is local and mutable, not tamper-resistant evidence. Export it if another tool
@@ -99,6 +101,14 @@ needs the records.
 | `updates require a signed package` | `plugin update` received an unsigned package | Sign it, then update |
 | `must be newer than active version` | Same or older SemVer, or only build metadata changed | Bump the patch/minor version or use `plugin rollback` for an installed version |
 | `plugin is disabled` | Version was disabled | `plugin enable <id> <version>` |
+| `security contribution requires ...` / `security capabilities require a security contribution` | Manifest declares a security rule block without all four `security.*` capabilities, requests a `security.*` capability without `security.rules`, or has invalid/duplicate/reserved rule metadata | Add all four capabilities and a valid `rules` array; see the [manifest reference](manifest-reference.md#security-rule-contributions) |
+| scan source status `not-granted` | All four security capabilities are not granted for the active version | Reinstall or update and approve all four security capabilities |
+| scan source status `disabled` / `skipped` | The active version is disabled, or an installed version is not the active version | Enable the version or make it active; inactive rollback versions are not scan sources |
+| scan source status `failed` | The installed package is invalid, saved grants are inconsistent, publisher trust rejected the key, the scan worker failed/timed out, or a finding was invalid | Read the source message and the audit log; revalidate/reinstall the package or fix the guest's finding/rule/file references |
+| scan source status `ran` with message `Results were truncated.` | A scan bound was hit (5,000 files, 1,000 finding events, or 500 findings) | Narrow the project or adjust the extension's reporting; treat the report as partial |
+| `security.file.read` error saying file is not in the allowed scan file list / binary / exceeds the 1 MB limit / outside root | The extension asked for a file outside the host scan list or outside the bounded text rules | Read only paths returned by `security.files.list`; the host rejects symlinks, escapes, binary data, and oversized files |
+| `security.findings.report` error mentioning rule, file, or invalid finding | A finding used an undeclared rule ID, a file outside the scan list, or invalid line/column/message/evidence | Use a declared manifest rule, a listed relative file, valid line/column bounds, and message/evidence limits from the capability reference |
+| `plugin worker timed out` during a scan | The scan worker did not finish before the 60-second scan deadline, the 30-second guest timeout, or 100 million fuel | Reduce scan work; scan sources are reported as failed without failing the whole report |
 | capability error containing `permission` | Capability was not granted for this installed version | Reinstall with the grant, or update with approval |
 | capability error saying the payload or response is invalid | Read requests require `{}`; `notifications.create` requires only non-blank `title` and `message` strings; handler responses must match the documented response shape | Use the documented request shape in the [capability reference](capability-reference.md); if a response is invalid, report a host bug with the capability ID |
 | `no host handler is registered` | Capability is declared but this host build does not implement it | Use a shipped host-callable v1 capability; `ui.panel` and `ui.command` are manifest-only |
@@ -115,9 +125,45 @@ needs the records.
 | notification rejected | Title contains only whitespace or exceeds 80 UTF-8 bytes, message exceeds 500 UTF-8 bytes, either has the wrong type or is missing, or the payload has an unexpected field | Use only string `title` and `message` within the byte limits |
 | UI button or panel does not appear | Matching `ui.command` or `ui.panel` grant was not approved | Reinstall/update with the UI capability granted |
 
-A plugin cannot read project source files, environment variables, arbitrary
-paths, or the network. If a test seems to require one of those, the test is
+A plugin cannot read arbitrary files, environment variables, process
+environment, or the network. The only source-file access is `security.file.read`
+in scan mode, limited to files in the host-collected scan list for a plugin that
+declares a security rule contribution and has all four security capabilities
+granted. The desktop source viewer and diff commands are not exposed to
+plugins. If a test seems to require anything beyond that boundary, the test is
 outside the v1 boundary.
+
+## Security scan debugging
+
+```sh
+node scripts/build-internal-plugins.mjs
+developaa --plugin-store .tmp/plugins --data-dir .tmp/data plugin install \
+  plugins/internal/dist/security-xss-0.1.0.dap --yes
+developaa security scan <workspace> --json
+```
+
+`security scan` resolves the workspace through the reachable engine first and
+falls back to local Core storage, collects files within the shared bounds, runs
+the built-in scanner, then runs each active installed security source
+independently in scan mode. Check:
+
+- `sources[].status`: `ran`, `disabled`, `not-granted`, `failed`, or `skipped`.
+  Missing grants and disabled versions are opt-outs, not failures; `failed` or a
+  truncated report means coverage is partial, not clean.
+- `rules[]`: only includes extension rule metadata for sources that `ran`; the
+  four built-in rules are always listed.
+- `findings[]`: bounded to 500, deduplicated by fingerprint (rule, file, line,
+  column, message), attributed to a source, with declared rule metadata.
+- `scannedFiles` and `limits`: the bounded collection values (5,000 files, 1 MiB
+  per file, depth 12, 500 findings).
+- Audit events: `plugin audit` shows `scan` success/failed entries with bounded
+  detail, never file contents or findings. Failed package validation, mismatched
+  or invalid saved grants, publisher-trust rejection, and worker failures record
+  a failed `scan` entry; `disabled` and `not-granted` opt-outs do not.
+
+The desktop **Security** view and project Security tab call
+`scan_project_security` and show the same report. Extension failures and
+coverage gaps appear per source; opt-out statuses are labeled as such.
 
 ## Desktop checks
 
@@ -135,6 +181,11 @@ The Extensions view reads the same local store as the CLI. To test manually:
 8. With a local publisher configured, confirm package preview and installed
    rows show the evaluated trust state, check the local publisher trust panel,
    and confirm a revoked or mismatched package is rejected for run/update.
+9. Install `security-xss` with all four security capabilities granted, run
+   **Security scan** from the Security view and the project Security tab, and
+   confirm unified findings, rule metadata, source statuses, and partial coverage
+   when a source is failed/skipped/truncated; run `security scan <workspace>`
+   with `--json` to compare the same report shape.
 
 The desktop only renders a declared panel or command when its matching UI
 capability was granted. Notification announcements are prefixed with the plugin
@@ -153,24 +204,32 @@ node scripts/build-internal-plugins.mjs
 node tests/plugin-schema-smoke.mjs
 cargo build -p developaa-daemon --bin developaa
 node tests/plugin-cli-e2e.mjs
+node tests/cli-e2e.mjs
 cargo test -p developaa-plugins
 cargo clippy -j 1 -p developaa-plugins -p developaa-daemon --all-targets -- -D warnings
 ```
 
-`build-internal-plugins.mjs` builds the two real internal plugins used to
-exercise the public boundary. The CLI E2E covers validation, key generation,
-deterministic repacking, signing, signed install, execution, enable/disable,
-update with grant preservation, signer pinning and mismatch rejection, explicit
-signer replacement, rollback, audit export, uninstall, a freshly scaffolded
-package, explicit local publisher trust, publisher mismatch/untrusted rejection,
-dual-signed rotation and revocation record creation and import, revoked-key
-rejection, malformed trust-store fail-closed behavior, trust audit events, real
-worker-process execution with notification forwarding, and direct hidden
-worker-mode dispatch. The plugin crate's scripted-worker integration test
-covers kill/reap on timeout, protocol failure, callback failure, and abnormal
-exit, bounded event handling, and notification forwarding. The schema smoke
-check parses the manifest, capability, signature, and publisher-trust JSON
-Schemas and checks their key constraints. These are local checks, not an
+`build-internal-plugins.mjs` builds and validates the three real internal
+plugins (`workspace-overview`, `git-hygiene`, and `security-xss`) used to
+exercise the public boundary. The plugin CLI E2E covers validation, key
+generation, deterministic repacking, signing, signed install, execution,
+enable/disable, update with grant preservation, signer pinning and mismatch
+rejection, explicit signer replacement, rollback, audit export, uninstall, a
+freshly scaffolded package, explicit local publisher trust, publisher
+mismatch/untrusted rejection, dual-signed rotation and revocation record
+creation and import, revoked-key rejection, malformed trust-store fail-closed
+behavior, trust audit events, real worker-process execution with notification
+forwarding, the XSS security extension scan and findings, and direct hidden
+worker-mode dispatch. `security_worker.rs` covers isolated scan-mode dispatch,
+security capability bounds, rule and file validation, and scan limits; the
+security crate tests cover built-in scanning, file collection, report assembly,
+and validation; desktop/CLI tests cover `scan_project_security` and
+`security scan`. The plugin crate's scripted-worker integration test covers
+kill/reap on timeout, protocol failure, callback failure, and abnormal exit,
+bounded event handling, and notification forwarding. The schema smoke check
+parses the manifest, capability, signature, and publisher-trust JSON Schemas and
+checks their key constraints, including the `security` contribution and
+security capability request/response definitions. These are local checks, not an
 external security review.
 
 For the full workspace, use the commands in
@@ -192,9 +251,14 @@ schemas; invalid responses fail and are audited. The guest wall-clock timeout
 does not interrupt a running host handler; each capability call has a
 two-second dispatch deadline that returns an audited failure, and a timed-out
 handler thread continues detached only until the worker emits its final event
-and exits or the parent kills it. Every invocation also allows at most 64 host
-capability calls by default; extra calls fail before handler dispatch, and only
-the first over-quota call is audited. This is same-user process containment,
+and exits or the parent kills it. Every `run` invocation also allows at most 64
+host capability calls by default; scan mode allows
+`min(files * 2 + 256, 20000)` calls, 1,000 finding events, 100 million fuel, a
+30-second guest timeout, and a 60-second worker deadline. Extra calls fail
+before handler dispatch, and only the first over-quota call is audited. Security
+extensions are evaluated one source at a time and can read only files in the
+host-collected scan list; the host validates findings and caps the report at
+500. This is same-user process containment,
 not an OS sandbox: the worker has the user's filesystem and network
 reachability, and the internal worker mode marker is not a security boundary.
 Local publisher trust state is explicit local mutable state and does not verify

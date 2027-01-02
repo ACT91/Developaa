@@ -8,4 +8,5 @@ repository = "https://github.com/ACT91/Developaa"
 documentation = "https://docs.rs/developaa-plugin-sdk"
 
 [dependencies]
+developaa-security = { path = "../developaa-security" }
 serde_json = "1.0"

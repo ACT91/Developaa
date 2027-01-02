@@ -25,7 +25,7 @@ import type {
   GitFileDiff,
   OpenLocationOutcome,
   OutdatedReport,
-  SecurityFinding,
+  SecurityScanReport,
   DatabaseCancelOutcome,
   DatabaseConnectionProfile,
   DatabaseExportSummary,
@@ -103,7 +103,7 @@ export interface ApiClient {
   setServiceLogPersistence(enabled: boolean): Promise<ServiceLogSettings>;
   listPersistedServiceLogs(workspaceId?: string): Promise<PersistedServiceLogLine[]>;
   clearPersistedServiceLogs(workspaceId?: string): Promise<void>;
-  scanProjectSecurity(workspaceId: string): Promise<SecurityFinding[]>;
+  scanProjectSecurity(workspaceId: string): Promise<SecurityScanReport>;
   getDatabaseWorkspace(workspaceId: string): Promise<DatabaseWorkspaceState>;
   saveDatabaseWorkspace(workspaceId: string, profiles: DatabaseConnectionProfile[]): Promise<DatabaseWorkspaceState>;
   setDatabaseSecret(workspaceId: string, profileId: string, value: string): Promise<void>;
@@ -205,7 +205,7 @@ class BrowserApi implements ApiClient {
   async setServiceLogPersistence(): Promise<ServiceLogSettings> { throw new Error("Persisted service logs require the desktop application."); }
   async listPersistedServiceLogs(): Promise<PersistedServiceLogLine[]> { return []; }
   async clearPersistedServiceLogs(): Promise<void> { throw new Error("Persisted service logs require the desktop application."); }
-  async scanProjectSecurity(): Promise<SecurityFinding[]> { throw new Error("Security scanning requires the desktop application."); }
+  async scanProjectSecurity(): Promise<SecurityScanReport> { throw new Error("Security scanning requires the desktop application."); }
   async getDatabaseWorkspace(): Promise<DatabaseWorkspaceState> { throw new Error("Database inspection requires the desktop application."); }
   async saveDatabaseWorkspace(): Promise<DatabaseWorkspaceState> { throw new Error("Database inspection requires the desktop application."); }
   async setDatabaseSecret(): Promise<void> { throw new Error("Database inspection requires the desktop application."); }
@@ -628,9 +628,9 @@ class TauriApi implements ApiClient {
     });
   }
 
-  async scanProjectSecurity(workspaceId: string): Promise<SecurityFinding[]> {
+  async scanProjectSecurity(workspaceId: string): Promise<SecurityScanReport> {
     const { invoke } = await import("@tauri-apps/api/core");
-    return invoke<SecurityFinding[]>("scan_project_security", { workspaceId });
+    return invoke<SecurityScanReport>("scan_project_security", { workspaceId });
   }
 
   async getDatabaseWorkspace(workspaceId: string): Promise<DatabaseWorkspaceState> {

@@ -15,6 +15,7 @@ members = [
     "crates/developaa-api",
     "crates/developaa-database",
     "crates/developaa-environment",
+    "crates/developaa-security",
 ]
 resolver = "2"
 

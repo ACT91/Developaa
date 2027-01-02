@@ -12,7 +12,11 @@ Native plugin binaries and arbitrary host-process execution are out of scope.
 The host applies a default 10-million fuel budget, a five-second guest
 wall-clock timeout via epoch interruption, a 32 MiB memory cap, bounded
 instance/table counts, bounded input/output, a 64-call per-invocation host
-capability quota, and a two-second per-call host-handler deadline.
+capability quota, and a two-second per-call host-handler deadline. Security
+scan mode uses separate limits: 100 million fuel, a 30-second guest timeout, a
+60-second worker deadline, `min(files * 2 + 256, 20000)` capability calls, at
+most 1,000 finding events, only the four security capabilities, and only the
+security handlers.
 
 The WASI context has no filesystem preopens, inherited standard streams,
 environment variables, arguments, TCP, or UDP access. Developaa data is exposed
@@ -78,11 +82,14 @@ separate explicit local publisher trust, are described in ADR-006.
 
 The manifest is defined by
 [`manifest-v1.schema.json`](../../schemas/plugins/manifest-v1.schema.json);
-capability requests, host-call request and response payloads, and UI
-contributions are defined by
+capability requests, host-call request and response payloads, UI
+contributions, and the security rule contribution and security capability
+definitions are defined by
 [`capability-v1.schema.json`](../../schemas/plugins/capability-v1.schema.json)
-(`$defs.hostCallPayloads`, `$defs.hostCallResponses`, and
-`$defs.uiContribution`).
+(`$defs.hostCallPayloads`, `$defs.hostCallResponses`, `$defs.uiContribution`,
+`$defs.securityRuleDefinition`, and the security request/response `$defs`). A
+manifest `security` block requires all four security capabilities; requesting
+any `security.*` capability without it is rejected.
 `apiVersion` is the Developaa capability API major version. Plugin IDs use a
 reverse-DNS form and versions use SemVer. Unknown fields and unsupported
 capabilities fail validation. The runtime currently accepts a defined subset
@@ -106,10 +113,17 @@ Timeouts and panics return structured errors and are audited.
 Plugins receive no Rust references or direct application-state access. Denied
 and unknown capabilities return errors.
 
-Read capabilities accept only an empty JSON object, and `notifications.create`
-accepts only a bounded `title` and `message` with no unexpected fields.
-Manifest-only `ui.panel` and `ui.command` contributions cannot be called or
-registered as handlers. Handler responses are validated against
+Metadata read capabilities accept only an empty JSON object, and
+`notifications.create` accepts only a bounded `title` and `message` with no
+unexpected fields. Manifest-only `ui.panel` and `ui.command` contributions
+cannot be called or registered as handlers. Security capabilities accept only
+their bounded payloads (`{}` for context/list, `{path}` for file read, and at
+most 500 validated findings for report); `security.file.read` requires a file
+from the host-collected scan list and rejects escapes, symlinks, non-regular
+files, oversized/binary/non-UTF-8 files. In scan mode the router is created with
+the scan call limit and registers only security handlers; in normal `run` only
+`security.scan.context` is registered and returns `{ "active": false }`.
+Handler responses are validated against
 `$defs.hostCallResponses`; missing required fields, unexpected fields, and wrong
 types return `HandlerFailed` and are audited as failed capability calls.
 `git.status.read` responses are sanitized to documented Git fields (with
@@ -150,7 +164,8 @@ the desktop's per-capability install selection. It is not a signature-level
 permission diff.
 
 The local audit log records installs, updates, rollbacks, enable/disable,
-uninstalls, run outcomes, and capability denials in
+uninstalls, run outcomes, scan source outcomes (bounded failure detail only,
+never payloads or findings), and capability denials in
 `<plugin store>/.state/audit.log`. The worker writes capability failures while
 it runs; the parent waits for the worker to exit before appending the final
 `run` outcome so those writes do not overlap. The log rotates at 1 MiB and can
@@ -244,7 +259,9 @@ NDJSON requests and events, worker kill/reap on timeout, protocol failure,
 callback failure, and abnormal exit, detached-handler termination through
 worker exit, notification forwarding, and an end-to-end signed
 install/run/update/rollback/uninstall path plus a scaffolded publisher trust
-workflow. The runtime fixtures are in-process WAT components, not compiled
+workflow, the XSS security extension scan through the CLI, isolated scan-mode
+worker tests for file/finding validation and limits, and per-source report
+status tests. The runtime fixtures are in-process WAT components, not compiled
 third-party guests or an external review. The worker process is process
 containment, not an OS sandbox: it shares the user's OS privileges and
 filesystem/network reachability, and the internal mode marker is not a security

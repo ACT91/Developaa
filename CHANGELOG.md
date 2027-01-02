@@ -166,8 +166,19 @@ stable release exists yet.
   inspection.
 - Read-only source and diff preview scoped to registered project roots, with a
   sensitive and build-output deny list.
-- Bounded local security scan for private keys, likely credentials, cloud
-  credential markers, and disabled TLS verification.
+- Unified bounded local security scan (desktop Security view, project Security
+  tab, and `developaa security scan`) over at most 5,000 files (1 MiB each,
+  depth 12), skipping symlinks and ignored dependency/build directories and
+  reporting truncation. Built-in rules cover private keys, likely credentials,
+  cloud credential markers, and disabled TLS verification without returning
+  matched values; installed active security extensions can contribute declared
+  rules (first-party `security-xss` adds five XSS rules). Eligible extension
+  sources run in isolated scan-mode workers, findings are validated and
+  attributed in worker and parent, deduplicated by fingerprint, and capped at
+  500. Per-source status (`ran`, `disabled`, `not-granted`, `failed`,
+  `skipped`) distinguishes opt-outs from partial coverage; scan findings and
+  bounded extension evidence stay session-only (or printed CLI output) and scan
+  audit entries contain no payloads, file lists, source text, or findings.
 - Local application logs with a sanitized, review-before-save export. Redaction
   covers credential assignments, JSON fields, authorization values, cookies,
   session identifiers, cloud key names, and credentials in connection URLs.
@@ -231,9 +242,14 @@ stable release exists yet.
   `dependencies` (with `--installed` for the local npm metadata check), `ports`,
   `environment`, `api` (saved API collections, environment metadata, and
   redacted history without secret values), `database` (password-free profiles
-  and query history with redacted errors), `services`, `open`, and `doctor`.
+  and query history with redacted errors), `services`, `open`, `doctor`, and
+  local `security scan <workspace>` (text or `--json`; resolves the workspace
+  through a reachable engine or local Core storage fallback and runs the shared
+  bounded scan locally without exposing source contents over IPC or writing
+  engine data).
   Workspace selectors accept an exact workspace ID, a path, or a unique name.
-  `--json` prints JSON for engine commands and is rejected for plugin commands;
+  `--json` prints JSON for engine commands and `security scan` and is rejected
+  for plugin commands;
   `--runtime-file`/`DEVELOPAA_RUNTIME_FILE` selects a non-default handshake
   file. Exit codes are stable: 0 success, 1 command or failed doctor check, 2
   usage/unsupported option combination, 3 workspace selector not found or
@@ -263,6 +279,12 @@ stable release exists yet.
   codes, plus `crates/developaa-daemon/tests/cli_populated_views.rs` covering
   populated API/database/services output, defensive redaction, and no
   secret/token leakage.
+- Added local `security scan <workspace>` with text and `--json` output. It
+  resolves the workspace through the read-only IPC surface when an engine is
+  reachable and otherwise opens local Core storage to select it, then runs the
+  shared bounded built-in and security-extension scan locally with local plugin
+  and trust stores. It does not expose source contents over IPC, persist
+  findings, or write engine data.
 - The read-only CLI/raw IPC results still make no network requests and no
   writes; `ports` omits the desktop's managed-service annotations. API/database
   mutations and request/query execution, service lifecycle controls, source
@@ -342,6 +364,33 @@ stable release exists yet.
   only bounded `title` and `message` fields, unexpected or mistyped fields are
   rejected and audited as failures, and manifest-only `ui.panel`/`ui.command`
   contributions cannot be host-called or registered as handlers.
+- Security extension platform: manifest `security.rules` catalogs (1–64 bounded
+  unique rules, built-in IDs reserved) require all four high-risk capabilities
+  (`security.scan.context`, `security.files.list`, `security.file.read`,
+  `security.findings.report`), and security-prefixed capability requests
+  without a contribution are rejected. Normal `run` keeps 10M fuel, 5-second
+  guest timeout, 30-second worker deadline, and 64 calls, and exposes only an
+  inactive `security.scan.context` response. Eligible active security sources
+  (valid package, enabled, saved grants consistent, all four capabilities
+  granted, publisher trust accepted) run independently in scan mode with 100M
+  fuel, 30-second guest wall-clock, 60-second worker deadline,
+  `min(files*2+256, 20000)` calls, at most 1,000 finding events, and only the
+  four security handlers. `security.file.read` accepts only a listed scan file
+  and rejects symlinks, non-regular files, escapes/path mismatches, files over
+  1 MiB, NUL/binary content, invalid UTF-8, and responses over 1 MiB; findings
+  are validated in worker and parent for declared rules and listed files,
+  bounded to 500 UTF-8-byte messages and 240-byte optional evidence,
+  attributed, deduplicated, and capped at 500 in the unified report with
+  truncation and per-source status. Scan audit entries record only
+  `scan`/outcome/bounded detail. Added the first-party `security-xss` WASM plugin
+  with five XSS rules over web source files as the third internal plugin, plus
+  shared `developaa-security` types/scanner/report assembly and desktop
+  `scan_project_security` integration.
+- Security request/response schema definitions in
+  `schemas/plugins/capability-v1.schema.json` (`security.scan.context`,
+  `security.files.list`, `security.file.read`, `security.findings.report`,
+  including payload/response `$defs`), manifest security contribution schema,
+  and host-call response validation.
 - `git.status.read` responses are sanitized to documented Git fields with
   zero-defaulted counts and `changedFiles` defaulting to `[]`; `changedFileDetails`,
   `recentCommits`, and other project fields are excluded and rejected by the
@@ -392,9 +441,11 @@ stable release exists yet.
   for `RUSTSEC-2026-0691`, `RUSTSEC-2026-0692`, and `RUSTSEC-2026-0693`;
   wasmtime 51 sets the documented Rust minimum at 1.97. `.cargo/audit.toml`
   has one temporary ignore for `RUSTSEC-2026-0724`: the desktop lockfile pins
-  `zbus` 5.19.1, which includes the backported fix, while the advisory still
+  `zbus` 5.19.3, which includes the backported fix, while the advisory still
   lists only `>=6.9.0` as patched
   ([rustsec/advisory-db#3841](https://github.com/rustsec/advisory-db/pull/3841)).
+  The desktop lockfile's `zbus` 5.19.3 and `zvariant` 5.15.3 include the fixes
+  for `RUSTSEC-2026-0740`, `RUSTSEC-2026-0741`, and `RUSTSEC-2026-0752`.
 
 ### Security baseline
 
@@ -408,6 +459,15 @@ stable release exists yet.
 - Plugin-audit exports now reject destinations inside application data, refuse
   existing files, create the target exclusively, and remove partial output on
   failure. This closes an arbitrary-overwrite path in the previous export.
+- Security scan containment and extension boundaries: canonical registered-root
+  collection caps (5,000 files, 1 MiB each, depth 12), symlink/ignored-directory
+  skipping, built-in findings never return matched values, extension scan
+  workers receive only bounded scan-listed UTF-8 file reads and run with scan
+  limits, findings/evidence are host-validated and session-only, and scan audit
+  entries never contain payloads, file lists, source text, or findings. The
+  desktop Security view and project Security tab report source status and
+  partial coverage truthfully (disabled/not-granted opt-outs; failed/skipped/
+  truncated coverage gaps).
 - Public [security policy](SECURITY.md) with GitHub private vulnerability
   reporting, scope, response expectations, and good-faith research terms.
 - External-review packet with engagement scope, build and test commands,

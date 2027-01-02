@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+developaa-security = { path = "../developaa-security" }
 ed25519-dalek = { version = "3.0", features = ["rand_core"] }
 getrandom = "0.4"
 hex = "0.4"
@@ -21,6 +22,11 @@ wasmtime-wasi = { version = "51", default-features = false, features = ["p2"] }
 [[test]]
 name = "worker_supervision"
 path = "tests/worker_supervision.rs"
+harness = false
+
+[[test]]
+name = "security_worker"
+path = "tests/security_worker.rs"
 harness = false
 
 [dev-dependencies]

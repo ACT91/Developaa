@@ -28,10 +28,13 @@ use developaa_plugins::{
     install_package_with_grants_and_trust, invoke_installed_isolated, is_plugin_active,
     is_plugin_enabled, is_plugin_worker_process, list_installed, project_metadata_payload,
     publisher_trust_status, publisher_trust_summaries, read_audit_log, read_permissions,
-    run_plugin_worker, set_active_version, set_plugin_enabled, uninstall_package,
-    validate_installed_package, validate_package, verify_publisher_for_execution, AuditEvent,
-    PluginManifest, PluginPayloads, PluginPermissions, PluginSignature, PublisherTrustStatus,
-    PublisherTrustSummary,
+    run_plugin_worker, scan_security_extensions, set_active_version, set_plugin_enabled,
+    uninstall_package, validate_installed_package, validate_package,
+    verify_publisher_for_execution, AuditEvent, PluginManifest, PluginPayloads,
+    PluginPermissions, PluginSignature, PublisherTrustStatus, PublisherTrustSummary,
+};
+use developaa_security::{
+    assemble_security_report, collect_scan_files, scan_builtin, SecurityScanReport,
 };
 use developaa_protocol::runtime::RuntimeInfo;
 use developaa_protocol::types::{
@@ -182,16 +185,6 @@ struct HttpResponse {
     duration_ms: u128,
     headers: Vec<(String, String)>,
     body: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SecurityFinding {
-    file: String,
-    line: usize,
-    rule: String,
-    severity: String,
-    message: String,
 }
 
 const MAX_SOURCE_BYTES: u64 = 1_048_576;
@@ -2144,38 +2137,48 @@ async fn discard_log_export_preview(snapshot_id: String, state: State<'_, Deskto
 }
 
 #[tauri::command]
-async fn scan_project_security(state: State<'_, DesktopState>, workspace_id: String) -> Result<Vec<SecurityFinding>, String> {
+async fn scan_project_security(
+    state: State<'_, DesktopState>,
+    workspace_id: String,
+) -> Result<SecurityScanReport, String> {
     let id = WorkspaceId::from_string(workspace_id);
-    let snapshot = state.core.snapshot(&id).await.map_err(|error| error.to_string())?;
-    let root = Path::new(&snapshot.project.root_path).canonicalize().map_err(|error| error.to_string())?;
-    let mut files = Vec::new();
-    collect_scan_files(&root, &root, 0, &mut files);
-    let mut findings = Vec::new();
-    for file in files {
-        let Ok(metadata) = std::fs::metadata(&file) else { continue };
-        if metadata.len() > 1_048_576 { continue; }
-        let Ok(contents) = std::fs::read(&file) else { continue };
-        if contents.contains(&0) { continue; }
-        let text = String::from_utf8_lossy(&contents);
-        let relative = file.strip_prefix(&root).unwrap_or(&file).to_string_lossy().replace('\\', "/");
-        for (index, line) in text.lines().enumerate() {
-            let lower = line.to_ascii_lowercase();
-            let rule = if line.contains("-----BEGIN ") && line.contains("PRIVATE KEY-----") {
-                Some(("private-key", "critical", "Private key material found"))
-            } else if lower.contains("akia") && lower.chars().any(|character| character.is_ascii_alphanumeric()) && lower.contains("aws") {
-                Some(("aws-key-marker", "high", "Possible cloud credential found"))
-            } else if ["api_key", "api-key", "apikey", "access_token", "client_secret", "password", "secret_key"].iter().any(|marker| lower.contains(marker)) && line.contains('=') && line.split_once('=').is_some_and(|(_, value)| value.trim().trim_matches(['"', '\'']).len() >= 8 && !value.trim().starts_with(['<', '$'])) {
-                Some(("credential-assignment", "high", "Possible hard-coded credential assignment"))
-            } else if lower.contains("verify=false") || lower.contains("sslmode=disable") {
-                Some(("weak-transport-config", "medium", "TLS verification appears disabled"))
-            } else { None };
-            if let Some((rule, severity, message)) = rule {
-                findings.push(SecurityFinding { file: relative.clone(), line: index + 1, rule: rule.to_string(), severity: severity.to_string(), message: message.to_string() });
-                if findings.len() >= 500 { return Ok(findings); }
-            }
-        }
-    }
-    Ok(findings)
+    let snapshot = state
+        .core
+        .snapshot(&id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let root = Path::new(&snapshot.project.root_path)
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let collection = collect_scan_files(&root)?;
+    let builtin = scan_builtin(&collection);
+    let workspace_id = snapshot.project.id.to_string();
+    let workspace_name = snapshot.project.name;
+    let plugin_store = state.plugin_store.clone();
+    let publisher_trust_store = state.publisher_trust_store.clone();
+    let scan_root = collection.root.clone();
+    let files = collection.files.clone();
+    let files_truncated = collection.truncated;
+    let scan_workspace_id = workspace_id.clone();
+    let extensions = tauri::async_runtime::spawn_blocking(move || {
+        scan_security_extensions(
+            &plugin_store,
+            &publisher_trust_store,
+            &scan_workspace_id,
+            &workspace_name,
+            &scan_root,
+            &files,
+            files_truncated,
+        )
+    })
+    .await
+    .map_err(|error| format!("security extension scan task failed: {error}"))?;
+    Ok(assemble_security_report(
+        workspace_id,
+        &collection,
+        builtin,
+        extensions,
+    ))
 }
 
 #[tauri::command]
@@ -2312,24 +2315,6 @@ async fn export_database_result(
     )?;
     write_new_export(&target, &content, "database result")?;
     Ok(summary)
-}
-
-fn collect_scan_files(root: &Path, directory: &Path, depth: usize, files: &mut Vec<PathBuf>) {
-    if depth > 12 || files.len() >= 5_000 { return; }
-    let Ok(entries) = std::fs::read_dir(directory) else { return };
-    for entry in entries.flatten() {
-        if files.len() >= 5_000 { break; }
-        let path = entry.path();
-        let Ok(kind) = entry.file_type() else { continue };
-        if kind.is_symlink() { continue; }
-        if kind.is_dir() {
-            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if [".git", ".hg", ".svn", "node_modules", "target", "dist", "build", "vendor", ".next", ".cache"].contains(&name.as_str()) { continue; }
-            collect_scan_files(root, &path, depth + 1, files);
-        } else if kind.is_file() && path.starts_with(root) {
-            files.push(path);
-        }
-    }
 }
 
 #[tauri::command]

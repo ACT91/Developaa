@@ -33,7 +33,13 @@ Implemented locally:
 - v1 request and response schema validation: invalid response shapes become
   audited failures, and `git.status.read` responses exclude
   `changedFileDetails` and `recentCommits`;
-- CLI and desktop Extensions views over the same local plugin store.
+- a security rule contribution and four high-risk `security.*` capabilities for
+  explicit local scans: the host passes only a bounded scan file list and
+  bounded reads of listed files to a granted extension worker, validates and
+  attributes its findings, and merges them with the built-in scanner into one
+  shared desktop/CLI report with per-source coverage status;
+- CLI and desktop Extensions views over the same local plugin store, plus the
+  desktop Security view/project Security tab and `developaa security scan`.
 
 Not implemented:
 
@@ -41,7 +47,8 @@ Not implemented:
 - public publisher identity or registry verification, public publisher-key
   distribution, and marketplace signer policy (the local publisher trust store
   is explicit local state, not a registry);
-- a registry, marketplace, install links, update checks, or ratings;
+- a hosted registry, marketplace, install links, update checks, or ratings
+  (the local package store, signing, and trust tooling are not a registry);
 - an OS-level sandbox beyond same-user worker-process containment, individual
   cancellation of a timed-out handler inside a live process, or an external
   security review;
@@ -130,20 +137,39 @@ A plugin exports one `run` function. It may request these capabilities:
 | `notifications.create` | Local desktop notification events and CLI output (bounded by the host call quota) |
 | `ui.panel` | Declare host-rendered panels that display `run` output |
 | `ui.command` | Declare host-rendered buttons that invoke `run` |
+| `security.scan.context` | High risk; confirm scan mode and receive workspace ID/name during an explicit scan (returns `active: false` in normal `run`) |
+| `security.files.list` | High risk; read the host-collected bounded scan file list during a scan |
+| `security.file.read` | High risk; read bounded UTF-8 text from listed scan files during a scan |
+| `security.findings.report` | High risk; report validated findings into the unified scan report |
+
+The four security capabilities require a manifest `security.rules` contribution
+and all four capability requests; in scan mode only those capabilities are
+registered and granted. Outside scan mode they are unavailable except for the
+inactive `security.scan.context` response. Security extension source text is
+sent only to that extension's isolated worker, and findings include only
+bounded message/evidence text plus host-attributed rule metadata, not the
+matched file contents.
 
 A plugin cannot receive arguments, keep background timers, open a network
-connection, read an arbitrary file, execute a process, or write to the Developaa
-database. Every capability call is checked against the manifest and the saved
-grant at call time. The host validates v1 requests and successful handler
-responses against
+connection, read an arbitrary file or the desktop source viewer, execute a
+process, or write to the Developaa database. Every capability call is checked
+against the manifest and the saved grant at call time. The host validates v1
+requests and successful handler responses against
 [`capability-v1.schema.json`](../../schemas/plugins/capability-v1.schema.json)
 (`hostCallPayloads` and `hostCallResponses`): read capabilities require `{}`,
 `notifications.create` requires only bounded `title` and `message` strings, and
 `ui.panel`/`ui.command` are manifest contributions that cannot be host-called.
 Responses with missing required or unexpected fields fail and are audited;
 `git.status.read` omits changed-file status details and commit history. Each
-plugin invocation can make at most 64 host capability calls by default; extra
-attempts fail before handler dispatch, and only the first excess call is audited.
+normal `run` invocation can make at most 64 host capability calls by default;
+scan mode allows `min(files * 2 + 256, 20000)` calls, 100 million fuel, a
+30-second guest timeout, and a 60-second worker deadline. Extra calls fail
+before handler dispatch, and only the first excess call is audited. Security
+scan files are bounded to 5,000 files, 1 MiB per file, depth 12, and 500
+findings in the unified report; inactive rollback versions are not scan
+sources. See the [capability reference](capability-reference.md) for exact
+security request/response shapes and the [testing guide](testing-and-debugging.md#security-scan-debugging)
+for scan commands.
 
 ## Release gates
 

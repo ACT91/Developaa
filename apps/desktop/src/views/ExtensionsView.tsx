@@ -123,11 +123,11 @@ const CAPABILITIES: Capability[] = [
     id: "security",
     name: "Security inspection",
     summary:
-      "Scan bounded local text files for credential patterns and disabled TLS verification.",
+      "Scan local files with built-in rules and installed security extensions.",
     icon: ShieldCheck,
     action: { name: "security" },
     actionLabel: "Open security",
-    keywords: "secret credential tls vulnerability scan",
+    keywords: "secret credential tls xss injection extension scan",
   },
   {
     id: "git",
@@ -156,19 +156,19 @@ const PLATFORM_KINDS = [
     name: "Integrations",
     icon: Cable,
     description:
-      "Connect external tools and services such as Docker, GitHub, PostgreSQL, Redis, or Kubernetes to the same project context.",
+      "Connect Docker, GitHub, PostgreSQL, Redis, Kubernetes, and other external tools.",
   },
   {
     name: "Development extensions",
     icon: Braces,
     description:
-      "Add language and framework intelligence for Laravel, Flutter, Django, Rust, .NET, or other ecosystems the core does not ship.",
+      "Add language and framework intelligence for Laravel, Flutter, Django, Rust, .NET, and others.",
   },
   {
     name: "Custom plugins",
     icon: Puzzle,
     description:
-      "Introduce new panels and workflows, such as dependency hygiene, deployment, migrations, or log visualisation.",
+      "Add panels and workflows such as dependency hygiene, deployment, or migrations.",
   },
 ];
 
@@ -176,14 +176,14 @@ const PLATFORM_STAGES = [
   "Validate each local package archive, manifest, and declared SHA-256 hash.",
   "Approve requested capabilities individually before installing.",
   "Run WASM components with fuel and memory limits and no ambient OS access.",
-  "Verify local Ed25519 signatures, pin each plugin ID's first signed key, and evaluate explicitly trusted local publisher roots, rotation, and revocation offline; public publisher identity and marketplace discovery are not available yet.",
+  "Verify local Ed25519 signatures, pin each plugin's first signing key, and evaluate locally trusted publisher roots, rotations, and revocations offline.",
 ];
 
 const PUBLISHER_TRUST_LABELS: Record<PublisherTrustState, string> = {
   verified: "matches a locally trusted publisher key",
   unverified: "no matching local publisher root",
   untrusted: "not signed by the locally trusted publisher key",
-  rotated: "rotated key (run or rollback only)",
+  rotated: "rotated key (existing installs only)",
   revoked: "revoked publisher key",
   mismatch: "publisher identity does not match the signing key",
 };
@@ -480,9 +480,9 @@ export function ExtensionsView({
         <h1 className="text-[15px] font-semibold tracking-tight">
           Extensions and integrations
         </h1>
-        <p className="mt-0.5 max-w-[820px] text-[11px] leading-relaxed text-muted-foreground">
-          Inspect live IDE connections, local capabilities, and installed WASM
-          plugins. Plugin packages run with only the capabilities you approve.
+        <p className="mt-0.5 max-w-[820px] text-[11px] text-muted-foreground">
+          IDE connections, local capabilities, and WASM plugins with approved
+          permissions.
         </p>
       </header>
 
@@ -529,23 +529,17 @@ export function ExtensionsView({
             <Terminal size={12} className="text-info" />
             JetBrains and Neovim connectors: build from source
           </div>
-          <p className="mt-1 max-w-[820px] text-[10px] leading-relaxed text-muted-foreground">
-            JetBrains (<code className="font-mono text-[9.5px]">extensions/jetbrains</code>,
-            requires JDK 21 and Gradle) and Neovim
-            (<code className="font-mono text-[9.5px]">extensions/neovim</code>, requires
-            Neovim 0.10+) are not bundled and have no in-app installer. They
-            connect with the same metadata-only protocol after building them
-            from this repository as described in each folder&rsquo;s README; no
-            install button is shown because they cannot be installed from the
-            desktop app.
+          <p className="mt-1 max-w-[820px] text-[10px] text-muted-foreground">
+            Build JetBrains (JDK 21, Gradle) and Neovim (0.10+) connectors from
+            source as described in each folder&rsquo;s README. They use the same
+            metadata-only protocol and have no in-app installer.
           </p>
         </div>
         <div className="flex items-start gap-1.5 border-t border-line px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
           <LockKeyhole size={12} className="mt-0.5 shrink-0" />
           <span>
-            Connectors publish diagnostics, git state, workspace metadata, and
-            active-file identity. They do not read source contents, terminal
-            history, environment files, or credentials.
+            Connectors send diagnostics, git state, and workspace metadata only.
+            They do not read source files, terminals, env files, or credentials.
           </span>
         </div>
       </Panel>
@@ -615,8 +609,13 @@ export function ExtensionsView({
         }
         flush
       >
-        <div className="border-b border-line px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
-          Plugins run as WASM components with fuel and memory limits. Signed local packages are verified before install; the first version of a plugin may be side-loaded unsigned. Installing another version requires a signature and makes it active, keeping older versions for rollback. A signed install pins the plugin's local key; a package signed by a different key is rejected until you explicitly run `developaa plugin trust-signer` from the CLI. Local publisher roots, signed key rotations, and revocations are separate explicit local state evaluated offline; they are not public publisher verification or marketplace review, and neither signatures nor local pins prove publisher identity. Review the source and approve only capabilities you understand.
+        <div className="border-b border-line px-3 py-2 text-[10px] text-muted-foreground">
+          Plugins run as WASM components with fuel and memory limits. First
+          install may be unsigned side-load; later versions must be signed and
+          keep older versions for rollback. Local keys, publisher roots,
+          rotations, and revocations are evaluated offline and are not public
+          identity or marketplace review. Review the source before granting
+          capabilities.
         </div>
         {pluginError ? (
           <Alert
@@ -656,10 +655,10 @@ export function ExtensionsView({
                   </p>
                 ) : null}
                 {previewExistingVersions.length > 0 ? (
-                  <p className="mt-1.5 max-w-[560px] text-[9px] leading-relaxed text-muted-foreground">
-                    Installed versions: {previewExistingVersions.join(", ")}. This package becomes
-                    the active version and older versions stay available for rollback.
-                    {preview.package.signature ? "" : " Additional versions must be signed before installation."}
+                  <p className="mt-1.5 max-w-[560px] text-[9px] text-muted-foreground">
+                    Installed versions: {previewExistingVersions.join(", ")}. This
+                    package becomes active; older versions stay for rollback.
+                    {preview.package.signature ? "" : " Additional versions must be signed."}
                   </p>
                 ) : null}
               </div>
@@ -670,9 +669,9 @@ export function ExtensionsView({
             </div>
             <div className="mt-2 text-[9px] font-medium uppercase tracking-wide text-muted-foreground">Requested permissions</div>
             {previewExistingVersions.length > 0 ? (
-              <p className="mt-1 text-[9px] leading-relaxed text-muted-foreground">
-                Permissions granted to the active version stay selected. Newly requested or
-                previously declined permissions start unchecked and need approval.
+              <p className="mt-1 text-[9px] text-muted-foreground">
+                Active-version grants stay selected. New or declined permissions
+                start unchecked.
               </p>
             ) : null}
             {preview.package.manifest.capabilities.length === 0 ? <p className="mt-1 text-[10px] text-muted-foreground">This plugin requests no host capabilities.</p> : null}
@@ -748,12 +747,11 @@ export function ExtensionsView({
         meta={`${trustedPublishers.length} publisher root${trustedPublishers.length === 1 ? "" : "s"}`}
         flush
       >
-        <div className="border-b border-line px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
-          Explicit local trust roots are stored separately from the plugin store.
-          Signed key-rotation and revocation records are verified and imported
-          with <code className="font-mono text-[9px]">developaa plugin publisher-trust</code>.
-          This is local mutable trust state, not public publisher identity,
-          independent review, or marketplace verification.
+        <div className="border-b border-line px-3 py-2 text-[10px] text-muted-foreground">
+          Local trust roots are stored separately from plugins. Import signed
+          rotations and revocations with{" "}
+          <code className="font-mono text-[9px]">developaa plugin publisher-trust</code>.
+          This is local state, not public publisher verification.
         </div>
         {trustedPublishers.length === 0 ? (
           <p className="px-3 py-5 text-[10.5px] text-muted-foreground">
@@ -798,9 +796,10 @@ export function ExtensionsView({
         }
         flush
       >
-        <div className="border-b border-line px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
-          Lifecycle changes and capability denials are recorded locally in
-          <code className="mx-1 font-mono text-[9px]">.state/audit.log</code>. Payloads and workspace data are never recorded.
+        <div className="border-b border-line px-3 py-2 text-[10px] text-muted-foreground">
+          Lifecycle changes and capability denials are logged in{" "}
+          <code className="font-mono text-[9px]">.state/audit.log</code>. Payloads
+          and workspace data are never logged.
         </div>
         {auditEvents.length === 0 ? (
           <p className="px-3 py-5 text-[10.5px] text-muted-foreground">No plugin audit events recorded yet.</p>
@@ -842,15 +841,11 @@ export function ExtensionsView({
           flush
         >
           <div className="px-3 py-3">
-            <p className="max-w-[760px] text-[11px] leading-relaxed text-muted-foreground">
-              Local plugins use the versioned manifest and capability contract.
-              The installer verifies package contents and local Ed25519
-              signatures when present, pins the first signed key per plugin ID,
-              evaluates explicitly configured local publisher roots plus
-              imported rotation and revocation records offline, persists
-              per-plugin grants, and runs components only after you press Run.
-              Public discovery, public publisher identity, and marketplace
-              trust are not shipped.
+            <p className="max-w-[760px] text-[11px] text-muted-foreground">
+              Plugins use the versioned manifest and capability contract.
+              Packages are verified on install, grants are stored per plugin,
+              and components run on explicit Run or during a granted security
+              scan. Public discovery and marketplace trust are not shipped.
             </p>
           </div>
           <div className="grid grid-cols-3 gap-px border-t border-line bg-line max-[800px]:grid-cols-1">
@@ -927,7 +922,7 @@ export function ExtensionsView({
               />
               <Row
                 label="Third-party code"
-                value="WASM on explicit Run"
+                value="WASM on Run or scan"
                 good={installedPlugins.length > 0}
               />
               <Row
@@ -937,7 +932,7 @@ export function ExtensionsView({
               />
               <Row
                 label="Local signatures"
-                value="Verified; signer pinned"
+                value="Verified on install"
                 good
               />
               <Row
@@ -974,10 +969,9 @@ export function ExtensionsView({
               </div>
             ) : null}
             {projects.length === 0 ? (
-              <p className="p-3 text-[10.5px] leading-relaxed text-muted-foreground">
-                No workspace has reported connector metadata yet. Register a
-                project, install the editor extension, then open the project in
-                that editor.
+              <p className="p-3 text-[10.5px] text-muted-foreground">
+                No connector metadata yet. Register a project, install the editor
+                extension, then open the project in that editor.
               </p>
             ) : visibleProjects.length === 0 ? (
               <p className="p-3 text-[10.5px] leading-relaxed text-muted-foreground">
