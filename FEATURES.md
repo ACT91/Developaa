@@ -28,6 +28,15 @@ projects and does not include sample workspaces or fabricated results.
   and platform in Settings/About, read from the Rust runtime rather than a UI
   literal; `tests/version-display.test.mjs` guards version alignment and fails
   on hardcoded SemVer display strings.
+- Settings is complete for daily use: Appearance, Editor connectors (the same
+  VS Code-family install/package actions as Extensions), Preferences (persist
+  service logs, off by default, backed by the stored `ServiceLogSettings`
+  limits), Local core connection details, About, Data and logs (data and logs
+  folders resolved from the local core, with copy and open actions that are
+  disabled with a stated reason when the desktop runtime is absent), App
+  updates (current version, last-checked/ready release, manual check/download),
+  Diagnostics log preview, and the local privacy boundary. Paths and runtime
+  facts are read from the runtime rather than hardcoded.
 - Check for preview updates and download an installer only on explicit action in
   Settings: manual-only (no startup, timer, or background check), fixed GitHub
   release-list endpoint with a `Developaa/<version>` user agent, no telemetry
@@ -70,6 +79,16 @@ projects and does not include sample workspaces or fabricated results.
   launches, the app falls back to revealing the location in the OS file
   manager; if that also fails, it copies the absolute `path:line:column` (or
   path) to the clipboard and shows an error toast.
+- Show dependency inventory coverage alongside the data: collection is
+  root-only, lists the ecosystems checked from root manifests (`npm`, `cargo`,
+  `python`, `go`, `composer`), skipped ecosystems when root Maven
+  (`pom.xml`), Gradle (`build.gradle`/`build.gradle.kts`), or Bundler
+  (`Gemfile`) manifests are present, and skipped scopes (nested manifests plus
+  npm/yarn workspaces, pnpm workspaces, Cargo workspace members, and Go
+  workspaces). The desktop dependency tab and CLI text output report these
+  limits. Install and upgrade actions are out of scope: Developaa reports
+  declarations and lockfiles and never installs, upgrades, or changes
+  dependency files.
 - Inspect direct dependencies from `package.json`, `Cargo.toml`, `pyproject.toml`,
   `requirements.txt`, `Pipfile`, `go.mod`, and `composer.json`, and resolved
   versions from root-level `package-lock.json`, `pnpm-lock.yaml` (packages
@@ -201,7 +220,20 @@ cargo run -p developaa-daemon --bin developaa -- doctor
   detected npm, pnpm, Yarn, or Bun manager from `packageManager` or lockfiles),
   Cargo.toml (build, check, test, run), go.mod (build, test, run), Makefile
   (discovered targets with validated names), and composer.json scripts.
-  Comparison is advisory: Developaa never installs, upgrades, or switches tools.
+  Comparison is advisory: Developaa never installs, upgrades, or switches
+  tools. Requirement results include structured version-manager guidance and a
+  concise copyable install/version-switch hint (empty when satisfied); the
+  Environment view and project Environment tab show expected, actual, and
+  source values, expose the hint with a Copy action, and state next to
+  actionable mismatches that probes only check executables on PATH and do not
+  activate shell or version-manager overrides.
+- Primary views present truthful loading, empty, error, offline, and
+  runtime-required states with retry or dismiss actions and stated reasons for
+  disabled controls instead of dead ends or false success tones. Navigation
+  headings, labels, live status regions, toggle pressed states, dialog
+  behavior, focus rings, and keyboard shortcut guards (ignored while typing or
+  while a dialog is open) are covered by the accessibility pass; decorative
+  icons are hidden from assistive technology.
 - Start, restart, and stop project tasks through the package manager or native
   manifest adapter selected above. Task ids are validated server-side against a
   freshly discovered catalog, and commands use fixed argument lists with no

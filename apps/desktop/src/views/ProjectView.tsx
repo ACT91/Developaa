@@ -18,6 +18,7 @@ import { ErrorState } from "../components/ErrorState";
 import { IssuesTable } from "../components/IssuesTable";
 import { LoadingState } from "../components/LoadingState";
 import { Panel } from "../components/Panel";
+import { RequirementsPanel } from "../components/RequirementsPanel";
 import { StatStrip } from "../components/StatStrip";
 import { Alert, AlertDescription } from "../components/ui/alert";
 import { Badge } from "../components/ui/badge";
@@ -50,10 +51,6 @@ import {
   coverageExtensionVersion,
   coverageNeedsReconnect,
 } from "../lib/connector";
-import {
-  requirementLabel,
-  requirementTone,
-} from "../lib/environment";
 import {
   changedFileBadges,
   changedFileDetails,
@@ -113,6 +110,7 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
   const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reloadAttempt, setReloadAttempt] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -138,10 +136,14 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
 
   useEffect(() => {
     if (!api) {
+      setSnapshot(null);
+      setLoading(false);
+      setError("The desktop runtime is required to load project details.");
       return;
     }
     let cancelled = false;
     setLoading(true);
+    setError(null);
     void api
       .getProject(projectId)
       .then((value) => {
@@ -163,7 +165,7 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
     return () => {
       cancelled = true;
     };
-  }, [api, projectId, revision]);
+  }, [api, projectId, revision, reloadAttempt]);
 
   useEffect(() => {
     void loadEnvironment(projectId, true);
@@ -200,6 +202,7 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
   if (loading && !snapshot) {
     return (
       <div className="page">
+        <h1 className="sr-only">Project</h1>
         <LoadingState label="Loading project intelligence…" />
       </div>
     );
@@ -208,13 +211,33 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
   if (error && !snapshot) {
     return (
       <div className="page">
-        <ErrorState message={error} onRetry={refresh} />
+        <h1 className="sr-only">Project</h1>
+        <ErrorState
+          title="Could not load project"
+          message={error}
+          onRetry={() => {
+            refresh();
+            setReloadAttempt((value) => value + 1);
+          }}
+        />
       </div>
     );
   }
 
   if (!snapshot) {
-    return null;
+    return (
+      <div className="page">
+        <h1 className="sr-only">Project</h1>
+        <ErrorState
+          title="Project unavailable"
+          message="No project data is available from the local runtime."
+          onRetry={() => {
+            refresh();
+            setReloadAttempt((value) => value + 1);
+          }}
+        />
+      </div>
+    );
   }
 
   const { project, analysis, git, activity, diagnosticCoverage } = snapshot;
@@ -246,9 +269,6 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
   const environmentEntry = environments[projectId];
   const environment = environmentEntry?.data ?? null;
   const environmentRequirements = environment?.requirements ?? [];
-  const metRequirements = environmentRequirements.filter(
-    (requirement) => requirement.status === "satisfied"
-  ).length;
   const maxFileCount = analysis.topFiles[0]?.count ?? 1;
   const maxRuleCount = analysis.topRules[0]?.count ?? 1;
 
@@ -352,6 +372,7 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
             </h1>
             <span className="tag inline-flex items-center gap-1 rounded-[3px] border border-line bg-raised px-1.5 py-px text-[9.5px] text-muted-foreground">
               <span
+                aria-hidden="true"
                 className="language-dot size-1.5 rounded-full"
                 style={{ background: languageColor(project.language) }}
               />
@@ -365,7 +386,7 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
           </div>
 
           <div className="project-path-row mt-2 flex min-w-0 items-center gap-1.5 text-muted-foreground">
-            <FileCode2 size={12} className="shrink-0" />
+            <FileCode2 size={12} aria-hidden="true" className="shrink-0" />
             <code
               className="min-w-0 truncate font-mono text-[10.5px]"
               title={project.rootPath}
@@ -379,17 +400,24 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
               aria-label="Copy project path"
               title="Copy project path"
             >
-              {copied ? <Check size={11} /> : <Copy size={11} />}
+              {copied ? (
+                <Check size={11} aria-hidden="true" />
+              ) : (
+                <Copy size={11} aria-hidden="true" />
+              )}
             </Button>
           </div>
 
           <div className="project-meta-row mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10.5px] text-faint">
             <span className="inline-flex items-center gap-1.5">
-              <span className="status-dot live size-1.5 rounded-full bg-success" />
+              <span
+                aria-hidden="true"
+                className="status-dot live size-1.5 rounded-full bg-success"
+              />
               {project.ide.name}
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <Clock3 size={11} />
+              <Clock3 size={11} aria-hidden="true" />
               Seen {relativeTime(project.lastSeenAt)}
             </span>
             {project.packageManager ? (
@@ -411,9 +439,9 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
               }
             >
               {refreshing ? (
-                <Spinner className="size-[11px]" />
+                <Spinner className="size-[11px]" aria-hidden="true" />
               ) : (
-                <RefreshCw size={11} />
+                <RefreshCw size={11} aria-hidden="true" />
               )}
               Refresh state
             </Button>
@@ -426,14 +454,14 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
               onClick={() => void remove()}
               title="Remove this project from Developaa"
             >
-              <Trash2 size={11} />
+              <Trash2 size={11} aria-hidden="true" />
               {removing ? "Removing…" : "Remove"}
             </Button>
           </div>
         </div>
         {!project.available ? (
           <Alert variant="warning" className="mt-3">
-            <AlertTriangle size={13} className="shrink-0" />
+            <AlertTriangle size={13} aria-hidden="true" className="shrink-0" />
             <AlertDescription>
               <strong className="font-medium">Project folder unavailable.</strong>{" "}
               Developaa cannot currently reach this path. Reconnect or restore the folder at{" "}
@@ -444,9 +472,19 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
           </Alert>
         ) : null}
         {actionError ? (
-          <Alert variant="destructive" className="mt-3">
-            <AlertDescription>{actionError}</AlertDescription>
-          </Alert>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <Alert variant="destructive" className="min-w-0 flex-1">
+              <AlertDescription>{actionError}</AlertDescription>
+            </Alert>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setActionError(null)}
+            >
+              Dismiss
+            </Button>
+          </div>
         ) : null}
       </header>
 
@@ -710,12 +748,13 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                           >
                             <FileCode2
                               size={11}
+                              aria-hidden="true"
                               className="shrink-0 text-faint"
                             />
                             <span className="min-w-0 flex-1 truncate">
                               {shortPath(file.path, 3)}
                             </span>
-                            <Eye size={11} className="shrink-0 text-faint" />
+                            <Eye size={11} aria-hidden="true" className="shrink-0 text-faint" />
                           </Button>
                           <Button
                             type="button"
@@ -726,7 +765,7 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                             aria-label={`Open ${file.path} in editor`}
                             title="Open in editor"
                           >
-                            <ExternalLink size={11} />
+                            <ExternalLink size={11} aria-hidden="true" />
                           </Button>
                         </div>
                       ))}
@@ -759,7 +798,7 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                     }
                     title="Open a read-only local preview"
                   >
-                    <Eye size={11} />
+                    <Eye size={11} aria-hidden="true" />
                     Preview
                   </Button>
                 ) : undefined
@@ -827,12 +866,12 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                   <span className="shrink-0 text-faint">
                     Diagnostic coverage
                   </span>
-                  <strong
-                    className="truncate text-right font-medium"
-                    title={coverageSentence(diagnosticCoverage)}
-                  >
+                  <strong className="truncate text-right font-medium">
                     {coverageLabel(diagnosticCoverage)}
                     {connectorEditor ? ` · ${connectorEditor}` : ""}
+                    <span className="sr-only">
+                      {`. ${coverageSentence(diagnosticCoverage)}`}
+                    </span>
                   </strong>
                 </div>
                 <div className="flex items-center justify-between gap-3 py-1.5">
@@ -866,9 +905,9 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                     disabled={reconnecting}
                   >
                     {reconnecting ? (
-                      <Spinner className="size-3" />
+                      <Spinner className="size-3" aria-hidden="true" />
                     ) : (
-                      <RefreshCw size={11} />
+                      <RefreshCw size={11} aria-hidden="true" />
                     )}
                     {reconnecting ? "Reconnecting..." : "Reconnect editor"}
                   </Button>
@@ -889,72 +928,12 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
         </TabsContent>
 
       <TabsContent value="environment" className="tab-body flex flex-col gap-3">
-          <Panel
-            title="Runtime requirements"
-            meta={
-              environmentRequirements.length === 0
-                ? "None declared"
-                : `${metRequirements}/${environmentRequirements.length} met`
-            }
-            flush
-          >
-            {!environment ? (
-              <div className="px-4 py-5 text-[11.5px] text-faint">
-                The environment check did not return data.
-              </div>
-            ) : environmentRequirements.length === 0 ? (
-              <div className="px-4 py-5 text-[11.5px] text-faint">
-                No version requirements were found in package.json engines,
-                packageManager, .nvmrc, .node-version, Cargo.toml rust-version,
-                rust-toolchain.toml, pyproject.toml, go.mod, or .tool-versions.
-              </div>
-            ) : (
-              <ul className="divide-y divide-line">
-                {environmentRequirements.map((requirement) => (
-                  <li
-                    key={`${requirement.tool}:${requirement.expected}:${requirement.source}`}
-                    className="px-4 py-2.5"
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <strong className="text-[11.5px] font-medium">
-                        {requirement.tool}
-                      </strong>
-                      <span
-                        className={cn(
-                          "inline-flex items-center rounded-[3px] border px-1.5 py-0.5 text-[9px] font-medium",
-                          requirementTone(requirement.status)
-                        )}
-                      >
-                        {requirementLabel(requirement.status)}
-                      </span>
-                      <span className="ml-auto font-mono text-[10px] text-muted-foreground">
-                        expected {requirement.expected}
-                      </span>
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[10px] text-faint">
-                      <span>
-                        {requirement.actual
-                          ? `found ${requirement.actual}`
-                          : "not found on PATH"}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <code className="font-mono">{requirement.source}</code>
-                    </div>
-                    {requirement.guidance ? (
-                      <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
-                        {requirement.guidance}
-                      </p>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            )}
-            <p className="border-t border-line px-4 py-2 text-[10px] text-faint">
-              Local probes use the tool versions on PATH; shell or
-              version-manager overrides are not activated. Developaa does not
-              install, upgrade, or switch tools.
-            </p>
-          </Panel>
+          <RequirementsPanel
+            requirements={environmentRequirements}
+            loading={environmentEntry?.loading}
+            error={environmentEntry?.error ?? null}
+            onRetry={() => void loadEnvironment(projectId, true)}
+          />
           <Panel
             title="Installed developer tools"
             meta={`${environment?.tools.filter((tool) => tool.available).length ?? 0} detected`}
@@ -1013,7 +992,26 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
             )}
           </Panel>
           <Panel title="Project manifests" meta={`${environment?.manifests.length ?? 0}`} flush>
-            <div className="flex flex-wrap gap-1.5 p-3">{(environment?.manifests ?? []).map((manifest) => <code key={manifest} className="rounded border border-line bg-raised px-2 py-1 text-[10px]">{manifest}</code>)}</div>
+            {environment?.manifests.length ? (
+              <div className="flex flex-wrap gap-1.5 p-3">
+                {environment.manifests.map((manifest) => (
+                  <code
+                    key={manifest}
+                    className="rounded border border-line bg-raised px-2 py-1 text-[10px]"
+                  >
+                    {manifest}
+                  </code>
+                ))}
+              </div>
+            ) : (
+              <p className="p-3 text-[11px] text-muted-foreground">
+                {environmentEntry?.loading
+                  ? "Reading project manifests…"
+                  : environment
+                    ? "No supported manifest files were found at this project root."
+                    : "Manifest data is unavailable."}
+              </p>
+            )}
           </Panel>
         </TabsContent>
 
@@ -1117,7 +1115,7 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                     Current branch
                   </span>
                   <strong className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px] font-medium">
-                    <GitBranch size={12} className="shrink-0 text-warning" />
+                    <GitBranch size={12} aria-hidden="true" className="shrink-0 text-warning" />
                     <span className="truncate">
                       {git.branch ?? "detached HEAD"}
                     </span>
@@ -1217,6 +1215,8 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                             <TableRow
                               key={file.path}
                               className="row-clickable cursor-pointer"
+                              role="button"
+                              aria-label={`Open diff for ${file.path}`}
                               tabIndex={0}
                               title={changedFileTitle(file)}
                               onClick={() =>
@@ -1258,7 +1258,7 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                               </TableCell>
                               <TableCell className="text-right">
                                 <span className="inline-flex items-center gap-1 text-[9.5px] text-info">
-                                  <Eye size={11} />
+                                  <Eye size={11} aria-hidden="true" />
                                   Diff
                                 </span>
                               </TableCell>
@@ -1276,7 +1276,7 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                                   }}
                                   onKeyDown={(event) => event.stopPropagation()}
                                 >
-                                  <ExternalLink size={11} />
+                                  <ExternalLink size={11} aria-hidden="true" />
                                 </Button>
                               </TableCell>
                             </TableRow>
@@ -1349,9 +1349,9 @@ export function ProjectView({ projectId, query, onRemoved }: ProjectViewProps) {
                   onClick={() => void collectProject()}
                 >
                   {refreshing ? (
-                    <Spinner className="size-[11px]" />
+                    <Spinner className="size-[11px]" aria-hidden="true" />
                   ) : (
-                    <RefreshCw size={11} />
+                    <RefreshCw size={11} aria-hidden="true" />
                   )}
                   Collect now
                 </Button>

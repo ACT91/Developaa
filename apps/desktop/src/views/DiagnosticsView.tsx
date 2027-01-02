@@ -2,10 +2,12 @@ import { ListChecks } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { EmptyState } from "../components/EmptyState";
+import { ErrorState } from "../components/ErrorState";
 import { IssuesTable } from "../components/IssuesTable";
 import { LoadingState } from "../components/LoadingState";
 import { Panel } from "../components/Panel";
 import { Alert, AlertDescription } from "../components/ui/alert";
+import { Button } from "../components/ui/button";
 import { Label } from "../components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
@@ -37,19 +39,34 @@ export function DiagnosticsView({
   query,
   onOpenProject,
 }: DiagnosticsViewProps) {
-  const { api, dashboard, revision } = useDevelopaa();
+  const {
+    api,
+    dashboard,
+    revision,
+    loading: dashboardLoading,
+    error: dashboardError,
+    refresh,
+    addProject,
+  } = useDevelopaa();
   const [snapshots, setSnapshots] = useState<ProjectSnapshot[]>([]);
   const [loading, setLoading] = useState(true);
   const [severity, setSeverity] = useState<SeverityFilter>("all");
   const [projectFilter, setProjectFilter] = useState("all");
   const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
-    if (!api || !dashboard) {
+    if (!dashboard) {
+      return;
+    }
+    if (!api) {
+      setLoading(false);
+      setError("The desktop runtime is required to load diagnostics.");
       return;
     }
     let cancelled = false;
     setLoading(true);
+    setError(null);
 
     void Promise.allSettled(
       dashboard.projects.map((project) => api.getProject(project.id))
@@ -75,7 +92,7 @@ export function DiagnosticsView({
     return () => {
       cancelled = true;
     };
-  }, [api, dashboard, revision]);
+  }, [api, dashboard, revision, reloadKey]);
 
   const issues = useMemo<PriorityIssue[]>(() => {
     const normalized = query.trim().toLowerCase();
@@ -160,8 +177,32 @@ export function DiagnosticsView({
     });
   };
 
+  if (!dashboard) {
+    return (
+      <div className="page p-3">
+        <h1 className="sr-only">Diagnostics</h1>
+        {dashboardError ? (
+          <ErrorState
+            title="Could not load diagnostics"
+            message={dashboardError}
+            onRetry={refresh}
+          />
+        ) : dashboardLoading ? (
+          <LoadingState label="Loading diagnostics…" />
+        ) : (
+          <ErrorState
+            title="Diagnostics unavailable"
+            message="No workspace data is available from the local runtime."
+            onRetry={refresh}
+          />
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="page page-fill mx-auto flex min-h-full w-full max-w-[1800px] flex-col px-[18px] pt-[14px] pb-[22px]">
+      <h1 className="sr-only">Diagnostics</h1>
       <div className="toolbar mb-3 flex min-h-[26px] flex-wrap items-center gap-2">
         <ToggleGroup
           type="single"
@@ -174,6 +215,7 @@ export function DiagnosticsView({
             <ToggleGroupItem
               key={item.value}
               value={item.value}
+              aria-pressed={severity === item.value}
               className="h-6 gap-1.5 rounded-[2px] px-2.5 text-[11px] data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
             >
               {item.label}
@@ -209,8 +251,19 @@ export function DiagnosticsView({
       </div>
 
       {error ? (
-        <Alert variant="warning" className="mb-2">
-          <AlertDescription>{error}</AlertDescription>
+        <Alert variant="warning" className="mb-2 flex flex-wrap items-center gap-3">
+          <AlertDescription className="min-w-0 flex-1">
+            {error}
+          </AlertDescription>
+          {api?.live ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setReloadKey((value) => value + 1)}
+            >
+              Retry
+            </Button>
+          ) : null}
         </Alert>
       ) : null}
 
@@ -239,6 +292,33 @@ export function DiagnosticsView({
               hasFilters
                 ? "Try another severity, project, or search term."
                 : emptyCopy.description
+            }
+            action={
+              hasFilters ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setSeverity("all");
+                    setProjectFilter("all");
+                  }}
+                >
+                  Clear filters
+                </Button>
+              ) : dashboard.projects.length === 0 ? (
+                <Button
+                  size="sm"
+                  onClick={() => void addProject()}
+                  disabled={!api?.live}
+                  title={!api?.live ? "Requires the desktop runtime" : undefined}
+                >
+                  Add project
+                </Button>
+              ) : (
+                <Button variant="outline" size="sm" onClick={refresh}>
+                  Refresh analysis
+                </Button>
+              )
             }
           />
         </Panel>

@@ -44,6 +44,10 @@ pub struct EnvironmentRequirement {
     pub actual: Option<String>,
     pub status: RequirementStatus,
     pub guidance: String,
+    /// Known version managers or installer channel for this tool.
+    pub version_manager: String,
+    /// Concise copyable next step. Empty when the requirement is satisfied.
+    pub install_hint: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -445,16 +449,29 @@ fn required_environment_probe(key: &str) -> Option<EnvironmentProbe> {
 
 type ProbeResults = HashMap<&'static str, (&'static str, Option<String>)>;
 
+fn probe_command_spec(probe: &EnvironmentProbe, windows: bool) -> (String, Vec<String>) {
+    if windows {
+        // Node package managers install as .cmd shims on Windows; cmd.exe
+        // resolves them through PATHEXT while every argument stays fixed.
+        let mut args = vec!["/C".to_string(), probe.executable.to_string()];
+        args.extend(probe.args.iter().map(|arg| (*arg).to_string()));
+        ("cmd.exe".to_string(), args)
+    } else {
+        (
+            probe.executable.to_string(),
+            probe.args.iter().map(|arg| (*arg).to_string()).collect(),
+        )
+    }
+}
+
 /// Run read-only version checks with fixed arguments and the ambient PATH.
 /// Probes set no working directory and install, upgrade, or fetch nothing.
 fn probe_tools(probes: &[EnvironmentProbe]) -> (ProbeResults, Vec<EnvironmentTool>) {
     let results: ProbeResults = probes
         .iter()
         .map(|probe| {
-            let output = Command::new(probe.executable)
-                .args(probe.args)
-                .output()
-                .ok();
+            let (program, args) = probe_command_spec(probe, cfg!(windows));
+            let output = Command::new(program).args(args).output().ok();
             let version = output
                 .as_ref()
                 .filter(|result| result.status.success())
@@ -547,6 +564,8 @@ pub fn inspect_project(root: &Path) -> EnvironmentSnapshot {
                 actual: evaluation.actual,
                 status: evaluation.status,
                 guidance: evaluation.guidance,
+                version_manager: evaluation.version_manager,
+                install_hint: evaluation.install_hint,
             }
         })
         .collect();
@@ -578,6 +597,8 @@ pub struct RequirementEvaluation {
     pub actual: Option<String>,
     pub status: RequirementStatus,
     pub guidance: String,
+    pub version_manager: String,
+    pub install_hint: String,
 }
 
 /// Collect declared version requirements from supported project metadata.
@@ -785,15 +806,17 @@ pub fn evaluate_requirement(
 ) -> RequirementEvaluation {
     let actual = output.and_then(extract_version);
     let spec = parse_spec(expected);
+    let manager = version_hint(tool);
 
-    let (status, guidance) = match (output, &actual, spec) {
+    let (status, guidance, install_hint) = match (output, &actual, spec) {
         (None, _, _) => (
             RequirementStatus::Missing,
             format!(
                 "{tool} was not found on PATH. Install a version that satisfies '{expected}' \
                  using {}, then re-check. Developaa does not install or change tools.",
-                version_hint(tool)
+                manager
             ),
+            format!("Install {tool} satisfying '{expected}' using {manager}."),
         ),
         (Some(_), None, _) => (
             RequirementStatus::Unknown,
@@ -801,6 +824,7 @@ pub fn evaluate_requirement(
                 "The installed {tool} did not report a recognizable version. \
                  Check it manually against '{expected}'."
             ),
+            format!("Check the installed {tool} manually against '{expected}'."),
         ),
         (Some(_), Some(_), None) => (
             RequirementStatus::Unknown,
@@ -808,10 +832,11 @@ pub fn evaluate_requirement(
                 "The declared requirement '{expected}' could not be compared automatically. \
                  Check it manually."
             ),
+            format!("Check {tool} manually against '{expected}'."),
         ),
         (Some(_), Some(actual), Some(spec)) => {
             if spec.matches(actual) {
-                (RequirementStatus::Satisfied, String::new())
+                (RequirementStatus::Satisfied, String::new(), String::new())
             } else {
                 (
                     RequirementStatus::Mismatch,
@@ -819,7 +844,11 @@ pub fn evaluate_requirement(
                         "Installed {tool} {} does not satisfy '{expected}'. Switch versions with {}, \
                          then re-check. Developaa does not change installed tools.",
                         actual.display(),
-                        version_hint(tool)
+                        manager
+                    ),
+                    format!(
+                        "Switch {tool} from {} to a version satisfying '{expected}' using {manager}.",
+                        actual.display()
                     ),
                 )
             }
@@ -830,6 +859,8 @@ pub fn evaluate_requirement(
         actual: actual.map(|version| version.display()),
         status,
         guidance,
+        version_manager: manager.to_string(),
+        install_hint,
     }
 }
 
@@ -1210,6 +1241,62 @@ mod tests {
         assert_eq!(
             evaluate_requirement("Node.js", ">=20", Some("not a version")).status,
             RequirementStatus::Unknown
+        );
+    }
+
+    #[test]
+    fn resolves_probe_shims_through_cmd_on_windows() {
+        let probe = EnvironmentProbe {
+            key: "npm",
+            name: "npm",
+            executable: "npm",
+            args: &["--version"],
+        };
+        assert_eq!(
+            probe_command_spec(&probe, false),
+            ("npm".to_string(), vec!["--version".to_string()])
+        );
+        assert_eq!(
+            probe_command_spec(&probe, true),
+            (
+                "cmd.exe".to_string(),
+                vec!["/C".to_string(), "npm".to_string(), "--version".to_string()]
+            )
+        );
+    }
+
+    #[test]
+    fn exposes_copyable_guidance_for_missing_and_mismatched_tools() {
+        let missing = evaluate_requirement("Node.js", ">=20", None);
+        assert_eq!(missing.status, RequirementStatus::Missing);
+        assert!(missing.guidance.contains("was not found on PATH"));
+        assert_eq!(
+            missing.version_manager,
+            "nvm, fnm, Volta, or your platform package manager"
+        );
+        assert_eq!(
+            missing.install_hint,
+            "Install Node.js satisfying '>=20' using nvm, fnm, Volta, or your platform package manager."
+        );
+
+        let mismatch = evaluate_requirement("Rust", ">=1.80", Some("rustc 1.70.0"));
+        assert_eq!(mismatch.status, RequirementStatus::Mismatch);
+        assert_eq!(mismatch.version_manager, "rustup");
+        assert_eq!(
+            mismatch.install_hint,
+            "Switch Rust from 1.70.0 to a version satisfying '>=1.80' using rustup."
+        );
+        assert!(mismatch
+            .guidance
+            .contains("Developaa does not change installed tools"));
+
+        let satisfied = evaluate_requirement("Node.js", ">=20", Some("v20.11.1"));
+        assert_eq!(satisfied.status, RequirementStatus::Satisfied);
+        assert!(satisfied.guidance.is_empty());
+        assert!(satisfied.install_hint.is_empty());
+        assert_eq!(
+            satisfied.version_manager,
+            "nvm, fnm, Volta, or your platform package manager"
         );
     }
 

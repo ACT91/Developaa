@@ -14,6 +14,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useConfirmDialog } from "../components/ConfirmDialogProvider";
 import { EmptyState } from "../components/EmptyState";
+import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
 import { Panel } from "../components/Panel";
 import { Alert, AlertDescription } from "../components/ui/alert";
@@ -208,7 +209,14 @@ function formatBody(body: string): string {
 }
 
 export function ApiView() {
-  const { dashboard, api } = useDevelopaa();
+  const {
+    dashboard,
+    api,
+    loading: dashboardLoading,
+    error: dashboardError,
+    refresh,
+    addProject,
+  } = useDevelopaa();
   const { confirm } = useConfirmDialog();
   const projects = dashboard?.projects ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -1018,7 +1026,22 @@ export function ApiView() {
   if (!dashboard) {
     return (
       <div className="page p-3">
-        <LoadingState label="Loading API inspector…" />
+        <h1 className="sr-only">API inspector</h1>
+        {dashboardError ? (
+          <ErrorState
+            title="Could not load API workspaces"
+            message={dashboardError}
+            onRetry={refresh}
+          />
+        ) : dashboardLoading ? (
+          <LoadingState label="Loading API inspector…" />
+        ) : (
+          <ErrorState
+            title="API inspector unavailable"
+            message="No workspace data is available from the local runtime."
+            onRetry={refresh}
+          />
+        )}
       </div>
     );
   }
@@ -1026,11 +1049,23 @@ export function ApiView() {
   if (projects.length === 0) {
     return (
       <div className="page mx-auto w-full max-w-[1400px] p-3">
+        <h1 className="sr-only">API inspector</h1>
         <EmptyState
           variant="page"
           icon={FolderTree}
           title="No workspaces registered"
-          description="API collections, environments, and history are scoped to a registered workspace. Add a project to start saving requests."
+          description={
+            api?.live
+              ? "API collections, environments, and history are scoped to a registered workspace. Add a project to start saving requests."
+              : "The desktop runtime is required to register a workspace and use the API inspector."
+          }
+          action={
+            api?.live ? (
+              <Button size="sm" onClick={() => void addProject()}>
+                Add project
+              </Button>
+            ) : undefined
+          }
         />
       </div>
     );
@@ -1094,7 +1129,7 @@ export function ApiView() {
                 : "Merge a Developaa API export into this workspace"
             }
           >
-            <Upload size={12} /> Import
+            <Upload aria-hidden="true" size={12} /> Import
           </Button>
           <Button
             type="button"
@@ -1107,7 +1142,7 @@ export function ApiView() {
                 : "Export collections and environments without secrets or history"
             }
           >
-            <Download size={12} /> Export
+            <Download aria-hidden="true" size={12} /> Export
           </Button>
           <Button
             type="button"
@@ -1115,14 +1150,14 @@ export function ApiView() {
             onClick={() => void discardChanges()}
             disabled={!dirty || busy !== null || !api?.live}
           >
-            <RefreshCw size={12} /> Discard
+            <RefreshCw aria-hidden="true" size={12} /> Discard
           </Button>
           <Button
             type="button"
             onClick={() => void saveWorkspace()}
             disabled={!dirty || busy !== null || !api?.live || loading}
           >
-            <Save size={12} /> {busy === "save" ? "Saving…" : "Save workspace"}
+            <Save aria-hidden="true" size={12} /> {busy === "save" ? "Saving…" : "Save workspace"}
           </Button>
         </div>
       </header>
@@ -1135,9 +1170,19 @@ export function ApiView() {
         </Alert>
       ) : null}
       {error ? (
-        <Alert variant="destructive">
-          <AlertDescription className="text-[11px]">{error}</AlertDescription>
-        </Alert>
+        <div className="flex flex-wrap items-center gap-3">
+          <Alert variant="destructive" className="min-w-0 flex-1">
+            <AlertDescription className="text-[11px]">{error}</AlertDescription>
+          </Alert>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setError(null)}
+          >
+            Dismiss
+          </Button>
+        </div>
       ) : null}
       {notice ? (
         <Alert variant="success">
@@ -1169,7 +1214,7 @@ export function ApiView() {
               variant="secondary"
               onClick={() => setReloadToken((value) => value + 1)}
             >
-              <RefreshCw size={12} /> Retry
+              <RefreshCw aria-hidden="true" size={12} /> Retry
             </Button>
           </div>
         </Panel>
@@ -1189,7 +1234,7 @@ export function ApiView() {
                   onClick={addCollection}
                   disabled={!api?.live}
                 >
-                  <Plus size={11} /> Collection
+                  <Plus aria-hidden="true" size={11} /> Collection
                 </Button>
               }
               flush
@@ -1222,7 +1267,7 @@ export function ApiView() {
                           title="Select collection"
                         >
                           <span className="contents">
-                            <FolderTree
+                            <FolderTree aria-hidden="true"
                               size={12}
                               className="shrink-0 text-muted-foreground"
                             />
@@ -1242,7 +1287,7 @@ export function ApiView() {
                           }`}
                           title="Add folder"
                         >
-                          <Plus size={11} />
+                          <Plus aria-hidden="true" size={11} />
                         </Button>
                         <Button
                           type="button"
@@ -1255,7 +1300,7 @@ export function ApiView() {
                           }`}
                           title="Delete collection"
                         >
-                          <Trash2 size={11} />
+                          <Trash2 aria-hidden="true" size={11} />
                         </Button>
                       </div>
                       {focusedCollectionId === collection.id ? (
@@ -1296,7 +1341,7 @@ export function ApiView() {
                                 title="Select folder"
                               >
                                 <span className="contents">
-                                  <Folder
+                                  <Folder aria-hidden="true"
                                     size={11}
                                     className="shrink-0 text-muted-foreground"
                                   />
@@ -1318,7 +1363,7 @@ export function ApiView() {
                                 }`}
                                 title="Add request"
                               >
-                                <Plus size={11} />
+                                <Plus aria-hidden="true" size={11} />
                               </Button>
                               <Button
                                 type="button"
@@ -1331,7 +1376,7 @@ export function ApiView() {
                                 aria-label={`Delete folder ${folder.name || ""}`}
                                 title="Delete folder"
                               >
-                                <Trash2 size={11} />
+                                <Trash2 aria-hidden="true" size={11} />
                               </Button>
                             </div>
                             {focusedCollectionId === collection.id &&
@@ -1399,7 +1444,7 @@ export function ApiView() {
                                     }`}
                                     title="Delete request"
                                   >
-                                    <Trash2 size={11} />
+                                    <Trash2 aria-hidden="true" size={11} />
                                   </Button>
                                 </div>
                               );
@@ -1426,7 +1471,7 @@ export function ApiView() {
                   onClick={addEnvironment}
                   disabled={!api?.live}
                 >
-                  <Plus size={11} /> Environment
+                  <Plus aria-hidden="true" size={11} /> Environment
                 </Button>
               }
               flush
@@ -1508,7 +1553,7 @@ export function ApiView() {
                         aria-label="Delete environment"
                         title="Delete environment"
                       >
-                        <Trash2 size={12} />
+                        <Trash2 aria-hidden="true" size={12} />
                       </Button>
                     </div>
                     <div className="flex items-center justify-between gap-2">
@@ -1521,7 +1566,7 @@ export function ApiView() {
                         size="xs"
                         onClick={() => addVariable(activeEnvironment.id)}
                       >
-                        <Plus size={11} /> Variable
+                        <Plus aria-hidden="true" size={11} /> Variable
                       </Button>
                     </div>
                     {dirty ? (
@@ -1576,7 +1621,7 @@ export function ApiView() {
                                 }`}
                                 title="Remove variable"
                               >
-                                <Trash2 size={11} />
+                                <Trash2 aria-hidden="true" size={11} />
                               </Button>
                             </div>
                             <div className="flex items-center gap-1.5">
@@ -1711,7 +1756,7 @@ export function ApiView() {
                     onClick={saveRequest}
                     disabled={!api?.live}
                   >
-                    <Save size={11} /> Save request
+                    <Save aria-hidden="true" size={11} /> Save request
                   </Button>
                 </div>
               }
@@ -1768,7 +1813,7 @@ export function ApiView() {
                         : "Send this request explicitly through the local engine"
                     }
                   >
-                    <Send size={12} />{" "}
+                    <Send aria-hidden="true" size={12} />{" "}
                     {busy === "send" ? "Sending…" : "Send request"}
                   </Button>
                 </div>
@@ -1954,7 +1999,7 @@ export function ApiView() {
                           }))
                         }
                       >
-                        <Plus size={11} /> Header
+                        <Plus aria-hidden="true" size={11} /> Header
                       </Button>
                     </div>
                     {draft.headers.length === 0 ? (
@@ -2019,7 +2064,7 @@ export function ApiView() {
                             aria-label={`Remove header ${index + 1}`}
                             title="Remove header"
                           >
-                            <Trash2 size={11} />
+                            <Trash2 aria-hidden="true" size={11} />
                           </Button>
                         </div>
                       ))
@@ -2120,7 +2165,7 @@ export function ApiView() {
                     !api?.live || history.length === 0 || busy !== null
                   }
                 >
-                  <Trash2 size={11} /> Clear
+                  <Trash2 aria-hidden="true" size={11} /> Clear
                 </Button>
               }
               flush
@@ -2188,7 +2233,7 @@ export function ApiView() {
             <Panel title="Local storage and redaction">
               <div className="flex flex-col gap-2 text-[10px] leading-relaxed text-muted-foreground">
                 <div className="flex items-start gap-2">
-                  <LockKeyhole
+                  <LockKeyhole aria-hidden="true"
                     size={13}
                     className="mt-px shrink-0 text-success"
                   />

@@ -7,8 +7,10 @@ import {
 import { useEffect, useMemo, useState } from "react";
 
 import { EmptyState } from "../components/EmptyState";
+import { ErrorState } from "../components/ErrorState";
 import { LoadingState } from "../components/LoadingState";
 import { Panel } from "../components/Panel";
+import { RequirementsPanel } from "../components/RequirementsPanel";
 import { StatStrip } from "../components/StatStrip";
 import { Alert, AlertDescription } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
@@ -34,7 +36,7 @@ interface EnvironmentViewProps {
 }
 
 export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
-  const { dashboard, api } = useDevelopaa();
+  const { dashboard, api, loading, error, refresh, addProject } = useDevelopaa();
   const {
     environments,
     loadEnvironment,
@@ -63,7 +65,21 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
   if (!dashboard) {
     return (
       <div className="page p-3">
-        <LoadingState label="Loading development environment…" />
+        {error ? (
+          <ErrorState
+            title="Could not load workspaces"
+            message={error}
+            onRetry={refresh}
+          />
+        ) : loading ? (
+          <LoadingState label="Loading development environment…" />
+        ) : (
+          <ErrorState
+            title="Workspaces unavailable"
+            message="No workspace data is available from the local runtime."
+            onRetry={refresh}
+          />
+        )}
       </div>
     );
   }
@@ -75,7 +91,18 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
           variant="page"
           icon={FolderTree}
           title="No workspaces registered"
-          description="Register a workspace to inspect its toolchains, manifests, and tasks."
+          description={
+            api?.live
+              ? "Register a workspace to inspect its toolchains, manifests, and tasks."
+              : "The desktop runtime is required to register a workspace."
+          }
+          action={
+            api?.live ? (
+              <Button size="sm" onClick={() => void addProject()}>
+                Add project
+              </Button>
+            ) : undefined
+          }
         />
       </div>
     );
@@ -124,16 +151,17 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
           <Button
             variant="outline"
             size="sm"
-            disabled={!selected || entry?.loading}
+            disabled={!selected || entry?.loading || !api?.live}
+            title={!api?.live ? "Requires the desktop runtime" : undefined}
             onClick={() => {
               if (selected) void loadEnvironment(selected.id, true);
               void refreshPorts();
             }}
           >
             {entry?.loading ? (
-              <Spinner className="size-3" />
+              <Spinner className="size-3" aria-hidden="true" />
             ) : (
-              <RefreshCw size={12} />
+              <RefreshCw size={12} aria-hidden="true" />
             )}
             Re-probe
           </Button>
@@ -173,14 +201,33 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
         ]}
       />
 
-      {entry?.error ? (
-        <Alert variant="destructive">
-          <AlertDescription>{entry.error}</AlertDescription>
+      {entry?.error && environment ? (
+        <Alert variant="destructive" className="flex flex-wrap items-center gap-3">
+          <AlertDescription className="min-w-0 flex-1">
+            {entry.error}
+          </AlertDescription>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              if (selected) void loadEnvironment(selected.id, true);
+            }}
+          >
+            Retry probe
+          </Button>
         </Alert>
       ) : null}
 
       <div className="grid grid-cols-[minmax(0,1.55fr)_minmax(280px,0.8fr)] gap-3 max-[1000px]:grid-cols-1">
         <div className="flex min-w-0 flex-col gap-3">
+          <RequirementsPanel
+            requirements={environment?.requirements ?? []}
+            loading={entry?.loading}
+            error={entry?.error ?? null}
+            onRetry={() => {
+              if (selected) void loadEnvironment(selected.id, true);
+            }}
+          />
           <Panel
             title="Runtime and toolchain"
             meta={
@@ -194,6 +241,11 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
               <div className="p-4">
                 <LoadingState label="Probing local toolchains…" />
               </div>
+            ) : entry?.error && !environment ? (
+              <p className="p-4 text-[11px] text-muted-foreground">
+                The toolchain probe failed; see the error above. Locally
+                installed tools are not changed.
+              </p>
             ) : tools.length === 0 ? (
               <p className="p-4 text-[11px] text-muted-foreground">
                 No toolchain probe has completed for this workspace.
@@ -220,9 +272,9 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
                           }
                         >
                           {tool.available ? (
-                            <CheckCircle2 size={12} />
+                            <CheckCircle2 size={12} aria-hidden="true" />
                           ) : (
-                            <CircleSlash size={12} />
+                            <CircleSlash size={12} aria-hidden="true" />
                           )}
                           {tool.available ? "Available" : "Not on PATH"}
                         </span>
@@ -320,7 +372,7 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
                     key={manifest}
                     className="flex items-center gap-2 px-3 py-2 font-mono text-[10.5px]"
                   >
-                    <span className="size-1 rounded-full bg-info" />
+                    <span aria-hidden="true" className="size-1 rounded-full bg-info" />
                     {manifest}
                   </li>
                 ))}
@@ -349,12 +401,13 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
             variant="ghost"
             size="sm"
             disabled={portsLoading || !api?.live}
+            title={!api?.live ? "Requires the desktop runtime" : undefined}
             onClick={() => void refreshPorts()}
           >
             {portsLoading ? (
-              <Spinner className="size-[11px]" />
+              <Spinner className="size-[11px]" aria-hidden="true" />
             ) : (
-              <RefreshCw size={11} />
+              <RefreshCw size={11} aria-hidden="true" />
             )}
             Re-scan
           </Button>
@@ -366,9 +419,14 @@ export function EnvironmentView({ onNavigate }: EnvironmentViewProps) {
             Listening-port inspection requires the desktop runtime.
           </p>
         ) : portsError ? (
-          <Alert variant="destructive" className="m-3">
-            <AlertDescription>{portsError}</AlertDescription>
-          </Alert>
+          <div className="flex flex-wrap items-center gap-3 p-3">
+            <Alert variant="destructive" className="min-w-0 flex-1">
+              <AlertDescription>{portsError}</AlertDescription>
+            </Alert>
+            <Button variant="outline" size="sm" onClick={() => void refreshPorts()}>
+              Retry
+            </Button>
+          </div>
         ) : portsLoading && ports.length === 0 ? (
           <div className="p-4">
             <LoadingState label="Reading local TCP listeners…" />

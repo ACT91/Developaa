@@ -133,7 +133,7 @@ export function ActivityBar({
               aria-label="Local privacy settings"
               onClick={() => onSelect("settings")}
             >
-              <LockKeyhole size={19} strokeWidth={1.55} />
+              <LockKeyhole aria-hidden="true" size={19} strokeWidth={1.55} />
             </Button>
           </TooltipTrigger>
           <TooltipContent side="right">
@@ -157,7 +157,7 @@ export function ActivityBar({
               aria-current={active === "settings" ? "page" : undefined}
               onClick={() => onSelect("settings")}
             >
-              <Settings size={20} strokeWidth={1.55} />
+              <Settings aria-hidden="true" size={20} strokeWidth={1.55} />
             </Button>
           </TooltipTrigger>
           <TooltipContent side="right">Settings</TooltipContent>

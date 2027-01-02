@@ -174,6 +174,8 @@ export interface EnvironmentRequirement {
   actual?: string;
   status: EnvironmentRequirementStatus;
   guidance: string;
+  versionManager: string;
+  installHint: string;
 }
 
 export interface EnvironmentTask {
@@ -224,12 +226,20 @@ export interface LockfileSummary {
   note?: string;
 }
 
+export interface InventoryCoverage {
+  rootOnly: boolean;
+  checkedEcosystems: string[];
+  skippedEcosystems: string[];
+  skippedScopes: string[];
+}
+
 export interface DependencyInventory {
   dependencies: Dependency[];
   locked: LockedDependency[];
   lockfiles: LockfileSummary[];
   manifests: string[];
   truncated: boolean;
+  coverage: InventoryCoverage;
 }
 
 export interface AdvisoryPackage {

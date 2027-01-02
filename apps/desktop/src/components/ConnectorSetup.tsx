@@ -37,8 +37,12 @@ export function ConnectorSetup({
   if (!status) {
     if (loading) {
       return (
-        <div className="flex items-center gap-2 text-[10.5px] text-muted-foreground">
-          <Spinner className="size-3" />
+        <div
+          className="flex items-center gap-2 text-[10.5px] text-muted-foreground"
+          role="status"
+          aria-live="polite"
+        >
+          <Spinner className="size-3" aria-hidden="true" />
           Checking installed editor CLIs...
         </div>
       );
@@ -56,7 +60,7 @@ export function ConnectorSetup({
             onClick={() => void refresh()}
             disabled={loading}
           >
-            <RefreshCw size={11} />
+            <RefreshCw size={11} aria-hidden="true" />
             Retry
           </Button>
         ) : null}
@@ -111,9 +115,9 @@ export function ConnectorSetup({
             disabled={loading || installing !== null}
           >
             {loading ? (
-              <Spinner className="size-3" />
+              <Spinner className="size-3" aria-hidden="true" />
             ) : (
-              <RefreshCw size={11} />
+              <RefreshCw size={11} aria-hidden="true" />
             )}
             {loading ? "Refreshing" : "Refresh"}
           </Button>
@@ -129,7 +133,7 @@ export function ConnectorSetup({
             onClick={() => void openLocation("package")}
             disabled={actionsBusy}
           >
-            <PackageOpen size={11} />
+            <PackageOpen size={11} aria-hidden="true" />
             {opening ? "Opening..." : "Show bundled package"}
           </Button>
           <Button
@@ -139,7 +143,7 @@ export function ConnectorSetup({
             onClick={() => void openLocation("folder")}
             disabled={actionsBusy}
           >
-            <FolderOpen size={11} />
+            <FolderOpen size={11} aria-hidden="true" />
             Open package folder
           </Button>
         </div>
@@ -166,8 +170,12 @@ export function ConnectorSetup({
         </Alert>
       ) : null}
       {notice ? (
-        <div className="mt-2 flex items-start gap-1.5 rounded border border-success/30 bg-success/5 px-2 py-1.5 text-[10px] leading-relaxed text-success">
-          <CheckCircle2 size={12} className="mt-0.5 shrink-0" />
+        <div
+          className="mt-2 flex items-start gap-1.5 rounded border border-success/30 bg-success/5 px-2 py-1.5 text-[10px] leading-relaxed text-success"
+          role="status"
+          aria-live="polite"
+        >
+          <CheckCircle2 size={12} aria-hidden="true" className="mt-0.5 shrink-0" />
           <span>{notice}</span>
         </div>
       ) : null}
@@ -182,7 +190,7 @@ export function ConnectorSetup({
       {editors.length === 0 ? (
         <div className="mt-2.5 rounded border border-warning/30 bg-warning/5 px-2.5 py-2">
           <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-warning">
-            <AlertTriangle size={12} />
+            <AlertTriangle size={12} aria-hidden="true" />
             No supported VS Code-family editor CLI was detected
           </div>
           <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
@@ -225,7 +233,7 @@ export function ConnectorSetup({
                     </span>
                     {editor.installed ? (
                       <span className="inline-flex items-center gap-1 rounded-[3px] border border-success/30 bg-success/5 px-1.5 py-px text-[9px] text-success">
-                        <CheckCircle2 size={9} />
+                        <CheckCircle2 size={9} aria-hidden="true" />
                         Installed
                         {editor.installedVersion
                           ? ` v${editor.installedVersion}`
@@ -252,8 +260,15 @@ export function ConnectorSetup({
                   size="sm"
                   onClick={() => void install(editor.id)}
                   disabled={disabled}
+                  title={
+                    !bundled.available
+                      ? "The bundled extension package is missing"
+                      : undefined
+                  }
                 >
-                  {isInstalling ? <Spinner className="size-3" /> : null}
+                  {isInstalling ? (
+                    <Spinner className="size-3" aria-hidden="true" />
+                  ) : null}
                   {isInstalling
                     ? "Installing..."
                     : installActionLabel(editor, bundled.version)}

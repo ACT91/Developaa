@@ -544,36 +544,109 @@ open the exact location in their editor.
 
 ### Milestone P5 - Daily confidence and truthful limits
 
-**Status:** Not started (after P0-P4)
+**Status:** Implemented on `feature/p5-daily-confidence` (pending commit/merge)
+and verified in the real desktop UI on Windows; P5.1-P5.5 and all P5
+Definition-of-done items are checked. Cross-OS real-UI verification remains
+unrun.
 **Goal:** Secondary daily tools stop at honest boundaries and guide the user
 instead of dead-ending.
 
+> **Implementation note (2027-01-02):** `EnvironmentRequirement` now includes a
+> structured `versionManager` and concise `installHint` (empty when satisfied)
+> alongside explanatory `guidance`; probes still check only executables on PATH
+> and never activate shell/version-manager overrides or install/switch tools.
+> The shared `RequirementsPanel` renders expected/actual/source values, the
+> PATH-only warning, guidance, a copy action, and the no-install footer in the
+> Environment view and project Environment tab. `DependencyInventory` now
+> carries `InventoryCoverage` (root-only flag, checked root ecosystems, skipped
+> Maven/Gradle/Bundler root manifests, and skipped scopes: nested manifests,
+> npm/yarn and pnpm workspaces, Cargo workspace members, Go workspaces); the
+> desktop Dependencies tab and CLI text output display these limits and state
+> that install/upgrade actions are not supported. Settings adds editor connector
+> management, a persisted service-log preference backed by the local core's
+> `ServiceLogSettings` (off by default, bounded to 500 lines/256 KB per
+> workspace), runtime-resolved data/logs folders with copy and fixed-directory
+> open commands, local core/About facts, manual-only update status, log
+> diagnostics preview, and privacy boundary; hardcoded runtime facts were
+> removed. Primary views now use shared loading/error components with retry or
+> dismiss actions, stated disabled reasons, truthful uncollected/offline tones,
+> guarded keyboard shortcuts, live status regions, page/section heading
+> hierarchy, labels, focus rings, and decorative icons hidden from assistive
+> technology.
+
+> **Verification note (2027-01-02):** `cargo fmt --all -- --check`, workspace and
+> desktop Clippy with `-D warnings`, `cargo test --workspace --locked -j 2`,
+> desktop `cargo test --locked`, internal plugin build/tests, `cli-e2e`,
+> `connector-ui-smoke` (including P5 guidance/copy, coverage limits, Settings
+> errors, headings/live regions/hidden icons, and shortcut guards + Escape),
+> node packaging/version/coverage unit tests, and desktop
+> `npm run build`/`tsc --noEmit` passed. A real debug Tauri UI run via CDP with
+> an isolated identifier and fresh `LOCALAPPDATA` on Windows verified uncollected
+> dashboard state and live status region, mismatch guidance/copy with real
+> Node/Rust versions, missing-tool guidance/copy with a restricted PATH,
+> project Environment/Dependencies tabs with coverage limits and no nested
+> manifest leakage, Settings runtime facts/folder path copy/persisted service
+> log preference across reload, and palette shortcut guard/Escape. Folder-open
+> UI actions are covered by Rust tests and mocked-IPC smoke rather than opening
+> the user's file manager during verification; non-Windows real-UI and a manual
+> screen-reader/keyboard-only pass were not run.
+
 #### Work
 
-- [ ] **P5.1 - Environment guidance is actionable.** Keep the no-install
+- [x] **P5.1 - Environment guidance is actionable.** Keep the no-install
       policy, but provide copyable install/version-manager guidance and make
       the PATH-only limitation visible next to mismatches.
-- [ ] **P5.2 - Dependency inventory coverage is visible.** Show which
+      *Shared `RequirementsPanel` and API fields implemented; verified in
+      mocked-IPC smoke and real Windows UI for mismatch and missing tools;
+      version managers are named but never activated.*
+- [x] **P5.2 - Dependency inventory coverage is visible.** Show which
       ecosystem/workspace scopes were checked and which were skipped; avoid
       implying monorepo-wide coverage for root-only data. Decide whether
       upgrade/install actions are in scope for v1; if not, say so.
-- [ ] **P5.3 - Settings completeness.** Add connector management, data
+      *Root-only coverage and skipped ecosystems/scopes are shown in the
+      Dependencies tab and CLI, and install/upgrade actions are explicitly out
+      of scope and never mutate dependency files; verified in smoke and real
+      Windows UI (nested `left-pad` was not shown).*
+- [x] **P5.3 - Settings completeness.** Add connector management, data
       location/open logs, update status, and preferences; remove any remaining
       hardcoded values.
-- [ ] **P5.4 - Empty, error, loading, and offline pass.** Review every view for
+      *Settings now covers connectors, persisted service-log preference,
+      runtime-resolved data/logs paths with copy/open actions, local core/About,
+      update status, diagnostics preview, and privacy boundary; real Windows UI
+      verified paths/copy/preference persistence, and Rust/mocked-IPC tests
+      cover fixed-directory open behavior and error states.*
+- [x] **P5.4 - Empty, error, loading, and offline pass.** Review every view for
       truthful states and actionable next steps; an unavailable feature must
       say why.
-- [ ] **P5.5 - Keyboard and accessibility pass.** Focus order, labels, and
+      *Shared loading/error states, retry/dismiss actions, disabled reasons,
+      and truthful status/offline tones added across primary views; verified by
+      mocked-IPC smoke and real Windows UI, with non-Windows real-UI unrun.*
+- [x] **P5.5 - Keyboard and accessibility pass.** Focus order, labels, and
       dialog behavior on the primary flows.
+      *Heading hierarchy, labels, live status regions, focus-visible rings,
+      keyboard-accessible rows, dialog labels, and shortcut guards were added;
+      shortcut guard and Escape behavior plus DOM semantics were verified in
+      mocked-IPC smoke and real Windows UI. A manual screen-reader pass remains
+      unverified.*
 
 #### Definition of done
 
-- [ ] No primary view shows a dead end: every empty/error state offers a next
+- [x] No primary view shows a dead end: every empty/error state offers a next
       action or explains the boundary.
-- [ ] Environment and dependency views state their coverage limits where the
+      *Covered by Rust/mocked-IPC smoke scenarios for loading, error, empty,
+      offline, and runtime-missing states and by real Windows UI checks for the
+      uncollected dashboard and requirement errors; non-Windows real-UI remains
+      unverified.*
+- [x] Environment and dependency views state their coverage limits where the
       data is shown, not only in docs.
-- [ ] Settings contains the controls a real user needs (update, connectors,
+      *Verified in mocked-IPC smoke and real Windows UI; probes are PATH-only
+      and dependency inventory is root-only by design.*
+- [x] Settings contains the controls a real user needs (update, connectors,
       data/logs) and no hardcoded version or stale path.
+      *Verified in mocked-IPC smoke and real Windows UI with runtime-sourced
+      version/platform and data/log paths; updates stay manual-only and
+      connector setup remains VS Code-family install plus build-from-source
+      JetBrains/Neovim.*
 
 ---
 
@@ -717,6 +790,7 @@ Add a row for every merged PR; keep the newest rows at the bottom.
 | 2026-12-29 | P3.1-P3.6 and P4.1-P4.6 implemented in source (P3/P4 remaining DoD items open; pending commit/merge) | `main` working tree (uncommitted) | `cargo fmt --all -- --check`; workspace and desktop `cargo clippy ... -D warnings`; `cargo test --workspace --locked`; desktop `cargo test --locked` (98 passed, 2 ignored); `node --test tests/coverage-state.test.mjs tests/connector-packaging.test.mjs tests/version-display.test.mjs`; `node tests/connector-ui-smoke.mjs`; `node tests/ipc-smoke.mjs`; `node tests/cli-e2e.mjs`; `node tests/connector-conformance.mjs`; `node tests/plugin-schema-smoke.mjs`; desktop `npm run build`/`tsc --noEmit`; debug desktop build; real debug Tauri UI via CDP on Windows verified task catalog (npm/Cargo), npm start/port attribution/Open-in-browser/status bar/log persistence/restart/failure exit 3/Cargo run exit 0/global Services/Stop/project-removal port cleanup/app-shutdown cleanup, open-in-editor fixed arguments from dashboard/diagnostics/preview/Git, file-manager fallback when editor CLIs hidden, staged/unstaged/untracked/binary/truncated diffs, read-only Monaco toggle, Back/Close, inspection-only Git copy, and Metadata Search labels/scope | Implemented: fresh-catalog task validation with fixed-argument adapters (package manager detection; Cargo/Go/Make/Composer), global services UI/status bar/session logs, descendant-PID port attribution, validated loopback Open-in-browser, bounded per-file Git diffs, validated editor handoff with file-manager fallback and clipboard copy, inspection-only Git, Metadata Search renaming/scope copy. Caveats: real pnpm/Yarn/Bun/Go/Make/Composer toolchains and cross-OS real-UI runs unverified locally; clipboard-on-both-launch-failure covered by unit/mocked-IPC tests only; P3 package-manager DoD and P4 clean-machine DoD remain open; P2 signed/auto-install and published-update gaps remain parked. |
 | 2026-12-29 | P3 package-manager DoD closed with real local toolchains; P4 clean-machine item still open | `main` working tree (uncommitted) | Installed pnpm 12.31.0, Yarn 1.22.22, Bun 1.5.0, Go 1.27.5, GNU Make 4.4.1, PHP 8.6.1, Composer 2.11.4 locally; `cargo fmt --all -- --check`; workspace/desktop `cargo clippy ... -D warnings`; `cargo test --workspace --locked`; desktop `cargo test --locked` (99 passed, 2 ignored; real npm/pnpm/Yarn/Bun/Go/Make/Composer smoke exercised); `node --test tests/coverage-state.test.mjs tests/connector-packaging.test.mjs tests/version-display.test.mjs`; `node tests/ipc-smoke.mjs`; `node tests/cli-e2e.mjs`; `node tests/connector-conformance.mjs`; `node tests/plugin-schema-smoke.mjs`; `node tests/plugin-cli-e2e.mjs`; `node tests/connector-ui-smoke.mjs`; desktop `npm run build`; second real debug Tauri UI via CDP on Windows verified real pnpm/Yarn/Bun/Go/Make/Composer task catalogs, smoke tasks exiting 0 with marker output and Recent exit rows, long-running pnpm/Yarn/Bun HTTP tasks with port attribution and Stop freeing the port, and clean project removal | P3 DoD now checked: pnpm/Yarn/Bun projects launch without npm and non-Node tasks run from the app. Latest real-UI rerun used a separately identified debug build to avoid the concurrently running dev app's single-instance lock and skipped only the external named-pipe diagnostics publish subtest because the dev app held the fixed pipe (covered by the earlier same-day real-UI run). Still open: P4 clean-machine proof, clipboard copy-path on both launch failures (mocked-IPC/unit tested), non-Windows real-UI runs, and parked P2 signed/auto-install and published-update gaps. |
 | 2026-12-31 | Security extension platform and unified scan implemented and real-UI verified on Windows (pending commit/merge) | `feature/security-extension-platform` working tree (uncommitted) | `cargo fmt --all -- --check`; workspace/desktop `cargo clippy ... -D warnings`; `cargo test --workspace --locked -j 2`; desktop `cargo test --locked` (99 passed, 2 ignored); `node scripts/build-internal-plugins.mjs`; `node tests/plugin-schema-smoke.mjs`; `node tests/plugin-cli-e2e.mjs`; `node tests/connector-ui-smoke.mjs`; `node tests/cli-e2e.mjs`; `node --test tests/coverage-state.test.mjs tests/connector-packaging.test.mjs tests/version-display.test.mjs`; desktop `npx tsc --noEmit` and `npm run build`; real debug Tauri UI via CDP with isolated identifier and fresh `LOCALAPPDATA` verified Extensions install/grants/audit/copy, unified Security view scan with built-in + `security-xss` findings/rules/redaction, disabled and not-granted opt-outs without scan audit, tampered-package failed source with partial coverage and bounded failed scan audit, and project Security tab restored-package scan | Unified bounded built-in + extension security scan (`developaa-security`, plugin security contributions/capabilities, scan-mode worker limits, host-validated/attributed findings, `security-xss` third internal plugin with five XSS rules, desktop `scan_project_security`, local CLI `security scan` with IPC/local-Core workspace resolution); UI reports per-source coverage truthfully; schemas/docs/roadmap updated. P5/P6 remain open; no P5/P6 checkboxes closed. Real Tauri UI verification was on Windows only with an isolated verify build (does not disturb the running dev app); clean-machine and non-Windows real-UI remain unverified. |
+| 2027-01-02 | P5.1-P5.5 daily confidence and truthful limits implemented and real-UI verified on Windows (pending commit/merge) | `feature/p5-daily-confidence` working tree (uncommitted) | `cargo fmt --all -- --check`; workspace/desktop `cargo clippy ... -D warnings`; `cargo test --workspace --locked -j 2`; desktop `cargo test --locked`; `node scripts/build-internal-plugins.mjs`; `node tests/plugin-schema-smoke.mjs`; `node tests/plugin-cli-e2e.mjs`; `node tests/cli-e2e.mjs`; `node tests/connector-ui-smoke.mjs`; `node --test tests/coverage-state.test.mjs tests/connector-packaging.test.mjs tests/version-display.test.mjs`; desktop `npm run build`/`tsc --noEmit`; real debug Tauri UI via CDP with isolated identifier and fresh `LOCALAPPDATA` verified mismatch and missing requirement guidance/copy, project Environment/Dependencies coverage limits (no nested-manifest leakage), Settings runtime facts/copy/persisted service-log preference, uncollected dashboard/status live region, and palette shortcut guard/Escape | P5.1-P5.5 and all P5 DoD items checked. Limits recorded: probes are PATH-only and never activate version managers; dependency inventory is root-only and never installs/upgrades; folder-open actions covered by Rust/mocked-IPC tests; connector setup remains VS Code-family install plus build-from-source others; update checks remain manual-only; real-UI verification was Windows-only and a manual screen-reader pass was not run. |
 
 ---
 

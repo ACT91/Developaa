@@ -53,7 +53,7 @@ export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
       {/* Hero */}
       <header className="onboarding-hero overflow-hidden rounded-lg border border-line bg-surface px-5 py-5">
         <Badge variant="info" className="normal-case tracking-normal text-[9.5px]">
-          <LockKeyhole size={11} />
+          <LockKeyhole size={11} aria-hidden="true" />
           Local-first developer preview
         </Badge>
         <h1 className="mt-3 text-[22px] font-semibold tracking-tight text-foreground">
@@ -67,10 +67,11 @@ export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
           <Button
             onClick={() => void addFirstProject()}
             disabled={!api?.live || adding}
+            title={!api?.live ? "Requires the desktop runtime" : undefined}
           >
-            <FolderPlus size={13} />
+            <FolderPlus size={13} aria-hidden="true" />
             {adding ? "Opening folder picker…" : "Add your first project"}
-            {!adding ? <ArrowRight size={12} /> : null}
+            {!adding ? <ArrowRight size={12} aria-hidden="true" /> : null}
           </Button>
           <Button
             variant="secondary"
@@ -85,11 +86,19 @@ export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
           </span>
         </div>
         {error ? (
-          <Alert variant="destructive" className="mt-2 py-2 text-[10.5px]">
-            <AlertDescription className="text-[10.5px]">
-              {error}
-            </AlertDescription>
-          </Alert>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Alert
+              variant="destructive"
+              className="min-w-0 flex-1 py-2 text-[10.5px]"
+            >
+              <AlertDescription className="text-[10.5px]">
+                {error}
+              </AlertDescription>
+            </Alert>
+            <Button variant="outline" size="sm" onClick={() => setError(null)}>
+              Dismiss
+            </Button>
+          </div>
         ) : null}
       </header>
 
@@ -119,8 +128,9 @@ export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
             className="mt-3"
             onClick={() => void addFirstProject()}
             disabled={!api?.live || adding}
+            title={!api?.live ? "Requires the desktop runtime" : undefined}
           >
-            <FolderPlus size={12} />
+            <FolderPlus size={12} aria-hidden="true" />
             Add project
           </Button>
         </Step>
@@ -145,7 +155,7 @@ export function OnboardingView({ onNavigate, onDismiss }: OnboardingViewProps) {
           >
             Open connector setup
             <span className="contents">
-              <ArrowRight size={11} />
+              <ArrowRight size={11} aria-hidden="true" />
             </span>
           </Button>
         </Step>
@@ -184,7 +194,7 @@ function Step({
     <section className="onboarding-step flex min-w-0 flex-col rounded-lg border border-line bg-surface p-4">
       <div className="flex items-center justify-between gap-2">
         <span className="grid size-7 place-items-center rounded-md border border-line bg-raised text-info">
-          <Icon size={14} />
+          <Icon size={14} aria-hidden="true" />
         </span>
         <span className="font-mono text-[9.5px] text-faint">{index}</span>
       </div>

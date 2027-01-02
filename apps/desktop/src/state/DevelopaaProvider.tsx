@@ -48,11 +48,18 @@ export function DevelopaaProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
-    void createApi().then((client) => {
-      if (!cancelled) {
-        setApi(client);
-      }
-    });
+    void createApi()
+      .then((client) => {
+        if (!cancelled) {
+          setApi(client);
+        }
+      })
+      .catch((caught) => {
+        if (!cancelled) {
+          setError(caught instanceof Error ? caught.message : String(caught));
+          setLoading(false);
+        }
+      });
     return () => {
       cancelled = true;
     };
@@ -134,14 +141,28 @@ export function DevelopaaProvider({ children }: { children: ReactNode }) {
   }, [load]);
 
   const addProject = useCallback(async (): Promise<boolean> => {
-    if (!api) return false;
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const selected = await open({ directory: true, multiple: false, title: "Select project directory" });
-    if (typeof selected !== "string") return false;
-    await api.registerProject(selected);
-    announce("Project added to Developaa");
-    await load(false);
-    return true;
+    if (!api) {
+      setError("The desktop runtime is required to register a project.");
+      return false;
+    }
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: "Select project directory",
+      });
+      if (typeof selected !== "string") return false;
+      await api.registerProject(selected);
+      announce("Project added to Developaa");
+      await load(false);
+      return true;
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : String(caught);
+      setError(message);
+      toast.error(message);
+      return false;
+    }
   }, [api, announce, load]);
 
   const removeProject = useCallback(

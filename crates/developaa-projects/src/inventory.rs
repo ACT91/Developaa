@@ -49,6 +49,25 @@ pub struct Dependency {
     pub manifest: String,
 }
 
+/// Explicit coverage limits for a dependency inventory.
+///
+/// The collector only reads supported manifest and lockfile files directly in
+/// the project root. This metadata states which ecosystems were inspected and
+/// which known ecosystems or workspace scopes were skipped so callers never
+/// imply monorepo-wide coverage.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InventoryCoverage {
+    /// True when only files directly in the project root were read.
+    pub root_only: bool,
+    /// Ecosystems with at least one supported root manifest, in fixed order.
+    pub checked_ecosystems: Vec<String>,
+    /// Root ecosystem manifests that are present but not parsed.
+    pub skipped_ecosystems: Vec<String>,
+    /// Known nested or workspace scopes that were not read.
+    pub skipped_scopes: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DependencyInventory {
@@ -63,6 +82,8 @@ pub struct DependencyInventory {
     /// True when a safety limit was reached. Applies to declarations and
     /// resolved entries.
     pub truncated: bool,
+    /// Which ecosystems and scopes were checked or skipped.
+    pub coverage: InventoryCoverage,
 }
 
 /// Read the direct dependency declarations and resolved versions for a
@@ -164,6 +185,69 @@ pub fn dependency_inventory(root: &Path) -> DependencyInventory {
         lockfiles: scan.lockfiles,
         manifests,
         truncated,
+        coverage: collect_coverage(root),
+    }
+}
+
+fn collect_coverage(root: &Path) -> InventoryCoverage {
+    let exists = |name: &str| root.join(name).is_file();
+    let mut checked_ecosystems = Vec::new();
+    if exists("package.json") {
+        checked_ecosystems.push("npm".to_string());
+    }
+    if exists("Cargo.toml") {
+        checked_ecosystems.push("cargo".to_string());
+    }
+    if exists("pyproject.toml") || exists("requirements.txt") || exists("Pipfile") {
+        checked_ecosystems.push("python".to_string());
+    }
+    if exists("go.mod") {
+        checked_ecosystems.push("go".to_string());
+    }
+    if exists("composer.json") {
+        checked_ecosystems.push("composer".to_string());
+    }
+
+    let mut skipped_ecosystems = Vec::new();
+    for (manifest, ecosystem) in [
+        ("pom.xml", "Maven (pom.xml)"),
+        ("build.gradle", "Gradle (build.gradle)"),
+        ("build.gradle.kts", "Gradle (build.gradle.kts)"),
+        ("Gemfile", "Bundler (Gemfile)"),
+    ] {
+        if exists(manifest) {
+            skipped_ecosystems.push(ecosystem.to_string());
+        }
+    }
+
+    let mut skipped_scopes = vec!["Nested manifests below the project root".to_string()];
+    if read_manifest(&root.join("package.json"))
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|value| value.get("workspaces").cloned())
+        .is_some()
+    {
+        skipped_scopes.push("npm/yarn workspace packages".to_string());
+    }
+    if exists("pnpm-workspace.yaml") {
+        skipped_scopes.push("pnpm workspace packages".to_string());
+    }
+    if read_manifest(&root.join("Cargo.toml"))
+        .and_then(|text| toml::from_str::<toml::Value>(&text).ok())
+        .and_then(|value| value.get("workspace").cloned())
+        .and_then(|workspace| workspace.get("members").cloned())
+        .is_some()
+    {
+        skipped_scopes.push("Cargo workspace members".to_string());
+    }
+    if exists("go.work") {
+        skipped_scopes.push("Go workspace modules".to_string());
+    }
+
+    InventoryCoverage {
+        root_only: true,
+        checked_ecosystems,
+        skipped_ecosystems,
+        skipped_scopes,
     }
 }
 
@@ -726,6 +810,60 @@ mod tests {
                 && dependency.requirement.contains("[async]")
                 && dependency.manifest == "requirements.txt"
         }));
+        assert!(inventory.coverage.root_only);
+        assert_eq!(
+            inventory.coverage.checked_ecosystems,
+            vec!["npm", "cargo", "python"]
+        );
+        assert!(inventory.coverage.skipped_ecosystems.is_empty());
+        assert_eq!(
+            inventory.coverage.skipped_scopes,
+            vec!["Nested manifests below the project root"]
+        );
+    }
+
+    #[test]
+    fn reports_skipped_ecosystems_and_workspace_scopes() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        std::fs::write(
+            directory.path().join("package.json"),
+            r#"{"workspaces":["packages/*"],"dependencies":{"react":"18.0.0"}}"#,
+        )
+        .expect("package.json");
+        std::fs::write(
+            directory.path().join("pnpm-workspace.yaml"),
+            "packages: []\n",
+        )
+        .expect("pnpm-workspace.yaml");
+        std::fs::write(
+            directory.path().join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/*\"]\n",
+        )
+        .expect("Cargo.toml");
+        std::fs::write(directory.path().join("go.work"), "go 1.22\n").expect("go.work");
+        std::fs::write(directory.path().join("pom.xml"), "<project/>").expect("pom.xml");
+        std::fs::write(
+            directory.path().join("Gemfile"),
+            "source 'https://rubygems.org'\n",
+        )
+        .expect("Gemfile");
+
+        let inventory = dependency_inventory(directory.path());
+        assert_eq!(inventory.coverage.checked_ecosystems, vec!["npm", "cargo"]);
+        assert_eq!(
+            inventory.coverage.skipped_ecosystems,
+            vec!["Maven (pom.xml)", "Bundler (Gemfile)"]
+        );
+        assert_eq!(
+            inventory.coverage.skipped_scopes,
+            vec![
+                "Nested manifests below the project root",
+                "npm/yarn workspace packages",
+                "pnpm workspace packages",
+                "Cargo workspace members",
+                "Go workspace modules",
+            ]
+        );
     }
 
     #[test]

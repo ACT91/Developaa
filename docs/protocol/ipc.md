@@ -157,6 +157,10 @@ The last eight methods are the read-only local IPC surface used by the
 task-oriented CLI and are also available to other authenticated local clients.
 `dependencies/get` reads supported root manifests and root-level lockfiles for a
 registered workspace and does not read installed packages or contact registries.
+Its `coverage` object reports root-only collection, checked ecosystems, skipped
+root ecosystems (Maven, Gradle, Bundler), and skipped scopes (nested manifests,
+npm/yarn and pnpm workspaces, Cargo and Go workspaces); install and upgrade
+actions are not supported.
 `dependencies/installed` additionally runs the local npm-only installed-state
 metadata check under the canonical registered root: bounded
 `node_modules/<package>/package.json` reads, symlink/reparse-point rejection, no
@@ -165,7 +169,10 @@ discovers runnable project tasks (package scripts with the package manager
 detected from `packageManager`/lockfiles, Cargo, Go, Make, and Composer
 metadata without executing them), and runs fixed version probes against the
 engine host's ambient `PATH`; `environment/tools` runs only the default fixed
-version probes. Neither installs, switches, or launches tools. `ports/list` collects local TCP listeners with
+version probes. Each requirement evaluation includes a version-manager label,
+copyable install/switch hint, and explanatory guidance (empty when satisfied);
+the probe checks executables on PATH only and does not activate shell or
+version-manager overrides. Neither installs, switches, or launches tools. `ports/list` collects local TCP listeners with
 `netstat`/`tasklist` or `lsof`/`ss` and returns them sorted by port, address, and
 PID. The raw IPC result contains no desktop managed-service annotations
 (`workspaceId` and `script`); those are added only inside the desktop host.

@@ -242,7 +242,7 @@ export function BottomPanel({
               title="Open diagnostics"
               aria-label="Open diagnostics"
             >
-              <ExternalLink size={13} />
+              <ExternalLink aria-hidden="true" size={13} />
             </Button>
             <Button
               variant="ghost"
@@ -252,7 +252,7 @@ export function BottomPanel({
               title="Close panel"
               aria-label="Close panel"
             >
-              <ChevronDown size={14} />
+              <ChevronDown aria-hidden="true" size={14} />
             </Button>
           </div>
         </header>
@@ -295,9 +295,9 @@ export function BottomPanel({
             {issues.length === 0 ? (
               <div className="panel-empty flex items-center gap-2 px-3 py-3 text-[11px] text-muted-foreground">
                 {hasCurrentCoverage ? (
-                  <CheckCircle2 size={15} className="shrink-0 text-success" />
+                  <CheckCircle2 aria-hidden="true" size={15} className="shrink-0 text-success" />
                 ) : (
-                  <Info size={15} className="shrink-0 text-faint" />
+                  <Info aria-hidden="true" size={15} className="shrink-0 text-faint" />
                 )}
                 <span>
                   {dashboard
@@ -324,7 +324,7 @@ export function BottomPanel({
           <ScrollArea className="h-full">
             <div className="core-panel p-3">
               <div className="core-panel-title flex items-center gap-1.5 text-[11px] font-medium">
-                <Server size={13} className="text-info" />
+                <Server aria-hidden="true" size={13} className="text-info" />
                 Local analysis core
               </div>
               <div className="core-grid mt-2 grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[10.5px]">
@@ -347,7 +347,7 @@ export function BottomPanel({
               </div>
               <Separator className="mt-2" />
               <div className="core-note mt-2 flex items-start gap-1.5 text-[10px] leading-relaxed text-muted-foreground">
-                <Terminal size={12} className="mt-0.5 shrink-0" />
+                <Terminal aria-hidden="true" size={12} className="mt-0.5 shrink-0" />
                 <span>
                   Analysis and source previews run on this machine. Nothing is uploaded, and only
                   files inside registered project roots can be opened.

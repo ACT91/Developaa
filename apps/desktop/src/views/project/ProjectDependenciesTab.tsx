@@ -177,6 +177,8 @@ export function ProjectDependenciesTab({
 
   useEffect(() => {
     if (!api) {
+      setLoading(false);
+      setError("The desktop runtime is required to read dependencies.");
       return;
     }
     let cancelled = false;
@@ -461,9 +463,64 @@ export function ProjectDependenciesTab({
     inventory?.locked.some(
       (entry) => entry.direct && NPM_LOCKFILE_SOURCES.includes(entry.source)
     ) ?? false;
+  const actionUnavailable: string[] = [];
+  if (!api?.live) {
+    actionUnavailable.push(
+      "Installed-state, latest-version, advisory checks, and SBOM export require the desktop runtime."
+    );
+  } else if (!inventory?.locked.length) {
+    actionUnavailable.push(
+      "Installed-state, latest-version, advisory checks, and SBOM export need resolved versions from a supported root-level lockfile."
+    );
+  } else {
+    if (!inventory.locked.some((entry) => entry.direct)) {
+      actionUnavailable.push(
+        "Check latest needs at least one direct resolved package."
+      );
+    }
+    if (!hasDirectNpmResolved) {
+      actionUnavailable.push(
+        "Check installed needs direct npm packages resolved by a root-level npm lockfile (local-only)."
+      );
+    }
+  }
 
   return (
     <div className="tab-body flex flex-col gap-3">
+      {inventory ? (
+        <Panel
+          title="Inventory coverage"
+          meta={inventory.coverage.rootOnly ? "Project root only" : "Workspace"}
+          flush
+        >
+          <div className="grid gap-px bg-line sm:grid-cols-3">
+            <CoverageCell
+              label="Checked at root"
+              items={inventory.coverage.checkedEcosystems}
+              empty="No supported root manifests found"
+            />
+            <CoverageCell
+              label="Skipped ecosystems"
+              items={inventory.coverage.skippedEcosystems}
+              empty="None detected at root"
+              warning
+            />
+            <CoverageCell
+              label="Skipped scopes"
+              items={inventory.coverage.skippedScopes}
+              empty="No workspace markers detected"
+              warning
+            />
+          </div>
+          <p className="border-t border-line px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
+            {inventory.coverage.rootOnly
+              ? "Only manifest and lockfile files directly in the project root are read; monorepo packages are not scanned. "
+              : ""}
+            Install and upgrade actions are not supported: Developaa reports
+            declarations and lockfiles and never changes dependency files.
+          </p>
+        </Panel>
+      ) : null}
       <Panel
         title="Declared dependencies"
         meta={`${all.length} direct`}
@@ -476,9 +533,9 @@ export function ProjectDependenciesTab({
             onClick={() => setAttempt((value) => value + 1)}
           >
             {loading ? (
-              <Spinner className="size-[11px]" />
+              <Spinner className="size-[11px]" aria-hidden="true" />
             ) : (
-              <RefreshCw size={11} />
+              <RefreshCw size={11} aria-hidden="true" />
             )}
             Re-read manifests
           </Button>
@@ -545,16 +602,10 @@ export function ProjectDependenciesTab({
                     <TableCell className="max-w-[380px] truncate font-mono text-[10px] text-muted-foreground">
                       {dependency.requirement}
                     </TableCell>
-                    <TableCell
-                      className="max-w-[130px] truncate font-mono text-[10px] text-muted-foreground"
-                      title={resolvedFor(dependency)?.join(", ")}
-                    >
+                    <TableCell className="max-w-[130px] truncate font-mono text-[10px] text-muted-foreground">
                       {resolvedLabel(dependency) ?? (
-                        <span
-                          className="text-faint"
-                          title="No resolved version from a supported root-level lockfile"
-                        >
-                          —
+                        <span className="text-faint">
+                          —<span className="sr-only">No resolved version from a supported root-level lockfile</span>
                         </span>
                       )}
                     </TableCell>
@@ -599,7 +650,7 @@ export function ProjectDependenciesTab({
               onClick={() => void checkInstalled()}
               title="Read package.json metadata under node_modules for direct npm packages (local-only, no network)"
             >
-              <HardDrive size={11} />
+              <HardDrive size={11} aria-hidden="true" />
               {checkingInstalled ? "Checking installed…" : "Check installed"}
             </Button>
             <Button
@@ -620,7 +671,7 @@ export function ProjectDependenciesTab({
               }}
               title="Compare direct resolved versions with registry latest releases after confirmation"
             >
-              <ArrowUpCircle size={11} />
+              <ArrowUpCircle size={11} aria-hidden="true" />
               {checkingOutdated ? "Checking latest…" : "Check latest"}
             </Button>
             <Button
@@ -641,7 +692,7 @@ export function ProjectDependenciesTab({
               }}
               title="Send registry-identified package names and versions to OSV.dev after confirmation"
             >
-              <ShieldAlert size={11} />
+              <ShieldAlert size={11} aria-hidden="true" />
               {checkingAdvisories ? "Checking…" : "Check advisories"}
             </Button>
             <Button
@@ -654,52 +705,92 @@ export function ProjectDependenciesTab({
               onClick={() => void exportSbom()}
               title="Export resolved packages as a CycloneDX 1.5 JSON file"
             >
-              <Download size={11} />
+              <Download size={11} aria-hidden="true" />
               {exporting ? "Exporting…" : "Export SBOM"}
             </Button>
           </div>
         }
         flush
       >
+        {actionUnavailable.length > 0 ? (
+          <p className="border-b border-line px-3 py-1.5 text-[10px] leading-relaxed text-faint">
+            {actionUnavailable.join(" ")}
+          </p>
+        ) : null}
         {exportError ? (
-          <Alert
-            variant="destructive"
-            className="rounded-none border-x-0 border-t-0 border-b border-line px-3 py-1.5"
-          >
-            <AlertDescription className="text-[10px]">
-              {exportError}
-            </AlertDescription>
-          </Alert>
+          <div className="flex items-center gap-2 border-b border-line px-3 py-1.5">
+            <Alert
+              variant="destructive"
+              className="min-w-0 flex-1 rounded-none border-0 bg-transparent p-0"
+            >
+              <AlertDescription className="text-[10px]">
+                {exportError}
+              </AlertDescription>
+            </Alert>
+            <Button variant="outline" size="sm" onClick={() => setExportError(null)}>
+              Dismiss
+            </Button>
+          </div>
         ) : null}
         {installedError ? (
-          <Alert
-            variant="destructive"
-            className="rounded-none border-x-0 border-t-0 border-b border-line px-3 py-1.5"
-          >
-            <AlertDescription className="text-[10px]">
-              {installedError}
-            </AlertDescription>
-          </Alert>
+          <div className="flex items-center gap-2 border-b border-line px-3 py-1.5">
+            <Alert
+              variant="destructive"
+              className="min-w-0 flex-1 rounded-none border-0 bg-transparent p-0"
+            >
+              <AlertDescription className="text-[10px]">
+                {installedError}
+              </AlertDescription>
+            </Alert>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={checkingInstalled || !api?.live}
+              onClick={() => void checkInstalled()}
+            >
+              Retry
+            </Button>
+          </div>
         ) : null}
         {outdatedError ? (
-          <Alert
-            variant="destructive"
-            className="rounded-none border-x-0 border-t-0 border-b border-line px-3 py-1.5"
-          >
-            <AlertDescription className="text-[10px]">
-              {outdatedError}
-            </AlertDescription>
-          </Alert>
+          <div className="flex items-center gap-2 border-b border-line px-3 py-1.5">
+            <Alert
+              variant="destructive"
+              className="min-w-0 flex-1 rounded-none border-0 bg-transparent p-0"
+            >
+              <AlertDescription className="text-[10px]">
+                {outdatedError}
+              </AlertDescription>
+            </Alert>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setOutdatedConsent(true)}
+              disabled={checkingOutdated || !api?.live}
+            >
+              Retry
+            </Button>
+          </div>
         ) : null}
         {advisoryError ? (
-          <Alert
-            variant="destructive"
-            className="rounded-none border-x-0 border-t-0 border-b border-line px-3 py-1.5"
-          >
-            <AlertDescription className="text-[10px]">
-              {advisoryError}
-            </AlertDescription>
-          </Alert>
+          <div className="flex items-center gap-2 border-b border-line px-3 py-1.5">
+            <Alert
+              variant="destructive"
+              className="min-w-0 flex-1 rounded-none border-0 bg-transparent p-0"
+            >
+              <AlertDescription className="text-[10px]">
+                {advisoryError}
+              </AlertDescription>
+            </Alert>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setAdvisoryConsent(true)}
+              disabled={checkingAdvisories || !api?.live}
+            >
+              Retry
+            </Button>
+          </div>
         ) : null}
         {outdatedConsent ? (
           <Card
@@ -853,10 +944,12 @@ export function ProjectDependenciesTab({
                   {resolved.slice(0, 200).map((entry, index) => (
                     <TableRow
                       key={`${entry.source}:${entry.name}:${entry.version}:${index}`}
-                      title={entry.resolved}
                     >
                       <TableCell className="font-mono text-[10.5px] font-medium">
                         {entry.name}
+                        {entry.resolved ? (
+                          <span className="sr-only"> ({entry.resolved})</span>
+                        ) : null}
                       </TableCell>
                       <TableCell className="font-mono text-[10px] text-muted-foreground">
                         {entry.version}
@@ -986,11 +1079,8 @@ export function ProjectDependenciesTab({
                       </TableCell>
                       <TableCell className="font-mono text-[10px] text-muted-foreground">
                         {pkg.installedVersion ?? (
-                          <span
-                            className="text-faint"
-                            title="No installed version was read from node_modules metadata"
-                          >
-                            —
+                          <span className="text-faint">
+                            —<span className="sr-only">No installed version was read from node_modules metadata</span>
                           </span>
                         )}
                       </TableCell>
@@ -1313,7 +1403,8 @@ export function ProjectDependenciesTab({
           This inventory lists direct declarations from supported manifests and
           resolved versions from root-level package-lock.json, pnpm-lock.yaml,
           yarn.lock, Cargo.lock, poetry.lock, Pipfile.lock, and composer.lock.
-          It does not read installed packages or query registries on load.
+          It does not install or upgrade packages, read installed packages, or
+          query registries on load.
           Installed-state checking is a separate local action that reads
           package.json metadata under node_modules for direct registry-identified
           npm packages in package-lock.json, pnpm-lock.yaml, or yarn.lock only;
@@ -1337,6 +1428,45 @@ export function ProjectDependenciesTab({
             : ""}
         </p>
       </Panel>
+    </div>
+  );
+}
+
+function CoverageCell({
+  label,
+  items,
+  empty,
+  warning = false,
+}: {
+  label: string;
+  items: string[];
+  empty: string;
+  warning?: boolean;
+}) {
+  return (
+    <div className="bg-surface px-3 py-2.5">
+      <div className="text-[9px] font-semibold tracking-[0.06em] text-faint uppercase">
+        {label}
+      </div>
+      {items.length === 0 ? (
+        <p className="mt-1 text-[10px] text-faint">{empty}</p>
+      ) : (
+        <ul className="mt-1.5 flex flex-wrap gap-1">
+          {items.map((item) => (
+            <li
+              key={item}
+              className={cn(
+                "inline-flex rounded-[3px] border px-1.5 py-0.5 text-[9.5px]",
+                warning
+                  ? "border-warning/30 bg-warning/10 text-warning"
+                  : "border-line bg-raised text-muted-foreground"
+              )}
+            >
+              {item}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

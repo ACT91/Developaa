@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { X } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { Alert } from "./components/ui/alert";
 import { Toaster } from "./components/ui/sonner";
@@ -195,6 +196,7 @@ export default function App() {
     () => window.innerWidth >= 1200
   );
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [dismissedError, setDismissedError] = useState<string | null>(null);
   const [onboardingDismissed, setOnboardingDismissed] = useState(() =>
     hasDismissedOnboarding()
   );
@@ -308,7 +310,25 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
+    const isEditable = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      if (
+        target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable
+      ) {
+        return true;
+      }
+      return target.closest('[contenteditable="true"], [role="textbox"]') !== null;
+    };
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) {
+        return;
+      }
+      if (isEditable(event.target)) {
+        return;
+      }
       if (event.altKey && event.key === "ArrowLeft") {
         event.preventDefault();
         back();
@@ -328,6 +348,9 @@ export default function App() {
       if (key === "p") {
         event.preventDefault();
         setPaletteOpen(true);
+        return;
+      }
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) {
         return;
       }
       if (key === "b") {
@@ -570,9 +593,10 @@ export default function App() {
               onRunDiagnostics={refresh}
             />
 
-            {error ? (
+            {error && error !== dismissedError ? (
               <Alert
                 variant="destructive"
+                role="alert"
                 className="banner flex items-center gap-3 rounded-none border-x-0 border-t-0 border-b border-destructive/25 bg-destructive/5 px-3 py-1.5 text-[11px]"
               >
                 <span className="min-w-0 flex-1 truncate">{error}</span>
@@ -583,6 +607,15 @@ export default function App() {
                   onClick={refresh}
                 >
                   Retry
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-5 shrink-0 text-muted-foreground"
+                  aria-label="Dismiss error"
+                  onClick={() => setDismissedError(error)}
+                >
+                  <X size={12} aria-hidden="true" />
                 </Button>
               </Alert>
             ) : null}

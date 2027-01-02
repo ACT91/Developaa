@@ -103,7 +103,7 @@ export function StatusBar({
               onClick={onOpenGit}
             >
               <span className="contents">
-                <GitBranch size={12} />
+                <GitBranch size={12} aria-hidden="true" />
               </span>
               <span className="status-branch">{git?.branch ?? "No repository"}</span>
               {git && git.ahead + git.behind > 0 ? (
@@ -125,17 +125,22 @@ export function StatusBar({
             <Button
               variant="ghost"
               size="sm"
-              className="status-action status-privacy h-6 rounded-[3px] px-1.5 text-[10.5px] text-success"
+              className={cn(
+                "status-action status-privacy h-6 rounded-[3px] px-1.5 text-[10.5px]",
+                live ? "text-success" : "text-warning"
+              )}
               onClick={onOpenSettings}
             >
               <span className="contents">
-                <LockKeyhole size={11} />
+                <LockKeyhole size={11} aria-hidden="true" />
               </span>
-              <span>Local-First · Offline</span>
+              <span>{live ? "Local-First · Offline" : "Runtime not connected"}</span>
             </Button>
           </TooltipTrigger>
           <TooltipContent>
-            Local-first architecture — review the privacy boundary
+            {live
+              ? "Local-first architecture — review the privacy boundary"
+              : "The local runtime is not connected — open Settings to review"}
           </TooltipContent>
         </Tooltip>
 
@@ -148,7 +153,7 @@ export function StatusBar({
               onClick={onOpenDiagnostics}
             >
               <span className="contents">
-                <TriangleAlert size={11} />
+                <TriangleAlert size={11} aria-hidden="true" />
               </span>
               <span>{diagnosticsLabel}</span>
             </Button>
@@ -172,7 +177,7 @@ export function StatusBar({
               onClick={onOpenServices}
             >
               <span className="contents">
-                <Activity size={11} />
+                <Activity size={11} aria-hidden="true" />
               </span>
               <span className="status-services-label">{servicesLabel}</span>
             </Button>
@@ -182,14 +187,21 @@ export function StatusBar({
       </div>
 
       <div className="status-group status-right flex min-w-0 items-center gap-3">
-        <span className="status-meta inline-flex items-center gap-1.5">
+        <span
+          className="status-meta inline-flex items-center gap-1.5"
+          role="status"
+          aria-live="polite"
+        >
           <span
+            aria-hidden="true"
             className={cn(
               "status-dot size-1.5 rounded-full",
               live ? "bg-success" : "bg-warning"
             )}
           />
-          Engine · {runtime?.serverVersion ?? "not connected"}
+          {live
+            ? `Engine · ${runtime?.serverVersion ?? "connected"}`
+            : "Engine · offline"}
         </span>
         <Separator orientation="vertical" className="h-3" />
         <Tooltip>
@@ -206,7 +218,7 @@ export function StatusBar({
           </TooltipContent>
         </Tooltip>
         <span className="status-meta max-[760px]:hidden">
-          Synced {relativeTime(lastUpdated)}
+          {live ? `Synced ${relativeTime(lastUpdated)}` : "Offline · not synced"}
         </span>
       </div>
     </footer>

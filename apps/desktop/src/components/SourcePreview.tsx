@@ -72,7 +72,7 @@ function PreviewError({
     <Empty className="h-full gap-2 rounded-none border-0 p-6 md:p-6">
       <EmptyHeader className="max-w-md gap-1.5">
         <EmptyMedia variant="icon" className="mb-0 size-8 rounded-md">
-          <MonitorOff size={20} className="text-faint" />
+          <MonitorOff aria-hidden="true" size={20} className="text-faint" />
         </EmptyMedia>
         <EmptyTitle className="text-[11.5px] font-medium tracking-normal">
           {title}
@@ -83,7 +83,7 @@ function PreviewError({
       </EmptyHeader>
       <EmptyContent className="max-w-none">
         <Button type="button" variant="secondary" size="sm" onClick={onRetry}>
-          <RefreshCw size={12} />
+          <RefreshCw aria-hidden="true" size={12} />
           Retry
         </Button>
       </EmptyContent>
@@ -221,14 +221,14 @@ export function SourcePreview({
           onClick={onClose}
           aria-label="Back to project"
         >
-          <ArrowLeft size={12} />
+          <ArrowLeft aria-hidden="true" size={12} />
           Back
         </Button>
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {mode === "diff" ? (
-            <FileDiff size={13} className="shrink-0 text-info" />
+            <FileDiff aria-hidden="true" size={13} className="shrink-0 text-info" />
           ) : (
-            <FileCode2 size={13} className="shrink-0 text-success" />
+            <FileCode2 aria-hidden="true" size={13} className="shrink-0 text-success" />
           )}
           <code
             className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground"
@@ -273,7 +273,7 @@ export function SourcePreview({
                   : "text-muted-foreground"
               }`}
             >
-              <FileDiff size={11} />
+              <FileDiff aria-hidden="true" size={11} />
               Diff
             </Button>
           ) : null}
@@ -289,7 +289,7 @@ export function SourcePreview({
                 : "text-muted-foreground"
             }`}
           >
-            <FileCode2 size={11} />
+            <FileCode2 aria-hidden="true" size={11} />
             Source
           </Button>
         </div>
@@ -302,14 +302,14 @@ export function SourcePreview({
           onClick={() => void handleOpenInEditor()}
           title="Open in your editor (falls back to the file manager)"
         >
-          <ExternalLink size={11} />
+          <ExternalLink aria-hidden="true" size={11} />
           {opening ? "Opening..." : "Open in editor"}
         </Button>
         <Badge
           variant="outline"
           className="hidden h-auto shrink-0 gap-1 rounded-[3px] border-line bg-surface px-1.5 py-px text-[9px] font-medium text-muted-foreground xl:inline-flex"
         >
-          <LockKeyhole size={10} className="text-success" />
+          <LockKeyhole aria-hidden="true" size={10} className="text-success" />
           Read-only · local
         </Badge>
         <Button
@@ -320,7 +320,7 @@ export function SourcePreview({
           aria-label="Close preview"
           title="Close preview"
         >
-          <X size={13} />
+          <X aria-hidden="true" size={13} />
         </Button>
       </CardHeader>
 
@@ -363,7 +363,7 @@ export function SourcePreview({
       </CardContent>
 
       <CardFooter className="source-preview-foot h-7 shrink-0 gap-2 rounded-none border-t border-line bg-raised/40 px-3 py-0 text-[9.5px] text-faint [.border-t]:pt-0">
-        <LockKeyhole size={10} className="shrink-0 text-success" />
+        <LockKeyhole aria-hidden="true" size={10} className="shrink-0 text-success" />
         <span className="min-w-0 flex-1 truncate">
           {mode === "diff"
             ? "Diffs are read-only and collected locally on demand. Staging and commits stay in your IDE or terminal."

@@ -224,11 +224,17 @@ runnable tasks (package scripts with the package manager detected from
 tooling. They also execute fixed version probes for
 Git, Node.js, npm, Python, Rust, and Docker; the IPC `environment/tools` method
 runs only the default probes. These paths share the read-only
-`developaa-environment` crate with the desktop. They do not read `.env` files or
-credentials, and they do not install or switch runtimes. Task discovery only
-reads manifests and target/script names; launching a task is the separate
-service-management action described below. Probe and task-discovery results are
-session-scoped and are not persisted.
+`developaa-environment` crate with the desktop. Requirement comparisons include
+a version-manager label, copyable install/switch hint, and explanatory guidance
+(empty when satisfied), and the UI states that probes only inspect executables
+on PATH and do not activate shell or version-manager overrides. On Windows,
+probes resolve package-manager `.cmd` shims through `cmd.exe /C` with fixed
+programs and arguments; no webview or manifest input enters the command line.
+They do not read `.env` files or credentials, and they do not install, switch,
+or upgrade runtimes. Task discovery only reads manifests and target/script
+names; launching a task is the separate service-management action described
+below. Probe and task-discovery results are session-scoped and are not
+persisted.
 
 ### Dependency inventory
 
@@ -247,10 +253,16 @@ a Composer path package. Python project names use PEP 503 normalization and
 Composer names are lowercase. Custom-registry, git, direct-URL, and unconfirmed
 entries are parsed but not treated as public registry identities. `go.sum` is
 reported by name without being parsed because its checksum entries are not a
-resolved dependency snapshot. The inventory itself does not read installed
-package directories, query a registry, or check advisories. Lockfile reads are
-bounded by file size and entry count. The inventory is computed on request and
-is not persisted.
+resolved dependency snapshot. Inventory coverage is reported explicitly:
+collection is root-only, lists the ecosystems checked from root manifests
+(`npm`, `cargo`, `python`, `go`, `composer`), skipped root ecosystems when
+Maven (`pom.xml`), Gradle (`build.gradle`/`build.gradle.kts`), or Bundler
+(`Gemfile`) manifests exist, and skipped scopes (nested manifests below the
+root, npm/yarn workspaces, pnpm workspaces, Cargo workspace members, and Go
+workspaces). The inventory itself does not read installed package directories,
+query a registry, check advisories, install, or upgrade packages. Lockfile
+reads are bounded by file size and entry count. The inventory is computed on
+request and is not persisted.
 
 A separate explicit local action (desktop command or IPC
 `dependencies/installed`, used by `developaa dependencies --installed`) verifies
@@ -667,6 +679,12 @@ Saving requires the preview's one-time snapshot identifier, writes only to a new
 file outside the log directory, and never overwrites an existing file. The
 export path does not upload anything. Redaction is pattern-based defense in
 depth, so a developer should still review the preview before sharing it.
+
+Settings also surfaces the data and logs folders resolved by the local core,
+and the Data and logs copy/open actions create and reveal only those fixed
+directories (`<data dir>` and `<data dir>/logs`). The persisted service-log
+preference is stored by the local core in `<data dir>/service-logs/settings.json`
+and is off by default.
 
 ### Manual update check and download
 

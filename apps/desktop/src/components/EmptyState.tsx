@@ -30,7 +30,7 @@ export function EmptyState({
       <Empty className="gap-3 rounded-lg border border-line bg-surface p-10 text-center md:p-10">
         <EmptyHeader className="max-w-[460px] gap-1.5">
           <EmptyMedia variant="icon" className="mb-1 size-9 rounded-lg">
-            <Icon size={22} strokeWidth={1.5} className="text-faint" />
+            <Icon size={22} strokeWidth={1.5} className="text-faint" aria-hidden="true" />
           </EmptyMedia>
           <EmptyTitle className="text-[13px] font-medium tracking-normal">
             {title}
@@ -54,7 +54,7 @@ export function EmptyState({
         variant="icon"
         className="mt-0.5 size-7 shrink-0 rounded-md border border-line bg-raised text-faint [&_svg:not([class*='size-'])]:size-[15px]"
       >
-        <Icon aria-hidden="true" />
+        <Icon aria-hidden="true" className="text-faint" />
       </EmptyMedia>
       <EmptyHeader className="max-w-none flex-1 items-start gap-0.5 text-left">
         <EmptyTitle className="text-[11.5px] leading-snug font-medium tracking-normal text-foreground">

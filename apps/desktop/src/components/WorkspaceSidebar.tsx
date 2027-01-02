@@ -73,9 +73,9 @@ export function WorkspaceSidebar({
       aria-label="Workspace context"
     >
       <header className="context-head flex h-9 shrink-0 items-center justify-between border-b border-line bg-raised/20 pr-2 pl-3">
-        <h1 className="truncate text-[10px] font-semibold tracking-[0.1em] text-muted-foreground uppercase">
+        <h2 className="truncate text-[10px] font-semibold tracking-[0.1em] text-muted-foreground uppercase">
           Workspace Context
-        </h1>
+        </h2>
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -86,9 +86,9 @@ export function WorkspaceSidebar({
               aria-label="Scan workspace"
             >
               {refreshing ? (
-                <Spinner className="size-[13px]" />
+                <Spinner className="size-[13px]" aria-hidden="true" />
               ) : (
-                <RefreshCw size={13} />
+                <RefreshCw size={13} aria-hidden="true" />
               )}
             </Button>
           </TooltipTrigger>
@@ -288,7 +288,7 @@ export function WorkspaceSidebar({
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <span className="flex min-w-0 max-w-[150px] items-center gap-1 text-info cursor-default" title={git.upstream}>
-                        <GitBranch size={10} className="shrink-0" />
+                        <GitBranch size={10} aria-hidden="true" className="shrink-0" />
                         <span className="truncate">{branch}</span>
                       </span>
                     </TooltipTrigger>
